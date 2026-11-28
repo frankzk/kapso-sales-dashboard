@@ -1,7 +1,8 @@
 // RLS-scoped reads for the leads module (queue views, lead detail, counts).
 
 import { createServerSupabase } from "@/lib/db";
-import { filterRoutedLeads, getLeadRoutingScope } from "@/lib/lead-routing-access";
+import { filterRoutedLeads, getLeadRoutingScope, type LeadRoutingScope } from "@/lib/lead-routing-access";
+import { sortPorLlamar } from "@/lib/lead-queue-order";
 import { CALL_QUEUE_FILTER } from "@/lib/lead-call-queue";
 import { leadCartDetailOf } from "@/lib/lead-cart-detail";
 import {
@@ -122,6 +123,10 @@ const LEAD_BOARD_SELECT = [
   "last_inbound_at",
   "claimed_by",
   "claimed_at",
+  // La versión de cada lead (la sube `leads_touch` en cada cambio): con ella la
+  // recarga parcial de «Por llamar» sabe qué cambió y comprueba que la lista
+  // del navegador es la misma del servidor (lib/leads-delta.ts, 28-11-2026).
+  "updated_at",
 ].join(",");
 
 // Deployment safety: the app can ship before 0043 is applied. Without this the
@@ -324,24 +329,90 @@ async function withPendingVoucherLeads(
   return sortHandoffWithPendingVouchers(merged);
 }
 
+// El orden de «Por llamar» vive en lib/lead-queue-order.ts: el navegador también
+// lo usa al mezclar una recarga parcial (28-11-2026).
+export { sortPorLlamar };
+
+// ── La recarga parcial de «Por llamar» (28-11-2026; lib/leads-delta.ts) ──────
+
+/** Lo poco que la recarga parcial lee de TODA la cola: la versión y lo que alimenta los mapas laterales. */
+export const LEAD_VERSION_SELECT = "id,updated_at,store_id,phone,ad_id,wa_phone_number_id,claimed_by,claimed_at";
+
+export interface LeadVersionRow {
+  id: string;
+  updated_at: string | null;
+  store_id: string;
+  phone: string | null;
+  ad_id: string | null;
+  wa_phone_number_id: string | null;
+  claimed_by: string | null;
+  claimed_at: string | null;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function porLlamarFilter(q: any) {
+  return q.in("category", ["open", "hot"]).neq("status", "yape_por_verificar");
+}
+
 /**
- * El orden de «Por llamar»: primero los que piden atención, luego la última
- * interacción más reciente, y el id como desempate estable. Es el mismo orden
- * que antes hacía la base (`DESC` deja los nulos primero, como Postgres).
+ * La cola de «Por llamar» en versión liviana: los mismos leads que lee la
+ * pantalla (mismo filtro, mismos tramos, mismo tope), con ocho columnas en vez
+ * de cuarenta y ocho. El reparto lo aplica quien llama.
  */
-export function sortPorLlamar<T extends Pick<LeadRow, "id" | "needs_attention" | "last_interaction_at">>(rows: T[]): T[] {
-  const desc = (a: string | null | undefined, b: string | null | undefined) => {
-    if (a == b) return 0;
-    if (a == null) return -1;
-    if (b == null) return 1;
-    return a < b ? 1 : -1;
-  };
-  return [...rows].sort(
-    (a, b) =>
-      Number(Boolean(b.needs_attention)) - Number(Boolean(a.needs_attention)) ||
-      desc(a.last_interaction_at, b.last_interaction_at) ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-  );
+export async function getPorLlamarVersions(storeIds: StoreScope): Promise<{ rows: LeadVersionRow[]; capped: boolean; failed: boolean }> {
+  if (!storeIds.length) return { rows: [], capped: false, failed: false };
+  const sb = await createServerSupabase();
+  const buildQuery = (select: string = LEAD_VERSION_SELECT) =>
+    porLlamarFilter(sb.from("leads").select(select).in("store_id", storeIds)).order("id", { ascending: true });
+  const drained = await drainLeadSlices(buildQuery, LEAD_VERSION_SELECT);
+  // Un tramo que falla deja la lista corta: aquí eso no se perdona.
+  const failed = drained.firstReadFailed || drained.failed;
+  return { rows: drained.rows as unknown as LeadVersionRow[], capped: drained.capped, failed };
+}
+
+/**
+ * Los leads de `ids` que siguen en «Por llamar», con todas las columnas del
+ * tablero, de a 100 ids. Un lote que falla corta la lectura (nunca una lista
+ * parcial). Sin las columnas nuevas no hay recarga parcial: se lanza el error.
+ */
+export async function getPorLlamarRowsByIds(storeIds: StoreScope, ids: readonly string[]): Promise<LeadRow[]> {
+  if (!storeIds.length || !ids.length) return [];
+  const sb = await createServerSupabase();
+  const out: LeadRow[] = [];
+  const batches: string[][] = [];
+  for (let at = 0; at < ids.length; at += 100) batches.push(ids.slice(at, at + 100));
+  const results = await Promise.all(batches.map(async (batch) => {
+    const res = await porLlamarFilter(sb.from("leads").select(LEAD_BOARD_SELECT).in("store_id", storeIds).in("id", batch));
+    if (res.error) throw new Error("No se pudieron leer los leads que cambiaron.");
+    return (res.data as unknown as LeadRow[] | null) ?? [];
+  }));
+  for (const rows of results) out.push(...rows);
+  return out;
+}
+
+/**
+ * Los leads de las tiendas que cambiaron desde `fromIso`, en cualquier estado
+ * (los que salieron de la cola también cambiaron). Solo id y versión. Más de
+ * `max`: `over` y la recarga es entera. Sin índice en `updated_at` la base
+ * recorre las ~100.000 filas de `leads` en memoria: ~55 ms (medido el
+ * 28-11-2026).
+ */
+export async function getLeadIdsChangedSince(storeIds: StoreScope, fromIso: string, max: number): Promise<{ versions: Map<string, string | null>; over: boolean }> {
+  const versions = new Map<string, string | null>();
+  if (!storeIds.length) return { versions, over: false };
+  const sb = await createServerSupabase();
+  let after: string | null = null;
+  for (;;) {
+    let q = sb.from("leads").select("id,updated_at").in("store_id", storeIds).gte("updated_at", fromIso).order("id", { ascending: true });
+    if (after !== null) q = q.gt("id", after);
+    const res = await q.limit(LEADS_PAGE_SIZE);
+    if (res.error) throw new Error("No se pudo leer qué leads cambiaron.");
+    const batch = (res.data as unknown as Array<{ id: string; updated_at: string | null }> | null) ?? [];
+    for (const row of batch) versions.set(row.id, row.updated_at);
+    if (versions.size > max) return { versions, over: true };
+    if (batch.length < LEADS_PAGE_SIZE) return { versions, over: false };
+    after = batch[batch.length - 1]!.id;
+  }
 }
 
 /**
@@ -395,7 +466,7 @@ async function drainLeadSlices(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   buildQuery: (select?: string, count?: "exact") => any,
   select: string,
-): Promise<{ rows: LeadRow[]; firstReadFailed: boolean; capped: boolean }> {
+): Promise<{ rows: LeadRow[]; firstReadFailed: boolean; capped: boolean; failed: boolean }> {
   const bounds: Array<string | null> = [null, ...LEAD_ID_SLICE_STARTS, null];
   const slices: Array<LeadRow[] | null> = new Array(bounds.length - 1).fill(null);
   let fetched = 0;
@@ -440,7 +511,9 @@ async function drainLeadSlices(
     if (failedSlice !== null && index >= failedSlice) break;
   }
   // Con el tope leído (o justo en él) puede haber más: se avisa, aunque falte uno solo.
-  return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP };
+  // `failed`: un tramo falló y la lista quedó corta. La pantalla la muestra así,
+  // como siempre; la recarga parcial no la acepta (pide la cola entera).
+  return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP, failed: failedSlice !== null };
 }
 
 async function drainLeads(
@@ -956,9 +1029,14 @@ const ZERO_COUNTS: LeadCounts = {
  * solo la de una, un cambio en la tienda B no movería la firma y el refresco
  * automático se quedaría dormido justo cuando hay trabajo nuevo.
  */
-export async function getLeadQueueSnapshot(storeIds: StoreScope): Promise<LeadQueueSnapshot> {
+export async function getLeadQueueSnapshot(
+  storeIds: StoreScope,
+  // El reparto ya pedido por quien llama (la recarga parcial lo usa dos veces):
+  // fuera de una página, `cache` de React no lo comparte solo.
+  routingRead?: Promise<LeadRoutingScope>,
+): Promise<LeadQueueSnapshot> {
   if (!storeIds.length) return { counts: { ...ZERO_COUNTS }, signature: "empty" };
-  const routing = await getLeadRoutingScope(storeIds);
+  const routing = await (routingRead ?? getLeadRoutingScope(storeIds));
   if (routing.enabled && routing.counts) {
     const sb = await createServerSupabase();
     const index = await loadPendingVouchers(sb, storeIds);

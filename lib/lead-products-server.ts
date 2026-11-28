@@ -5,6 +5,7 @@ import { wooGetPage } from "./woocommerce";
 import { withWooAuthFallback } from "./woocommerce-intake";
 import { SEVEN_PRODUCT_REPAIR_QUERIES } from "./lead-products";
 import { productReferenceResolver } from "./lead-product-references";
+import { hashValue } from "./leads-delta";
 
 /** Cuánto vale una lectura del catálogo antes de volver a leerlo. */
 export const LEAD_CATALOG_TTL_MS = 300_000;
@@ -129,23 +130,69 @@ export async function repairSevenProductNames(admin: SupabaseClient, storeId: st
   return { targeted: frozen.ids.length, repaired, already_identified: alreadyIdentified, unresolved, by_product: byProduct, complete: unresolved === 0 };
 }
 
+/** Huella del catálogo con que se reconoció el producto: «sin» si no se pudo leer. */
+export const CATALOG_UNREAD = "sin";
+const catalogVersions = new WeakMap<readonly LeadCatalogProduct[], string>();
+export function leadCatalogVersion(catalogue: readonly LeadCatalogProduct[] | null): string {
+  if (!catalogue) return CATALOG_UNREAD;
+  let version = catalogVersions.get(catalogue);
+  if (!version) {
+    version = hashValue(catalogue);
+    catalogVersions.set(catalogue, version);
+  }
+  return version;
+}
+
+/**
+ * El catálogo de pantalla de cada tienda (la última copia completa mientras la
+ * nueva se lee por detrás), leído UNA vez para todo lo que se marca con él.
+ * `null` = no se pudo leer: esos leads se quedan con lo guardado.
+ */
+export async function loadOpenerCatalogs(admin: SupabaseClient, storeIds: Iterable<string>): Promise<Map<string, LeadCatalogProduct[] | null>> {
+  const out = new Map<string, LeadCatalogProduct[] | null>();
+  await Promise.all([...new Set(storeIds)].map(async (id) => {
+    try {
+      out.set(id, await loadLeadProductCatalog(admin, id, { allowStale: true }));
+    } catch {
+      out.set(id, null);
+    }
+  }));
+  return out;
+}
+
 /** Read-only projection for the whole visible queue while the persisted backfill
- * catches up. Catalogue reads are scoped to stores of already authorized rows. */
+ * catches up. Catalogue reads are scoped to stores of already authorized rows.
+ *
+ * `catalogs`: los catálogos ya leídos (`loadOpenerCatalogs`); sin ellos se leen
+ * aquí. `versions`: anota con qué catálogo se marcó cada tienda
+ * (`leadCatalogVersion`). La recarga parcial de «Por llamar» (28-11-2026) los
+ * usa para saber si un lead que no cambió seguiría marcado igual. */
 export async function withProductOpeners<T extends { store_id: string; first_inbound_text?: string | null;
   first_seen_at: string | null; entry_product?: LeadProductSignal | null; interest_product?: LeadProductSignal | null;
-  last_product_handle?: string | null; cart_product_handle?: string | null }>(admin: SupabaseClient, leads: T[]): Promise<T[]> {
+  last_product_handle?: string | null; cart_product_handle?: string | null }>(admin: SupabaseClient, leads: T[],
+  opts: { catalogs?: ReadonlyMap<string, LeadCatalogProduct[] | null>; versions?: Record<string, string> } = {}): Promise<T[]> {
   const matchers = new Map<string, ReturnType<typeof buildProductMatcher>>();
   const identities = new Map<string, Map<string, LeadCatalogProduct>>();
-  await Promise.all([...new Set(leads.map((l) => l.store_id))].map(async (id) => {
-    try {
-      // Solo pinta: puede usar la última copia mientras la nueva se lee por detrás.
-      const catalogue = await loadLeadProductCatalog(admin, id, { allowStale: true });
-      matchers.set(id, buildProductMatcher(catalogue));
-      const handles = new Map<string, LeadCatalogProduct>();
-      for (const p of catalogue) for (const h of [p.handle, ...p.handles ?? []]) handles.set(h.toLowerCase(), p);
-      identities.set(id, handles);
-    } catch { /* retain stored attribution */ }
-  }));
+  const storeIds = [...new Set(leads.map((l) => l.store_id))];
+  const missing = storeIds.filter((id) => !opts.catalogs?.has(id));
+  const loaded = missing.length ? await loadOpenerCatalogs(admin, missing) : new Map<string, LeadCatalogProduct[] | null>();
+  for (const id of storeIds) {
+    // Solo pinta: puede usar la última copia mientras la nueva se lee por detrás.
+    const catalogue = opts.catalogs?.has(id) ? opts.catalogs.get(id) ?? null : loaded.get(id) ?? null;
+    let marked = false;
+    if (catalogue) {
+      try {
+        const matcher = buildProductMatcher(catalogue);
+        const handles = new Map<string, LeadCatalogProduct>();
+        for (const p of catalogue) for (const h of [p.handle, ...p.handles ?? []]) handles.set(h.toLowerCase(), p);
+        matchers.set(id, matcher);
+        identities.set(id, handles);
+        marked = true;
+      } catch { /* retain stored attribution */ }
+    }
+    // Sin catálogo (o sin poder usarlo) los leads se quedan con lo guardado: «sin».
+    if (opts.versions) opts.versions[id] = marked ? leadCatalogVersion(catalogue) : CATALOG_UNREAD;
+  }
   return leads.map((l) => {
     const known = identities.get(l.store_id);
     if (!known) return l;

@@ -9704,6 +9704,39 @@ la mitad de veces.
   sus valores (~7 MB por tienda en vez de ~11). El navegador rearma los mismos
   leads, campo por campo, antes de filtrar o contar: no cambia ninguna regla,
   ni qué sale, ni su orden. Pruebas: `test/packed-rows.test.ts`.
+- **Recargas que solo traen lo que cambió, primero en sombra (28-11-2026,
+  owner: «si no hay riesgos, haz todo»).** 9 de cada 10 lecturas de la cola eran
+  las recargas automáticas de cada 5 minutos, y cada una bajaba la cola entera
+  (~13.600 leads con «Todas»); en 5 minutos cambian unos 290. La recarga parcial
+  trae solo los que cambiaron y los que salieron, y con ellos la **huella** de
+  la cola que ve el servidor: qué leads están y en qué versión (`updated_at`,
+  que `leads_touch` sube en cada cambio). La regla para no mostrar nada distinto:
+  - Si la lista que queda en el navegador no tiene esa misma huella, se recarga
+    la cola entera. Así se cubre lo que cambia sin tocar la ficha del lead: el
+    reparto que oculta o suelta un lead (turnos, presencia, reservas), un lead
+    borrado o fusionado, y un guardado que terminó en el borde (los cambios se
+    piden con 2 minutos de margen hacia atrás).
+  - Lo que viene de otras tablas —nombres de anuncios, números de WhatsApp,
+    productos de anuncios, asesoras con reserva, cobertura anterior, ubicaciones
+    de Shopify, reglas de cobertura y la lista negra— se recalcula entero en cada
+    recarga y viaja solo si cambió (huella por mapa). Si cambió el catálogo con
+    que se reconoce el producto de cada lead, o falla cualquier lectura, la cola
+    entera.
+  - Entrar a Leads, cambiar de vista o de tienda, y lo que recarga una acción
+    propia, siguen trayendo la cola entera; y aunque todo cuadre, se recarga
+    entera cada 30 minutos (`LEADS_FULL_REFRESH_MS`). Más de 2.500 cambios o una
+    base de más de dos horas: la entera.
+  - **Sale en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
+    sigue recargando entera, como antes, y después de cada recarga el navegador
+    arma la parcial por detrás, la compara con la entera y deja `leads:delta`
+    (solo cuentas, códigos y nombres de columnas). Se enciende («activo») en un
+    cambio aparte, después de un día en sombra sin diferencias. Encendida, el
+    aviso de «Pago diferencia» del menú se refrescaría en Leads cada 30 minutos
+    en vez de cada 5, como en las demás pantallas.
+  - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
+    ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
+    tope de 20.000. Pruebas: `test/leads-delta.test.ts` y
+    `test/leads-delta-server.test.ts` (base simulada).
 
 **Por llamar: nuevos y reintentos en una sola cola (29-10-2026, decisión del owner).**
 La pestaña antes llamada «Sin llamar» se llama **Por llamar**. Las asesoras

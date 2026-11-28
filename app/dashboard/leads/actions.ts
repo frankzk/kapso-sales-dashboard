@@ -58,6 +58,8 @@ import { claimYapeReconcileTick } from "@/lib/yape-reconcile-tick";
 import { onlineVendedorasForStore } from "@/lib/presence";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LeadCallRow, LeadRow } from "@/lib/types";
+import type { LeadsDeltaRequest, LeadsDeltaResult } from "@/lib/leads-delta";
+import type { PackedRows } from "@/lib/packed-rows";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import { insertOrderIfAbsent, recomputeRollupsForLocalDay, recordOrderSale } from "@/lib/order-sale";
 import { getMasterPermissions, hasOrgPermission } from "@/lib/permissions-access";
@@ -266,6 +268,30 @@ export async function pollLeadsQueue(
     return { signature: snap.signature, counts: snap.counts };
   } catch {
     return null; // el board se queda con la firma que tenía y reintenta luego
+  }
+}
+
+/**
+ * La recarga parcial de «Por llamar» (28-11-2026, lib/leads-delta.ts): los
+ * leads que cambiaron desde la última lectura, con la huella de la cola para
+ * que el navegador compruebe que su lista es la del servidor. Si la persona
+ * perdió una tienda de la vista, o cualquier cosa no cuadra, contesta
+ * `{ ok: false }` y el tablero recarga la cola entera.
+ */
+export async function loadLeadsQueueDelta(
+  storeIds: StoreScope,
+  input: LeadsDeltaRequest,
+): Promise<LeadsDeltaResult<LeadRow[] | PackedRows>> {
+  try {
+    const stores = await getAccessibleStores();
+    const accessible = new Set(stores.map((store) => store.id));
+    const scope = storeIds.filter((id) => accessible.has(id));
+    if (!scope.length || scope.length !== storeIds.length) return { ok: false, reason: "alcance" };
+    // Se carga al usarse: trae la lista negra y los nombres de asesoras (solo servidor).
+    const { readLeadsQueueDelta } = await import("@/lib/leads-delta-server");
+    return await readLeadsQueueDelta(scope, stores, input);
+  } catch {
+    return { ok: false, reason: "lectura" };
   }
 }
 

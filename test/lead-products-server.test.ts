@@ -236,7 +236,10 @@ describe("el tablero no espera el catálogo que se renueva", () => {
   it("solo la proyección del tablero lo pide; nadie que escriba", () => {
     const src = readFileSync("lib/lead-products-server.ts", "utf8");
     expect(src.match(/allowStale: true/g)?.length).toBe(1);
-    expect(src).toContain("const catalogue = await loadLeadProductCatalog(admin, id, { allowStale: true });");
+    // Desde el 28-11-2026 la lectura de pantalla vive en `loadOpenerCatalogs`, que
+    // usan el tablero (`withProductOpeners`) y su recarga parcial. Solo pintan.
+    expect(src).toContain("out.set(id, await loadLeadProductCatalog(admin, id, { allowStale: true }));");
+    expect(readFileSync("lib/leads-delta-server.ts", "utf8")).toContain("loadOpenerCatalogs(admin, scope)");
     for (const path of ["lib/leads-ingest.ts", "app/dashboard/actions.ts", "app/api/internal/leads/product-review/route.ts"]) {
       expect(readFileSync(path, "utf8"), path).not.toContain("allowStale");
     }

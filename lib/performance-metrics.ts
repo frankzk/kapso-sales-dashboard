@@ -1,3 +1,4 @@
+import { LEADS_DELTA_REASONS, LEADS_HASH_NAMES, type LeadsDeltaReason } from "@/lib/leads-delta";
 export const CLIENT_PERFORMANCE_METRIC_NAMES = [
   "dashboard:navigation",
   "kapso:lead-drawer-open",
@@ -12,6 +13,9 @@ export const CLIENT_PERFORMANCE_METRIC_NAMES = [
   // La cola de Leads llegó y se ve (27-11-2026): cuánto se esperó desde que se
   // pidió, cuánto tardó en bajar y cuánto pesa. Solo números.
   "leads:board-data",
+  // La recarga parcial de «Por llamar» (28-11-2026): si salió parcial o entera
+  // y por qué, cuánto pesó y, en el modo sombra, si coincidió con la entera.
+  "leads:delta",
 ] as const;
 
 export type ClientPerformanceMetricName = (typeof CLIENT_PERFORMANCE_METRIC_NAMES)[number];
@@ -32,7 +36,52 @@ export type ClientPerformanceMetric = {
   kb?: number;
   /** `leads:board-data`: lo que viajó por la red, en KB. */
   transferKb?: number;
+  /** `leads:delta`: «sombra» (nadie la ve) o «activo». */
+  deltaMode?: "sombra" | "activo";
+  /** `leads:delta`: «parcial» o «completa» (se recargó o se habría recargado entera). */
+  deltaResult?: "parcial" | "completa";
+  /** `leads:delta`: por qué fue completa (código de LEADS_DELTA_REASONS). */
+  deltaReason?: LeadsDeltaReason;
+  /** `leads:delta`: leads que cambiaron y leads que salieron. */
+  changed?: number;
+  removed?: number;
+  /** `leads:delta`, sombra: ¿coincidió con la cola entera? */
+  same?: boolean;
+  /** `leads:delta`, sombra: diferencias por el rato entre las dos lecturas, y las de verdad. */
+  timing?: number;
+  content?: number;
+  stale?: number;
+  missing?: number;
+  extra?: number;
+  /** `leads:delta`, sombra: nombres de los campos que difirieron (columnas, nunca valores). */
+  fields?: string;
+  /** `leads:delta`, sombra: nombres de los mapas cuya huella difirió. */
+  maps?: string;
+  /** `leads:delta`, sombra: ¿mismos conteos? */
+  countsEqual?: boolean;
+  /** `leads:delta`: ¿reparto por bloques activo para esta persona? */
+  routed?: boolean;
+  /** `leads:delta`, sombra: cuánto tardó la comparación en el navegador. */
+  compareMs?: number;
 };
+
+const DELTA_REASONS = new Set<string>(LEADS_DELTA_REASONS);
+const DELTA_MAP_NAMES = new Set<string>(LEADS_HASH_NAMES);
+
+/** Un booleano, `undefined` si no vino; `null` si vino mal. */
+function optionalBoolean(value: unknown): boolean | undefined | null {
+  if (value === undefined) return undefined;
+  return typeof value === "boolean" ? value : null;
+}
+
+/** Una lista de nombres separados por comas: columnas (`a_z`) o los mapas conocidos. */
+function nameList(value: unknown, allowed: ((name: string) => boolean)): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.length > 400) return null;
+  if (value === "") return "";
+  const names = value.split(",");
+  return names.every((name) => allowed(name)) ? names.join(",") : null;
+}
 
 /** Un número entero entre 0 y `max`, o `undefined` si no vino; `null` si vino mal. */
 function boundedCount(value: unknown, max: number): number | undefined | null {
@@ -132,6 +181,29 @@ export function parseClientPerformanceMetric(value: unknown): ClientPerformanceM
   const transferKb = boundedCount(input.transferKb, 1_000_000);
   if (rows === null || downloadMs === null || kb === null || transferKb === null) return null;
 
+  const deltaMode = input.deltaMode;
+  if (deltaMode !== undefined && deltaMode !== "sombra" && deltaMode !== "activo") return null;
+  const deltaResult = input.deltaResult;
+  if (deltaResult !== undefined && deltaResult !== "parcial" && deltaResult !== "completa") return null;
+  const deltaReason = input.deltaReason;
+  if (deltaReason !== undefined && (typeof deltaReason !== "string" || !DELTA_REASONS.has(deltaReason))) return null;
+  const counts = {
+    changed: boundedCount(input.changed, 1_000_000),
+    removed: boundedCount(input.removed, 1_000_000),
+    timing: boundedCount(input.timing, 1_000_000),
+    content: boundedCount(input.content, 1_000_000),
+    stale: boundedCount(input.stale, 1_000_000),
+    missing: boundedCount(input.missing, 1_000_000),
+    extra: boundedCount(input.extra, 1_000_000),
+    compareMs: boundedCount(input.compareMs, 120_000),
+  };
+  if (Object.values(counts).some((v) => v === null)) return null;
+  const flags = { same: optionalBoolean(input.same), countsEqual: optionalBoolean(input.countsEqual), routed: optionalBoolean(input.routed) };
+  if (Object.values(flags).some((v) => v === null)) return null;
+  const fields = nameList(input.fields, (name) => /^[a-z][a-z0-9_]{0,40}$/.test(name));
+  const maps = nameList(input.maps, (name) => DELTA_MAP_NAMES.has(name));
+  if (fields === null || maps === null) return null;
+
   return {
     name: input.name as ClientPerformanceMetricName,
     durationMs: Math.round(input.durationMs),
@@ -144,5 +216,12 @@ export function parseClientPerformanceMetric(value: unknown): ClientPerformanceM
     ...(downloadMs !== undefined ? { downloadMs } : {}),
     ...(kb !== undefined ? { kb } : {}),
     ...(transferKb !== undefined ? { transferKb } : {}),
+    ...(deltaMode !== undefined ? { deltaMode } : {}),
+    ...(deltaResult !== undefined ? { deltaResult } : {}),
+    ...(deltaReason !== undefined ? { deltaReason: deltaReason as LeadsDeltaReason } : {}),
+    ...Object.fromEntries(Object.entries(counts).filter(([, v]) => v !== undefined)),
+    ...Object.fromEntries(Object.entries(flags).filter(([, v]) => v !== undefined)),
+    ...(fields !== undefined ? { fields } : {}),
+    ...(maps !== undefined ? { maps } : {}),
   };
 }
