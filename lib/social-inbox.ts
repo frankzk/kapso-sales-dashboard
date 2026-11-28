@@ -47,6 +47,8 @@ export interface NormalizedComment {
     isOwn: boolean;
     occurredAt: string;
     adId: string | null;
+    /** El comentario es de un anuncio (aunque Zernio no traiga su id). */
+    isAd?: boolean;
   };
 }
 
@@ -162,6 +164,8 @@ export function normalizeZernioEvent(raw: unknown): NormalizedEvent | null {
         isOwn: author.isOwnAccount === true,
         occurredAt: str(cm.createdAt) ?? str(payload.timestamp) ?? new Date().toISOString(),
         adId: str(obj(cm.ad).id),
+        // Zernio manda `comment.ad` solo en contenido pagado (en publicaciones oscuras, sin id).
+        isAd: cm.ad != null && typeof cm.ad === "object",
       },
     };
   }

@@ -18063,7 +18063,9 @@ estructurada (`lib/social-ai.ts`, `lib/social-ai-server.ts`):
   otras personas o spam. Si una asesora abrió la conversación hace menos de 10
   minutos, la IA no se mete. Lo que trae «Sincronizar redes» no se contesta.
 - **Sabe solo lo que se le da**: el catálogo publicado de WooCommerce con sus
-  precios (10 minutos en memoria), el producto declarado del anuncio, la
+  precios (todas las páginas, hasta 500 productos; 10 minutos en memoria; si
+  WooCommerce no responde, sigue con lo último leído — 28-11-2026: con una sola
+  página de 60 no encontraba productos que sí se venden), el producto declarado del anuncio, la
   publicación comentada, la conversación y el enlace `wa.me` de la tienda. No
   inventa precios, envíos, pagos ni efectos de salud; lo que no sabe lo deriva a
   WhatsApp. Una queja: disculpa y WhatsApp, sin discutir.
@@ -18123,6 +18125,21 @@ estructurada (`lib/social-ai.ts`, `lib/social-ai-server.ts`):
   Los mensajes directos de más de 24 h siguen en «Por responder» para las
   asesoras. **«Todas»** (chip junto a «Resueltas») muestra el listado completo;
   la bandeja carga hasta 1000 conversaciones.
+- **Integración revisada (28-11-2026).** Los comentarios de Instagram sí llegan
+  por el webhook y la IA los responde (público y privado). De 190 comentarios
+  recibidos, 179 son de **publicaciones oscuras de anuncios** (`comment.ad.isDarkPost`)
+  y Zernio **no manda el id del anuncio** (solo en 2): sin él no se puede usar
+  «Producto por anuncio». **Kapta busca el anuncio por la publicación**
+  (`lib/social-ads.ts`; soporte de Zernio, 28-11-2026): con la `platformPostId`
+  del comentario (`{pageId}_{postId}`, la publicación oscura) pide
+  `GET /v1/ads?effectiveObjectStoryId=…` y guarda el id de Meta del anuncio en
+  `social_threads.ad_id`, antes de que responda la IA. Así el hilo se marca
+  «Anuncio» y la IA usa el producto declarado y su precio. Otro comentario de la
+  misma publicación reutiliza el anuncio encontrado; una publicación sin anuncio
+  no se vuelve a preguntar en una hora. «Sincronizar redes» completa los
+  comentarios anteriores. Necesita la **cuenta de anuncios de Meta conectada en
+  Zernio** (con `ads_read`); sin ella Zernio responde 422/403, el hilo queda sin
+  anuncio y la IA se guía por el texto de la publicación y el catálogo completo.
 
 Implementación: `lib/zernio.ts` (cliente), `lib/social-inbox.ts` (lectura de
 avisos y plazos de Meta, puro), `lib/zernio-signature.ts`,

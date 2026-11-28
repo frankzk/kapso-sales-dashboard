@@ -4,6 +4,7 @@ import { normalizeZernioEvent } from "@/lib/social-inbox";
 import { verifyZernioSignature } from "@/lib/zernio-signature";
 import { applySocialEvent } from "@/lib/social-inbox-store";
 import { runSocialAutoReplies } from "@/lib/social-auto-server";
+import { enrichThreadAd } from "@/lib/social-ads";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,6 +56,8 @@ export async function POST(req: NextRequest) {
       if (threadId) {
         after(async () => {
           try {
+            // Publicación oscura de anuncio sin id: se busca el anuncio antes de responder (MOM §25.4).
+            if (normalized.kind === "comment" && normalized.comment.isAd && !normalized.comment.adId) await enrichThreadAd(createAdminSupabase(), threadId);
             await runSocialAutoReplies(createAdminSupabase(), normalized, threadId);
           } catch (e) {
             await createAdminSupabase().from("social_webhook_events").update({ error: `auto: ${e instanceof Error ? e.message : String(e)}` }).eq("event_id", eventId);
