@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 28-11-2026 · Adelanto de S/ 30 pagado en la web: entra validado (sin migración, MOM §38.19)
+
+Kenku (cod-core 0.10.62) deja pagar S/ 30 en la web a quien no tiene contra
+entrega, y el resto antes de recoger en Shalom. El pedido real llega con las metas
+`_kapta_adelanto_web*` y Kapta registra un comprobante `adelanto` **validado**
+(como un link de Flow): queda «Diferencia pendiente». El pedido del adelanto
+(`KP…-A`, origen `cod-core-adelanto`) no entra a `orders`.
+
+- Código: `lib/woo-web-advance.ts` (nuevo), `isWooOrderIngestible` en
+  `lib/woocommerce.ts`, y el webhook y la sincronización de `lib/ingest.ts`.
+- Pruebas: `test/woo-web-advance.test.ts`.
+- Orden de despliegue: **Kapta primero**, después la tienda (rama `produccion` de
+  `kenkupe-woo`). Si la tienda saliera antes, el real entraría sin el comprobante
+  (se registra en la próxima entrada del pedido) y el `-A` no llega por webhook.
+- Verificación: el primer pedido con adelanto web en Kenku → en Kapta,
+  «Diferencia pendiente» con el comprobante «Adelanto pagado en la web con Flow».
+
 ### 28-11-2026 · Leads: recarga parcial de «Por llamar», en modo sombra (sin migración, etapa B)
 
 Sin migración, variables ni crons. **Sale en modo sombra: la pantalla sigue recargando la cola entera, como hoy.**
