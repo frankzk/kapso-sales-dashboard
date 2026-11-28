@@ -21815,6 +21815,21 @@ would_create, destination:{ubigeo, district, taken_from_address}}` o el mismo er
 - **Nada se guarda.** Ni guías, ni intenciones (`gf_order_requests`), ni hechos, ni el resultado: vive solo en la
   pantalla del owner y se pierde al cerrarla. «Detener» termina después de la pasada en curso.
 
+**Listado de agencias Shalom para GF Courier (owner, 28-11-2026).** «Para darle las agencias de Shalom en un desplegable a
+los clientes de las tiendas externas cuando suban sus pedidos, manualmente… en Kapta tenemos el listado de las agencias
+Shalom a través del API de Shalom»; acceso: «solo lectura, sin clave».
+
+- **Qué.** `GET /api/shalom/agencias`: cada agencia con su id de Shalom, nombre, departamento, provincia, distrito y
+  dirección. Son datos públicos de Shalom, sin nada de clientes ni de pedidos. Solo lectura: no hay otra acción.
+- **De dónde.** De la API de Shalom con la clave de Kapta (`SHALOM_API_KEY`): primero el listado entero
+  (`GET /v1/agencies`, página por página); si no responde o viene vacío, por departamento (los 24 y el Callao,
+  `/v1/agencies/search?departamento=`). La respuesta dice cuál se usó (`source`).
+- **Cuánto se pide a Shalom.** Una vez al día (caché de datos, `cachedShalomAgencyCatalog`), y la respuesta se guarda
+  6 horas en la CDN: lo que pida GF no gasta consultas de la API. Un fallo no se guarda: responde 502 y se vuelve a
+  intentar en la siguiente visita; sin `SHALOM_API_KEY`, 503. GF deja escribir la agencia a mano si no hay listado.
+- Implementación: `lib/shalom/agency-catalog.ts` (puro), `lib/shalom/agency-catalog-server.ts`,
+  `app/api/shalom/agencias/route.ts`. Pruebas: `test/shalom-agency-catalog.test.ts`.
+
 ## 30. Liquidaciones 2 — hojas por dominio
 
 Plan y hallazgos en `docs/plan/liquidaciones-2.md`. Base en la migración 0176;
