@@ -19,7 +19,7 @@
  * cita ya esté vencida (`respondio`); cada mensaje nuevo vuelve a contar. Kapta
  * se lo avisa con un aviso flotante (`components/callback-return-alerts.tsx`).
  *
- * Desde la 0358 (owner, 28-11-2026) coordinación puede reasignar la cita a otra
+ * Desde la 0359 (owner, 28-11-2026) coordinación puede reasignar la cita a otra
  * asesora o soltarla (`leads.appointment_holder*`): con la cita reasignada,
  * `bookedAt` es la reasignación (o la llamada, si es posterior), así que solo un
  * mensaje de la clienta POSTERIOR a la reasignación la suelta.

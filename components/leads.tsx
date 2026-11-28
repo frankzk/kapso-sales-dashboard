@@ -684,7 +684,7 @@ export function LeadsBoard({
   // freeze every "Tomar / Ver" button, which is why it's not a shared transition.
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  // 0358: la cita de otra asesora, cuando quien mira puede reasignarla.
+  // 0359: la cita de otra asesora, cuando quien mira puede reasignarla.
   const [reassignOffer, setReassignOffer] = useState<ReassignOffer | null>(null);
   const [reassignDone, setReassignDone] = useState<string | null>(null);
   // Drawer is client-state driven: it opens instantly from the row we already

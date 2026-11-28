@@ -87,7 +87,7 @@ describe("los permisos de concesión individual salen de UNA lista", () => {
       expect(permissionsFor(["admin"]).has(entry.permission), entry.permission).toBe(withAdmin);
     }
     // Hoy las excepciones son exportar, anular pedidos de WooCommerce, la
-    // Lista negra y reasignar citas de leads (0358), que owner y admin ya
+    // Lista negra y reasignar citas de leads (0359), que owner y admin ya
     // tenían: los financieros siguen fuera del rol.
     expect(
       GRANTED_ONE_BY_ONE.filter((e) => "withAdminRole" in e && e.withAdminRole).map((e) => e.permission),

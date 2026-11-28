@@ -9635,9 +9635,9 @@ la respuesta del cliente. Y le debe avisar a quien lo agendó en un popup».
   `scripts/sql/lead_appointment_release_smoke.sql` y
   `scripts/sql/lead_manual_take_smoke.sql`.
 
-**Coordinación reasigna o suelta la cita (28-11-2026, decisión del owner; 0358).**
+**Coordinación reasigna o suelta la cita (28-11-2026, decisión del owner; 0359).**
 Caso real: Ross quiso tomar a una clienta de Kenku y Kapta respondió «Este lead
-tiene una cita vigente con jessicagalarraga0. Pide a coordinación que lo
+tiene una cita vigente con Jessica. Pide a coordinación que lo
 reasigne». La cita era para dentro de cuatro días, la asesora no estaba y
 coordinación no tenía cómo reasignarla: la base bloquea a todas por igual,
 también al owner, hasta que la cita se suelta sola (0322, 0351). El owner:
@@ -9673,7 +9673,7 @@ también al owner, hasta que la cita se suelta sola (0322, 0351). El owner:
   la cola quedan igual. Queda el registro (`lead_appointment_reassignments`:
   quién, de quién, a quién, motivo) y una línea en el historial del lead.
 - Código y pruebas:
-  - Base: `db/migrations/0358_lead_appointment_reassign.sql`
+  - Base: `db/migrations/0359_lead_appointment_reassign.sql`
     (`lead_appointment_booking`, `reassign_lead_appointment`; `lead_routing_scope`
     y `lead_manual_take_check` usan la dueña reasignada) y
     `scripts/sql/lead_appointment_reassign_smoke.sql`.

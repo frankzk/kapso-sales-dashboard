@@ -390,7 +390,7 @@ echo "▶ Aliases de producto (0331): aclarar la misma evidencia sin cambiar ori
 $PSQL -f "$ROOT/scripts/sql/lead_product_alias_review_smoke.sql"
 echo "▶ Toma puntual de leads (0332): permiso individual, reservas, citas, capacidad y auditoría"
 $PSQL -f "$ROOT/scripts/sql/lead_manual_take_smoke.sql"
-echo "▶ Reasignar la cita de un lead (0358): coordinación la pasa a otra asesora o la suelta, con historial"
+echo "▶ Reasignar la cita de un lead (0359): coordinación la pasa a otra asesora o la suelta, con historial"
 $PSQL -f "$ROOT/scripts/sql/lead_appointment_reassign_smoke.sql"
 echo "  ✅ la cita reasignada es de la nueva asesora (cola y toma puntual), con sus 2 h y los 10 minutos tras un mensaje posterior; soltarla vuelve al reparto; una cita nueva manda; sin la tienda no se retiene; dice cuándo se suelta; historial y solo el servidor"
 echo "▶ Productividad por sección (0333): autor, fecha, alcance, resultados, sin duplicados técnicos ni atribución por etapa actual"

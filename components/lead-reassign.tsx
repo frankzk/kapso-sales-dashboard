@@ -1,6 +1,6 @@
 "use client";
 
-// «Reasignar cita» (owner, 28-11-2026; 0358, MOM «Bloques por asesora»). Sale en
+// «Reasignar cita» (owner, 28-11-2026; 0359, MOM «Bloques por asesora»). Sale en
 // el aviso «No se pudo tomar el lead» solo a quien tiene `leads.reassign`: pasa la
 // cita a otra asesora de la tienda o la suelta para el reparto normal. El servidor
 // vuelve a comprobar el permiso, la tienda y que la cita siga vigente.

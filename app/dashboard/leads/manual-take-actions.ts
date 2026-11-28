@@ -6,7 +6,7 @@ import { appointmentLockMessage } from "@/lib/lead-appointment-reassign";
 import { hasOrgPermission } from "@/lib/permissions-access";
 
 export type ManualTakeOrigin = "busqueda" | "venta_telefonica";
-/** Cuando otra asesora tiene la cita y quien mira puede reasignarla (0358). */
+/** Cuando otra asesora tiene la cita y quien mira puede reasignarla (0359). */
 export interface ReassignOffer { leadId: string; holderName: string | null }
 type ManualTakeState = { error?: string; manualException?: boolean; reassign?: ReassignOffer };
 
@@ -31,7 +31,7 @@ export async function takeLeadManually(leadId: string, origin: ManualTakeOrigin,
   const who = status.holder ? await resolveAgentName(status.holder, admin).catch(() => null) : null;
   if (status.reason === "claimed") return { error: `${who ?? "Otra asesora"} está atendiendo este lead. Pide a coordinación que lo reasigne si corresponde.` };
   if (status.reason === "appointment") {
-    // 0358: quien coordina (`leads.reassign` en la organización del lead) puede
+    // 0359: quien coordina (`leads.reassign` en la organización del lead) puede
     // moverla desde el mismo aviso; las demás saben cuándo se suelta sola.
     const canReassign = await canReassignLead(leadId).catch(() => false);
     return {

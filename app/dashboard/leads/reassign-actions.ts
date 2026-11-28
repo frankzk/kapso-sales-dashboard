@@ -1,6 +1,6 @@
 "use server";
 
-// «Reasignar cita» (owner, 28-11-2026; 0358, MOM «Bloques por asesora»).
+// «Reasignar cita» (owner, 28-11-2026; 0359, MOM «Bloques por asesora»).
 // Coordinación pasa la cita vigente de un lead a otra asesora de la tienda, o
 // la suelta para el reparto normal, cuando quien la agendó no está. El permiso
 // es `leads.reassign` en la organización del lead; la base vuelve a comprobar

@@ -176,7 +176,7 @@ export const PERMISSIONS = [
   // firmar mal manda a toda la mesa con el argumentario equivocado. Por eso es
   // propio y no cae bajo la gestión diaria de la cola.
   "leads.map_ads",
-  // Reasignar o soltar la cita de un lead (0358, owner 28-11-2026). Una cita
+  // Reasignar o soltar la cita de un lead (0359, owner 28-11-2026). Una cita
   // reserva el lead a la asesora que la agendó y la base bloquea a todas las
   // demás —también al owner— hasta 2 h después de la cita. Si la asesora no
   // está, el lead se pierde: coordinación la pasa a otra o la suelta. Viene con
@@ -804,7 +804,7 @@ export const FUNCTIONAL_ROLES = [
       "closure.return",
       "closure.inventory",
       "aliclik.cancel_guide",
-      // Coordinar la mesa de Leads: mover la cita de quien no vino (0358).
+      // Coordinar la mesa de Leads: mover la cita de quien no vino (0359).
       "leads.reassign",
       "reports.view",
     ],

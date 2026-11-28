@@ -101,7 +101,7 @@ export function VentaTelefonica({
   const [phone, setPhone] = useState("");
   const [nombre, setNombre] = useState("");
   const [res, setRes] = useState<ClienteParaVenta | null>(null);
-  // 0358: el mensaje de «Reasignar cita» hecho desde esta tarjeta.
+  // 0359: el mensaje de «Reasignar cita» hecho desde esta tarjeta.
   const [reassigned, setReassigned] = useState<string | null>(null);
 
   const cerrar = () => {
@@ -284,7 +284,7 @@ export function VentaTelefonica({
                 {res?.error || res?.takeError || openingError}
               </Banner>
             )}
-            {/* 0358: quien coordina mueve desde aquí la cita de la otra asesora. */}
+            {/* 0359: quien coordina mueve desde aquí la cita de la otra asesora. */}
             {res?.reassign && !reassigned && (
               <LeadReassignButton
                 leadId={res.reassign.leadId}

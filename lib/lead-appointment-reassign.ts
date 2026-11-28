@@ -1,5 +1,5 @@
 /**
- * Reasignar la cita de un lead (owner, 28-11-2026; migración 0358, MOM
+ * Reasignar la cita de un lead (owner, 28-11-2026; migración 0359, MOM
  * «Bloques por asesora»). Lo puro: el aviso que ve quien no puede tomar el
  * lead, los errores de la reasignación y la línea que queda en el historial.
  *

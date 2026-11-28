@@ -85,12 +85,12 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
-### 28-11-2026 · Leads: coordinación reasigna o suelta la cita de otra asesora (0358, MOM «Bloques por asesora»)
+### 28-11-2026 · Leads: coordinación reasigna o suelta la cita de otra asesora (0359, MOM «Bloques por asesora»)
 
-**Migración 0358** (`db/migrations/0358_lead_appointment_reassign.sql`), a mano, **antes del código**:
+**Migración 0359** (`db/migrations/0359_lead_appointment_reassign.sql`), a mano, **antes del código**:
 
 ```bash
-psql "$DATABASE_URL" -f db/migrations/0358_lead_appointment_reassign.sql
+psql "$DATABASE_URL" -f db/migrations/0359_lead_appointment_reassign.sql
 ```
 
 Agrega a `leads` tres columnas que nacen vacías (`appointment_holder`,

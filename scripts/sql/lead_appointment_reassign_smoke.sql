@@ -1,4 +1,4 @@
--- THROWAWAY DATABASE ONLY. 0358: coordinación reasigna o suelta la cita de un lead.
+-- THROWAWAY DATABASE ONLY. 0359: coordinación reasigna o suelta la cita de un lead.
 begin;
 insert into auth.users(id,email) select ('cc035800-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,'reassign-'||n||'@test.invalid' from generate_series(10,16)n;
 insert into organizations(id,name) values('cc035800-0000-0000-0000-000000000001','Reassign'),('cc035800-0000-0000-0000-000000000004','Other');

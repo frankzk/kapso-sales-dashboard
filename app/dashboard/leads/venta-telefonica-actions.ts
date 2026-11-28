@@ -40,7 +40,7 @@ export interface ClienteParaVenta {
   candidatos?: CandidatoSinNumero[];
   takeError?: string;
   manualTakeRequired?: boolean;
-  /** 0358: otra asesora tiene la cita y quien mira puede reasignarla. */
+  /** 0359: otra asesora tiene la cita y quien mira puede reasignarla. */
   reassign?: ReassignOffer;
 }
 

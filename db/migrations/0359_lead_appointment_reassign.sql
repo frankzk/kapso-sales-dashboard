@@ -1,9 +1,9 @@
 -- ============================================================================
--- 0358_lead_appointment_reassign.sql — coordinación reasigna o suelta la cita
+-- 0359_lead_appointment_reassign.sql — coordinación reasigna o suelta la cita
 -- de un lead (decisión del owner, 28-11-2026; MOM «Bloques por asesora»).
 --
 -- POR QUÉ. Caso real (28-11-2026): Ross quiso tomar a una clienta de Kenku y
--- Kapta respondió «Este lead tiene una cita vigente con jessicagalarraga0. Pide
+-- Kapta respondió «Este lead tiene una cita vigente con Jessica. Pide
 -- a coordinación que lo reasigne». La cita era para dentro de cuatro días y la
 -- asesora no estaba; coordinación no tenía cómo reasignarla: la base bloquea a
 -- todos por igual (también al owner) hasta 2 h después de la cita (0322) o 10
@@ -44,7 +44,7 @@ alter table public.leads
   add column if not exists appointment_holder_for timestamptz,
   add column if not exists appointment_holder_since timestamptz;
 comment on column public.leads.appointment_holder is
-  'Asesora a la que coordinación reasignó la cita (0358). Nula con appointment_holder_for = cita soltada para el reparto normal.';
+  'Asesora a la que coordinación reasignó la cita (0359). Nula con appointment_holder_for = cita soltada para el reparto normal.';
 comment on column public.leads.appointment_holder_for is
   'La hora de la cita (next_followup_at) que se reasignó. Si el lead agenda otra fecha, la reasignación deja de valer.';
 comment on column public.leads.appointment_holder_since is
@@ -70,7 +70,7 @@ grant select,insert on public.lead_appointment_reassignments to service_role;
 -- La dueña de la cita vigente de UN lead y desde cuándo cuenta. Es la misma
 -- regla que `lead_routing_scope` aplica a la cola entera (allí en bloque, por
 -- rendimiento): la última llamada de una asesora habilitada con la misma fecha
--- agendada, salvo que coordinación la haya reasignado (0358).
+-- agendada, salvo que coordinación la haya reasignado (0359).
 create or replace function public.lead_appointment_booking(p_lead uuid)
 returns table(owner uuid, booked_at timestamptz, reassigned boolean)
 language sql stable security invoker set search_path=public,pg_temp as $$
@@ -173,7 +173,7 @@ with scope as materialized (
       then case when cart then 'carrito_reciente' when interest then 'interes_reciente' else 'nuevo_sin_intencion' end
     when cart or interest then 'pendiente_con_interes' else 'recuperacion' end as block
   from base b left join drafts d using(store_id,draft_order_gid) left join calls c on c.lead_id=b.id
-  -- 0358: si coordinación reasignó la cita que el lead tiene ahora
+  -- 0359: si coordinación reasignó la cita que el lead tiene ahora
   -- (`appointment_holder_for` = `next_followup_at`), la dueña es la nueva
   -- asesora —o nadie, si la soltó— y la reserva cuenta desde la reasignación.
   -- Una asesora que ya no puede vender en la tienda no conserva la cita.
@@ -227,7 +227,7 @@ grant execute on function public.lead_routing_scope(uuid,uuid[],uuid) to service
 revoke all on function public.lead_routing_scope(uuid,uuid[],uuid) from public,anon,authenticated;
 grant execute on function public.lead_routing_scope(uuid,uuid[],uuid) to service_role;
 comment on function public.lead_routing_scope(uuid,uuid[],uuid) is
-  'Alcance del reparto de Leads por bloques (MOM «Bloques por asesora»; 0295, 0299, 0312). Desde la 0322 la reserva por cita se suelta 2 h después de la cita o cuando la clienta vuelve a escribir; desde la 0351 ese mensaje la devuelve 10 minutos a quien agendó; desde la 0358 coordinación puede reasignar la cita o soltarla.';
+  'Alcance del reparto de Leads por bloques (MOM «Bloques por asesora»; 0295, 0299, 0312). Desde la 0322 la reserva por cita se suelta 2 h después de la cita o cuando la clienta vuelve a escribir; desde la 0351 ese mensaje la devuelve 10 minutos a quien agendó; desde la 0359 coordinación puede reasignar la cita o soltarla.';
 
 create or replace function public.lead_manual_take_check(p_actor uuid,p_lead uuid)
 returns jsonb language plpgsql stable security invoker set search_path=public,pg_temp as $$
@@ -245,7 +245,7 @@ begin
   end if;
   -- Same appointment ownership/release rule as 0322 and 0351. A manual
   -- permission cannot take a different advisor's still-valid appointment.
-  -- 0358: the owner is the reassigned advisor when coordination reassigned it.
+  -- 0359: the owner is the reassigned advisor when coordination reassigned it.
   select b.owner as vendedora,b.booked_at as occurred_at into appointment from lead_appointment_booking(l.id) b;
   by_reply:=coalesce(l.last_inbound_at<=now() and l.last_inbound_at>appointment.occurred_at
         and l.last_inbound_at>now()-interval '10 minutes',false);
@@ -253,7 +253,7 @@ begin
     and (by_reply
       or (l.next_followup_at>now()-interval '2 hours'
         and not coalesce(l.last_inbound_at<=now() and l.last_inbound_at>appointment.occurred_at,false))) then
-    -- 0358: también cuándo se suelta sola, para que el aviso lo diga.
+    -- 0359: también cuándo se suelta sola, para que el aviso lo diga.
     return jsonb_build_object('ok',false,'reason','appointment','holder',appointment.vendedora,
       'releasesAt',case when by_reply then l.last_inbound_at+interval '10 minutes' else l.next_followup_at+interval '2 hours' end,
       'byReply',by_reply);

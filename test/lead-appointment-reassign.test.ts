@@ -1,4 +1,4 @@
-// «Reasignar cita» (owner, 28-11-2026; 0358, MOM «Bloques por asesora»):
+// «Reasignar cita» (owner, 28-11-2026; 0359, MOM «Bloques por asesora»):
 // coordinación pasa la cita de un lead a otra asesora o la suelta.
 
 import { readFileSync } from "node:fs";
@@ -20,8 +20,8 @@ const NOW = Date.parse("2026-11-28T14:53:00.000Z");
 
 describe("aviso de la cita ajena", () => {
   it("dice con quién, cuándo es la cita y cuándo se suelta sola (caso del 28-11-2026)", () => {
-    const msg = appointmentLockMessage({ holderName: "jessicagalarraga0", releasesAt: "2026-12-02T20:12:00.000Z", byReply: false, canReassign: false, nowMs: NOW });
-    expect(msg).toBe("Este lead tiene una cita con jessicagalarraga0 el 2 dic a las 13:12. Se suelta sola el 2 dic a las 15:12, o 10 minutos después de que la clienta escriba. Si no puede esperar, pide a coordinación que la reasigne.");
+    const msg = appointmentLockMessage({ holderName: "Jessica", releasesAt: "2026-12-02T20:12:00.000Z", byReply: false, canReassign: false, nowMs: NOW });
+    expect(msg).toBe("Este lead tiene una cita con Jessica el 2 dic a las 13:12. Se suelta sola el 2 dic a las 15:12, o 10 minutos después de que la clienta escriba. Si no puede esperar, pide a coordinación que la reasigne.");
   });
   it("tras un mensaje de la clienta, es de quien agendó por 10 minutos", () => {
     const msg = appointmentLockMessage({ holderName: "Jessica", releasesAt: "2026-11-28T14:59:38.000Z", byReply: true, canReassign: false, nowMs: NOW });
@@ -199,7 +199,7 @@ describe("toma puntual: ofrece reasignar solo a quien puede", () => {
 });
 
 describe("la base y la especificación", () => {
-  const sql = read("db/migrations/0358_lead_appointment_reassign.sql");
+  const sql = read("db/migrations/0359_lead_appointment_reassign.sql");
   it("la cola y la toma puntual usan la dueña reasignada", () => {
     expect(sql).toContain("select b.*,ap.appointment_owner,");
     expect(sql).toMatch(/lead_appointment_booking\(l\.id\)/);
@@ -215,7 +215,7 @@ describe("la base y la especificación", () => {
     expect(read("scripts/verify-db.sh")).toContain("scripts/sql/lead_appointment_reassign_smoke.sql");
   });
   it("el MOM y DEPLOY lo cuentan", () => {
-    expect(read("docs/mom/master-pedidos-v1.md")).toContain("**Coordinación reasigna o suelta la cita (28-11-2026, decisión del owner; 0358).**");
-    expect(read("DEPLOY.md")).toContain("0358_lead_appointment_reassign.sql");
+    expect(read("docs/mom/master-pedidos-v1.md")).toContain("**Coordinación reasigna o suelta la cita (28-11-2026, decisión del owner; 0359).**");
+    expect(read("DEPLOY.md")).toContain("0359_lead_appointment_reassign.sql");
   });
 });

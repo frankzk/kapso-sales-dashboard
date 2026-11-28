@@ -11,7 +11,7 @@
  *
  * La dueña de la cita es la misma que usa la base: la última llamada de una
  * asesora con la misma fecha que el lead tiene agendada (`next_followup_at`),
- * salvo que coordinación la haya reasignado (0358): entonces es la asesora
+ * salvo que coordinación la haya reasignado (0359): entonces es la asesora
  * nueva —o nadie, si la soltó— y el mensaje cuenta desde la reasignación.
  * Si ya lo abrió después del mensaje (su reserva de 10 minutos es posterior),
  * no hace falta avisarle.
@@ -31,7 +31,7 @@ export interface CallbackReturnLeadRow {
   next_followup_at: string | null;
   claimed_by: string | null;
   claimed_at: string | null;
-  /** 0358: a quién reasignó coordinación la cita, para qué fecha y cuándo. */
+  /** 0359: a quién reasignó coordinación la cita, para qué fecha y cuándo. */
   appointment_holder?: string | null;
   appointment_holder_for?: string | null;
   appointment_holder_since?: string | null;
@@ -85,7 +85,7 @@ export function callbackReturnsFor(input: {
     if (followup === null || !lead.last_inbound_at) continue;
     const booking = sorted.find((c) =>
       c.lead_id === lead.id && c.vendedora && t(c.next_followup_at) === followup && (t(c.occurred_at) ?? Infinity) <= nowMs);
-    // 0358: la reasignación de ESTA cita manda sobre la llamada que la agendó.
+    // 0359: la reasignación de ESTA cita manda sobre la llamada que la agendó.
     const reassigned = lead.appointment_holder_for != null && t(lead.appointment_holder_for) === followup;
     const owner = reassigned ? lead.appointment_holder ?? null : booking?.vendedora ?? null;
     if (!owner || owner !== userId) continue;
