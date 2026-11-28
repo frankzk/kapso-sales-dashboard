@@ -15,6 +15,7 @@ import { withWooAuthFallback } from "@/lib/woocommerce-intake";
 const ANTHROPIC_VERSION = "2023-06-01";
 const TIMEOUT_MS = 25_000;
 const CATALOG_TTL_MS = 10 * 60_000;
+const CATALOG_MAX_PAGES = 5;
 const catalogCache = new Map<string, { at: number; items: CatalogItem[] }>();
 
 export function socialAiConfigured(): boolean {
@@ -26,31 +27,41 @@ function model(): string {
   return process.env.SOCIAL_AI_MODEL?.trim() || SOCIAL_AI_MODEL;
 }
 
-/** El catálogo publicado de la tienda con su precio (WooCommerce, en vivo; 10 minutos en memoria). */
+/**
+ * El catálogo publicado de la tienda con su precio (WooCommerce, en vivo; 10
+ * minutos en memoria). Todas las páginas (100 por página, hasta 500 productos):
+ * con una sola página de 60 la IA no encontraba productos que sí se venden
+ * (28-11-2026). Si WooCommerce no responde, se sigue con lo último que se leyó.
+ */
 export async function storeCatalog(admin: SupabaseClient, storeId: string): Promise<CatalogItem[]> {
   const hit = catalogCache.get(storeId);
   if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.items;
-  let items: CatalogItem[] = [];
   try {
     const platform = await loadStoreOrderPlatform(admin, storeId);
-    if (platform.ok && platform.platform === "woocommerce") {
-      const client = wooSaleClient(platform.creds, { timeoutMs: 8_000 });
+    if (!platform.ok || platform.platform !== "woocommerce") return hit?.items ?? [];
+    const client = wooSaleClient(platform.creds, { timeoutMs: 10_000 });
+    const items: CatalogItem[] = [];
+    for (let page = 1; page <= CATALOG_MAX_PAGES; page++) {
       const result = await withWooAuthFallback(client, (opts) =>
-        wooGetPage<{ name: string; price: string; status: string }>(opts, "/products", { status: "publish", per_page: 60, _fields: "name,price,status" }));
-      items = result.value.items
-        .filter((p) => p.status === "publish" && p.name)
-        .map((p) => {
-          const price = Number(p.price);
-          return { name: p.name.trim(), price: Number.isFinite(price) && price > 0 ? price : null };
-        });
+        wooGetPage<{ name: string; price: string; status: string }>(opts, "/products", { status: "publish", per_page: 100, page, _fields: "name,price,status" }));
+      for (const p of result.value.items) {
+        if (p.status !== "publish" || !p.name) continue;
+        const price = Number(p.price);
+        items.push({ name: p.name.trim(), price: Number.isFinite(price) && price > 0 ? price : null });
+      }
+      const pages = result.value.totalPages;
+      if (result.value.items.length < 100 || (pages != null && page >= pages)) break;
     }
+    console.info(`[social-ai] catálogo tienda ${storeId}: ${items.length} productos`);
+    catalogCache.set(storeId, { at: Date.now(), items });
+    return items;
   } catch (e) {
-    // Sin catálogo la IA no da precios: invita a WhatsApp.
     console.warn(`[social-ai] catálogo no disponible (tienda ${storeId}): ${e instanceof Error ? e.message : String(e)}`);
+    // Un fallo no borra lo que ya se sabía; se vuelve a intentar en un minuto.
+    const keep = hit?.items ?? [];
+    catalogCache.set(storeId, { at: Date.now() - CATALOG_TTL_MS + 60_000, items: keep });
+    return keep;
   }
-  console.info(`[social-ai] catálogo tienda ${storeId}: ${items.length} productos`);
-  catalogCache.set(storeId, { at: Date.now(), items });
-  return items;
 }
 
 function extractText(json: unknown): string {
