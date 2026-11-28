@@ -118,6 +118,8 @@ import {
   CHECKBOX,
   ChoiceChip,
   FIELD_BOX,
+  FLOATING_ALERT,
+  FLOATING_ALERT_ICON,
   FilterPill,
   OpsButton,
   Skeleton,
@@ -2220,40 +2222,46 @@ export function LeadsBoard({
           aria-labelledby="lead-claim-refused-title"
           aria-describedby="lead-claim-refused-text"
         >
-          <div className="pointer-events-auto w-full max-w-md overflow-hidden rounded-2xl border-2 border-red-300 bg-white shadow-2xl ring-4 ring-red-500/10">
-            <div className="flex items-center gap-2 bg-red-600 px-4 py-2 text-white">
-              <IconAlert className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span id="lead-claim-refused-title" className="text-sm font-semibold">
-                No se pudo tomar el lead
+          <div className={FLOATING_ALERT}>
+            <div className="flex items-start gap-3">
+              <span className={FLOATING_ALERT_ICON} aria-hidden="true">
+                <IconAlert className="size-[18px]" />
               </span>
+              <div className="min-w-0 flex-1 pt-2">
+                <h2 id="lead-claim-refused-title" className="text-[15px] font-semibold leading-5 text-ink-900">
+                  No se pudo tomar el lead
+                </h2>
+                <p id="lead-claim-refused-text" className="mt-1 text-sm leading-5 text-ink-700">
+                  {banner}
+                </p>
+              </div>
             </div>
-            <div className="px-4 py-3">
-              <p id="lead-claim-refused-text" className="text-sm text-slate-800">
-                {banner}
-              </p>
-              {reassignOffer && (
-                <div className="mt-3">
-                  <LeadReassignButton
-                    leadId={reassignOffer.leadId}
-                    holderName={reassignOffer.holderName}
-                    onDone={(message) => {
-                      setBanner(null);
-                      setReassignOffer(null);
-                      setReassignDone(message);
-                      router.refresh();
-                    }}
-                  />
-                </div>
-              )}
-              <button
-                ref={bannerDismissRef}
-                type="button"
-                onClick={() => setBanner(null)}
-                className="mt-3 w-full rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700"
-              >
-                Entendido
-              </button>
-            </div>
+            {/* 0359: si la cita es de otra asesora, coordinación la puede
+                reasignar desde aquí mismo. Esa es entonces la acción principal
+                y «Entendido» baja a secundaria: una sola acción azul por zona. */}
+            {reassignOffer && (
+              <div className="mt-4">
+                <LeadReassignButton
+                  leadId={reassignOffer.leadId}
+                  holderName={reassignOffer.holderName}
+                  onDone={(message) => {
+                    setBanner(null);
+                    setReassignOffer(null);
+                    setReassignDone(message);
+                    router.refresh();
+                  }}
+                />
+              </div>
+            )}
+            <OpsButton
+              ref={bannerDismissRef}
+              variant={reassignOffer ? "secondary" : "primary"}
+              size="lg"
+              className={cn("w-full", reassignOffer ? "mt-2" : "mt-4")}
+              onClick={() => setBanner(null)}
+            >
+              Entendido
+            </OpsButton>
           </div>
         </div>
       )}
