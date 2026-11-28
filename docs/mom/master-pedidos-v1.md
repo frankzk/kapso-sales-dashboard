@@ -25718,6 +25718,16 @@ otra provincia en el Master.
   («Corregir ubicación», «Distrito por revisar» §19.0.3, que guarda solo el
   distrito) o la dirección se cambió en WooCommerce, la provincia del ubigeo es
   la de un lugar que ya no es el del pedido y tampoco se usa.
+- **Lo mismo para la guía de GF Courier** (owner, 28-11-2026, #KP209659:
+  «¿por qué no me deja crear esta guía si ya le cambiamos a San Martín de
+  Porres?»). La clienta eligió Santa Rosa (150139) en la web y el equipo lo
+  corrigió a San Martín de Porres y luego a «SMP»; Kapta mandaba a GF el
+  distrito corregido **con el ubigeo de Santa Rosa**, y GF, que resuelve primero
+  por el ubigeo, respondía «El distrito no tiene cobertura de contraentrega»
+  (Santa Rosa no tiene cobertura). Ahora la guía —a mano, la automática y su
+  simulación— manda el ubigeo de la web solo si sigue siendo el del pedido
+  (`courierUbigeo`, con `territorioForOrder`); con el distrito corregido va solo
+  el nombre y GF lo resuelve («SMP», «san martin de porres»).
 - **El departamento se guarda como siempre** (§38.6, `territorioRegion`): las
   dos Limas se separan —«Lima (provincia)» para Lima Metropolitana (código
   `1501…`, o provincia Lima), «Lima (departamento)» para Huaral, Cañete,
