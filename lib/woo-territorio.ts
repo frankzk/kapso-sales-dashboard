@@ -182,3 +182,13 @@ export function territorioForOrder(
   if (district && district !== normalizeDistrict(t.district)) return null;
   return t;
 }
+
+/**
+ * El ubigeo que se le manda a GF Courier: el del formulario solo si sigue siendo el del pedido (`territorioForOrder`).
+ * Owner, 28-11-2026 (#KP209659): la clienta eligió Santa Rosa en la web y el equipo lo corrigió a San Martín de Porres
+ * («SMP»); Kapta mandaba el distrito corregido con el ubigeo de Santa Rosa (150139) y GF, que resuelve por el ubigeo,
+ * respondía «El distrito no tiene cobertura de contraentrega». Con el distrito corregido va solo el nombre y GF lo resuelve.
+ */
+export function courierUbigeo(raw: unknown, order: TerritorioOrderContext): string | null {
+  return territorioForOrder(wooTerritorio(raw), order)?.code ?? null;
+}

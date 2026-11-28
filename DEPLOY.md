@@ -85,6 +85,66 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 27-11-2026 · La ficha dice por dónde llegó la clienta: «Llegó por · Correo · black_friday_2026» (sin migración, MOM §3)
+
+Debajo de «Origen», el cajón del Master muestra **Llegó por**, leído de las
+`utm_*` del pedido (atributos de WooCommerce o Shopify, o la URL de entrada en
+Shopify): correo, anuncio de Meta, de TikTok, Google o la fuente tal cual, con
+la campaña. Sin marcas no aparece. No cambia «Origen» ni ningún canal.
+
+- Código: `lib/order-origin.ts` (`orderArrival`, `utm` en
+  `orderOriginRawFacts`) y `components/order-drawer.tsx`. Lee `raw`, que el
+  detalle ya traía: ninguna consulta nueva.
+- Pruebas: `test/order-origin.test.ts` («Llegó por»).
+- Verificación en producción: abrir #KP209492 o #KP209504 → «Llegó por Correo ·
+  black_friday_2026».
+
+### 27-11-2026 · Leads: la cola viaja como filas, 38 % más liviana (sin migración, etapa 2)
+
+Sin migración, variables ni crons. No cambia ninguna regla ni lo que se ve.
+
+«Por llamar» mandaba la cola como lista de objetos y cada lead repetía el nombre de sus 47 campos: medido el 27-11, el
+38 % de lo que viajaba (11 MB por tienda). Ahora va como filas (`lib/packed-rows.ts`): los nombres una vez y cada lead
+solo con sus valores (~7 MB). El navegador rearma los mismos objetos antes de filtrar o contar. Comprobado con una
+página de prueba en esta versión de Next, por carga directa y por navegación interna: llegan los mismos campos y
+valores, también los que valen `undefined`.
+
+Verificar, en Vercel → Logs, buscando `leads:board-data`: `kb` baja de ~11.000 a ~7.000 en «Por llamar» de una tienda.
+En la pantalla: la lista, sus filtros y conteos son los mismos.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 27-11-2026 · Leads: el tope de 20.000 se avisa y se mide lo que pesa la cola en el navegador (sin migración)
+
+Sin migración, variables ni crons. No cambia qué leads salen ni su orden.
+
+- **Tope.** «Por llamar» se lee entera hasta 20.000 leads. Si una vista llega, la pantalla avisa «Esta vista pasó de
+  20.000 leads: algunos no aparecen en la lista ni en los conteos.» y la línea `[leads] carga` trae `"tope":1`.
+  El 27-11 «Todas» tenía 13.232.
+- **Medición en el navegador.** Métrica nueva `leads:board-data` en `/api/performance`: `durationMs` (desde que se
+  pidió la pantalla hasta que la lista se ve), `downloadMs`, `kb`, `transferKb` y `rows`. Solo números.
+
+Verificar, en Vercel → Logs:
+1. Buscar `leads:board-data`: aparece una línea por cada carga o recarga de Leads, con `kb` cerca de 11.000 en
+   «Por llamar» de una tienda.
+2. Buscar `"tope":1`: no debería aparecer todavía.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 27-11-2026 · Leads: el producto de cada lead se reconoce sin esperar al catálogo que se renueva (sin migración)
+
+Sin migración, variables ni crons. Solo cambia cuándo se espera el catálogo de productos al pintar el tablero.
+
+Por qué: medido el 26-11 con `[leads] carga`, la mayoría de las cargas ya tardaba 1,5–2,2 s, pero una de cada tres
+tardaba 4,6–6,3 s, siempre por `productos` (3–4,5 s): cada 5 minutos el catálogo se vuelve a pedir a WooCommerce y la
+carga que coincidía lo esperaba. Ahora el tablero usa la última copia completa (hasta 30 minutos) y la nueva se lee
+por detrás. Lo que guarda el producto de un lead sigue esperando el catálogo vigente.
+
+Verificar, en Vercel → Logs, buscando `[leads] carga`: `productos` queda por debajo de ~400 ms salvo en la primera
+carga de cada servidor; ya no hay cargas de ~5 s cada pocos minutos.
+
+Marcha atrás: revertir el commit. No toca datos.
+
 ### 25-11-2026 · Repro Lima: «Guardar y pasar al siguiente» pasa en el acto y no vuelve al mismo pedido (sin migración, MOM §9.5)
 
 Sin migración, variables ni crons.
@@ -212,6 +272,25 @@ where courier = 'aliclik' and updated_at > now() - interval '30 minutes';
 ```
 
 `solo_por_el_sello` debe quedar en 0 (antes, unas 130 por pasada).
+
+### 27-11-2026 · Correo · Resend: tramo «Pidieron en los últimos 9 meses» (0357, MOM §46.2)
+
+**Migración 0357_resend_9_meses: ya aplicada en producción (27-11-2026), antes del código.** `resend_imports.bucket`
+acepta `9m` y `resend_marketing_counts` devuelve también `last_9m` (se borra y se vuelve a crear con los mismos
+permisos: solo `service_role`). Aditiva; no toca filas. Sin variables nuevas.
+
+El plan de Resend de Kenku es de 10.000 contactos: 9 meses son 9.188 y 10 meses ya pasan (10.140). La página muestra
+el tramo nuevo entre 6 y 12 meses, con su «Subir a Resend» y su CSV.
+
+### 26-11-2026 · Correo · Resend: el tema y el segmento se crean al subir, no al guardar la clave (sin migración, MOM §46.4)
+
+Sin migración ni variables. El plan gratis de Resend permite 3 segmentos y Kapta creaba 6 al guardar la clave
+(3 por tienda): Aurela ocupó el cupo y Kenku quedó sin segmentos. Ahora guardar la clave no crea nada; «Subir a
+Resend» crea el tema de esa tienda y el segmento de ese tramo. Lo que alcanzó a crear se guarda aunque Resend
+rechace lo siguiente, y el tope del plan se explica en palabras. El owner sincroniza solo Kenku.
+
+Después del deploy, en Resend → Audience → Segments, borrar los segmentos «Aurela · …» que quedaron del primer
+intento (y el tema «Aurela» en Topics, si no se va a usar), para dejar el cupo a Kenku.
 
 ### 25-11-2026 · Correo · Resend: subir a Resend los clientes que aceptan publicidad (0355, MOM §46)
 

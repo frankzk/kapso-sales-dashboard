@@ -141,6 +141,30 @@ falta, no un error de la ficha. Regla en `lib/order-origin.ts`
 El nombre de la asesora es el mismo que la línea de tiempo de la ficha
 (su usuario de Kapta). Pruebas: `test/order-origin.test.ts`.
 
+**Llegó por (27-11-2026, pedido del owner del 27-11-2026).** Debajo de
+«Origen», la ficha dice por dónde llegó la clienta a la tienda, leído de las
+marcas del enlace (`utm_*`): en WooCommerce, los atributos que copia
+`wooNoteAttributes` (`_wc_order_attribution_utm_*`); en Shopify, los
+`note_attributes` o, si no están, la URL de entrada (`landing_site`). «Origen»
+no cambia: sigue diciendo por dónde se creó el pedido (un formulario, el
+checkout, una asesora). Sin marcas, no aparece nada. La evidencia (las `utm_*`
+tal cual) va debajo en 12 px. Reglas, en este orden:
+
+| Marcas | «Llegó por» |
+|---|---|
+| `utm_medium` es `email`/`e-mail`/`newsletter`, o `utm_source` es `resend`, `klaviyo`, `mailchimp`, `brevo`, `sendinblue`, `email` o `newsletter` | «Correo · <campaña>» |
+| `tiktok` en cualquiera de las marcas | «Anuncio de TikTok · <campaña>» |
+| `utm_source` es `fb`/`ig`/`meta`, o `facebook`/`instagram`/`messenger`/`audience_network` en la fuente, el medio o el contenido (Meta pone a veces el nombre del conjunto como fuente) | «Anuncio de Meta · <campaña>» |
+| `utm_source` con `google`/`youtube`, o `utm_medium = cpc` | «Google · <campaña>» |
+| Cualquier otra fuente | «<fuente> · <campaña>» |
+
+La campaña se muestra decodificada (`+` → espacio) y cortada a 70 caracteres.
+Caso real: #KP209492, formulario contra entrega desde el correo de Black
+Friday (`utm_source = resend`, `utm_medium = email`, `utm_campaign =
+black_friday_2026`) → Origen «Web · formulario contra entrega», Llegó por
+«Correo · black_friday_2026». Es solo lectura en la ficha: no cambia el canal
+de venta, el de cierre ni el gasto de anuncios.
+
 ### Salida
 
 Intento físico de entregar un pedido. Una salida corresponde a un paquete, un
@@ -7018,7 +7042,8 @@ cambia la etapa del Master ni `MOM_RESOLUTION_VERSION`, y no necesita migración
   **Solo en Repro Lima**: el Master sigue En curso hasta que llegue el reporte
   o alguien lo registre, así no se pierde el rastro de la caja ni del efectivo.
   La novedad con la clienta y lo dado por entregado siguen su paso.
-- **Los filtros de adentro de «Con el courier»** (Guía creada, En ruta,
+- **Los filtros de adentro de «Con el courier»** (Guía creada, Asignado hoy
+  —desde el 27-11-2026, ver «Asignado hoy en Con el courier»—, En ruta,
   Retornando) cuentan solo lo que está en ese paso: suman su cifra. Una novedad
   o un no entregado con la guía viva ya no se cuentan ahí.
 - **Kapta propone, el equipo confirma** (`limaSuggestedDay`). A lo que falta
@@ -7689,10 +7714,46 @@ toca y «Guardar y pasar al siguiente» sigue el orden elegido.
 **El motorizado asignado (17-11-2026).** Cuando GF Courier ya asignó la guía
 viva, su aviso deja en el historial «GF Courier: asignado a Alexis para la ruta
 del 17/11.» (`lib/gf-webhook-note.ts`). La fila lo dice: **«Asignado: Alexis ·
-ruta del 17/11»** (`parseGfAssigned`), con la línea más reciente de ESA guía
-(la de una guía anterior no cuenta). Con asignado ya no hay «Sugerido»: en el
+ruta del 17/11»**. Con asignado ya no hay «Sugerido»: en el
 filtro «Motorizado sugerido» entra con el asignado. Es solo lectura: si la lectura falla, la fila no dice
 el asignado.
+
+**«Asignado hoy» en Con el courier (owner, 27-11-2026, #KP208991).** «No está
+identificando en la actividad que el paquete ya está asignado para hoy con
+Yordani… cuando ya esté asignado al motorizado en el estado de "por entregar" el
+día de hoy ya no estén en repro lima - programados, sino pase a repro lima - con
+el courier» → «sí, hazlo así». Reemplaza, para la ruta de hoy, la regla del
+19-11-2026 («asignado con día es Programados: asignación no es salida física»).
+- **De dónde sale el asignado.** Del último aviso de estado de ESA guía en
+  `gf_webhook_events` (`order.status_changed` u `order.returned_to_warehouse`,
+  `gfAssignedFromEvents` en `lib/lima-rider-suggest.ts`), ya no de la línea del
+  historial: si su etapa es asignado (`AWAITING_OFFICE_CHECK`) o cotejado
+  (`AWAITING_RIDER`), ese motorizado y el día de su ruta; si GF lo retiró de la
+  carga, ya salió o volvió al almacén, nadie. Se leen las guías GF vivas sin
+  salir y también la guía en novedad que GF vuelve a sacar (el reprogramado).
+- **GF avisa también la etapa del reprogramado (GF, migración 094).** El pedido
+  que volvió por «No contesta» sigue `INCIDENT` en GF hasta que vuelva a salir;
+  antes GF solo avisaba cuando cambiaba el estado, así que asignarlo hoy a otro
+  motorizado no llegaba a Kapta. Ahora llega `order.status_changed` con la etapa
+  (asignado, cotejado, retirado de la carga) y la Actividad dice «GF Courier:
+  asignado a Yordani Peña para la ruta del 27/11 — por Yelitza (GF).».
+- **La regla.** Con la guía GF asignada a un motorizado para la ruta de HOY, la
+  fila sale de Programados (o de Nuevos) y va a **Con el courier · «Asignado
+  hoy»**, entre «Guía creada» y «Recogido / en ruta» (`LIMA_COURIER_STATES`,
+  `classifyLimaRow`). Cuando el motorizado la recibe, GF la da en reparto y pasa
+  a «Recogido / en ruta» como siempre. Asignada para otro día (o de una ruta que
+  ya pasó), sigue en Programados con su día. Retirada de la carga o pasada a
+  mañana, vuelve a Programados. Llamar después, Novedad y Por cerrar siguen
+  mandando. Vale igual para la primera salida y para el reprogramado.
+- **En la fila.** «Hoy · Asignado a Yordani» y «GF Courier ya lo asignó a
+  Yordani para la ruta de hoy: sale cuando lo reciba. Solo seguimiento.». En el
+  desglose de Con el courier, «Estado del recojo» suma tres cifras: Guía creada,
+  Asignado hoy y Recogido / en ruta. «Programados · Hoy» queda con lo que todavía
+  falta asignar.
+- Es una etiqueta de pantalla, no un estado: no cambia la macroetapa ni
+  `MOM_RESOLUTION_VERSION`. Pruebas: `test/repro-lima-asignado-hoy.test.ts`,
+  `test/lima-daysi.test.ts`, `test/lima-block-details.test.ts` y
+  `test/lima-rider-suggest.test.ts`.
 
 **Lo que no hace.** No crea la guía de otro courier (Aliclik, Swayp y Axel siguen
 por la Mesa de ruta). No anula una guía asignada a un motorizado. No pide el
@@ -9614,6 +9675,35 @@ la mitad de veces.
   Leads separa `lista` (leer la cola) de `productos` (reconocer el producto de
   cada lead). Pruebas: `test/leads-access.test.ts` y
   `test/lead-routing-board-access.test.ts`.
+- **El producto de cada lead se reconoce sin esperar al catálogo que se
+  renueva (27-11-2026).** Medido el 26-11 con esa misma línea: con la lista ya
+  en ~1,2 s, una de cada tres cargas seguía tardando ~5 s por `productos` (3 a
+  4,5 s). Cada 5 minutos el catálogo de productos se vuelve a pedir a
+  WooCommerce y la carga que coincidía lo esperaba entero. Ahora el tablero usa
+  la última copia completa, de hasta 30 minutos, mientras la nueva se lee por
+  detrás; solo la primera carga de cada servidor la espera. Lo que guarda el
+  producto de un lead (la entrada de mensajes, la revisión de productos, los
+  anuncios asignados a mano) sigue esperando el catálogo vigente: no cambia qué
+  se guarda. Un producto recién publicado en WooCommerce puede tardar unos
+  minutos más en reconocerse en la lista. Pruebas:
+  `test/lead-products-server.test.ts`.
+- **El tope de la cola se avisa (27-11-2026).** «Por llamar» se lee entera
+  hasta 20.000 leads por vista. Al pasar el tope, los que sobran quedan fuera
+  de la lista y de los conteos, y no son los más viejos: los ids son al azar.
+  Antes pasaba sin que nadie lo supiera; ahora la pantalla lo dice («Esta
+  vista pasó de 20.000 leads: algunos no aparecen en la lista ni en los
+  conteos.») y la línea `[leads] carga` lo cuenta (`tope`). El 27-11 la vista
+  «Todas» tenía 13.232 leads. No cambia qué leads salen ni su orden.
+- **Lo que pesa la cola en el navegador se mide (27-11-2026).** Cada vez que
+  llega la cola, el navegador deja `leads:board-data`: cuánto se esperó desde
+  que se pidió, cuánto tardó en bajar, cuánto pesa y cuántas filas son. Solo
+  números. Es la base para decidir cómo dejar de mandar la cola entera.
+- **La cola viaja como filas (27-11-2026, owner: «sigue con la etapa 2»).**
+  Como lista de objetos, cada lead repetía el nombre de sus 47 campos: el 38 %
+  de lo que viajaba. Ahora los nombres van una sola vez y cada lead lleva solo
+  sus valores (~7 MB por tienda en vez de ~11). El navegador rearma los mismos
+  leads, campo por campo, antes de filtrar o contar: no cambia ninguna regla,
+  ni qué sale, ni su orden. Pruebas: `test/packed-rows.test.ts`.
 
 **Por llamar: nuevos y reintentos en una sola cola (29-10-2026, decisión del owner).**
 La pestaña antes llamada «Sin llamar» se llama **Por llamar**. Las asesoras
@@ -12552,6 +12642,46 @@ el registro lo muestra como «Automático».
 **Cómo se mide.** El panel compara la tasa de entrega de los resueltos de cada
 brazo: A por su guía Swayp; B por el Master (entregado por quien sea, o cerrado
 sin entrega). La simulación muestra qué saldría hoy sin enviar nada.
+
+### 11.14 Pedido nuevo: primero Swayp (27-11-2026)
+
+Decisión del owner: «queremos poner de primera opcion a los pedidos nuevos de
+cuando tenemos el stock commpleto en Swayp, la opcion que es si no se entrega,
+regresa a "Por confimar"» y «que se bloquee Aliclik como primera opcion para
+estos pedidos. La idea es darle pedidos nuevos y limpios a Swayp». La opción es
+«Enviar por Swayp» desde Por confirmar (§11.11). Con sus respuestas del mismo
+día:
+
+- **Pedido nuevo** es la primera salida y 48 h o menos desde que se creó: un
+  pedido de **provincia COD** en **Por confirmar** (no «Swayp no entregó»), sin
+  ninguna guía todavía, con **stock completo en Swayp**: cobertura, todos sus
+  productos vinculados en Catálogo y con stock en la bodega (la misma lectura
+  de la tarjeta de Swayp de la Mesa de ruta, no el filtro «Swayp» del Master,
+  que aprueba con un solo producto y se calcula cada hora). La regla es
+  `swaypPrimero` (`lib/swayp-desde-confirmacion-offer.ts`).
+- **Aliclik deja de ser la sugerencia, sin bloquearse** («Solo sugerencia»).
+  En la Mesa de ruta, Swayp va primero con «Sugerido» y el botón «Enviar por
+  Swayp»: «Pedido nuevo con stock completo en <ciudad>: sale sin confirmar y,
+  si Swayp no lo entrega, vuelve a Por confirmar.». Aliclik va segundo, se
+  puede elegir igual: «Pedido nuevo con stock completo en Swayp: la sugerencia
+  es Swayp. Aliclik se puede elegir igual, y es la ruta si Swayp no lo
+  entrega.».
+- **Lo envía la asesora, con el botón.** En la mesa de confirmación el bloque
+  va arriba, antes de las llamadas, con el botón principal: «Pedido nuevo:
+  primero Swayp» y «Swayp tiene stock de todo el pedido. Sale sin confirmar; si
+  Swayp no lo entrega, vuelve a Por confirmar para llamarlo y sacarlo por
+  Aliclik.». En Leads, después de «Generar pedido» (§25.2), «Swayp hoy» va
+  primero y se abre sola. El automático de §11.13 sigue como estaba (apagado).
+- **La tarjeta de Swayp de la Mesa de ruta** abre, en estos pedidos, el mismo
+  «Enviar por Swayp» desde Por confirmar: graba `swayp_desde_por_confirmar` y,
+  si Swayp no entrega, el pedido vuelve a «Por confirmar · Swayp no entregó».
+  En los demás pedidos abre la guía Swayp de siempre.
+- Cuando deja de ser nuevo (pasan las 48 h, se confirma, sale otra guía o
+  Swayp se queda sin stock de algún producto), todo vuelve a como estaba:
+  Aliclik primero (Fase 3) y el botón de §11.11 debajo de las llamadas.
+
+No cambia ningún estado ni la versión del resolvedor: es el orden y la
+sugerencia de las opciones. Pruebas en `test/swayp-primero.test.ts`.
 
 ## 12. Agencia: Shalom y Olva
 
@@ -16344,6 +16474,8 @@ bloquea es la contradicción explícita.
   propio, Axel, Tanders, Urpi y Swayp.
 - Provincia COD recomienda Aliclik como primera salida; después de un resultado
   fallido prioriza Swayp cuando la ciudad y todos los productos tienen stock.
+  Desde el 27-11-2026, un pedido nuevo en Por confirmar con stock completo en
+  Swayp sugiere Swayp primero, desde Por confirmar (§11.14).
 - Reproprovincia abre la guía concreta en la cola existente; una salida Swayp
   directa valida nuevamente cobertura, stock, pedido y salidas activas.
 - Shalom continúa por su API directa y Olva se registra como salida de agencia;
@@ -21337,7 +21469,9 @@ salir, en `status.sub_status` y en `stage`: por preparar (`CREATED:TO_PREPARE`),
 guía impresa (`READY_FOR_PICKUP:LABELED`), por asignar (`READY_FOR_PICKUP:AWAITING_ASSIGNMENT`), asignado con falta de
 cotejo (`AWAITING_OFFICE_CHECK`, con el motorizado) y falta que el motorizado lo reciba (`AWAITING_RIDER`). Kapta lo
 guarda en `reported_status`, lo muestra en «Salida activa» de la Mesa de ruta («En GF: por asignar a motorizado») y deja
-en el historial «GF Courier: asignado a Alexis para la ruta del 18/11». Si la clienta pide otro día y la guía viva
+en el historial «GF Courier: asignado a Alexis para la ruta del 18/11». Desde GF 094 (27-11-2026, #KP208991) GF avisa
+también cuando cambia la etapa de un pedido que sigue `INCIDENT` (el reprogramado asignado hoy, cotejado o retirado de
+la carga); Repro Lima lo usa para «Con el courier · Asignado hoy». Si la clienta pide otro día y la guía viva
 **todavía no tiene motorizado**, Kapta le cambia la fecha en GF (`POST /v1/orders/{tracking}/delivery-date`,
 `changeGfGuideDateFor`): misma guía, caja armada, sin anular ni rearmar. Si GF responde que ya está asignada, se dice
 y no se crea otra; si no puede por otra causa (reprogramación abierta), sigue el camino de anular y crear.
@@ -25592,6 +25726,16 @@ otra provincia en el Master.
   («Corregir ubicación», «Distrito por revisar» §19.0.3, que guarda solo el
   distrito) o la dirección se cambió en WooCommerce, la provincia del ubigeo es
   la de un lugar que ya no es el del pedido y tampoco se usa.
+- **Lo mismo para la guía de GF Courier** (owner, 28-11-2026, #KP209659:
+  «¿por qué no me deja crear esta guía si ya le cambiamos a San Martín de
+  Porres?»). La clienta eligió Santa Rosa (150139) en la web y el equipo lo
+  corrigió a San Martín de Porres y luego a «SMP»; Kapta mandaba a GF el
+  distrito corregido **con el ubigeo de Santa Rosa**, y GF, que resuelve primero
+  por el ubigeo, respondía «El distrito no tiene cobertura de contraentrega»
+  (Santa Rosa no tiene cobertura). Ahora la guía —a mano, la automática y su
+  simulación— manda el ubigeo de la web solo si sigue siendo el del pedido
+  (`courierUbigeo`, con `territorioForOrder`); con el distrito corregido va solo
+  el nombre y GF lo resuelve («SMP», «san martin de porres»).
 - **El departamento se guarda como siempre** (§38.6, `territorioRegion`): las
   dos Limas se separan —«Lima (provincia)» para Lima Metropolitana (código
   `1501…`, o provincia Lima), «Lima (departamento)» para Huaral, Cañete,
@@ -30214,7 +30358,8 @@ cancelados Kenku bajaba de 11.532 a 7.972 en 12 meses):
 | Tramo | Quiénes | Segmento en Resend |
 |---|---|---|
 | `6m` | pidieron en los últimos 6 meses | «<Tienda> · pidieron en 6 meses» |
-| `12m` | pidieron en los últimos 12 meses (incluye los de 6) | «<Tienda> · pidieron en 12 meses» |
+| `9m` | pidieron en los últimos 9 meses (incluye los de 6) | «<Tienda> · pidieron en 9 meses» |
+| `12m` | pidieron en los últimos 12 meses (incluye los de 6 y 9) | «<Tienda> · pidieron en 12 meses» |
 | `todos` | todos los que aceptan publicidad (incluye los dos) | «<Tienda> · todos los suscritos» |
 
 Cifras al 25-11-2026 (sin dominios mal escritos): Kenku Peru 5.724 / 11.532 /
@@ -30223,6 +30368,12 @@ está en «todos».
 
 Se sube primero el de 6 meses: un dominio nuevo calienta con quien abre. La
 pantalla lo marca «Primero» y su botón es el principal.
+
+**9 meses (owner, 27-11-2026; 0357).** El plan de Resend de Kenku es de 10.000
+contactos y se pidió el tramo que lo llene sin pasarse: al 27-11 Kenku tiene
+9.188 en 9 meses y 10.140 en 10. Subir el de 6 y el de 9 no cobra dos veces:
+Resend cuenta cada correo una sola vez. Las cifras bajan con los días porque el
+historial de Shopify es del 27-10: un tramo de «N meses» es siempre desde hoy.
 
 ### 46.3 Qué correos no se suben
 
@@ -30242,10 +30393,20 @@ fórmula).
   recibiendo Aurela.
 - **Tres segmentos por tienda**, uno por tramo (§46.2). Son estáticos: un
   contacto queda en el segmento al que se subió.
-- Se crean al guardar la clave y, si falta alguno, antes de cada subida
-  (`ensureResendSetup`). No se duplican: Kapta usa el id que guardó si sigue en
-  Resend, si no el del mismo nombre, y solo crea lo que falta. Los ids quedan en
-  `resend_settings.topics` (por tienda) y `.segments` (`<tienda>:<tramo>`).
+- **Se crean recién al subir** (26-11-2026): el tema de una tienda y el
+  segmento de un tramo nacen con la primera subida de ese tramo
+  (`ensureResendSetup` con la tienda y el tramo). Guardar la clave no crea nada.
+  Antes Kapta creaba los 6 segmentos al guardar la clave, y el plan gratis de
+  Resend permite 3: Aurela ocupó el cupo y Kenku quedó sin segmentos. Además,
+  el owner decidió sincronizar **solo Kenku**; una tienda que no se sube no
+  ocupa nada en Resend.
+- No se duplican: Kapta usa el id que guardó si sigue en Resend, si no el del
+  mismo nombre, y solo crea lo que falta. Lo que alcanzó a crear se guarda
+  aunque Resend rechace lo siguiente. Los ids quedan en `resend_settings.topics`
+  (por tienda) y `.segments` (`<tienda>:<tramo>`).
+- **Tope del plan**: si Resend contesta «Your plan includes N segments», Kapta
+  dice «Tu plan de Resend permite solo N segmentos y ya están usados» y pide
+  borrar en Resend (Audience › Segments) los que no se usan o subir de plan.
 
 ### 46.5 La subida
 
@@ -30306,3 +30467,4 @@ Código: `lib/resend-marketing.ts` (puro), `lib/resend-client.ts` (la API, con
 `app/dashboard/automatizaciones/correo/` y `components/resend-panel.tsx`.
 Pruebas: `test/resend-marketing.test.ts`,
 `test/resend-marketing-server.test.ts` y `test/resend-panel-render.test.ts`.
+Migraciones: 0355 y 0357 (tramo de 9 meses).

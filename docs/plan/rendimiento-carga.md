@@ -385,6 +385,55 @@ tope no salen en «Por llamar». Eran unos 7.000 el 02-10-2026 y son 12.513 el
 25-11-2026. Si sigue creciendo así, se alcanza en unos dos o tres meses
 (estimado). El cambio 2 de la fase 2 lo resuelve de raíz.
 
+### Medido el 26-11-2026, con todo en producción
+
+| Pantalla | Antes (25-11) | Después (26-11, tarde y noche) |
+|---|---|---|
+| Leads | 2,9 a 9,8 s | 1,5 a 2,2 s; una de cada tres, 4,6 a 6,3 s por `productos` |
+| Repro Lima | 2,3 a 3,6 s (5 a 8,7 s en picos) | 1,5 a 2,1 s; 3 a 4,2 s cuando cargan varias a la vez |
+
+- **Leads.** `lista` bajó a 1,1–1,8 s. Lo que quedaba eran las cargas que
+  coincidían con la renovación del catálogo de productos (cada 5 minutos, 3 a
+  4,5 s desde WooCommerce). Desde el 27-11 el tablero no la espera.
+- **Repro Lima.** Las dos lecturas van a la par y tardan parecido. En
+  `pendientes` manda `p.gestion` (1,0–1,7 s, saber si ya se llamó a cada
+  clienta, en dos esperas) y `p.gf` (salidas → detalle → cajas, en fila). En
+  `casos`, `c.hechos.tablas` (0,4–0,9 s) y `c.hechos.rutas`. Ninguna consulta es
+  lenta en la base: son esperas en fila de varias consultas.
+- **«Guardar y pasar al siguiente».** Dos usos registrados la tarde del 26-11;
+  en uno la dirección intentó volver al pedido guardado y la guarda la
+  corrigió (`repro:next-reverted`). No hubo queja nueva.
+
+### Leads: dejar de bajar la cola entera al navegador (aprobado el 27-11-2026)
+
+Medido el 27-11-2026:
+- «Por llamar» manda al navegador ~6.700 leads por tienda con 47 datos cada
+  uno: ~11 MB sin comprimir en cada carga y en cada recarga (13.232 leads y
+  ~23 MB en «Todas»). Ningún dato pesa más del 11 %: recortar columnas
+  ahorraría poco.
+- De esos 13.232, 7.202 están de verdad por llamar. 4.554 llevan más de 30
+  días sin moverse y casi ninguno (8) está en la cola de llamadas.
+- El navegador usa la cola entera para todo lo que el MOM fija: los filtros y
+  sus conteos (once a la vez), el orden «Lo que más cierra», la lista del día,
+  el «Siguiente lead» con reparto por tienda, la exportación de audiencia y las
+  cuentas que cambian cada minuto (Ventana, Edad, hora de oro).
+
+Por etapas, cada una sale sola y se mide:
+1. **Medir y avisar (27-11).** `leads:board-data` dice cuánto pesa y cuánto
+   espera la asesora; el tope de 20.000 se avisa en la pantalla.
+2. **La misma lógica, menos datos (27-11).** La cola viaja como filas: los
+   nombres de los 47 campos una vez en vez de en cada lead. 38 % menos (de ~11
+   a ~7 MB por tienda), medido con los datos de ese día, sin tocar ninguna
+   lógica. Se descartó primero mandar solo lo que se usa para filtrar y pedir el
+   resto al ver cada fila: el peso está repartido (ningún campo pasa del 11 %)
+   y casi todos los campos se usan para filtrar, contar u ordenar, así que
+   ahorraba menos y obligaba a pedir datos al hacer scroll.
+3. **Filtros y conteos en el servidor.** El navegador recibe solo las filas que
+   se ven y los conteos. Es lo que de verdad saca el peso y quita el tope, pero
+   cambia cómo se siente la pantalla y necesita decisiones del owner: cada
+   filtro tarda lo que una consulta (~0,3–0,5 s) en vez de ser instantáneo;
+   Ventana, Edad y la hora de oro se recalculan al pedirlas, no cada minuto.
+
 ### Siguiente paso propuesto
 
 1. Medir un día con lo que ya está en producción (desde el 25-11-2026).
