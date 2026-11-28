@@ -31,7 +31,7 @@ async function RedesContent() {
   const canManage = perms.can("stores.manage");
   const [{ data: threads }, { data: accounts }] = await Promise.all([
     sb.from("social_threads")
-      .select("id,store_id,account_id,platform,kind,post_text,post_permalink,post_image_url,ad_id,participant_name,participant_username,participant_picture,last_inbound_at,last_message_at,last_message_text,last_direction,unread,status,private_reply_at,created_at")
+      .select("id,store_id,account_id,platform,kind,post_text,post_permalink,post_image_url,ad_id,participant_name,participant_username,participant_picture,last_inbound_at,last_message_at,last_message_text,last_direction,unread,status,private_reply_at,created_at,hidden_at,hidden_reason,hide_error")
       .order("last_message_at", { ascending: false, nullsFirst: false }).limit(1000),
     // Quien gestiona tiendas ve también las cuentas sin tienda, para asignarlas.
     canManage

@@ -327,6 +327,13 @@ Verificar, en Vercel → Logs:
 3. Al día siguiente, las líneas `[repro-lima] carga` de un día deberían ser bastante menos que las 1.056 del 24-11.
 4. `/api/cron/invoice-snapshots` corre en los minutos 2, 7, 12, …
 
+### 28-11-2026 · Leads → Redes: ocultar insultos y spam (0358, MOM §25.4 fase 5)
+
+**Migración `0358_social_hidden.sql`: aplicar en producción ANTES del código.** Agrega a `social_threads`
+`hidden_at`, `hidden_reason`, `hidden_by` y `hide_error` (nulas; no cambia datos; se puede correr otra vez).
+Sin ella, Leads → Redes falla al leer la bandeja. Sin variables nuevas. Con las respuestas automáticas
+encendidas, la IA oculta los insultos y el spam (nunca las quejas); en cada comentario, «Ocultar» y «Mostrar».
+
 ### 25-11-2026 · Leads → Redes: respuestas con IA (Claude Haiku 5.5, MOM §25.4 fase 4)
 
 Sin migración ni variables nuevas: usa `ANTHROPIC_API_KEY`, que ya está en Vercel. Opcional:

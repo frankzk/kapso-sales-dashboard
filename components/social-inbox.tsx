@@ -17,6 +17,7 @@ import {
   setSocialThreadStatus,
   suggestSocialReply,
   answerSocialThreadWithAi,
+  setSocialCommentHidden,
   answerPendingSocialWithAi,
   syncZernioInbox,
   type SocialAutoSettingsView,
@@ -28,7 +29,7 @@ import { IconAlert, IconArrowLeft, IconArrowUpRight, IconBot, IconChat, IconChec
 import { cn } from "@/components/ui";
 import { chatbyDayLabel, chatbyLimaDay, chatbyLimaTime } from "@/lib/chatby-conversation";
 import { dmReplyMode, privateReplyAllowed, socialKindLabel, socialPlatformLabel } from "@/lib/social-inbox";
-import { isMetaSystemNotice } from "@/lib/social-ai";
+import { hiddenReasonLabel, isMetaSystemNotice } from "@/lib/social-ai";
 
 export interface SocialThreadView {
   id: string;
@@ -50,6 +51,10 @@ export interface SocialThreadView {
   unread: number;
   status: "abierto" | "respondido" | "cerrado";
   private_reply_at: string | null;
+  /** Ocultar comentarios (MOM §25.4 fase 5; 0358). Opcionales hasta que corra la migración. */
+  hidden_at?: string | null;
+  hidden_reason?: string | null;
+  hide_error?: string | null;
   created_at: string;
 }
 
@@ -62,7 +67,7 @@ export interface SocialAccountView {
   active: boolean;
 }
 
-type StatusFilter = "pendientes" | "todos" | "cerrados" | "todas";
+type StatusFilter = "pendientes" | "todos" | "cerrados" | "todas" | "ocultos";
 type Net = "facebook" | "instagram";
 type Kind = "comment" | "dm";
 
@@ -78,6 +83,7 @@ function isPending(t: SocialThreadView): boolean {
 
 function matchesStatus(t: SocialThreadView, status: StatusFilter): boolean {
   if (status === "todas") return true;
+  if (status === "ocultos") return Boolean(t.hidden_at);
   return status === "pendientes" ? isPending(t) : status === "cerrados" ? t.status === "cerrado" : t.status !== "cerrado";
 }
 
@@ -162,6 +168,7 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
     todos: threads.filter((t) => t.status !== "cerrado").length,
     cerrados: threads.filter((t) => t.status === "cerrado").length,
     todas: threads.length,
+    ocultos: threads.filter((t) => t.hidden_at).length,
   }), [threads]);
   // Cada fila de chips cuenta lo que quedaría con los otros filtros puestos.
   const facet = useMemo(() => {
@@ -200,7 +207,8 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
       const parts = [
         `${r.respondidas} respondidas`,
         r.fueraDeVentana ? `${r.fueraDeVentana} mensajes de más de 24 h quedan para las asesoras (Meta solo deja escribir a una persona: usa «Sugerir con IA» y envía)` : null,
-        r.omitidas ? `${r.omitidas} sin responder (solo emojis, etiquetas o spam)` : null,
+        r.ocultas ? `${r.ocultas} comentarios ocultados (insultos o spam)` : null,
+        r.omitidas ? `${r.omitidas} sin responder (solo emojis o etiquetas)` : null,
         r.tomadas ? `${r.tomadas} las está atendiendo una asesora` : null,
         r.fallidas ? `${r.fallidas} no se pudieron enviar` : null,
       ].filter(Boolean);
@@ -285,6 +293,9 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
         <ChoiceChip label="Abiertas" count={counts.todos} active={status === "todos"} onClick={() => setStatus("todos")} title="Todo lo que no está resuelto, respondido o no" />
         <ChoiceChip label="Resueltas" count={counts.cerrados} active={status === "cerrados"} onClick={() => setStatus("cerrados")} />
         <ChoiceChip label="Todas" count={counts.todas} active={status === "todas"} onClick={() => setStatus("todas")} title="Todas las conversaciones: abiertas y resueltas" />
+        {counts.ocultos > 0 && (
+          <ChoiceChip label="Ocultos" count={counts.ocultos} active={status === "ocultos"} onClick={() => setStatus("ocultos")} title="Comentarios ocultados por la IA (insultos y spam) o a mano: revísalos" />
+        )}
         <span aria-hidden className="mx-1 hidden h-5 w-px bg-line-strong sm:block" />
         <ChoiceChip label="Facebook" count={facet.facebook} active={net === "facebook"} onClick={() => setNet((v) => (v === "facebook" ? null : "facebook"))} />
         <ChoiceChip label="Instagram" count={facet.instagram} active={net === "instagram"} onClick={() => setNet((v) => (v === "instagram" ? null : "instagram"))} />
@@ -300,7 +311,7 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
         <section className={cn("flex min-h-0 flex-col overflow-hidden rounded-lg bg-white shadow-control ring-1 ring-line", selected && "hidden lg:flex")} aria-label="Conversaciones">
           <div className="space-y-2 border-b border-line px-4 py-3">
             <p className="flex items-baseline justify-between gap-2 text-sm font-semibold text-ink-900">
-              {status === "pendientes" ? "Por responder" : status === "cerrados" ? "Resueltas" : status === "todas" ? "Todas" : "Abiertas"}
+              {status === "pendientes" ? "Por responder" : status === "cerrados" ? "Resueltas" : status === "todas" ? "Todas" : status === "ocultos" ? "Ocultos" : "Abiertas"}
               <span className="text-[13px] font-medium tabular-nums text-ink-500">{visible.length.toLocaleString("es-PE")}</span>
             </p>
             <label className="relative block">
@@ -366,6 +377,8 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
                         <Badge tone={platformTone(t.platform)}>{socialPlatformLabel(t.platform)}</Badge>
                         <Badge>{socialKindLabel(t.kind, t.platform)}</Badge>
                         {t.ad_id && <Badge tone="orange">Anuncio</Badge>}
+                        {t.hidden_at && <Badge title="Solo lo ven quien lo escribió y la página">Oculto · {hiddenReasonLabel(t.hidden_reason)}</Badge>}
+                        {!t.hidden_at && t.hide_error && <Badge tone="warn" title={t.hide_error}>No se pudo ocultar</Badge>}
                         {dmWindow === "humano" && <Badge tone="warn" title="Pasaron más de 24 h: se responde como persona, hasta 7 días">Más de 24 h</Badge>}
                         {dmWindow === "cerrado" && <Badge title="Pasaron más de 7 días: Meta no deja escribirle hasta que vuelva a escribir">Sin ventana</Badge>}
                         {t.store_id && stores.length > 1 && <span className="text-xs text-ink-500">{storeName.get(t.store_id)}</span>}
@@ -548,6 +561,17 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
     field.current?.focus();
   }
 
+  function toggleHidden() {
+    const hide = !thread.hidden_at;
+    if (hide && !window.confirm("¿Ocultar este comentario? Solo lo verán quien lo escribió y los administradores de la página.")) return;
+    setFeedback(null);
+    startSend(async () => {
+      const res = await setSocialCommentHidden(thread.id, hide);
+      setFeedback(res.ok ? { ok: true, text: res.notice ?? "Listo." } : { ok: false, text: res.error });
+      onChanged();
+    });
+  }
+
   const statusBadge = thread.status === "cerrado"
     ? <Badge>Resuelta</Badge>
     : isPending(thread) ? <Badge tone="warn">Por responder</Badge> : <Badge tone="ok">Respondida</Badge>;
@@ -564,6 +588,7 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h2 className="min-w-0 truncate text-base font-semibold leading-6 text-ink-900">{personName(thread)}</h2>
             {statusBadge}
+            {thread.hidden_at && <Badge title="Solo lo ven quien lo escribió y la página">Oculto · {hiddenReasonLabel(thread.hidden_reason)}</Badge>}
           </div>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-ink-500">
             <Badge tone={platformTone(thread.platform)}>{socialPlatformLabel(thread.platform)}</Badge>
@@ -572,6 +597,11 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
             {thread.participant_username && thread.participant_name && <span>· @{thread.participant_username}</span>}
           </p>
         </div>
+        {thread.kind === "comment" && (
+          <OpsButton size="sm" variant="ghost" onClick={toggleHidden} disabled={sending} title={thread.hidden_at ? "Que el comentario se vea otra vez" : "Ocultarlo: solo lo verán quien lo escribió y la página"} className="pointer-coarse:h-11">
+            {thread.hidden_at ? "Mostrar" : "Ocultar"}
+          </OpsButton>
+        )}
         <OpsButton size="sm" onClick={toggleClosed} disabled={sending} aria-label={thread.status === "cerrado" ? "Reabrir" : "Marcar resuelta"} className="pointer-coarse:h-11 pointer-coarse:w-11 sm:pointer-coarse:w-auto">
           {thread.status === "cerrado" ? <IconUndo /> : <IconCheck />}
           <span className="hidden sm:inline">{thread.status === "cerrado" ? "Reabrir" : "Marcar resuelta"}</span>

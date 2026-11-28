@@ -14,7 +14,8 @@ import { wooGetPage } from "@/lib/woocommerce";
 import { withWooAuthFallback } from "@/lib/woocommerce-intake";
 import { zernioConfigured } from "@/lib/zernio";
 import { generateSocialAiReply, socialAiConfigured, storeCatalog } from "@/lib/social-ai-server";
-import { isMetaSystemNotice, isPersonUnavailable, isUnreachableError, type SocialAiReply } from "@/lib/social-ai";
+import { isMetaSystemNotice, isPersonUnavailable, isUnreachableError, shouldHide, type SocialAiReply } from "@/lib/social-ai";
+import { hideThreadComment } from "@/lib/social-hide";
 
 export async function loadAutoSettings(admin: SupabaseClient, storeId: string): Promise<SocialAutoSettings | null> {
   const { data } = await admin.from("social_auto_settings").select("enabled,comment_keywords,public_text,private_text,dm_text").eq("store_id", storeId).maybeSingle();
@@ -196,7 +197,15 @@ async function runAi(admin: SupabaseClient, ev: Exclude<NormalizedEvent, { kind:
   if (draft === "sin_turno") return [];
   const reply = draft;
   if (!reply) return null;
-  if (reply.skip) { await resolveSkipped(admin, thread.id); return []; }
+  if (reply.skip) {
+    // Insulto o spam en un comentario: se oculta (owner, 28-11-2026, opción B). Una queja nunca.
+    if (thread.kind === "comment" && shouldHide(reply.moderation)) {
+      const h = await hideThreadComment(admin, thread, reply.moderation as "insulto" | "spam", null);
+      return h.ok ? ["oculto"] : [];
+    }
+    await resolveSkipped(admin, thread.id);
+    return [];
+  }
 
   const done: string[] = [];
   if (ev.kind === "comment") {
@@ -256,6 +265,8 @@ async function runTemplates(admin: SupabaseClient, ev: Exclude<NormalizedEvent, 
 export interface PendingAiResult {
   respondidas: number;
   omitidas: number;
+  /** Insultos y spam ocultados (opción B, 28-11-2026). */
+  ocultas: number;
   /** Mensajes directos de más de 24 h: Meta solo deja escribir a una persona (la asesora, con «Sugerir con IA»). */
   fueraDeVentana: number;
   tomadas: number;
@@ -270,7 +281,7 @@ export interface PendingAiResult {
  * asesora abrió hace menos de 10 minutos. Las llaves son las de lo automático:
  * nada sale dos veces.
  */
-export type AiAnswerOutcome = "respondida" | "omitida" | "fuera_de_ventana" | "tomada" | "fallida";
+export type AiAnswerOutcome = "respondida" | "oculta" | "omitida" | "fuera_de_ventana" | "tomada" | "fallida";
 
 /**
  * Responde UNA conversación con la IA (la usa «Responder pendientes con IA» y el
@@ -296,7 +307,14 @@ export async function answerOneWithAi(admin: SupabaseClient, threadId: string, a
   if (!phones.has(thread.store_id)) phones.set(thread.store_id, await storeWhatsappPhone(admin, thread.store_id));
   const draft = await draftAiReply(admin, thread, phones.get(thread.store_id) ?? null);
   if (draft === "sin_turno") return { outcome: "omitida" };
-  if (draft?.skip) { await resolveSkipped(admin, thread.id); return { outcome: "omitida" }; }
+  if (draft?.skip) {
+    if (thread.kind === "comment" && shouldHide(draft.moderation)) {
+      const h = await hideThreadComment(admin, thread, draft.moderation as "insulto" | "spam", null);
+      return h.ok ? { outcome: "oculta" } : { outcome: "fallida", error: h.error };
+    }
+    await resolveSkipped(admin, thread.id);
+    return { outcome: "omitida" };
+  }
   if (!draft) return { outcome: "fallida", error: "La IA no pudo responder ahora." };
   const { data: lastIn } = await admin.from("social_messages").select("external_id,occurred_at").eq("thread_id", thread.id)
     .eq("direction", "in").order("occurred_at", { ascending: false }).limit(1).maybeSingle();
@@ -337,7 +355,7 @@ async function resolveSkipped(admin: SupabaseClient, threadId: string): Promise<
 }
 
 export async function answerPendingWithAi(admin: SupabaseClient, storeIds: string[], actorId: string | null = null): Promise<PendingAiResult> {
-  const out: PendingAiResult = { respondidas: 0, omitidas: 0, fueraDeVentana: 0, tomadas: 0, fallidas: 0 };
+  const out: PendingAiResult = { respondidas: 0, omitidas: 0, ocultas: 0, fueraDeVentana: 0, tomadas: 0, fallidas: 0 };
   if (!storeIds.length || !socialAiConfigured() || !zernioConfigured()) return out;
   const { data } = await admin.from("social_threads").select("id")
     .in("store_id", storeIds).eq("status", "abierto").eq("last_direction", "in")
@@ -349,6 +367,7 @@ export async function answerPendingWithAi(admin: SupabaseClient, storeIds: strin
       const { outcome } = await answerOneWithAi(admin, id, actorId, phones);
       if (outcome === "respondida") out.respondidas++;
       else if (outcome === "omitida") out.omitidas++;
+      else if (outcome === "oculta") out.ocultas++;
       else if (outcome === "fuera_de_ventana") out.fueraDeVentana++;
       else if (outcome === "tomada") out.tomadas++;
       else out.fallidas++;

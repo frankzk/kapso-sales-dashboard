@@ -15,6 +15,7 @@ import { sendSocial } from "@/lib/social-send";
 import { zernio, zernioConfigured, ZernioError } from "@/lib/zernio";
 import { socialAiConfigured } from "@/lib/social-ai-server";
 import { backfillDarkPostAds } from "@/lib/social-ads";
+import { hideThreadComment, unhideThreadComment } from "@/lib/social-hide";
 import { answerOneWithAi, answerPendingWithAi, draftAiReply, loadAutoThread, storeWhatsappPhone, type PendingAiResult } from "@/lib/social-auto-server";
 
 const PATH = "/dashboard/leads/redes";
@@ -317,6 +318,22 @@ export async function answerSocialThreadWithAi(threadId: string): Promise<Result
   if (outcome === "tomada") return { ok: false, error: "La está atendiendo otra asesora." };
   if (outcome === "omitida") return { ok: false, error: "No hay nada que responder: lo último ya lo respondió la tienda, o es solo emojis o una etiqueta." };
   return { ok: false, error: error ?? "La IA no pudo responder ahora." };
+}
+
+/**
+ * Ocultar o volver a mostrar un comentario a mano (MOM §25.4 fase 5). Lo usa
+ * quien ve el hilo; el oculto solo lo ven quien lo escribió y la página.
+ */
+export async function setSocialCommentHidden(threadId: string, hide: boolean): Promise<Result> {
+  if (!zernioConfigured()) return { ok: false, error: "Falta conectar Zernio (ZERNIO_API_KEY en Vercel)." };
+  const got = await sessionThread(threadId);
+  if ("error" in got) return { ok: false, error: got.error };
+  if (got.thread.kind !== "comment") return { ok: false, error: "Solo se ocultan comentarios." };
+  const admin = createAdminSupabase();
+  const thread = { id: got.thread.id, kind: got.thread.kind, account_id: got.thread.account_id, external_id: got.thread.external_id, post_id: got.thread.post_id };
+  const res = hide ? await hideThreadComment(admin, thread, "a_mano", got.userId) : await unhideThreadComment(admin, thread);
+  revalidatePath(PATH);
+  return res.ok ? { ok: true, notice: hide ? "Comentario oculto: solo lo ven quien lo escribió y la página." : "El comentario se ve otra vez." } : { ok: false, error: res.error };
 }
 
 export interface SocialAutoSettingsView {

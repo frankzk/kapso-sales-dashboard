@@ -17921,8 +17921,9 @@ dentro de Leads, los **comentarios de la fan page**, **Messenger**, los
 tienda, con respuestas automáticas. Llegan por **Zernio** (zernio.com), la API
 sobre la de Meta; Kenku se conectó primero. Se construye por fases: **1)**
 recibir, guardar y responder; **2)** reparto (reserva de 10 minutos como Leads)
-y «Pasar a WhatsApp»; **3)** respuestas automáticas. Los comentarios negativos
-quedan visibles: los atiende la asesora; Kapta no oculta nada solo.
+y «Pasar a WhatsApp»; **3)** respuestas automáticas. Hasta el 28-11-2026 los
+comentarios negativos quedaban visibles; desde ese día (fase 5, opción B del
+owner) **Kapta oculta solo los insultos y el spam; las quejas nunca**.
 
 **Fase 1: recibir, guardar y responder.**
 
@@ -18092,6 +18093,28 @@ estructurada (`lib/social-ai.ts`, `lib/social-ai-server.ts`):
   Los mensajes directos de más de 24 h siguen en «Por responder» para las
   asesoras. **«Todas»** (chip junto a «Resueltas») muestra el listado completo;
   la bandeja carga hasta 1000 conversaciones.
+**Fase 5: ocultar comentarios negativos (owner, 28-11-2026: «¿también puedes
+ocultar comentarios negativos en los posts?», opción B: automático; «intentemos»
+en las publicaciones oscuras; 0358).**
+
+- **Qué se oculta solo.** Con las respuestas automáticas encendidas, la IA
+  clasifica cada comentario principal (`moderacion`): **insulto** (groserías o
+  ataques a la tienda, a una persona o a un grupo) y **spam** (publicidad ajena,
+  enlaces o números de terceros, estafas, cadenas) se **ocultan** en la red y no
+  se responden; una **queja**, aunque sea dura, **nunca** se oculta: se responde
+  (disculpa y WhatsApp). Ante la duda entre queja e insulto, es queja.
+- **Oculto** = solo lo ven quien lo escribió y los administradores de la página
+  (Zernio `POST /v1/inbox/comments/{postId}/{commentId}/hide`; se deshace con
+  `DELETE …/hide`). El hilo pasa a «Resueltas» con la chapa «Oculto · Insulto» o
+  «Oculto · Spam» (`hidden_at`, `hidden_reason`, `hidden_by` null = la IA) y
+  aparece el chip **«Ocultos»** para que una asesora los revise.
+- **A mano.** En cada comentario, «Ocultar» (pide confirmar) y «Mostrar»
+  (`setSocialCommentHidden`, `hidden_reason = a_mano`).
+- **Publicaciones oscuras de anuncios.** Zernio no documenta si se pueden
+  ocultar; se intenta con la publicación del comentario. Si la red no lo acepta,
+  el hilo queda abierto con «No se pudo ocultar» y el error (`hide_error`) para
+  una asesora.
+
 - **Integración revisada (28-11-2026).** Los comentarios de Instagram sí llegan
   por el webhook y la IA los responde (público y privado). De 190 comentarios
   recibidos, 179 son de **publicaciones oscuras de anuncios** (`comment.ad.isDarkPost`)
