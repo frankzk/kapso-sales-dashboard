@@ -316,7 +316,7 @@ describe("«Por llamar» en tramos: lo que no puede cambiar sin querer", () => {
 
   it("el tope se avisa en la pantalla y en la línea de carga", () => {
     expect(src).toContain("const LEADS_PAGE_CAP = 20_000;");
-    expect(src).toContain("return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP };");
+    expect(src).toContain("return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP, failed: failedSlice !== null };");
     expect(src).toContain("return { rows, capped: rows.length >= LEADS_PAGE_CAP };");
     const page = readFileSync(join(process.cwd(), "app/dashboard/leads/page.tsx"), "utf8");
     expect(page).toContain("queueCapped={queueCapped}");

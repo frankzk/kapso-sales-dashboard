@@ -36,6 +36,7 @@ import { listaNegraMarksAmong } from "@/lib/lista-negra-server";
 import { withListaNegra } from "@/lib/lista-negra";
 import { pageLoadTimer } from "@/lib/page-load-log";
 import { packRows } from "@/lib/packed-rows";
+import { LEADS_DELTA_MODE, buildLeadsDeltaState, listaNegraByLead } from "@/lib/leads-delta";
 
 export const dynamic = "force-dynamic";
 
@@ -152,9 +153,13 @@ async function LeadsContent({
   // Dos tiempos (25-11-2026): `lista` es leer la cola y `productos` reconocer el
   // producto de cada lead. Iban sumados y no se sabía cuál pesaba.
   // `capped`: la lectura llegó al tope de 20.000 filas (27-11-2026); la pantalla lo avisa.
+  // La recarga parcial (28-11-2026, lib/leads-delta.ts) parte de la hora de
+  // ANTES de leer y del catálogo con que se reconoció el producto de cada tienda.
+  const deltaSince = new Date().toISOString();
+  const catalogVersions: Record<string, string> = {};
   const readPromise = load.timed("lista", getStoreLeadsRead(scope, view, leadsViewLimit(view)));
   const leadsPromise = readPromise
-    .then(({ rows }) => load.timed("productos", withProductOpeners(createAdminSupabase(), rows)));
+    .then(({ rows }) => load.timed("productos", withProductOpeners(createAdminSupabase(), rows, { versions: catalogVersions })));
   const userPromise = getCurrentUser();
   // El siguiente lead (MOM §11) se reserva solo a quien vende: quien solo
   // supervisa la cola no retiene leads por mirarla.
@@ -233,6 +238,18 @@ async function LeadsContent({
   load.done({ filas: leads.length, ...(queueCapped ? { tope: 1 } : {}) });
   const storeOrg = new Map(stores.map((s) => [s.id, s.org_id]));
   const markedLeads = withListaNegra(leads, listaNegra, storeOrg, (l) => l.phone);
+  const adDeclarations = Object.fromEntries(adProductMap);
+  // Con qué arranca la recarga parcial: la huella de la cola y de cada mapa que
+  // la acompaña. Solo «Por llamar», que es la que se manda entera.
+  const deltaState = inQueue && LEADS_DELTA_MODE !== "apagado"
+    ? buildLeadsDeltaState({
+      since: deltaSince,
+      rows: markedLeads,
+      maps: { adNames, waNumbers, adDeclarations, agentNames, priorCoverage, shopifyLocations, coverageRules },
+      listaNegra: listaNegraByLead(markedLeads, listaNegra !== null),
+      catalogs: catalogVersions,
+    })
+    : null;
 
   return (
     <LeadsBoard
@@ -253,7 +270,7 @@ async function LeadsContent({
       priorCoverage={priorCoverage}
       shopifyLocations={shopifyLocations}
       coverageRules={coverageRules}
-      adDeclarations={Object.fromEntries(adProductMap)}
+      adDeclarations={adDeclarations}
       currency={currency}
       timezone={timezone}
       insights={null}
@@ -268,6 +285,7 @@ async function LeadsContent({
       socialPending={socialPending ?? 0}
       leadsComplete={leadsViewLimit(view) === null}
       queueCapped={queueCapped}
+      deltaState={deltaState}
     />
   );
 }

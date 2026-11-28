@@ -1,0 +1,155 @@
+"use client";
+
+// La recarga parcial de «Por llamar» en el navegador (28-11-2026). Las reglas
+// están en lib/leads-delta.ts; aquí, pedir los cambios, mezclarlos, comprobar
+// la huella y anotar lo que pasó (`leads:delta`, solo números y códigos).
+
+import { reportClientPerformanceMetric } from "@/lib/client-performance";
+import {
+  createShadowComparer,
+  deltaMatches,
+  differingHashes,
+  mergeLeadsDelta,
+  type LeadsDeltaChanges,
+  type LeadsDeltaReason,
+  type LeadsDeltaState,
+} from "@/lib/leads-delta";
+import { loadLeadsQueueDelta } from "@/lib/leads-read-client";
+import { unpackRows } from "@/lib/packed-rows";
+import type { LeadRow } from "@/lib/types";
+
+/** La cola que el navegador da por buena: la del servidor, sin escrituras locales. */
+export interface LeadsDeltaBase {
+  rows: LeadRow[];
+  state: LeadsDeltaState;
+  /** Cuándo llegó la última cola ENTERA (para la recarga entera cada 30 min). */
+  fullAt: number;
+}
+
+export type LeadsDeltaOutcome =
+  | { ok: true; base: LeadsDeltaBase; changes: LeadsDeltaChanges; ms: number; kb: number }
+  | { ok: false; reason: LeadsDeltaReason; ms: number; kb: number; changed?: number; removed?: number };
+
+function sizeKb(value: unknown): number {
+  try {
+    return Math.round(JSON.stringify(value).length / 1024);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Pide los cambios desde `base` y los mezcla. Solo vale si la cola mezclada
+ * tiene la misma huella que la del servidor; si no, `{ ok: false }` y quien
+ * llama recarga la cola entera.
+ */
+export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase): Promise<LeadsDeltaOutcome> {
+  const startedAt = performance.now();
+  let response: Awaited<ReturnType<typeof loadLeadsQueueDelta>>;
+  try {
+    response = await loadLeadsQueueDelta(scope, {
+      since: base.state.since,
+      hashes: base.state.hashes,
+      catalogs: base.state.catalogs,
+    });
+  } catch {
+    return { ok: false, reason: "red", ms: performance.now() - startedAt, kb: 0 };
+  }
+  const ms = performance.now() - startedAt;
+  const kb = sizeKb(response);
+  if (!response || typeof response !== "object" || !("ok" in response)) return { ok: false, reason: "lectura", ms, kb };
+  if (!response.ok) return { ok: false, reason: response.reason, ms, kb };
+  const changes: LeadsDeltaChanges = { ...response, rows: unpackRows<LeadRow>(response.rows) };
+  const rows = mergeLeadsDelta(base.rows, changes);
+  if (!deltaMatches(rows, changes.digest)) {
+    return { ok: false, reason: "huella", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
+  }
+  return {
+    ok: true,
+    base: {
+      rows,
+      state: { since: changes.since, digest: changes.digest, hashes: changes.hashes, catalogs: changes.catalogs },
+      fullAt: base.fullAt,
+    },
+    changes,
+    ms,
+    kb,
+  };
+}
+
+/** Los nombres de columnas que caben en la medición (hasta 400 caracteres, enteros). */
+export function fieldList(fields: readonly string[]): string {
+  const kept: string[] = [];
+  let length = 0;
+  for (const field of fields) {
+    const next = length + (kept.length ? 1 : 0) + field.length;
+    if (next > 400) break;
+    kept.push(field);
+    length = next;
+  }
+  return kept.join(",");
+}
+
+export function reportLeadsDelta(mode: "sombra" | "activo", outcome: LeadsDeltaOutcome, extra: Record<string, number | boolean | string> = {}) {
+  reportClientPerformanceMetric("leads:delta", outcome.ms, {
+    deltaMode: mode,
+    deltaResult: outcome.ok ? "parcial" : "completa",
+    ...(outcome.ok ? {} : { deltaReason: outcome.reason }),
+    kb: outcome.kb,
+    ...(outcome.ok
+      ? { changed: outcome.changes.rows.length, removed: outcome.changes.removed.length, rows: outcome.base.rows.length, routed: outcome.changes.routed }
+      : {
+        ...(outcome.changed !== undefined ? { changed: outcome.changed } : {}),
+        ...(outcome.removed !== undefined ? { removed: outcome.removed } : {}),
+      }),
+    ...extra,
+  });
+}
+
+/** Leads por tramo de la comparación del modo sombra (~10 ms cada uno). */
+const SHADOW_COMPARE_STEP = 1_000;
+
+/**
+ * El modo sombra: la cola entera ya llegó (`fresh`) y la pantalla la muestra.
+ * Por detrás se arma la parcial desde la anterior (`prev`) y se compara con la
+ * entera. Nadie ve la parcial; queda la medición.
+ */
+export async function runLeadsShadow(
+  scope: string[],
+  prev: LeadsDeltaBase,
+  fresh: LeadsDeltaBase,
+  freshCounts: Record<string, number>,
+): Promise<void> {
+  const outcome = await fetchLeadsDelta(scope, prev);
+  if (!outcome.ok) {
+    reportLeadsDelta("sombra", outcome);
+    return;
+  }
+  // Fuera del camino de pintar y por tramos: la comparación recorre la cola entera.
+  const comparer = createShadowComparer(outcome.base.rows, outcome.changes.removed, fresh.state.since);
+  let compareMs = 0;
+  for (let at = 0; at < fresh.rows.length; at += SHADOW_COMPARE_STEP) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const stepStartedAt = performance.now();
+    comparer.add(fresh.rows.slice(at, at + SHADOW_COMPARE_STEP));
+    compareMs += performance.now() - stepStartedAt;
+  }
+  const finishStartedAt = performance.now();
+  const diff = comparer.finish(fresh.rows);
+  compareMs += performance.now() - finishStartedAt;
+  const maps = differingHashes(fresh.state.hashes, outcome.changes.hashes);
+  const counts = outcome.changes.snapshot.counts;
+  const countsEqual = Object.keys(freshCounts).every((key) => freshCounts[key] === counts[key]);
+  reportLeadsDelta("sombra", outcome, {
+    same: diff.same,
+    timing: diff.timing,
+    content: diff.content,
+    stale: diff.stale,
+    missing: diff.missing,
+    extra: diff.extra,
+    fields: fieldList(diff.fields),
+    maps: maps.join(","),
+    countsEqual,
+    compareMs: Math.round(compareMs),
+  });
+}
