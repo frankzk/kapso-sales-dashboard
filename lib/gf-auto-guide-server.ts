@@ -40,7 +40,7 @@ import { loadCompanionRides } from "@/lib/order-companion-access";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import { allCourierRows, courierRowsByIds } from "@/lib/courier-flow";
 import { CUSTOMER_PAYMENT_KINDS } from "@/lib/pending-voucher";
-import { wooTerritorio } from "@/lib/woo-territorio";
+import { courierUbigeo } from "@/lib/woo-territorio";
 import { formatLimaDateTime } from "@/lib/automations-catalog";
 import {
   GF_AUTO_FAILED,
@@ -277,7 +277,7 @@ async function previewGfGuide(
   }));
   const built = buildGfOrderInput({
     externalId, customerName: row.customer_name, customerPhone: row.customer_phone, district: row.district,
-    ubigeo: wooTerritorio(order.data.raw)?.code ?? null, address: row.address ?? null, reference: row.reference ?? null,
+    ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }), address: row.address ?? null, reference: row.reference ?? null,
     latitude: row.latitude ?? null, longitude: row.longitude ?? null, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).

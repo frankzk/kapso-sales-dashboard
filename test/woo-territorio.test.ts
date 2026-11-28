@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   WOO_TERRITORIO_META_KEY,
   territorioForOrder,
+  courierUbigeo,
   territorioRegion,
   wooTerritorio,
   type WooTerritorio,
@@ -116,6 +117,22 @@ describe("territorioRegion: el departamento como lo guarda Kapta (las dos Limas)
   it("los demás, con su grafía canónica", () => {
     expect(territorioRegion({ code: "120101", department: "Junin", province: "Huancayo", district: "Huancayo" })).toBe("Junín");
     expect(territorioRegion({ code: "050101", department: "Ayacucho", province: "Huamanga", district: "Ayacucho" })).toBe("Ayacucho");
+  });
+});
+
+describe("courierUbigeo: el ubigeo que va a GF Courier (owner, 28-11-2026, #KP209659)", () => {
+  // La clienta eligió Santa Rosa en la web; el equipo lo corrigió a San Martín de Porres. Datos de ubicación FICTICIOS.
+  const santaRosa = raw({ codigo: "150139", region: "Lima", provincia: "Lima", distrito: "Santa Rosa" });
+  it("con el distrito corregido no va el ubigeo de la web: GF resuelve el nombre («SMP», «san martin de porres»)", () => {
+    expect(courierUbigeo(santaRosa, { region: "Lima", district: "san martin de porres" })).toBeNull();
+    expect(courierUbigeo(santaRosa, { region: "Lima", district: "SMP" })).toBeNull();
+  });
+  it("si el distrito sigue siendo el de la web, va su ubigeo", () => {
+    expect(courierUbigeo(santaRosa, { region: "Lima", district: "Santa Rosa" })).toBe("150139");
+    expect(courierUbigeo(santaRosa, { region: null, district: null })).toBe("150139");
+  });
+  it("sin ubigeo de la web, nada", () => {
+    expect(courierUbigeo(raw(null), { region: "Lima", district: "Surco" })).toBeNull();
   });
 });
 

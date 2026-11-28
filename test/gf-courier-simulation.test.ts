@@ -160,7 +160,7 @@ describe("el mismo cuerpo que la creación, y solo lectura", () => {
       '.in("kind", [...CUSTOMER_PAYMENT_KINDS]).eq("validation_status", "validado")',
       "const sequence = (shipments.data ?? []).length + 1;",
       "sequence > 1 ? `-S${sequence}` : \"\"",
-      "ubigeo: wooTerritorio(order.data.raw)?.code ?? null",
+      "ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }),",
       "(row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)",
       "await reproAgreedGfDay(admin, orderId)",
       "buildGfOrderInput({",

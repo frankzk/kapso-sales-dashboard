@@ -243,7 +243,7 @@ describe("Simulación: dice qué guía habría creado, sin crear nada afuera", (
       '.in("kind", [...CUSTOMER_PAYMENT_KINDS]).eq("validation_status", "validado")',
       "const sequence = (shipments.data ?? []).length + 1;",
       "sequence > 1 ? `-S${sequence}` : \"\"",
-      "ubigeo: wooTerritorio(order.data.raw)?.code ?? null",
+      "ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }),",
       "buildGfOrderInput({",
     ]) {
       expect(core, `creación: ${piece}`).toContain(piece);
