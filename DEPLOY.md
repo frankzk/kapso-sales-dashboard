@@ -111,6 +111,34 @@ nuevas) hasta aplicarla. Por eso, la migración primero.
   en su cola y la que agendó ya no lo toma. En el historial queda la línea
   «Cita (…) reasignada de X a Y por Z».
 
+### 28-11-2026 · Leads: recarga parcial de «Por llamar», en modo sombra (sin migración, etapa B)
+
+Sin migración, variables ni crons. **Sale en modo sombra: la pantalla sigue recargando la cola entera, como hoy.**
+
+Por qué: 9 de cada 10 lecturas de la cola eran recargas automáticas (cada 5 min por pestaña), y cada una bajaba la
+cola entera (~13.600 leads, 2,9 MB por la red con «Todas»). En 5 minutos cambian ~290 (medido el 28-11). La recarga
+parcial trae solo esos, más la **huella** de la cola del servidor (qué leads y en qué versión, `updated_at`). Si la
+lista mezclada en el navegador no tiene la misma huella —un lead que el reparto ocultó o soltó, uno borrado, un
+guardado larguísimo—, o cambió el catálogo, o falla cualquier lectura, se recarga entera. Los mapas que acompañan a
+la cola (anuncios, números, asesoras, coberturas, lista negra) se recalculan enteros y viajan solo si su huella
+cambió. Detalle en `lib/leads-delta.ts`.
+
+- Modo (`LEADS_DELTA_MODE`): **«sombra»**. Después de cada recarga entera, el navegador arma la parcial por detrás
+  (desde la anterior), la compara con la entera y deja `leads:delta`. Nadie ve la parcial. Se pasa a «activo» en
+  un cambio aparte, solo con un día de sombra sin diferencias y con el visto bueno del owner.
+- Lo que sí cambia ya: la cola trae `updated_at` (~3 % más), la página calcula la huella, y por cada recarga entera
+  sale una lectura parcial más (ocho columnas de la cola entera, ~55 ms de base para lo que cambió en cualquier
+  estado, las cuarenta y ocho solo de lo cambiado).
+- Código: `lib/leads-delta.ts` (huella, mezcla, comparación), `lib/leads-delta-server.ts` (la lectura),
+  `lib/leads-delta-client.ts` (navegador y medición), `loadLeadsQueueDelta` en `app/dashboard/leads/actions.ts`
+  y `app/api/leads/read/route.ts`, `components/leads.tsx`, `app/dashboard/leads/page.tsx`,
+  `lib/lead-queue-order.ts` (el orden de «Por llamar», ahora compartido).
+- Pruebas: `test/leads-delta.test.ts` y `test/leads-delta-server.test.ts` (base simulada: leads editados, nuevos,
+  que salen, ocultados o soltados por el reparto, borrados, guardados en el borde y fuera del margen).
+- Verificar, en Vercel → Logs, buscando `leads:delta`: `deltaMode: "sombra"`. Lo que importa: `same: true` en todas
+  las de `deltaResult: "parcial"` (y `content`, `stale`, `missing`, `extra` en 0); cuántas salen «completa» y por
+  qué (`deltaReason`); y `kb` de la parcial frente a los ~14.000 de la entera.
+
 ### 27-11-2026 · La ficha dice por dónde llegó la clienta: «Llegó por · Correo · black_friday_2026» (sin migración, MOM §3)
 
 Debajo de «Origen», el cajón del Master muestra **Llegó por**, leído de las

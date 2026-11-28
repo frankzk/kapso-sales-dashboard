@@ -19,6 +19,21 @@ const schemas = {
   // el código viejo una respuesta de forma nueva.
   loadLeadsInsightsPanel: z.tuple([scope, z.string().min(1).max(100)]),
   pollLeadsQueue: z.tuple([scope]),
+  // La recarga parcial de «Por llamar» (28-11-2026): la base y sus huellas, nada más.
+  loadLeadsQueueDelta: z.tuple([scope, z.object({
+    since: z.string().datetime({ offset: true }),
+    hashes: z.object({
+      adNames: z.string().max(40),
+      waNumbers: z.string().max(40),
+      adDeclarations: z.string().max(40),
+      agentNames: z.string().max(40),
+      priorCoverage: z.string().max(40),
+      shopifyLocations: z.string().max(40),
+      coverageRules: z.string().max(40),
+      listaNegra: z.string().max(40),
+    }).strict(),
+    catalogs: z.record(uuid, z.string().max(40)).refine((value) => Object.keys(value).length <= 100),
+  }).strict()]),
   searchLeads: z.tuple([scope, z.string().max(200)]),
   loadLeadsForAudience: z.tuple([scope, z.enum(["por_llamar", "handoff", "yape", "seguimientos", "ganados", "perdidos"])]),
   listLeadTemplates: lead,

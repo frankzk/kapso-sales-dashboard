@@ -48,6 +48,8 @@ import {
 } from "@/lib/lead-urgency";
 import type { LeadsInsights } from "@/lib/leads-insights";
 import { FORCED_REFRESH_MS, decideQueueRefresh } from "@/lib/leads-live-refresh";
+import { LEADS_DELTA_MODE, LEADS_FULL_REFRESH_MS, type LeadsDeltaState, type LeadsSideMaps } from "@/lib/leads-delta";
+import { fetchLeadsDelta, reportLeadsDelta, runLeadsShadow, type LeadsDeltaBase } from "@/lib/leads-delta-client";
 import { patchLeadRows, patchLeadCounts } from "@/lib/leads-local-update";
 import {
   buildMetaAudienceCsv,
@@ -500,13 +502,13 @@ export function LeadsBoard({
   counts: serverCounts,
   queueSignature,
   leads: serverLeadsWire,
-  adNames,
-  adDeclarations,
-  waNumbers,
-  agentNames,
-  priorCoverage,
-  shopifyLocations,
-  coverageRules,
+  adNames: adNamesProp,
+  adDeclarations: adDeclarationsProp,
+  waNumbers: waNumbersProp,
+  agentNames: agentNamesProp,
+  priorCoverage: priorCoverageProp,
+  shopifyLocations: shopifyLocationsProp,
+  coverageRules: coverageRulesProp,
   currency,
   timezone,
   insights,
@@ -521,9 +523,10 @@ export function LeadsBoard({
   scope,
   allStoresAvailable = false,
   canHoldNext = false,
-  routingLabel,
-  socialPending = 0,
+  routingLabel: routingLabelProp,
+  socialPending: socialPendingProp = 0,
   queueCapped = false,
+  deltaState = null,
 }: {
   stores: StoreSummary[];
   /** Id de la tienda activa, o ALL_STORES cuando la vista es combinada. */
@@ -575,6 +578,8 @@ export function LeadsBoard({
   routingLabel?: string;
   /** La lectura llegó al tope de 20.000 filas: faltan leads en la lista y en los conteos (27-11-2026). */
   queueCapped?: boolean;
+  /** Con qué arranca la recarga parcial de «Por llamar» (lib/leads-delta.ts). */
+  deltaState?: LeadsDeltaState | null;
 }) {
   // La cola llega empaquetada (27-11-2026): se rearma una vez por llegada, y la
   // misma lista mientras no llegue otra.
@@ -589,6 +594,47 @@ export function LeadsBoard({
     setBoard({ sourceLeads: serverLeads, sourceCounts: serverCounts, leads: serverLeads, counts: serverCounts });
   }
   const { counts } = board;
+  // La recarga parcial de «Por llamar» (28-11-2026, lib/leads-delta.ts). Lo que
+  // trae una recarga parcial vale mientras no llegue otra cola entera: los mapas
+  // y la cabecera se leen de aquí si son de la cola vigente, si no de la página.
+  const [live, setLive] = useState<{
+    source: LeadRow[];
+    maps: Partial<LeadsSideMaps>;
+    routingLabel: string | null;
+    socialPending: number;
+  } | null>(null);
+  const liveNow = live && live.source === serverLeads ? live : null;
+  const liveMap = <T,>(name: keyof LeadsSideMaps, fallback: T): T =>
+    liveNow && name in liveNow.maps ? (liveNow.maps[name] as T) : fallback;
+  const adNames = liveMap("adNames", adNamesProp);
+  const adDeclarations = liveMap("adDeclarations", adDeclarationsProp);
+  const waNumbers = liveMap("waNumbers", waNumbersProp);
+  const agentNames = liveMap("agentNames", agentNamesProp);
+  const priorCoverage = liveMap("priorCoverage", priorCoverageProp);
+  const shopifyLocations = liveMap("shopifyLocations", shopifyLocationsProp);
+  const coverageRules = liveMap("coverageRules", coverageRulesProp);
+  const routingLabel = liveNow ? (liveNow.routingLabel ?? undefined) : routingLabelProp;
+  const socialPending = liveNow ? liveNow.socialPending : socialPendingProp;
+  // La cola que se da por buena: la del servidor, sin escrituras locales. La
+  // pone cada cola entera y la avanza cada recarga parcial que cuadra.
+  const deltaBaseRef = useRef<LeadsDeltaBase | null>(null);
+  const shadowBusyRef = useRef(false);
+  const serverCountsRef = useRef(serverCounts);
+  serverCountsRef.current = serverCounts;
+  useEffect(() => {
+    const prev = deltaBaseRef.current;
+    const fresh: LeadsDeltaBase | null = deltaState ? { rows: serverLeads, state: deltaState, fullAt: Date.now() } : null;
+    deltaBaseRef.current = fresh;
+    // Modo sombra: con cada cola entera que llega, la parcial se arma por detrás
+    // desde la anterior y se compara. Una a la vez; la pantalla no cambia.
+    if (LEADS_DELTA_MODE !== "sombra" || view !== "por_llamar" || !prev || !fresh || shadowBusyRef.current) return;
+    shadowBusyRef.current = true;
+    void runLeadsShadow(scope, prev, fresh, { ...serverCountsRef.current })
+      .catch(() => undefined)
+      .finally(() => { shadowBusyRef.current = false; });
+    // `scope` y `view` no cambian sin remontar el tablero (key de la página).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverLeads, deltaState]);
   // La lista del día (0338, owner 13-11-2026): a quien tiene «Leads por día»
   // en Equipo, «Por llamar» le muestra solo sus N más prioritarios repartidos
   // por sus porcentajes (lib/lead-daily-list.ts). Es una vista compartida: se
@@ -840,6 +886,40 @@ export function LeadsBoard({
   useEffect(() => {
     countsRef.current = serverCounts;
   }, [serverCounts]);
+  // Recargar la cola (28-11-2026). Con la recarga parcial encendida («activo»)
+  // y una cola entera de hace menos de 30 minutos, se piden solo los cambios;
+  // si no cuadran con la huella del servidor, o algo falla, la cola entera como
+  // siempre. En «sombra» y «apagado», siempre la entera.
+  const refreshQueueRef = useRef<() => void>(() => router.refresh());
+  refreshQueueRef.current = () => {
+    const base = deltaBaseRef.current;
+    if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base || Date.now() - base.fullAt >= LEADS_FULL_REFRESH_MS) {
+      router.refresh();
+      return;
+    }
+    const source = serverLeads;
+    void fetchLeadsDelta(scope, base).then((outcome) => {
+      // Llegó otra cola (entera o parcial) mientras tanto: esta ya no vale.
+      if (deltaBaseRef.current !== base) return;
+      reportLeadsDelta("activo", outcome);
+      if (!outcome.ok) {
+        router.refresh();
+        return;
+      }
+      const { changes } = outcome;
+      deltaBaseRef.current = outcome.base;
+      // Como una recarga entera: la cola del servidor reemplaza las escrituras locales.
+      setBoard((b) => ({ ...b, leads: outcome.base.rows, counts: changes.snapshot.counts as LeadCounts }));
+      setLive((prev) => ({
+        source,
+        maps: { ...(prev && prev.source === source ? prev.maps : {}), ...changes.maps },
+        routingLabel: changes.routingLabel,
+        socialPending: changes.socialPending,
+      }));
+      signatureRef.current = changes.snapshot.signature;
+      countsRef.current = changes.snapshot.counts as LeadCounts;
+    });
+  };
   useEffect(() => {
     let alive = true;
     let lastRefreshAt = Date.now();
@@ -851,7 +931,7 @@ export function LeadsBoard({
         const now = Date.now();
         if (now - lastRefreshAt >= FORCED_REFRESH_MS) {
           lastRefreshAt = now;
-          router.refresh();
+          refreshQueueRef.current();
           return;
         }
         const next = await pollLeadsQueue(scope).catch(() => null);
@@ -871,7 +951,7 @@ export function LeadsBoard({
         signatureRef.current = next.signature;
         countsRef.current = next.counts;
         lastRefreshAt = Date.now();
-        router.refresh();
+        refreshQueueRef.current();
       } finally {
         inFlight = false;
       }
