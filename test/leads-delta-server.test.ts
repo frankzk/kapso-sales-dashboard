@@ -281,3 +281,35 @@ describe("cuando no puede asegurar la misma cola, pide la entera", () => {
       .toEqual({ ok: false, reason: "alcance" });
   });
 });
+
+describe("la línea de tiempos de la lectura parcial", () => {
+  const lineOf = (calls: unknown[][]) => {
+    const line = calls.map((c) => String(c[0])).find((l) => l.startsWith("[leads-parcial] carga "));
+    return line ? (JSON.parse(line.slice("[leads-parcial] carga ".length)) as Record<string, unknown>) : null;
+  };
+
+  it("deja una línea por lectura, con sus etapas y solo números", async () => {
+    const spy = vi.spyOn(console, "info").mockImplementation(() => {});
+    const base = page(T0);
+    touch(3, T0 + 60_000, { name: "editado" });
+    await delta(base, T0 + 5 * 60_000);
+    const data = lineOf(spy.mock.calls);
+    spy.mockRestore();
+    expect(data).not.toBeNull();
+    for (const stage of ["versiones", "cambios", "reparto", "cola", "coberturaAnterior", "filas", "listaNegra", "catalogos", "anuncios", "productos"]) {
+      expect(data).toHaveProperty(stage);
+    }
+    expect(Object.values(data!).every((v) => typeof v === "number")).toBe(true);
+    expect(data).toMatchObject({ cambiados: 1, filas: 60 });
+  });
+
+  it("la que pide la cola entera deja el motivo como conteo", async () => {
+    const spy = vi.spyOn(console, "info").mockImplementation(() => {});
+    const base = page(T0);
+    db.catalogs.set(STORE, "nuevo");
+    await delta(base, T0 + 5 * 60_000);
+    const data = lineOf(spy.mock.calls);
+    spy.mockRestore();
+    expect(data).toMatchObject({ entera_catalogo: 1 });
+  });
+});

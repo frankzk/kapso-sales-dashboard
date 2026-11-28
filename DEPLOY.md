@@ -128,6 +128,22 @@ entrega, y el resto antes de recoger en Shalom. El pedido real llega con las met
 - Verificación: el primer pedido con adelanto web en Kenku → en Kapta,
   «Diferencia pendiente» con el comprobante «Adelanto pagado en la web con Flow».
 
+### 28-11-2026 · Leads: la lectura parcial deja sus tiempos y no espera lo que no necesita (sin migración)
+
+Sin migración, variables ni crons. No cambia lo que se ve (la recarga parcial sigue en sombra) ni lo que devuelve.
+
+Medido la primera hora en sombra: las parciales coincidieron con la entera (`same: true`, cero diferencias), pero la
+lectura tardaba 1,2–5,2 s en el servidor contra ~2 s de la entera, sin etapas para saber qué esperaba. Ahora:
+
+- Deja `[leads-parcial] carga {…}` como la entera: `versiones`, `cambios`, `reparto`, `cola`, `filas`, `listaNegra`,
+  `catalogos`, `anuncios`, `productos`… y `filas`, `cambiados`, `quitados`. Si pide la entera, `entera_<motivo>: 1`.
+- Lo que no hace falta para saber qué cambió (conteos, coberturas, redes, catálogo) empieza al principio y se
+  recoge al final; antes la segunda tanda de lecturas lo esperaba entero.
+- Código: `lib/leads-delta-server.ts`. Pruebas: `test/leads-delta-server.test.ts` (la línea).
+
+Verificar, en Vercel → Logs, buscando `[leads-parcial] carga`: qué etapa pesa, y que `leads.read`
+(`loadLeadsQueueDelta`) baje.
+
 ### 28-11-2026 · Leads: recarga parcial de «Por llamar», en modo sombra (sin migración, etapa B)
 
 Sin migración, variables ni crons. **Sale en modo sombra: la pantalla sigue recargando la cola entera, como hoy.**
