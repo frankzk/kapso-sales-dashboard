@@ -85,6 +85,15 @@ export const zernio = {
   replyToComment: (postId: string, body: { accountId: string; commentId: string; message: string }, idempotencyKey: string) =>
     call<{ success?: boolean; data?: { commentId?: string; isReply?: boolean } }>(
       "POST", `/v1/inbox/comments/${encodeURIComponent(postId)}`, { body, idempotencyKey }),
+  /**
+   * El anuncio cuya publicación es `effectiveObjectStoryId` (`{pageId}_{postId}`, la
+   * misma `platformPostId` del comentario) o `effectiveInstagramMediaId`. Sirve para
+   * las publicaciones oscuras: Zernio no manda el id del anuncio en el comentario.
+   * Necesita la cuenta de anuncios de Meta conectada en Zernio (422/403 si no).
+   */
+  listAdsByPost: (q: { effectiveObjectStoryId?: string; effectiveInstagramMediaId?: string }) =>
+    call<{ ads?: Array<{ _id: string; platformAdId?: string | null; name?: string | null; platform?: string | null }> }>(
+      "GET", "/v1/ads", { query: { ...q, view: "summary", limit: 5 } }),
   /** Respuesta por privado: una sola por comentario y dentro de 7 días (Meta). Zernio no acepta llave de idempotencia aquí. */
   privateReply: (postId: string, commentId: string, body: { accountId: string; message: string }) =>
     call<{ status?: string; messageId?: string; commentId?: string }>(

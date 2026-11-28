@@ -18096,8 +18096,17 @@ estructurada (`lib/social-ai.ts`, `lib/social-ai-server.ts`):
   por el webhook y la IA los responde (público y privado). De 190 comentarios
   recibidos, 179 son de **publicaciones oscuras de anuncios** (`comment.ad.isDarkPost`)
   y Zernio **no manda el id del anuncio** (solo en 2): sin él no se puede usar
-  «Producto por anuncio». Mientras tanto la IA identifica el producto por el
-  texto de la publicación (`post.content`) y el catálogo completo.
+  «Producto por anuncio». **Kapta busca el anuncio por la publicación**
+  (`lib/social-ads.ts`; soporte de Zernio, 28-11-2026): con la `platformPostId`
+  del comentario (`{pageId}_{postId}`, la publicación oscura) pide
+  `GET /v1/ads?effectiveObjectStoryId=…` y guarda el id de Meta del anuncio en
+  `social_threads.ad_id`, antes de que responda la IA. Así el hilo se marca
+  «Anuncio» y la IA usa el producto declarado y su precio. Otro comentario de la
+  misma publicación reutiliza el anuncio encontrado; una publicación sin anuncio
+  no se vuelve a preguntar en una hora. «Sincronizar redes» completa los
+  comentarios anteriores. Necesita la **cuenta de anuncios de Meta conectada en
+  Zernio** (con `ads_read`); sin ella Zernio responde 422/403, el hilo queda sin
+  anuncio y la IA se guía por el texto de la publicación y el catálogo completo.
 
 Implementación: `lib/zernio.ts` (cliente), `lib/social-inbox.ts` (lectura de
 avisos y plazos de Meta, puro), `lib/zernio-signature.ts`,
