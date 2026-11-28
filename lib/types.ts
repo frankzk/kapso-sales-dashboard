@@ -330,6 +330,10 @@ export interface LeadRow {
    *  columna no existe. */
   contact_opt_out_at?: string | null;
   created_at?: string;
+  /**
+   * La versión del lead: `leads_touch` la pone en cada cambio. La trae la cola
+   * del tablero para la recarga parcial de «Por llamar» (lib/leads-delta.ts).
+   */
   updated_at?: string;
 }
 

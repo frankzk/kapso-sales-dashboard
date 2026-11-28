@@ -434,6 +434,24 @@ Por etapas, cada una sale sola y se mide:
    filtro tarda lo que una consulta (~0,3–0,5 s) en vez de ser instantáneo;
    Ventana, Edad y la hora de oro se recalculan al pedirlas, no cada minuto.
 
+**B. Recargas que solo traen lo que cambió (28-11-2026, owner: «si no hay
+riesgos, haz todo»).** Antes de la etapa 3, porque ataca lo que más pesa sin
+tocar ninguna regla: 9 de cada 10 lecturas de la cola son recargas
+automáticas, y en 5 minutos cambian ~290 de ~13.600 leads (2 %).
+- Cada lead trae su versión (`updated_at`, que `leads_touch` sube en cada
+  cambio). La recarga parcial trae los cambiados, los que salieron y la huella
+  de la cola del servidor; si la lista mezclada no da la misma huella, se
+  recarga entera. Los mapas laterales viajan solo si su huella cambió; un
+  catálogo distinto o cualquier lectura que falle, la entera.
+- Medido con 13.600 leads de 50 columnas: mezclar ~30 ms y la huella ~20 ms en
+  el navegador. En la base, lo que cambió en cualquier estado ~55 ms sin
+  índice nuevo (recorre las ~100.000 filas en memoria).
+- Sale en **modo sombra**: la pantalla sigue con la entera y la parcial se
+  compara por detrás (`leads:delta`). Se enciende solo con un día sin
+  diferencias. Sigue sin resolver el tope de 20.000 (la cola crecía ~350 por
+  día el 27-11): subirlo o una regla para los leads quietos es decisión del
+  owner.
+
 ### Siguiente paso propuesto
 
 1. Medir un día con lo que ya está en producción (desde el 25-11-2026).
