@@ -85,6 +85,32 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 28-11-2026 · Leads: coordinación reasigna o suelta la cita de otra asesora (0358, MOM «Bloques por asesora»)
+
+**Migración 0358** (`db/migrations/0358_lead_appointment_reassign.sql`), a mano, **antes del código**:
+
+```bash
+psql "$DATABASE_URL" -f db/migrations/0358_lead_appointment_reassign.sql
+```
+
+Agrega a `leads` tres columnas que nacen vacías (`appointment_holder`,
+`appointment_holder_for`, `appointment_holder_since`), la tabla
+`lead_appointment_reassignments` (solo el servidor) y las funciones
+`lead_appointment_booking` y `reassign_lead_appointment`. Reescribe
+`lead_routing_scope` y `lead_manual_take_check` con su cuerpo de la 0351 letra a
+letra, más la dueña reasignada. Sin índices nuevos y sin tocar filas: mientras
+nadie reasigne, la cola da lo mismo que antes. Correrla otra vez no cambia nada.
+Si el código sale antes: el botón dice que no pudo, el aviso no dice cuándo se
+suelta la cita y el aviso «Tu cliente respondió» deja de salir (lee las columnas
+nuevas) hasta aplicarla. Por eso, la migración primero.
+
+- Permiso nuevo «Reasignar citas de leads» (`leads.reassign`): dueño, admin y
+  Supervisión lo traen; se concede persona por persona en Equipo.
+- Verificar: con un lead que tenga la cita de otra asesora, abrir su ficha →
+  «Cita con X» con «Reasignar cita». Pasarla a otra asesora → a ella le aparece
+  en su cola y la que agendó ya no lo toma. En el historial queda la línea
+  «Cita (…) reasignada de X a Y por Z».
+
 ### 27-11-2026 · La ficha dice por dónde llegó la clienta: «Llegó por · Correo · black_friday_2026» (sin migración, MOM §3)
 
 Debajo de «Origen», el cajón del Master muestra **Llegó por**, leído de las

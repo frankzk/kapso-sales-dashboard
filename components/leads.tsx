@@ -106,7 +106,8 @@ import {
   resolveHandoff,
 } from "@/app/dashboard/leads/actions";
 import { claveAnuncio, handleDeAnuncioPara, type AdDeclaration } from "@/lib/ad-products";
-import { takeLeadManually } from "@/app/dashboard/leads/manual-take-actions";
+import { takeLeadManually, type ReassignOffer } from "@/app/dashboard/leads/manual-take-actions";
+import { LeadReassignButton } from "@/components/lead-reassign";
 import { cn } from "@/components/ui";
 import {
   AttentionPill,
@@ -637,6 +638,9 @@ export function LeadsBoard({
   // freeze every "Tomar / Ver" button, which is why it's not a shared transition.
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  // 0358: la cita de otra asesora, cuando quien mira puede reasignarla.
+  const [reassignOffer, setReassignOffer] = useState<ReassignOffer | null>(null);
+  const [reassignDone, setReassignDone] = useState<string | null>(null);
   // Drawer is client-state driven: it opens instantly from the row we already
   // have; the claim + call history load in the background (no page navigation).
   const [selected, setSelected] = useState<LeadRow | null>(null);
@@ -955,6 +959,8 @@ export function LeadsBoard({
     activeLeadIdRef.current = leadId;
     setBanner(null);
     setSelected(previa ?? null);
+    setReassignOffer(null);
+    setReassignDone(null);
     setCalls(null);
     setHistory(null);
     setOpeningId(leadId); // disable only this row's button while the claim loads
@@ -962,7 +968,7 @@ export function LeadsBoard({
       if (previa?.manual_take_required) {
         const taken = await takeLeadManually(leadId, "busqueda");
         if (taken.error) {
-          setBanner(taken.error); setSelected(null); activeLeadIdRef.current = null;
+          setBanner(taken.error); setReassignOffer(taken.reassign ?? null); setSelected(null); activeLeadIdRef.current = null;
           return false;
         }
       }
@@ -2113,6 +2119,11 @@ export function LeadsBoard({
           {banner}
         </Banner>
       )}
+      {reassignDone && (
+        <Banner tone="ok" role="status" title="Cita reasignada">
+          {reassignDone}
+        </Banner>
+      )}
 
       {/* EL MISMO AVISO, FLOTANDO. El de arriba es el registro, pero vive en la
           cabecera: quien pincha una fila cincuenta más abajo no lo ve, y solo
@@ -2140,6 +2151,20 @@ export function LeadsBoard({
               <p id="lead-claim-refused-text" className="text-sm text-slate-800">
                 {banner}
               </p>
+              {reassignOffer && (
+                <div className="mt-3">
+                  <LeadReassignButton
+                    leadId={reassignOffer.leadId}
+                    holderName={reassignOffer.holderName}
+                    onDone={(message) => {
+                      setBanner(null);
+                      setReassignOffer(null);
+                      setReassignDone(message);
+                      router.refresh();
+                    }}
+                  />
+                </div>
+              )}
               <button
                 ref={bannerDismissRef}
                 type="button"

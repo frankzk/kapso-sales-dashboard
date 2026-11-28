@@ -19,6 +19,11 @@
  * cita ya esté vencida (`respondio`); cada mensaje nuevo vuelve a contar. Kapta
  * se lo avisa con un aviso flotante (`components/callback-return-alerts.tsx`).
  *
+ * Desde la 0358 (owner, 28-11-2026) coordinación puede reasignar la cita a otra
+ * asesora o soltarla (`leads.appointment_holder*`): con la cita reasignada,
+ * `bookedAt` es la reasignación (o la llamada, si es posterior), así que solo un
+ * mensaje de la clienta POSTERIOR a la reasignación la suelta.
+ *
  * Suelta, el lead sigue el reparto normal. La cita no se borra: solo deja de
  * reservar. Esta función es el espejo puro de `appointment_released` en
  * `lead_routing_scope` (db/migrations/0322_lead_appointment_release.sql), que

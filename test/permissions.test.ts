@@ -86,12 +86,12 @@ describe("los permisos de concesión individual salen de UNA lista", () => {
       const withAdmin = "withAdminRole" in entry && entry.withAdminRole === true;
       expect(permissionsFor(["admin"]).has(entry.permission), entry.permission).toBe(withAdmin);
     }
-    // Hoy las excepciones son exportar, anular pedidos de WooCommerce y la
-    // Lista negra (que owner y admin ya tenían): los financieros siguen fuera
-    // del rol.
+    // Hoy las excepciones son exportar, anular pedidos de WooCommerce, la
+    // Lista negra y reasignar citas de leads (0358), que owner y admin ya
+    // tenían: los financieros siguen fuera del rol.
     expect(
       GRANTED_ONE_BY_ONE.filter((e) => "withAdminRole" in e && e.withAdminRole).map((e) => e.permission),
-    ).toEqual(["data.export", "orders.cancel_woo", "prepay_list.manage"]);
+    ).toEqual(["data.export", "orders.cancel_woo", "prepay_list.manage", "leads.reassign"]);
   });
 
   it("y el owner los conserva todos, por continuidad", () => {

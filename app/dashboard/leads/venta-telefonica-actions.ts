@@ -20,7 +20,7 @@ import { getAccessibleStores } from "@/lib/access";
 import { normalizePhone } from "@/lib/phone";
 import { getPedidosRecientesPorTelefono } from "@/lib/leads-access";
 import { avisoDuplicado, type AvisoDuplicado } from "@/lib/pedido-duplicado";
-import { takeLeadManually } from "./manual-take-actions";
+import { takeLeadManually, type ReassignOffer } from "./manual-take-actions";
 import {
   VENTANA_CANDIDATOS_MS,
   ordenarCandidatos,
@@ -40,6 +40,8 @@ export interface ClienteParaVenta {
   candidatos?: CandidatoSinNumero[];
   takeError?: string;
   manualTakeRequired?: boolean;
+  /** 0358: otra asesora tiene la cita y quien mira puede reasignarla. */
+  reassign?: ReassignOffer;
 }
 
 /**
@@ -95,6 +97,7 @@ export async function consultarClientePorTelefono(
     candidatos,
     takeError: access?.error,
     manualTakeRequired: access?.manualException,
+    ...(access?.reassign ? { reassign: access.reassign } : {}),
   };
 }
 
@@ -156,7 +159,9 @@ export async function abrirClienteParaVenta(input: {
   if (!previo.ok) return previo;
   if (previo.leadId) {
     const taken = await takeLeadManually(previo.leadId, "venta_telefonica");
-    return taken.error ? { ...previo, ok: false, error: taken.error } : { ...previo, takeError: undefined };
+    return taken.error
+      ? { ...previo, ok: false, error: taken.error, takeError: undefined, reassign: taken.reassign }
+      : { ...previo, takeError: undefined, reassign: undefined };
   }
 
   const tel = normalizePhone(input.phone)!;
