@@ -69,7 +69,7 @@ describe("cómo se lee la respuesta", () => {
     expect(r).toEqual({ publicText: null, privateText: "¡Hola! Somos tienda en línea con envío a domicilio.", skip: false });
   });
   it("omitir (solo emojis o etiquetas)", () => {
-    expect(parseAiReply('{"omitir":true,"publico":"","privado":""}', "comment", WA)).toEqual({ publicText: null, privateText: null, skip: true });
+    expect(parseAiReply('{"omitir":true,"publico":"","privado":""}', "comment", WA)).toEqual({ publicText: null, privateText: null, skip: true, moderation: "ok" });
   });
   it("sin JSON, null (se cae a los textos fijos)", () => {
     expect(parseAiReply("lo siento", "dm", WA)).toBeNull();
@@ -190,7 +190,7 @@ describe("nada se queda colgado en «Por responder» (26-11-2026)", () => {
   });
   it("lo omitido y lo que Meta rechaza con #551 sale de «Por responder»", () => {
     const src = read("lib/social-auto-server.ts");
-    expect(src).toContain("if (draft?.skip) { await resolveSkipped(admin, thread.id);");
+    expect(src).toMatch(/if \(draft\?\.skip\) \{[\s\S]{0,400}await resolveSkipped\(admin, thread\.id\);/);
     expect(src).toContain("isPersonUnavailable(error)");
     expect(src).toContain("await personUnavailableBefore(admin, thread.id)");
     expect(isPersonUnavailable("Zernio no lo envió: (#551) Esta persona no está disponible en este momento.")).toBe(true);
@@ -207,6 +207,29 @@ describe("el catálogo completo (28-11-2026)", () => {
     expect(src).toContain("per_page: 100, page");
     expect(src).toContain("CATALOG_MAX_PAGES = 5");
     expect(src).toContain("const keep = hit?.items ?? [];");
+  });
+});
+
+describe("ocultar insultos y spam, nunca quejas (owner, 28-11-2026, opción B)", () => {
+  it("el modelo clasifica y una queja dura no es insulto", () => {
+    const sys = buildSystemPrompt("Kenku Peru");
+    expect(sys).toContain('"queja" si reclama o está insatisfecho sin insultar (una queja, aunque sea dura, NO es insulto)');
+    expect(sys).toContain("Ante la duda entre queja e insulto, es queja.");
+  });
+  it("insulto o spam en un comentario: se oculta y no se responde; queja: se responde", () => {
+    const ins = parseAiReply('{"omitir":false,"moderacion":"insulto","publico":"x","privado":"y"}', "comment", WA)!;
+    expect(ins).toMatchObject({ skip: true, moderation: "insulto", publicText: null, privateText: null });
+    const spam = parseAiReply('{"omitir":true,"moderacion":"spam","publico":"","privado":""}', "comment", WA)!;
+    expect(spam.moderation).toBe("spam");
+    const queja = parseAiReply(JSON.stringify({ omitir: false, moderacion: "queja", publico: "Lamentamos lo ocurrido, te escribimos por interno.", privado: `Escríbenos por WhatsApp: ${WA}` }), "comment", WA)!;
+    expect(queja).toMatchObject({ skip: false, moderation: "queja" });
+  });
+  it("lo automático y la acción a mano usan el mismo ocultar", () => {
+    const src = read("lib/social-auto-server.ts");
+    expect(src.match(/hideThreadComment\(admin, thread, (reply|draft)\.moderation as "insulto" \| "spam", null\)/g)?.length).toBe(2);
+    expect(read("app/dashboard/leads/redes/actions.ts")).toContain('hideThreadComment(admin, thread, "a_mano", got.userId)');
+    expect(read("db/migrations/0358_social_hidden.sql")).toContain("add column if not exists hidden_at");
+    expect(read("docs/mom/master-pedidos-v1.md")).toContain("Kapta oculta solo los insultos y el spam; las quejas nunca");
   });
 });
 

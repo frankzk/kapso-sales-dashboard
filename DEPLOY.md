@@ -111,6 +111,23 @@ nuevas) hasta aplicarla. Por eso, la migración primero.
   en su cola y la que agendó ya no lo toma. En el historial queda la línea
   «Cita (…) reasignada de X a Y por Z».
 
+### 28-11-2026 · Adelanto de S/ 30 pagado en la web: entra validado (sin migración, MOM §38.19)
+
+Kenku (cod-core 0.10.62) deja pagar S/ 30 en la web a quien no tiene contra
+entrega, y el resto antes de recoger en Shalom. El pedido real llega con las metas
+`_kapta_adelanto_web*` y Kapta registra un comprobante `adelanto` **validado**
+(como un link de Flow): queda «Diferencia pendiente». El pedido del adelanto
+(`KP…-A`, origen `cod-core-adelanto`) no entra a `orders`.
+
+- Código: `lib/woo-web-advance.ts` (nuevo), `isWooOrderIngestible` en
+  `lib/woocommerce.ts`, y el webhook y la sincronización de `lib/ingest.ts`.
+- Pruebas: `test/woo-web-advance.test.ts`.
+- Orden de despliegue: **Kapta primero**, después la tienda (rama `produccion` de
+  `kenkupe-woo`). Si la tienda saliera antes, el real entraría sin el comprobante
+  (se registra en la próxima entrada del pedido) y el `-A` no llega por webhook.
+- Verificación: el primer pedido con adelanto web en Kenku → en Kapta,
+  «Diferencia pendiente» con el comprobante «Adelanto pagado en la web con Flow».
+
 ### 28-11-2026 · Leads: recarga parcial de «Por llamar», en modo sombra (sin migración, etapa B)
 
 Sin migración, variables ni crons. **Sale en modo sombra: la pantalla sigue recargando la cola entera, como hoy.**
@@ -380,6 +397,13 @@ Verificar, en Vercel → Logs:
    una llamada aparece una sola.
 3. Al día siguiente, las líneas `[repro-lima] carga` de un día deberían ser bastante menos que las 1.056 del 24-11.
 4. `/api/cron/invoice-snapshots` corre en los minutos 2, 7, 12, …
+
+### 28-11-2026 · Leads → Redes: ocultar insultos y spam (0358, MOM §25.4 fase 5)
+
+**Migración `0358_social_hidden.sql`: aplicar en producción ANTES del código.** Agrega a `social_threads`
+`hidden_at`, `hidden_reason`, `hidden_by` y `hide_error` (nulas; no cambia datos; se puede correr otra vez).
+Sin ella, Leads → Redes falla al leer la bandeja. Sin variables nuevas. Con las respuestas automáticas
+encendidas, la IA oculta los insultos y el spam (nunca las quejas); en cada comentario, «Ocultar» y «Mostrar».
 
 ### 25-11-2026 · Leads → Redes: respuestas con IA (Claude Haiku 5.5, MOM §25.4 fase 4)
 

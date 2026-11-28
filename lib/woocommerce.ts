@@ -218,9 +218,17 @@ function statusOf(order: Pick<WooOrder, "status"> | null | undefined): string {
     .replace(/^wc-/, "");
 }
 
+/**
+ * El pedido del adelanto pagado en la web (cod-core 0.10.62, MOM §38.19): solo
+ * el cargo de S/ 30 que cobró Flow, hijo del pedido real. No es una venta; el
+ * adelanto entra por las metas del real (`lib/woo-web-advance.ts`).
+ */
+export const WOO_DEPOSIT_CREATED_VIA = "cod-core-adelanto";
+
 /** ¿Este pedido de WooCommerce va a `orders`? */
-export function isWooOrderIngestible(order: Pick<WooOrder, "status"> | null | undefined): boolean {
+export function isWooOrderIngestible(order: Pick<WooOrder, "status" | "created_via"> | null | undefined): boolean {
   const status = statusOf(order);
+  if (String(order?.created_via ?? "").trim().toLowerCase() === WOO_DEPOSIT_CREATED_VIA) return false;
   return Boolean(status) && !WOO_SKIPPED_STATUSES.includes(status);
 }
 

@@ -27,7 +27,7 @@ export function zernioConfigured(): boolean {
   return Boolean(process.env.ZERNIO_API_KEY?.trim());
 }
 
-async function call<T>(method: "GET" | "POST", path: string, opts: { query?: Record<string, string | number | undefined>; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
+async function call<T>(method: "GET" | "POST" | "DELETE", path: string, opts: { query?: Record<string, string | number | undefined>; body?: unknown; idempotencyKey?: string } = {}): Promise<T> {
   const key = process.env.ZERNIO_API_KEY?.trim();
   if (!key) throw new ZernioError(0, "not_configured", "Falta conectar Zernio (ZERNIO_API_KEY en Vercel).");
   const url = new URL(BASE + path);
@@ -94,6 +94,14 @@ export const zernio = {
   listAdsByPost: (q: { effectiveObjectStoryId?: string; effectiveInstagramMediaId?: string }) =>
     call<{ ads?: Array<{ _id: string; platformAdId?: string | null; name?: string | null; platform?: string | null }> }>(
       "GET", "/v1/ads", { query: { ...q, view: "summary", limit: 5 } }),
+  /** Oculta un comentario: solo lo ven quien lo escribió y los administradores de la página. */
+  hideComment: (postId: string, commentId: string, accountId: string) =>
+    call<{ status?: string; commentId?: string; hidden?: boolean; platform?: string }>(
+      "POST", `/v1/inbox/comments/${encodeURIComponent(postId)}/${encodeURIComponent(commentId)}/hide`, { body: { accountId } }),
+  /** Vuelve a mostrar un comentario oculto. */
+  unhideComment: (postId: string, commentId: string, accountId: string) =>
+    call<{ status?: string; commentId?: string; hidden?: boolean; platform?: string }>(
+      "DELETE", `/v1/inbox/comments/${encodeURIComponent(postId)}/${encodeURIComponent(commentId)}/hide`, { query: { accountId } }),
   /** Respuesta por privado: una sola por comentario y dentro de 7 días (Meta). Zernio no acepta llave de idempotencia aquí. */
   privateReply: (postId: string, commentId: string, body: { accountId: string; message: string }) =>
     call<{ status?: string; messageId?: string; commentId?: string }>(

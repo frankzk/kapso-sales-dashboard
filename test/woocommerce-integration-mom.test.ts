@@ -141,7 +141,8 @@ describe("MOM §38.12", () => {
     // 38.16: venta histórica terminada en Kapta, con logística independiente.
     // 38.17: retiro previo al despacho de una salida GF que bloqueaba la anulación.
     // 38.18: terminar una venta Woo con retorno y stock pendientes.
-    expect(heads.at(-1)).toBe(18);
+    // 38.19: adelanto pagado en la web (test/woo-web-advance.test.ts).
+    expect(heads.at(-1)).toBe(19);
   });
 });
 

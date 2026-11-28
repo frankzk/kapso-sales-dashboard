@@ -86,7 +86,7 @@ export async function generateSocialAiReply(input: SocialAiInput, fetchImpl: typ
         system: buildSystemPrompt(input.storeName),
         messages: [{
           role: "user",
-          content: `${buildUserPrompt(input)}${structured ? "" : '\n\nDevuelve solo un JSON: {"omitir": boolean, "publico": string, "privado": string}.'}`,
+          content: `${buildUserPrompt(input)}${structured ? "" : '\n\nDevuelve solo un JSON: {"omitir": boolean, "moderacion": "ok" | "queja" | "insulto" | "spam", "publico": string, "privado": string}.'}`,
         }],
       }),
       signal: controller.signal,
