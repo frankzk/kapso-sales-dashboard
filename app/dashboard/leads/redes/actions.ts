@@ -14,6 +14,7 @@ import { applySocialEvent, upsertSocialAccount } from "@/lib/social-inbox-store"
 import { sendSocial } from "@/lib/social-send";
 import { zernio, zernioConfigured, ZernioError } from "@/lib/zernio";
 import { socialAiConfigured } from "@/lib/social-ai-server";
+import { backfillDarkPostAds } from "@/lib/social-ads";
 import { answerOneWithAi, answerPendingWithAi, draftAiReply, loadAutoThread, storeWhatsappPhone, type PendingAiResult } from "@/lib/social-auto-server";
 
 const PATH = "/dashboard/leads/redes";
@@ -255,8 +256,10 @@ export async function syncZernioInbox(): Promise<Result> {
     revalidatePath(PATH);
     return { ok: false, error: e instanceof ZernioError ? `Zernio: ${e.message}` : `No se pudo sincronizar: ${e instanceof Error ? e.message : String(e)}` };
   }
+  // Los comentarios de publicaciones oscuras: se busca su anuncio (Zernio no lo manda).
+  const ads = await backfillDarkPostAds(admin).catch(() => ({ publicaciones: 0, encontrados: 0 }));
   revalidatePath(PATH);
-  return { ok: true, notice: `Sincronizado: ${conversations} conversaciones y ${comments} comentarios.` };
+  return { ok: true, notice: `Sincronizado: ${conversations} conversaciones y ${comments} comentarios.${ads.publicaciones ? ` Anuncios: ${ads.encontrados} de ${ads.publicaciones} publicaciones oscuras.` : ""}` };
 }
 
 /**

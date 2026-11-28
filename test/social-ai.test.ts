@@ -201,3 +201,12 @@ describe("nada se queda colgado en «Por responder» (26-11-2026)", () => {
   });
 });
 
+describe("el catálogo completo (28-11-2026)", () => {
+  it("lee todas las páginas de 100 y no borra lo sabido si WooCommerce falla", () => {
+    const src = read("lib/social-ai-server.ts");
+    expect(src).toContain("per_page: 100, page");
+    expect(src).toContain("CATALOG_MAX_PAGES = 5");
+    expect(src).toContain("const keep = hit?.items ?? [];");
+  });
+});
+
