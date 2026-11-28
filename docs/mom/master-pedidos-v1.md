@@ -25613,6 +25613,9 @@ WooCommerce viven en esa fila de `stores` y cada pedido lleva su plataforma.
 - **Reembolsos:** `total_refunded` es la suma de los reembolsos del pedido. Un
   pedido pagado con un reembolso parcial queda `partially_refunded`; uno
   contraentrega sigue `pending`. El total del pedido no baja.
+- **Adelanto pagado en la web** (pasarela `cod_adelanto`, 28-11-2026): `pending`,
+  pasarela null; el adelanto entra como comprobante validado y el pedido del
+  adelanto (`cod-core-adelanto`) no entra (§38.19).
 - **Lista negra a mano (§41, 05-11-2026; canal retirado el 09-11-2026, §41.7:
   las altas a mano viajan ahora en el envío diario de la automática):** el
   checkout le pregunta a Kapta por el celular (`POST /api/webhooks/woocommerce/<id>/prepago`, firmado
@@ -28144,6 +28147,42 @@ no dice que la fuente confirmó el stock hasta recibir su cancelación.
 Instalar la 0285 no termina ventas ni repone stock. Pruebas: woo-sale-return*.test.ts
 y scripts/sql/woo_sale_return_smoke.sql (flujo GF, fuente intacta, permisos,
 idempotencia, prueba de recepción/inventario y turno recuperable).
+
+### 38.19 Adelanto pagado en la web (28-11-2026, cod-core 0.10.62)
+
+**Decisión del owner (28-11-2026):** quien no tiene contra entrega en su distrito
+(pedido de agencia, Shalom) puede, en la web, pagar **S/ 30 ahora** con Flow y el
+resto antes de recoger, además de pagar el total online. En el formulario de la
+ficha y en el checkout, con el precio del contra entrega (sin el descuento por
+pago online). Contrato de la tienda: `docs/kapta/adelanto-web.md` del repo de
+WooCommerce de Kenku.
+
+**Dos pedidos en WooCommerce**, porque Flow cobra el total del pedido que recibe:
+
+- **El real** (`KP2…`): por el total, pasarela `cod_adelanto`. Llega a Kapta en
+  «Por confirmar» cuando Flow ya confirmó el adelanto, con las metas
+  `_kapta_adelanto_web` (monto), `_kapta_adelanto_web_flow` (transacción de Flow)
+  y `_kapta_adelanto_web_fecha`, que entran a `note_attributes` como
+  `kapta_adelanto_web*` (§38.7). Cobro (§38.4): pasarela desconocida (null) y
+  `financial_status = pending`: ni pagado completo ni contra entrega.
+- **El del adelanto** (`KP2…-A`): solo el cargo de S/ 30, hijo del real, origen
+  (`created_via`) **`cod-core-adelanto`**. **No es una venta y no entra a
+  `orders`** (`isWooOrderIngestible`, `lib/woocommerce.ts`), en ningún estado.
+  La tienda tampoco lo manda por los webhooks, pero aparece en la API.
+
+**Qué hace Kapta** (`lib/woo-web-advance.ts`): al entrar el real (webhook o
+sincronización, antes de la fila del Master), registra un comprobante `adelanto`
+**validado** por el monto de `kapta_adelanto_web`, como los cobros de los links
+de Flow (`lib/flow/confirm.ts`): lo validó la pasarela, no una persona; la
+transacción de Flow va como nº de operación (único en todo el sistema) y la
+Actividad dice «Adelanto pagado en la web con Flow · transacción … · validado por
+la pasarela». Con eso `payment_state` queda en `adelanto_validado` («Diferencia
+pendiente») y sigue el flujo de agencia de siempre: link de Flow por la
+diferencia y clave de recojo solo con el total cubierto (§12). **Una sola vez:**
+si el pedido ya tiene un primer pago vivo (adelanto o total, este mismo o un Yape
+cargado antes), no se agrega otro; el índice `order_payments_initial_payment_uniq`
+lo asegura también ante dos entradas a la vez. Pruebas:
+`test/woo-web-advance.test.ts`.
 
 ## 40. Panel de automatizaciones (04-11-2026)
 
