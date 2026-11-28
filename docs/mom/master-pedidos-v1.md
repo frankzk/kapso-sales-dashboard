@@ -9635,6 +9635,52 @@ la respuesta del cliente. Y le debe avisar a quien lo agendó en un popup».
   `scripts/sql/lead_appointment_release_smoke.sql` y
   `scripts/sql/lead_manual_take_smoke.sql`.
 
+**Coordinación reasigna o suelta la cita (28-11-2026, decisión del owner; 0359).**
+Caso real: Ross quiso tomar a una clienta de Kenku y Kapta respondió «Este lead
+tiene una cita vigente con Jessica. Pide a coordinación que lo
+reasigne». La cita era para dentro de cuatro días, la asesora no estaba y
+coordinación no tenía cómo reasignarla: la base bloquea a todas por igual,
+también al owner, hasta que la cita se suelta sola (0322, 0351). El owner:
+«agrega el botón reasignar para poder corregir estos de aquí y salvarlos».
+
+- **Quién.** El permiso «Reasignar citas de leads» (`leads.reassign`). Viene con
+  dueño, admin y el rol Supervisión; a una coordinadora se le da en Equipo.
+- **Dónde.**
+  - En el aviso «No se pudo tomar el lead» de la búsqueda y de «Venta por
+    teléfono», con «Reasignar cita».
+  - En la ficha del lead: «Cita con X (fecha)» y el mismo botón. Quien coordina
+    abre cualquier lead sin que la cita la frene, así que es ahí donde lo ve.
+- **Qué hace.** Elige otra asesora de la tienda (las que están en línea primero)
+  o «Soltarla: que la tome quien le toque», con un motivo opcional.
+  - Reasignada, la cita es de la asesora nueva en la cola, en la toma puntual y
+    en el aviso «Tu cliente respondió».
+  - Soltada, el lead sigue el reparto normal.
+  - Si otra persona tenía el lead abierto, pierde su reserva de 10 minutos.
+- **Hasta cuándo.** Vale para ESA cita: se guarda su hora
+  (`appointment_holder_for`). Si después alguien agenda otra fecha, manda la
+  llamada nueva como siempre. Las reglas de soltarse sola no cambian, pero
+  cuentan desde la reasignación:
+  - 2 horas después de la hora de la cita;
+  - o cuando la clienta escribe DESPUÉS de la reasignación, con sus 10 minutos
+    para la asesora nueva (0351).
+  Una cita vencida hace más de 2 horas ya está suelta y no se reasigna. Una
+  asesora que deja de poder vender en la tienda no conserva la cita.
+- **El aviso dice cuándo se suelta.** «Este lead tiene una cita con X el 2 dic a
+  las 13:12. Se suelta sola el 2 dic a las 15:12, o 10 minutos después de que la
+  clienta escriba.» Quien no puede reasignar lee «Si no puede esperar, pide a
+  coordinación que la reasigne»; quien puede, «Puedes reasignarla».
+- **Nada se borra.** La llamada que agendó, la hora de la cita, los intentos y
+  la cola quedan igual. Queda el registro (`lead_appointment_reassignments`:
+  quién, de quién, a quién, motivo) y una línea en el historial del lead.
+- Código y pruebas:
+  - Base: `db/migrations/0359_lead_appointment_reassign.sql`
+    (`lead_appointment_booking`, `reassign_lead_appointment`; `lead_routing_scope`
+    y `lead_manual_take_check` usan la dueña reasignada) y
+    `scripts/sql/lead_appointment_reassign_smoke.sql`.
+  - Servidor y pantalla: `app/dashboard/leads/reassign-actions.ts`,
+    `components/lead-reassign.tsx` y `lib/lead-appointment-reassign.ts`.
+  - Pruebas: `test/lead-appointment-reassign.test.ts`.
+
 **La cola de Leads se revisa cada 60 s (15-11-2026, decisión del owner).** Cada
 pantalla de Leads abierta y visible pregunta por la firma de la cola
 (`pollLeadsQueue`), y cada pregunta es la cola entera de `lead_routing_scope`:

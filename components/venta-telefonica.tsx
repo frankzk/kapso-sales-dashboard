@@ -41,6 +41,7 @@ import { cuandoLabel, RIESGO_TITULO, type AvisoDuplicado } from "@/lib/pedido-du
 import { etiquetaCandidato, ordenarCandidatos } from "@/lib/lead-sin-numero";
 import type { PhoneSaleRequest } from "@/lib/master-phone-sale";
 import { takeLeadManually } from "@/app/dashboard/leads/manual-take-actions";
+import { LeadReassignButton } from "@/components/lead-reassign";
 
 // El tono de cada aviso: un duplicado frena, un pedido abierto pide mirar, una
 // recompra solo informa.
@@ -100,6 +101,8 @@ export function VentaTelefonica({
   const [phone, setPhone] = useState("");
   const [nombre, setNombre] = useState("");
   const [res, setRes] = useState<ClienteParaVenta | null>(null);
+  // 0359: el mensaje de «Reasignar cita» hecho desde esta tarjeta.
+  const [reassigned, setReassigned] = useState<string | null>(null);
 
   const cerrar = () => {
     ++consultaRef.current;
@@ -109,6 +112,7 @@ export function VentaTelefonica({
     setPhone("");
     setNombre("");
     setRes(null);
+    setReassigned(null);
   };
 
   // Consultar es solo mirar: no crea nada. Así el aviso de duplicado sale ANTES
@@ -127,6 +131,7 @@ export function VentaTelefonica({
     setPhone(request.phone);
     setNombre(request.name ?? "");
     setRes(null);
+    setReassigned(null);
     setAbierto(true);
     onOpenChange?.(true);
   }, [request,onOpenChange]);
@@ -277,6 +282,22 @@ export function VentaTelefonica({
             {(res?.error || res?.takeError || openingError) && (
               <Banner tone="crit" role="alert">
                 {res?.error || res?.takeError || openingError}
+              </Banner>
+            )}
+            {/* 0359: quien coordina mueve desde aquí la cita de la otra asesora. */}
+            {res?.reassign && !reassigned && (
+              <LeadReassignButton
+                leadId={res.reassign.leadId}
+                holderName={res.reassign.holderName}
+                onDone={(message) => {
+                  setReassigned(message);
+                  void consultar();
+                }}
+              />
+            )}
+            {reassigned && (
+              <Banner tone="ok" role="status" title="Cita reasignada">
+                {reassigned}
               </Banner>
             )}
             {res?.ok && res.existia && (
