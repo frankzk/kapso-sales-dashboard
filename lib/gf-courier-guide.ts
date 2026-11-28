@@ -8,16 +8,25 @@ import "server-only";
 //   2. Cualquier pedido de la tienda, sin importar su modalidad: lo que decide es la cobertura de GF, que responde
 //      DISTRICT_NOT_COVERED con la lista válida. Lo ya pagado por la clienta (adelanto, diferencia o total validados)
 //      se descuenta del monto a cobrar, igual que con Aliclik: un pedido pagado completo viaja con cobro cero.
-//   3. Ninguna guía GF viva en el pedido.
+//   3. Ninguna guía GF viva en el pedido, ni una salida activa de otro courier (owner, 23-11-2026, #KP207468:
+//      `otherCourierBlocksGf`, lib/gf-other-courier.ts).
 //   4. La intención se escribe ANTES del POST; su índice único parcial impide dos intentos vivos.
 //   5. Un timeout NO es un fallo: la intención queda 'pending' y el reintento usa la MISMA Idempotency-Key, así que
 //      GF devuelve la misma guía. DUPLICATE_ORDER / IDEMPOTENCY_CONFLICT con tracking_id se ADOPTAN (la guía existe).
+//   6. SKU_NOT_FOUND (owner, 26-11-2026, #KP201969): Kapta sube ese SKU al catálogo de la tienda en GF y reintenta con
+//      la misma clave (GF no guarda un rechazo en su idempotencia). Uno por vuelta, como mucho uno por línea.
+import { otherCourierBlocksGf, otherCourierLabel } from "@/lib/gf-other-courier";
+import { gfBoxBackInWarehouse, gfGhostCancelNote, gfGhostReplacedBy } from "@/lib/gf-ghost-guide";
+import { salidaActiva, type SalidaExistente } from "@/lib/shipment-output";
+import { SALIDA_ACTIVA_COLUMNS, withLastCourierChange } from "@/lib/salida-activa-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminSupabase } from "@/lib/db";
 import { env } from "@/lib/env";
 import { decryptOrNull } from "@/lib/crypto";
 import { gfCourier, gfIdempotencyKey, type GfOrder } from "@/lib/gf-courier";
-import { gfCancelBlockedByRider, liveGfGuides } from "@/lib/gf-courier-status";
+import { gfSkuNotFound, gfSkuUploadItem } from "@/lib/gf-courier-catalog";
+import { uploadGfSku } from "@/lib/gf-catalog-upload-server";
+import { gfCancelBlockedByRider, gfDateBoxText, liveGfGuides } from "@/lib/gf-courier-status";
 import { buildGfOrderInput, gfGuideConfirmed, gfNotesInSync, gfOrderNote } from "@/lib/gf-courier-order";
 import { isWebPrepaid } from "@/lib/order-paid";
 import { applyGfSnapshot, GF_COURIER, GF_CREATED_VIA } from "@/lib/gf-courier-track";
@@ -25,7 +34,7 @@ import { gfCancelRequestedText } from "@/lib/gf-courier-status";
 import { writeCourierGuide } from "@/lib/route-output-fill";
 import { categoryOf, limaTodayKey } from "@/lib/shipments";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
-import { wooTerritorio } from "@/lib/woo-territorio";
+import { courierUbigeo } from "@/lib/woo-territorio";
 
 import { CUSTOMER_PAYMENT_KINDS } from "@/lib/pending-voucher";
 
@@ -84,6 +93,11 @@ export async function createGfGuideFor(
   if (shipments.error) return { ok: false, error: shipments.error.message };
   if ((shipments.data ?? []).some((s) => ["pendiente", "en_ruta"].includes(s.delivery_status) && !s.returned_at))
     return { ok: false, error: "El pedido ya tiene una guía de GF Courier viva." };
+  // Con una salida activa de otro courier no se crea la de GF (owner, 23-11-2026, #KP207468): salían las dos.
+  const others = await admin.from("shipments").select(`courier,guide_code,delivery_status,${SALIDA_ACTIVA_COLUMNS}`).eq("order_id", orderId).neq("courier", GF_COURIER);
+  if (others.error) return { ok: false, error: others.error.message };
+  const otherBlock = otherCourierBlocksGf(await withLastCourierChange(admin, orderId, (others.data ?? []) as any[]));
+  if (otherBlock) return { ok: false, error: otherBlock };
 
   const order = await admin.from("orders").select("name,line_items,raw,financial_status,payment_gateway,total_refunded").eq("id", orderId).maybeSingle();
   if (order.error || !order.data) return { ok: false, error: "No se pudo leer el pedido." };
@@ -91,12 +105,13 @@ export async function createGfGuideFor(
   const advance = (payments.data ?? []).reduce((s, p) => s + Number(p.amount ?? 0), 0);
   const sequence = (shipments.data ?? []).length + 1;
   const externalId = `${row.order_name ?? order.data.name}${sequence > 1 ? `-S${sequence}` : ""}`.slice(0, 100);
-  const lines = ((order.data.line_items ?? []) as any[]).map((l) => ({ sku: l.sku ?? null, title: l.title ?? null, quantity: Number(l.quantity), price: Number(l.price) }));
+  const lines = ((order.data.line_items ?? []) as any[]).map((l) => ({ sku: l.sku ?? null, title: l.title ?? null, variantTitle: l.variant_title ?? null,
+    quantity: Number(l.quantity), price: Number(l.price) }));
   const day = scheduledFor ?? (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
     ?? await reproAgreedGfDay(admin, orderId);
   const built = buildGfOrderInput({
     externalId, customerName: row.customer_name, customerPhone: row.customer_phone, district: row.district,
-    ubigeo: wooTerritorio(order.data.raw)?.code ?? null, address: row.address, reference: row.reference,
+    ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }), address: row.address, reference: row.reference,
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     scheduledFor: day,
@@ -127,7 +142,19 @@ export async function createGfGuideFor(
     intentId = ins.data.id as string;
   }
 
-  const res = await gfCourier.createOrder({ apiToken: store.token }, built.input, key);
+  let res = await gfCourier.createOrder({ apiToken: store.token }, built.input, key);
+  // El SKU que GF no tiene se sube a su catálogo y se reintenta (compuerta 6). Si no se puede subir, el error lo dice.
+  const uploadedSkus: string[] = [];
+  let uploadFailure: string | null = null;
+  for (let turn = 0; turn < built.input.items.length && !res.ok && !res.timedOut; turn++) {
+    const sku = gfSkuNotFound(res.error, built.input.items);
+    if (!sku || uploadedSkus.some((s) => s.toUpperCase() === sku.toUpperCase())) break;
+    const line = lines.find((l) => String(l.sku ?? "").trim().toUpperCase() === sku.toUpperCase()) ?? null;
+    const up = await uploadGfSku(store.token, gfSkuUploadItem(sku, line));
+    if (!up.ok) { uploadFailure = `Kapta intentó subir el SKU ${sku} al catálogo de GF y no pudo: ${up.error}`; break; }
+    uploadedSkus.push(sku);
+    res = await gfCourier.createOrder({ apiToken: store.token }, built.input, key);
+  }
   let gf: GfOrder | null = null, adopted = false;
   if (res.ok) { gf = res.data; adopted = Boolean(res.replayed); }
   else if (res.timedOut) {
@@ -138,9 +165,12 @@ export async function createGfGuideFor(
   }
   if (!gf) {
     const error = res.ok ? { code: "UNKNOWN", message: "GF no devolvió la guía." } : res.error;
+    const uploaded = uploadedSkus.length ? `Kapta subió a GF ${uploadedSkus.length === 1 ? "el SKU" : "los SKU"} ${uploadedSkus.join(", ")}.` : "";
+    const message = [error.message, uploadFailure, uploaded].filter(Boolean).join(" ");
     await admin.from("gf_order_requests").update({ status: "failed", http_status: res.ok ? null : res.status, error_code: error.code,
-      response: res.ok ? res.data : { error }, updated_at: new Date().toISOString() }).eq("id", intentId);
-    return { ok: false, error: error.message, ...(!res.ok && res.error.allowed ? { allowed: res.error.allowed } : {}) };
+      response: res.ok ? res.data : { error, ...(uploadFailure ? { catalog_upload_error: uploadFailure } : {}), ...(uploadedSkus.length ? { catalog_uploaded: uploadedSkus } : {}) },
+      updated_at: new Date().toISOString() }).eq("id", intentId);
+    return { ok: false, error: message, ...(!res.ok && res.error.allowed ? { allowed: res.error.allowed } : {}) };
   }
   await admin.from("gf_order_requests").update({ status: "sent", tracking_id: gf.tracking_id, response: gf, http_status: res.ok ? 201 : 409,
     updated_at: new Date().toISOString() }).eq("id", intentId);
@@ -158,7 +188,9 @@ export async function createGfGuideFor(
     store_id: row.store_id, order_id: orderId, kind: "guide_registered", occurred_at: new Date().toISOString(), actor: ctx.userId,
     source: GF_COURIER, courier: GF_COURIER, guide_code: gf.tracking_id, ...(ctx.reason ? { reason: ctx.reason } : {}),
     payload: { shipping_cost: gf.shipping_cost, estimated_delivery_date: gf.estimated_delivery_date, external_id: externalId, adopted,
-      ...(built.input.scheduled_date ? { scheduled_date: built.input.scheduled_date } : {}) },
+      ...(built.input.scheduled_date ? { scheduled_date: built.input.scheduled_date } : {}),
+      // Los SKU que Kapta subió al catálogo de GF para poder crear esta guía (compuerta 6).
+      ...(uploadedSkus.length ? { gf_catalog_uploaded: uploadedSkus } : {}) },
   });
   await recomputeOrderMasterSafe(admin, [orderId]);
   return { ok: true, trackingId: gf.tracking_id, shippingCost: gf.shipping_cost, estimatedDeliveryDate: gf.estimated_delivery_date, adopted };
@@ -178,7 +210,7 @@ export type GfCancelResult =
  * (owner, 15-11-2026). GF decide si todavía se puede: sin costo antes de preparar; después responde con el estado o
  * con el costo de anular. Lo que GF responda se devuelve tal cual.
  */
-export type GfDateResult = { ok: true; trackingId: string; newDate: string } | { ok: false; error: string; code?: string };
+export type GfDateResult = { ok: true; trackingId: string; newDate: string; box?: GfOrder["box"] } | { ok: false; error: string; code?: string };
 
 /**
  * Cambia el día de una guía GF viva que todavía no tiene motorizado (owner, 17-11-2026): la caja sigue armada con la
@@ -199,11 +231,13 @@ export async function changeGfGuideDateFor(
     gfIdempotencyKey(orderId, `date-${trackingId}-${ctx.day}`));
   if (!res.ok) return { ok: false, error: res.error.message, code: res.error.code };
   await applyGfSnapshot(res.data, admin);
+  const box = res.data.box;
   await admin.from("order_events").insert({ store_id: storeId, order_id: orderId, kind: "courier_status", occurred_at: new Date().toISOString(),
     actor: ctx.userId, source: GF_COURIER, courier: GF_COURIER, guide_code: trackingId, reason: ctx.reason,
-    note: `Fecha de la guía ${trackingId} cambiada al ${ctx.day} en GF Courier, con la misma guía y la caja armada.`,
-    payload: { new_date: ctx.day, label_kept: true } });
-  return { ok: true, trackingId, newDate: ctx.day };
+    // La caja guardada en GF tras una visita fallida se desarma y se arma de nuevo ese día (owner, 25-11-2026): GF lo dice en `box`.
+    note: `Fecha de la guía ${trackingId} cambiada al ${ctx.day} en GF Courier${box === "REARM" || box === "NEW_LABEL" ? ": " : ", "}${gfDateBoxText(box)}.`,
+    payload: { new_date: ctx.day, label_kept: !box || box === "SAME_LABEL", ...(box ? { box } : {}) } });
+  return { ok: true, trackingId, newDate: ctx.day, ...(box ? { box } : {}) };
 }
 
 /**
@@ -260,7 +294,7 @@ export async function cancelGfGuideFor(
   if (!storeId) return { ok: false, error: "No se pudo leer el pedido." };
   const store = await loadGfStore(admin, storeId);
   if (!store?.token) return { ok: false, error: "La tienda no tiene token de GF Courier." };
-  // Con motorizado no se anula desde Kapta (owner, 17-11-2026): asignado en una carga, esperando salir o ya en la calle.
+  // Solo en reparto con el motorizado no se anula desde Kapta (owner, 25-11-2026). Asignada pero sin salir, GF la retira de la carga.
   const before = await gfCourier.getOrder({ apiToken: store.token }, trackingId);
   if (before.ok) {
     const blocked = gfCancelBlockedByRider(before.data);
@@ -292,9 +326,13 @@ export async function cancelLiveGfForOtherCourier(
   admin: SupabaseClient, orderId: string,
   outputs: readonly { courier: string | null; delivery_status: string; guide_code: string | null }[],
   ctx: { userId: string; courier: string },
-): Promise<{ ok: true; cancelled: string[] } | { ok: false; error: string }> {
+): Promise<{ ok: true; cancelled: string[]; notice: string | null } | { ok: false; error: string }> {
   const cancelled: string[] = [];
+  const inactive: (typeof outputs)[number][] = [];
   for (const gf of liveGfGuides(outputs)) {
+    // La guía GF que ya no es una salida activa (§4, owner 23-11-2026: «no contesta», o sin reporte pasado el día de su
+    // ruta) no frena al otro courier (owner, 24-11-2026, #KP206970): se intenta anular, sin frenar (abajo).
+    if (!salidaActiva(gf as unknown as SalidaExistente)) { inactive.push(gf); continue; }
     const res = await cancelGfGuideFor(orderId, gf.guide_code!, {
       userId: ctx.userId, reason: `Pasa a ${ctx.courier}`, note: `Guía de GF Courier anulada por Kapta al crear la guía de ${ctx.courier}.`,
     }, admin);
@@ -302,5 +340,76 @@ export async function cancelLiveGfForOtherCourier(
     if (res.requested) return { ok: false, error: `GF todavía no confirma la anulación de ${gf.guide_code}. No se creó la guía de ${ctx.courier}.` };
     cancelled.push(gf.guide_code!);
   }
-  return { ok: true, cancelled };
+  const tried = await cancelInactiveGfGuides(admin, orderId, inactive, ctx.userId, ctx.courier);
+  return { ok: true, cancelled: [...cancelled, ...tried.cancelled], notice: tried.leftOpenNotice };
+}
+
+/**
+ * Guías GF que ya no son una salida activa pero siguen abiertas en GF (owner, 24-11-2026, #KP206846, #KP206937,
+ * #KP206970: volvieron por «no contestó» y quedaron guardadas en el almacén de GF). Al sacar el pedido por otro courier,
+ * Kapta las anula en GF para que desarme la caja y devuelva el producto al estante. Nunca frena: si GF no la anula (la
+ * caja sigue con el motorizado), queda abierta y se dice para anularla cuando vuelva.
+ */
+export async function cancelInactiveGfGuides(
+  admin: SupabaseClient, orderId: string,
+  guides: readonly { guide_code?: string | null }[],
+  userId: string | null, courier: string,
+): Promise<{ cancelled: string[]; leftOpen: string[]; notice: string | null; leftOpenNotice: string | null }> {
+  const cancelled: string[] = [], leftOpen: string[] = [];
+  for (const gf of guides) {
+    if (!gf.guide_code) continue;
+    try {
+      const res = await cancelGfGuideFor(orderId, gf.guide_code, {
+        userId, reason: `Pasa a ${courier}`, note: `Guía de GF Courier anulada por Kapta al crear la guía de ${courier}.`,
+      }, admin);
+      (res.ok && !res.requested ? cancelled : leftOpen).push(gf.guide_code);
+    } catch {
+      leftOpen.push(gf.guide_code);
+    }
+  }
+  const leftOpenNotice = leftOpen.length
+    ? `La guía de GF Courier ${leftOpen.join(", ")} sigue abierta en GF (la caja no ha vuelto a su almacén): anúlala en «Salidas y guías» cuando vuelva.`
+    : null;
+  const parts = [cancelled.length ? `La guía de GF Courier ${cancelled.join(", ")} quedó anulada.` : null, leftOpenNotice].filter(Boolean);
+  return { cancelled, leftOpen, notice: parts.length ? parts.join(" ") : null, leftOpenNotice };
+}
+
+/**
+ * La guía GF que quedó de más se anula sola (owner, 24-11-2026, `lib/gf-ghost-guide.ts`): GF ya tiene la caja en su
+ * almacén y el pedido salió con otro courier por decisión de una persona. `gf` es el estado actual que GF devolvió.
+ * Nunca lanza: lo llaman el webhook de GF y gf-reconcile, y un fallo aquí no puede tumbar su pasada.
+ */
+export async function closeGhostGfGuide(
+  admin: SupabaseClient, orderId: string, gf: GfOrder,
+): Promise<{ closed: boolean; replacedBy?: string; error?: string }> {
+  try {
+    if (!gfBoxBackInWarehouse(gf)) return { closed: false };
+    const tracking = (gf.tracking_id ?? "").trim();
+    const { data: rows, error } = await admin.from("shipments").select("courier,guide_code,delivery_status,returned_at,created_at").eq("order_id", orderId);
+    if (error) return { closed: false, error: error.message };
+    const gfRow = (rows ?? []).find((r) => r.courier === GF_COURIER && r.guide_code === tracking && ["pendiente", "en_ruta"].includes(r.delivery_status as string));
+    if (!gfRow) return { closed: false };
+    const others = (rows ?? []).filter((r) => r.courier !== GF_COURIER && r.guide_code);
+    if (!others.length) return { closed: false };
+    const { data: regs, error: regsError } = await admin.from("order_events").select("guide_code,actor")
+      .eq("order_id", orderId).eq("kind", "guide_registered").in("guide_code", others.map((o) => o.guide_code as string));
+    if (regsError) return { closed: false, error: regsError.message };
+    const byPerson = new Set(((regs ?? []) as { guide_code: string; actor: string | null }[]).filter((e) => e.actor).map((e) => e.guide_code));
+    const other = gfGhostReplacedBy({
+      gf, gfCreatedAt: gfRow.created_at as string,
+      others: others.map((o) => ({
+        courier: o.courier as string | null, guide_code: o.guide_code as string, delivery_status: o.delivery_status as string,
+        returned_at: o.returned_at as string | null, created_at: o.created_at as string, by_person: byPerson.has(o.guide_code as string),
+      })),
+    });
+    if (!other) return { closed: false };
+    const res = await cancelGfGuideFor(orderId, tracking, {
+      userId: null, reason: `Ya salió con ${otherCourierLabel(other.courier) ?? "otro courier"}`, note: gfGhostCancelNote(other),
+    }, admin);
+    if (!res.ok) return { closed: false, replacedBy: other.guide_code ?? undefined, error: res.error };
+    await recomputeOrderMasterSafe(admin, [orderId]);
+    return { closed: true, replacedBy: other.guide_code ?? undefined };
+  } catch (cause) {
+    return { closed: false, error: cause instanceof Error ? cause.message : String(cause) };
+  }
 }

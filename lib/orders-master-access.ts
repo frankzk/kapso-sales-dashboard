@@ -64,6 +64,7 @@ import {
 } from "@/lib/order-confirmation";
 import { evaluateDirectFenixStock, type FenixStockRow } from "@/lib/fenix";
 import { deriveFenixCoverageCity } from "@/lib/shipments";
+import { swaypPrimero } from "@/lib/swayp-desde-confirmacion-offer";
 import {
   buildOrderRoutePlan,
   routeDeskGate,
@@ -1334,6 +1335,9 @@ export async function getOrderMasterDetail(
     }),
   ]);
   const puntoSource = orderPuntoSource(orderRow?.raw, row.order_total);
+  // Último cambio de estado que reportó cada courier (Actividad, `courier_status`), para «salida activa».
+  const lastCourierChange = new Map<string, string>();
+  for (const e of events) if (e.kind === "courier_status" && e.guide_code && (lastCourierChange.get(e.guide_code) ?? "") < e.occurred_at) lastCourierChange.set(e.guide_code, e.occurred_at);
   return {
     row,
     guides,
@@ -1407,6 +1411,8 @@ export async function getOrderMasterDetail(
       operation: operationOf(row, guides),
       paymentState: row.payment_state,
       swayp,
+      // MOM §11.14: pedido nuevo con stock completo en Swayp → Swayp primero.
+      swaypFirst: swaypPrimero({ row, outputs: guides.length, swayp, now: new Date() }),
       grupoGfCourier,
       gfCourier,
       outputs: guides.map((guide) => ({
@@ -1431,6 +1437,11 @@ export async function getOrderMasterDetail(
         outputCode: guide.output_code ?? null,
         outputNumber: guide.output_number ?? null,
         quotedCost: guide.quoted_delivery_cost ?? null,
+        // «Salida activa» de otro courier (owner, 23-11-2026, `salidaActiva`): su último reporte sale de la Actividad.
+        returnedAt: guide.returned_at ?? null,
+        nextFollowupAt: guide.next_followup_at ?? null,
+        dispatchedAt: guide.dispatched_at ?? null,
+        lastCourierChangeAt: lastCourierChange.get(guide.guide_code ?? "") ?? null,
       })),
     }),
   };

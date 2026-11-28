@@ -62,6 +62,7 @@ import {
   defaultReproCourier,
   firstAllowedDay,
   gfAgreementGuideNote,
+  gfOtherCourierNote,
   isBoxAction,
   isProblemState,
   isReproCourier,
@@ -85,6 +86,7 @@ import {
   REPRO_COURIER_LABEL,
   REPRO_LIST_LABEL,
   REPRO_OUTCOME_LABEL,
+  compactBoxLabel,
   type AgreementStateKind,
   type BoxAction,
   type BoxLocation,
@@ -94,6 +96,7 @@ import {
   type ReproCourier,
   type ReproOutcome,
 } from "@/lib/repro-lima";
+import { dropReproLimaClaim, holdReproLimaClaim } from "@/lib/repro-lima-queue";
 
 // ---------------------------------------------------------------------------
 // Piezas que comparte el tablero (components/repro-lima-pending.tsx)
@@ -153,8 +156,11 @@ export function photoHref(path: string): string {
 }
 
 /** El fallo en una línea (§11.7); en `crit-fg` si lo rechazó en la puerta. */
-export function FailureLine({ row, className }: { row: ReproRow; className?: string }) {
+export function FailureLine({ row, className, compact = false }: { row: ReproRow; className?: string; compact?: boolean }) {
   if (row.attentionContext === "pending") {
+    // En la lista (owner, 23-11-2026: «menos texto») no se repite: el día y el
+    // courier van en «Fecha agendada» y lo que toca, en «Próximo paso».
+    if (compact) return null;
     // Con la salida viva ya no falta confirmar fecha ni courier (owner,
     // 13-11-2026; MOM §9.5): lo dice, y no pide gestión. Si es de otro courier
     // que el acordado, cuenta igual y avisa cuál se acordó (owner, 15-11-2026).
@@ -230,17 +236,20 @@ const CHIP_TONE: Record<ReproChipKey, BadgeTone> = {
  * lista (llamada que toca, fecha pedida, programa sin acuerdo), las llamadas
  * sin respuesta y la sugerencia de cerrar. Siempre con texto (§ Estados).
  */
-export function ReproRowChips({ row, today }: { row: ReproRow; today: string }) {
+/** El estado del acuerdo que la lista no repite: su día y su courier ya van en «Fecha agendada». */
+const STATE_SHOWN_IN_DATE = new Set(["programado", "salida_creada"]);
+
+export function ReproRowChips({ row, today, compact = false }: { row: ReproRow; today: string; compact?: boolean }) {
   const chips: Array<{ key: string; tone: BadgeTone; text: string }> = [];
   if (row.list === "cerrados" && row.closed) {
     const day = limaStamp(row.closed.at, today);
     chips.push({ key: "cerrado", tone: "neutral", text: `Desarmar y cerrar${row.closed.byName ? ` · ${row.closed.byName}` : ""}${day ? ` · ${day}` : ""}` });
     chips.push({ key: "anula", tone: "neutral", text: "Espera que la tienda anule la venta" });
   }
-  if (row.agreement && row.state.kind !== "sin_acuerdo") {
+  if (row.agreement && row.state.kind !== "sin_acuerdo" && !(compact && STATE_SHOWN_IN_DATE.has(row.state.kind))) {
     chips.push({ key: "estado", tone: stateTone(row.state.kind), text: row.stateLabel });
   }
-  chips.push({ key: "caja", tone: boxTone(row.box), text: row.boxLabel });
+  chips.push({ key: "caja", tone: boxTone(row.box), text: compact ? compactBoxLabel(row.box, row.boxLabel) : row.boxLabel });
   for (const chip of row.chips) {
     const tone = chip.key === "toca_llamar"
       ? (row.overdue ? "warn" : "info")
@@ -251,7 +260,11 @@ export function ReproRowChips({ row, today }: { row: ReproRow; today: string }) 
   }
   if (row.noAnswerCount > 0 || row.lastCall) {
     const when = row.lastCall ? limaStamp(row.lastCall.at, today) : null;
-    const last = when ? `última ${when}${row.lastCall?.byName ? `, ${row.lastCall.byName}` : ""}` : null;
+    const last = when
+      ? compact
+        ? `${when}${row.lastCall?.byName ? ` · ${row.lastCall.byName}` : ""}`
+        : `última ${when}${row.lastCall?.byName ? `, ${row.lastCall.byName}` : ""}`
+      : null;
     const text = row.noAnswerCount > 0
       ? [`${row.noAnswerCount} sin respuesta`, last].filter(Boolean).join(" · ")
       : `Llamada ${last ?? ""}`.trim();
@@ -295,6 +308,11 @@ export interface ReproSaved {
   error: string | null;
   /** Otro courier: la salida se crea desde la Mesa de ruta de la ficha. */
   mesa: boolean;
+  /**
+   * Guardar ya trajo la pantalla de atrás: la acción revalida y la página
+   * vuelve en su misma respuesta. La ficha no la pide otra vez.
+   */
+  refreshed: boolean;
 }
 
 /**
@@ -585,6 +603,7 @@ export function ReproLimaPanel({
     const onPageHide = () => {
       if (session.shouldRelease || !session.caseId) return;
       session.shouldRelease = true;
+      dropReproLimaClaim(orderId);
       navigator.sendBeacon?.(
         "/api/repro-lima/release-claim",
         new Blob([JSON.stringify({ caseId: session.caseId })], { type: "application/json" }),
@@ -627,6 +646,9 @@ export function ReproLimaPanel({
         setCaseId(result.caseId);
         setClaimUntil(result.until);
         setClaimState("mine");
+        // Tomar ya no vuelve a pedir la pantalla: la fila del tablero dice
+        // «Lo atiendes tú» por este aviso, no por una lectura nueva.
+        holdReproLimaClaim(orderId);
         window.addEventListener("pagehide", onPageHide);
         window.addEventListener("pageshow", onPageShow);
         void reload();
@@ -635,6 +657,7 @@ export function ReproLimaPanel({
             .then((renewal) => {
               if (!active || session.shouldRelease) return;
               if ("error" in renewal) {
+                dropReproLimaClaim(orderId);
                 setClaimState("lost");
                 setClaimMessage(renewal.error);
                 if (heartbeat) clearInterval(heartbeat);
@@ -645,6 +668,7 @@ export function ReproLimaPanel({
             })
             .catch(() => {
               if (!active || session.shouldRelease) return;
+              dropReproLimaClaim(orderId);
               setClaimState("lost");
               setClaimMessage("No pudimos renovar el caso. Vuelve a tomarlo.");
               if (heartbeat) clearInterval(heartbeat);
@@ -664,6 +688,7 @@ export function ReproLimaPanel({
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       if (heartbeat) clearInterval(heartbeat);
+      dropReproLimaClaim(orderId);
       // Salir de la pestaña, o desmontar la ficha sin «Cerrar» ni «Soltar»
       // (atrás del navegador, otro pedido), también suelta el caso (§9.5). Si
       // el efecto vuelve a correr («Volver a tomarlo», volver a la pestaña),
@@ -680,6 +705,7 @@ export function ReproLimaPanel({
     const session = claimSessionRef.current;
     if (!session || session.shouldRelease) return;
     session.shouldRelease = true;
+    dropReproLimaClaim(session.orderId);
     if (session.caseId) void releaseReproCase(session.caseId).catch(() => undefined);
   }
 
@@ -782,7 +808,10 @@ export function ReproLimaPanel({
   const tomorrowProblem = dayProblem(tomorrow);
   const swayp = courier === "fenix";
   // GF Courier con una guía GF viva: qué hace Kapta con ella al guardar.
-  const gfGuideNote = outcome === "confirma" && courier === "gf_courier" && current.gfGuidePlan ? gfAgreementGuideNote(current.gfGuidePlan) : null;
+  // Otro courier con una guía GF viva (owner, 24-11-2026): Kapta la anula al guardar; con motorizado, se dice.
+  const gfGuideNote = outcome === "confirma" && courier && current.gfGuidePlan
+    ? courier === "gf_courier" ? gfAgreementGuideNote(current.gfGuidePlan) : gfOtherCourierNote(current.gfGuidePlan, reproCourierName(courier))
+    : null;
   // Aliclik no crea la guía sin coordenada: la misma regla que el servidor (§6.2).
   const needsCoordinate = outcome === "confirma" && reproNeedsCoordinate(courier, current.hasCoordinate);
   const coordinateCheck = needsCoordinate ? dispatchCoordinateInput(coordinate) : null;
@@ -852,12 +881,16 @@ export function ReproLimaPanel({
         notice: result.notice ?? null,
         error: result.error ?? null,
         mesa: Boolean(result.href),
+        // `callId` vuelve con la página ya revalidada (recordCall), salvo que la
+        // acción la haya dejado para después (`refreshDeferred`, al pasar al siguiente).
+        refreshed: Boolean(result.callId) && !result.refreshDeferred,
       }, advance);
       return;
     }
     if (result.claimLost) {
       // Ya no tiene el caso (D10): la hoja lo dice, conserva lo escrito y
       // ofrece «Volver a tomarlo».
+      dropReproLimaClaim(orderId);
       setClaimState("lost");
       setClaimMessage(result.error ?? null);
       return;
@@ -902,6 +935,8 @@ export function ReproLimaPanel({
       if (needsCoordinate) input.coordinate = coordinate.trim();
     }
     if (outcome === "no_quiere") input.confirmOrderName = current.orderName;
+    // Al pasar al siguiente la lista se pide de fondo: el guardado no la espera.
+    if (advance && hasNext) input.deferRefresh = true;
     start(async () => {
       const result = await registerReproCall(input)
         .catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }) as RegisterReproCallResult);

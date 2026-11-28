@@ -35,7 +35,7 @@ export function ensureFreshSession(): Promise<void> | null {
   }
   return freshness;
 }
-type Reads = Pick<typeof Actions, "loadLeadStoreDistribution" | "loadLeadCustomerHistory" | "loadLeadDetail" | "loadNextLeadCart" | "loadLeadDeliveryCoverage" | "loadLeadVoicePanel" | "loadLeadsInsightsPanel" | "pollLeadsQueue" | "searchLeads" | "loadLeadsForAudience" | "listLeadTemplates" | "listQuickReplies" | "loadLeadConversation" | "loadOrderDraft" | "pollLeadState" | "searchStoreProducts" | "listStoreVendedoras" | "listYapeAlerts" | "listCallbackReturns">;
+type Reads = Pick<typeof Actions, "loadLeadStoreDistribution" | "loadLeadCustomerHistory" | "loadLeadDetail" | "loadNextLeadCart" | "loadLeadDeliveryCoverage" | "loadLeadVoicePanel" | "loadLeadsInsightsPanel" | "pollLeadsQueue" | "loadLeadsQueueDelta" | "searchLeads" | "loadLeadsForAudience" | "listLeadTemplates" | "listQuickReplies" | "loadLeadConversation" | "loadOrderDraft" | "pollLeadState" | "searchStoreProducts" | "listStoreVendedoras" | "listYapeAlerts" | "listCallbackReturns">;
 
 export async function readLeadData<K extends keyof Reads>(
   operation: K,
@@ -71,6 +71,7 @@ export const loadLeadDeliveryCoverage = (...args: Parameters<Reads["loadLeadDeli
 export const loadLeadVoicePanel = (...args: Parameters<Reads["loadLeadVoicePanel"]>) => readLeadData("loadLeadVoicePanel", args);
 export const loadLeadsInsightsPanel = (...args: Parameters<Reads["loadLeadsInsightsPanel"]>) => readLeadData("loadLeadsInsightsPanel", args);
 export const pollLeadsQueue = (...args: Parameters<Reads["pollLeadsQueue"]>) => readLeadData("pollLeadsQueue", args);
+export const loadLeadsQueueDelta = (...args: Parameters<Reads["loadLeadsQueueDelta"]>) => readLeadData("loadLeadsQueueDelta", args);
 export const loadLeadsForAudience = (...args: Parameters<Reads["loadLeadsForAudience"]>) => readLeadData("loadLeadsForAudience", args);
 export const listLeadTemplates = (...args: Parameters<Reads["listLeadTemplates"]>) => readLeadData("listLeadTemplates", args);
 export const listQuickReplies = (...args: Parameters<Reads["listQuickReplies"]>) => readLeadData("listQuickReplies", args);

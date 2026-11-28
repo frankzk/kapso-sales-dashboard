@@ -62,16 +62,29 @@ describe("caminos que dependen de la anulación", () => {
   });
 });
 
-describe("con motorizado no se anula desde Kapta (owner 17-11-2026)", () => {
+// Owner, 25-11-2026: «la única limitante que deberíamos de poner es si la guía ya está en reparto con el motorizado».
+describe("solo en reparto con el motorizado no se anula desde Kapta (owner 25-11-2026)", () => {
   const order = (code: string, stage: string | null = null) => ({ status: { code, sub_status: null, final: false } as any, stage: stage ? { code: stage, rider_name: "Alexis" } : null });
-  it("bloquea si está asignado, esperando al motorizado o en la calle", () => {
-    expect(gfCancelBlockedByRider(order("READY_FOR_PICKUP", "AWAITING_OFFICE_CHECK"))).toContain("Alexis");
-    expect(gfCancelBlockedByRider(order("READY_FOR_PICKUP", "AWAITING_RIDER"))).toContain("no se anula desde Kapta");
-    expect(gfCancelBlockedByRider(order("OUT_FOR_DELIVERY"))).toContain("ya salió");
+  it("bloquea si la caja ya está en la calle", () => {
+    expect(gfCancelBlockedByRider(order("OUT_FOR_DELIVERY"))).toContain("ya está en reparto con un motorizado");
+    expect(gfCancelBlockedByRider(order("REFUSED"))).toContain("no se anula desde Kapta");
+    expect(gfCancelBlockedByRider(order("RETURNING"))).toContain("en reparto");
+  });
+  it("asignada a un motorizado pero sin salir: se anula (GF la retira sola de la carga)", () => {
+    expect(gfCancelBlockedByRider(order("READY_FOR_PICKUP", "AWAITING_OFFICE_CHECK"))).toBeNull();
+    expect(gfCancelBlockedByRider(order("READY_FOR_PICKUP", "AWAITING_RIDER"))).toBeNull();
   });
   it("deja anular lo que no tiene motorizado", () => {
     expect(gfCancelBlockedByRider(order("READY_FOR_PICKUP", "AWAITING_ASSIGNMENT"))).toBeNull();
     expect(gfCancelBlockedByRider(order("CREATED", "TO_PREPARE"))).toBeNull();
+  });
+  it("novedad con la caja de vuelta en el almacén de GF: se anula (owner 24-11-2026, #KP206970)", () => {
+    expect(gfCancelBlockedByRider(order("INCIDENT", "BACK_IN_WAREHOUSE"))).toBeNull();
+    // De vuelta y asignada a una carga nueva que todavía no sale: también.
+    expect(gfCancelBlockedByRider(order("INCIDENT", "AWAITING_RIDER"))).toBeNull();
+    // Sin la etapa (GF anterior, o la caja sigue con el motorizado), como antes.
+    expect(gfCancelBlockedByRider(order("INCIDENT"))).toContain("en reparto");
+    expect(gfCancelBlockedByRider(order("OUT_FOR_DELIVERY", "BACK_IN_WAREHOUSE"))).toContain("en reparto");
   });
 });
 
@@ -98,5 +111,22 @@ describe("Grupo GF ya no sale con salidas nuevas (owner 17-11-2026)", () => {
     const replace = src.slice(src.indexOf("export async function replaceOwnOutputs("));
     expect(replace.indexOf("if (GRUPO_GF_NEW_OUTPUTS_CLOSED)")).toBeLessThan(replace.indexOf("createAdminSupabase()"));
     expect(src).toContain("if (await storeUsesGfCourierApi(admin, row.store_id as string | null, gfApiStores)) {");
+  });
+});
+
+// Owner, 25-11-2026: la caja guardada en GF que Repro Lima reprograma se desarma y se arma de nuevo; Kapta lo dice tal cual.
+describe("cambiar el día de una guía GF: qué pasa con la caja", () => {
+  it("dice lo que GF responde en `box`; sin el dato, lo de siempre", async () => {
+    const { gfDateBoxText } = await import("@/lib/gf-courier-status");
+    expect(gfDateBoxText("REARM")).toBe("GF desarma la caja guardada y ese día la arma de nuevo (Por preparar)");
+    expect(gfDateBoxText("NEW_LABEL")).toBe("la caja sigue armada y GF la rotula de nuevo ese día");
+    expect(gfDateBoxText("SAME_LABEL")).toBe("con la misma guía y la caja armada");
+    expect(gfDateBoxText(undefined)).toBe("con la misma guía y la caja armada");
+  });
+  it("la Actividad y el aviso de Repro Lima usan ese texto", () => {
+    const guide = read("lib/gf-courier-guide.ts");
+    expect(guide).toContain("${gfDateBoxText(box)}.`,");
+    expect(guide).toContain("label_kept: !box || box === \"SAME_LABEL\"");
+    expect(read("app/dashboard/pedidos/repro-lima/actions.ts")).toContain("${gfDateBoxText(moved.box)}.`");
   });
 });

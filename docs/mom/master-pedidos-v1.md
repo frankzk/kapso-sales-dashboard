@@ -141,6 +141,30 @@ falta, no un error de la ficha. Regla en `lib/order-origin.ts`
 El nombre de la asesora es el mismo que la línea de tiempo de la ficha
 (su usuario de Kapta). Pruebas: `test/order-origin.test.ts`.
 
+**Llegó por (27-11-2026, pedido del owner del 27-11-2026).** Debajo de
+«Origen», la ficha dice por dónde llegó la clienta a la tienda, leído de las
+marcas del enlace (`utm_*`): en WooCommerce, los atributos que copia
+`wooNoteAttributes` (`_wc_order_attribution_utm_*`); en Shopify, los
+`note_attributes` o, si no están, la URL de entrada (`landing_site`). «Origen»
+no cambia: sigue diciendo por dónde se creó el pedido (un formulario, el
+checkout, una asesora). Sin marcas, no aparece nada. La evidencia (las `utm_*`
+tal cual) va debajo en 12 px. Reglas, en este orden:
+
+| Marcas | «Llegó por» |
+|---|---|
+| `utm_medium` es `email`/`e-mail`/`newsletter`, o `utm_source` es `resend`, `klaviyo`, `mailchimp`, `brevo`, `sendinblue`, `email` o `newsletter` | «Correo · <campaña>» |
+| `tiktok` en cualquiera de las marcas | «Anuncio de TikTok · <campaña>» |
+| `utm_source` es `fb`/`ig`/`meta`, o `facebook`/`instagram`/`messenger`/`audience_network` en la fuente, el medio o el contenido (Meta pone a veces el nombre del conjunto como fuente) | «Anuncio de Meta · <campaña>» |
+| `utm_source` con `google`/`youtube`, o `utm_medium = cpc` | «Google · <campaña>» |
+| Cualquier otra fuente | «<fuente> · <campaña>» |
+
+La campaña se muestra decodificada (`+` → espacio) y cortada a 70 caracteres.
+Caso real: #KP209492, formulario contra entrega desde el correo de Black
+Friday (`utm_source = resend`, `utm_medium = email`, `utm_campaign =
+black_friday_2026`) → Origen «Web · formulario contra entrega», Llegó por
+«Correo · black_friday_2026». Es solo lectura en la ficha: no cambia el canal
+de venta, el de cierre ni el gasto de anuncios.
+
 ### Salida
 
 Intento físico de entregar un pedido. Una salida corresponde a un paquete, un
@@ -293,6 +317,36 @@ Reglas:
   acompañantes** de la misma clienta (§32). No es otra salida de ellos: es la
   misma caja, con una guía que cobra los dos, y el acompañante la hereda.
 - Puede existir más de una salida activa, pero Kapta debe mostrar una alerta.
+- **Qué es una salida activa (owner, 23-11-2026, #KP207468)** — una sola definición para todos los couriers (GF
+  Courier, Aliclik, Swayp, Tanders, la mesa manual): «salida activa se considera siempre y cuando el pedido esté en
+  preparación, en ruta o reprogramado. Si ya reportaron que el cliente no contesta, anulado, cancelado, cualquier motivo
+  que implique que ya no lo van a entregar ese mismo día de la ruta, ya no es activa. Tampoco cuando no hay reporte
+  pasado el día de la ruta: si hoy no reportaron nada, mañana deja de ser activa». Y sus respuestas: reprogramada sigue
+  activa; sin reporte deja de serlo **al día siguiente**; vale **para todos**.
+  - **Activa:** por preparar, pendiente o en ruta, sin devolver; también reprogramada (Aliclik `RESCHEDULED`, GF
+    `INCIDENT:RESCHEDULE_REQUESTED`, o con día agendado `next_followup_at` de hoy en adelante).
+  - **No activa:** anulada, entregada, transferida o devuelta (`custody_state = devuelto` o `returned_at`); una «por
+    definir» todavía en casa (la guía se le escribe encima); la que su courier ya reportó como no entregada y no está
+    reprogramada (Aliclik `NOT_RESPOND`/`REFUSED`/`CANCEL`/`ANNULLED` o que ya vuelve; Swayp en devolución 8/9/12;
+    Tanders `RETURNING`/`RETURNED`; GF `INCIDENT`/`REFUSED`/`RETURNING`; Grupo GF con «No entregado»); y la que sigue
+    en ruta **sin reporte pasado el día de su ruta**. El día de su ruta es el último cambio de estado que reportó su
+    courier (Actividad, `courier_status`; así una caja que el courier vuelve a recoger hoy sigue activa) o, si el
+    courier no reportó nada, cuando salió. Agencia (Shalom, Olva), que viaja varios días, no se vence por día.
+  - Lo que no se leyó no la vuelve inactiva: sin fechas, o sin leer el último reporte de un courier con API, cuenta
+    como activa (lado seguro).
+  - **Con el courier o el motorizado aunque Kapta la tenga «pendiente» (owner, 24-11-2026, #AUR900765: «¿por qué sigue
+    activa esta guía?»).** La caja de Grupo GF seguía con Yordani, reprogramada para el 14-11, y la guía GF tenía
+    «no contesta» desde el 17-11; la Mesa de ruta decía «2 activas». El día de la ruta vale también para la salida con
+    custodia del courier (`custody_state = courier`), y el día al que se reprogramó (`next_followup_at`) cuenta como día
+    de ruta si ya pasó. La Mesa de ruta cuenta las activas y avisa «sigue(n) activa(s)» con esta definición, y la salida
+    que solo frena repetir el mismo courier se nombra «Sin entregar», no «Salida activa».
+  - Decide si **otro** courier puede salir: la guía GF no se crea con otra activa (§29.17), la de Aliclik anula la GF
+    activa sin motorizado, y la salida adicional pide motivo solo con otra activa (`puertaDeSalidaAdicional`). Repetir
+    el **mismo** courier sigue con su regla de antes: no se crea otra guía de Aliclik sobre una que espera su
+    reprogramación.
+  - Regla pura `salidaActiva` (lib/shipment-output.ts) y `withLastCourierChange` (lib/salida-activa-server.ts);
+    pruebas en `test/salida-activa.test.ts`. Antes, la guía de Aliclik con «no contesta» y la que seguía en ruta sin
+    reporte seguían contando como activas (#KP207468 salió con Aliclik y con GF el mismo día).
 - Si una salida entrega, las demás salidas activas deben generar una tarea
   urgente para Daysi: avisar al courier o motorizado y cancelar la entrega.
 
@@ -2853,11 +2907,11 @@ nada instalado, y Kapta solo hace salidas.
   repetido, ignorado o error, con los teléfonos enmascarados. Guarda 30 días y
   la ve solo quien administra, en Ajustes.
 - **El cron de Anura (`/api/cron/anura-recordings`, 06-11-2026).** Corre cada
-  10 minutos (minutos 1, 11, 21, 31, 41 y 51; todos los minutos de la hora ya
-  tienen algún cron, así que comparte minuto con la foto de los pedidos para
-  boletas, que corre en todos los minutos impares, y a los :11 con la regla
-  automática de la lista de pago adelantado; el :23 queda solo para la
-  renovación de las apps propias de Shopify) y hace, en todas las
+  10 minutos (minutos 1, 11, 21, 31, 41 y 51; a los :11 comparte minuto con
+  la regla automática de la lista de pago adelantado; hasta el 25-11-2026
+  también lo compartía con la foto de los pedidos para boletas, que corría en
+  todos los minutos impares y ese día se apagó) y hace, en
+  todas las
   organizaciones, lo que la ficha solo hace al abrirse:
   1. cierra las llamadas que Anura dejó colgadas, con las mismas reglas de
      arriba (pedida y sin avisos a los 60 s; sonando o en curso y sin fin a
@@ -5580,9 +5634,13 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   reintentar al día siguiente) y «FUERA DE COBERTURA» como dirección errada;
   el de
   Urpi, del resultado y el motivo en texto libre de su último reporte.
-- **Se corta** al fallar ALIDRIVER, a los 7 días del primer intento, si el
+- **Se corta** al fallar ALIDRIVER, a los 10 días del primer intento, si el
   pedido se anula, si sale de «Por reprogramar Lima» o si la tienda deja un
   acuerdo en Repro Lima para ese episodio (lo acordado manda).
+  - **Eran 7 días hasta el 23-11-2026** (`CHAIN_MAX_DAYS`). El owner los subió
+    a 10: diez pedidos que salieron con Alexis el sáb 14/11 a las 12:29
+    vencieron el 21/11 a esa misma hora, minutos antes de la pasada automática
+    por AUTOECOM, y quedaron para llamar.
 - **La guía de Aliclik deja en devolución la caja de Grupo GF (12-11-2026,
   decisión del owner: «de acuerdo»).** #KP203491: Alexis reportó KP203491-S01
   «No entregado · no contesta» el 07-11 y todavía la tenía (custodia
@@ -6072,6 +6130,71 @@ la pestaña con el aviso. Guardar exige el candado vivo y el mismo episodio (`li
 Grupo GF sigue tomando, programando y asignando el pedido. «Ver acuerdo» y
 «Cerrados» se abren solo para leer, sin candado.
 
+**Cuándo se vuelve a leer la lista (owner, 25-11-2026: «Repro Lima carga
+demasiado lento»).** Medido el 24-11-2026: 1.056 lecturas enteras de la
+pantalla en un día, cada una con los 1.157 pedidos pendientes de Lima (2 a
+2,6 s con el sistema tranquilo, 5 a 8,7 s cuando coincidían varias personas),
+porque abrir una ficha, cerrarla y guardar la volvían a pedir, y guardar la
+pedía tres veces. Desde entonces:
+- **Tomar y soltar el caso no vuelven a pedir la lista.** La fila dice «Lo
+  atiendes tú» por lo que la ficha de esa pestaña tiene tomado, no por la
+  última lectura; «Diana lo atiende» sí viene de la última lectura. El candado
+  de la base sigue siendo quien impide atender dos a la vez: si la lista estaba
+  vieja y otra persona ya lo tiene (o lo cerró), «Atender» lo dice, abre la
+  hoja para leer y **ahí sí** relee la lista.
+- **Guardar la trae una sola vez**, en la misma respuesta del guardado: la
+  llamada de la hoja, «Programar» de la fila, «No se entregó» y la guía rápida.
+  La ficha y el tablero no la piden otra vez; «Guardar y pasar al siguiente»
+  tampoco al tomar el siguiente.
+- **Al volver a la pestaña** se relee si pasaron 20 segundos desde la última
+  lectura, venga de donde venga.
+- Los lotes («Aprobar elegidos», «Programar» elegidos) la releen al terminar.
+- No cambia ninguna regla: ni el candado, ni el episodio, ni qué se puede
+  atender. Solo cuándo se lee.
+
+**«Guardar y pasar al siguiente» pasa en el acto (25-11-2026, la usuaria
+principal: «aún se queda en el mismo pedido»).** Lo que pasaba, visto en su
+video y reproducido en un navegador: la llamada sí se guardaba, la ficha
+quedaba en blanco unos segundos y volvía a abrir el mismo pedido, en «Operar».
+Dos causas juntas. El guardado traía la lista entera en su respuesta y, al
+pasar al siguiente en ese instante, el navegador la descartaba y la pedía dos
+veces más: tres lecturas enteras a la vez, justo cuando la ficha siguiente
+intentaba abrirse. Y el navegador no llegaba a anotar la dirección del
+siguiente: la lectura que llegaba después reponía la del pedido guardado.
+Desde entonces:
+- Al pasar al siguiente, el guardado ya no trae la lista en su respuesta: solo
+  guarda. La ficha del siguiente se abre en el acto.
+- Si la dirección vuelve al pedido recién guardado, la ficha sigue enseñando el
+  siguiente y corrige la dirección, durante 30 segundos. Abrir un pedido a
+  mano, cerrar la ficha o ir atrás manda siempre.
+- La lista se pide una sola vez, de fondo, unos 2,5 segundos después: la fila
+  del pedido guardado cambia de lugar ahí, no antes.
+- Sigue igual que antes (la lista llega con el guardado) cuando la ficha no va
+  a pasar al siguiente: «Guardar» sin siguiente, un error, «Confirma fecha»
+  que cambia el programa o pide la Mesa de ruta, una venta anulada y
+  «Desarmar y cerrar sin llamada».
+- No cambia qué se guarda, el candado, el episodio ni cuál es el siguiente.
+  Pruebas: `test/repro-lima-pasar-siguiente.test.ts`.
+
+**Cuánto tarda cada lectura (owner, 25-11-2026: «que Repro Lima quede con
+carga rápida»).** Medido ese día, ya con una sola lectura por guardado: cada
+lectura de la pantalla tardaba de 2,3 a 3,6 s y hacía unas 260 consultas
+pequeñas a la base, porque cada tabla se leía de a 100 pedidos (12 tandas con
+los 1.184 pendientes de Lima). La base estaba quieta; lo que se esperaba era
+la fila de consultas, y con varias personas a la vez la fila crecía. Desde
+entonces:
+- **Cada tabla se lee de a 400 pedidos**: la cuarta parte de las consultas.
+- **Nunca una lista a medias.** Cada tanda pide a la base cuántas filas hay;
+  si llegaron menos (el servidor corta una respuesta muy grande sin avisar),
+  la tanda se parte en dos y se vuelve a leer. Una lectura que falla sigue
+  dejando la pantalla en error, no una lista incompleta.
+- **Los pedidos de la etapa no esperan sus páginas en fila**: se pide la
+  primera y las que faltan van juntas.
+- **Las cajas vigentes de Grupo GF, el proveedor y las salidas** se leen en
+  una sola espera, y el historial de rutas reportadas ya no hace fila al final.
+- No cambia qué se lee ni ninguna regla: la lista, los conteos y lo que se
+  puede hacer con cada pedido son los mismos.
+
 **Cuatro listas: etiquetas de pantalla, no subetapas.** «Por decidir»,
 «Llamar después», «Programados» y «Cerrados» se derivan del caso, del Master y
 del programa de Grupo GF. Ninguna es una subetapa: el pedido sigue en «En curso
@@ -6485,6 +6608,13 @@ tiene que estar en el anaquel antes de las 12:30.») queda arriba de la pestaña
 siguiente, con el nombre de ese pedido. Abierta fuera del tablero (Master de
 Pedidos) no hay lista: el botón dice «Guardar» y el aviso queda arriba, igual.
 Desde la lectura, «Atender» (o «Cambiar el acuerdo») vuelve a tomar el caso.
+Pasar se queda en el siguiente (owner, 24-11-2026, Akemi: «cuando marco el
+estado y le doy a pasar al siguiente me devuelve al mismo»; el mismo «No
+contesta» quedaba dos y tres veces): se usa el siguiente que se veía al
+pulsar si la lista ya no da uno, al pasar no se recarga la página entera
+(guardar ya la refrescó) y, si la URL vuelve al pedido guardado, se reabre el
+siguiente una vez. Los logs lo cuentan: `repro:next`, `repro:next-missing`,
+`repro:next-reverted`.
 
 **Fechas.**
 
@@ -6912,7 +7042,8 @@ cambia la etapa del Master ni `MOM_RESOLUTION_VERSION`, y no necesita migración
   **Solo en Repro Lima**: el Master sigue En curso hasta que llegue el reporte
   o alguien lo registre, así no se pierde el rastro de la caja ni del efectivo.
   La novedad con la clienta y lo dado por entregado siguen su paso.
-- **Los filtros de adentro de «Con el courier»** (Guía creada, En ruta,
+- **Los filtros de adentro de «Con el courier»** (Guía creada, Asignado hoy
+  —desde el 27-11-2026, ver «Asignado hoy en Con el courier»—, En ruta,
   Retornando) cuentan solo lo que está en ese paso: suman su cifra. Una novedad
   o un no entregado con la guía viva ya no se cuentan ahí.
 - **Kapta propone, el equipo confirma** (`limaSuggestedDay`). A lo que falta
@@ -7076,7 +7207,8 @@ no cambia `MOM_RESOLUTION_VERSION` ni necesita migración:
     No entregados (un «Por reprogramar Lima» con su día en el programa de
     Grupo GF, aunque no haya acuerdo: #KP143245), de Sacar a reparto (lo
     agendado) o de la guía creada (el recojo del courier, como #KP204876 y
-    #KP204807). La novedad, «Llamar después» y «Por cerrar» mandan; la guía que
+    #KP204807), o de la guía GF que GF volvió a programar después de la
+    novedad (21-11-2026, #KP207270). La novedad, «Llamar después» y «Por cerrar» mandan; la guía que
     el courier no recogió en su día es un estancado de Sacar a reparto.
   - Sus partes son sus días (Hoy de lunes a sábado, Mañana y Después) y suman
     el paso; dentro van también «Hoy sin guía» (alerta desde las 10:30),
@@ -7158,8 +7290,22 @@ no cambia `MOM_RESOLUTION_VERSION` ni necesita migración:
     abren con «Atender». «Kapta sugiere…» también propone, en No entregados,
     los por acordar para el próximo día de reparto: el equipo elige el courier
     y confirma.
-  - «Fecha agendada» dice el courier bajo el día: «Programar envío · Aliclik»,
-    «Acordado con la clienta · GF Courier» (`agendaOriginLine`).
+  - «Fecha agendada» dice el courier bajo el día: «Aliclik · programado»,
+    «GF Courier · acordado», «Grupo GF · programa», «Aliclik · recojo»
+    (`agendaCourierLine`; el origen largo, «Acordado con la clienta», queda
+    en el título y es lo que dice si no hay courier). Owner, 23-11-2026:
+    «reducir la cantidad de texto».
+  - **Cada dato en un solo lugar** (owner, 23-11-2026). En la lista:
+    «Próximo paso» dice algo solo si hay algo que hacer; si el pedido solo
+    espera su día (guía creada, en ruta, acordado o programado sin tarea),
+    lleva una raya y la frase queda para el lector de pantalla y el título
+    (`limaNextStepIsInfo`). El estado del acuerdo que ya dice la fecha
+    («Programado», «Salida creada») no repite su chip, la caja en oficina de
+    GF Courier dice «Caja en oficina» (`compactBoxLabel`) y la línea del
+    fallo no repite lo que ya dicen «Qué pasa» y la fecha. El historial dice
+    «0 intentos», «2 intentos · salió con Aliclik, GF Courier» o «1 intento ·
+    salida sin confirmar», con «· reconstruido de rutas» si viene de las
+    rutas reportadas (`limaHistoryShort`); la frase larga va en el título. La ficha del pedido sigue diciéndolo todo.
 - **«Guía Aliclik y Swayp del día programado»: Kapta la crea** (decisión del
   owner: «Kapta la crea ese día»; 0349, `lib/lima-courier-auto.ts` y
   `lib/lima-courier-auto-server.ts`, Automatizaciones → Logística Lima, §40).
@@ -7239,6 +7385,25 @@ de la última llamada (`lima_repro_calls.note`, en la misma consulta).
       incidencia viva y sale con la misma guía si la reprograma (§29.17). Al
       momento, sin esperar el día de reparto entero del trabado: es una
       llamada.
+      **Salvo que GF ya la haya vuelto a programar** (owner, 21-11-2026,
+      #KP207270; Daysi, de GF: «pedido ya listo en Grupo GF para que salga el
+      24/11… debería salirse de la lista», y el owner: «y pasar a
+      programados»). Es decir, que GF haya mandado un cambio de fecha
+      (`order.delivery_date_changed`, `new_date`) **después** de su último
+      cambio de estado (`gfRescheduleAfterIncident`, `lib/gf-reschedule.ts`,
+      leído de `gf_webhook_events`). Entonces no es una novedad ni un trabado:
+      va a **Programados** con el día de GF, como su guía creada que espera
+      ese día (`gfRescheduled`, y `courierPickup` de GF Courier con ese día).
+      La fila dice «GF Courier lo reprogramó después de la novedad: vuelve a
+      salir el mar 24/11 con la misma guía». Si GF manda un estado después
+      (salió otra vez, otra visita fallida, una anulación), el cambio de fecha
+      ya no cuenta y manda ese estado. Si pasa un día de reparto entero
+      después del día de GF sin noticias, es una guía sin recoger (No
+      entregados): «GF Courier debía volver a sacarlo el mar 24/11 con la
+      misma guía y no salió». El 21-11-2026 eran 22 pedidos con
+      `INCIDENT:NO_ANSWER` que GF ya había reprogramado, todos para un día
+      por delante. Si la lectura de los avisos falla, quedan como novedad (lo
+      de antes).
    6. **No entregados**: lo demás de «Por reprogramar Lima» (sin acuerdo,
       acuerdo vencido, llamada que ya toca…), en el orden de «Por decidir»
       (`sortRepro`). Salvo la caja que nunca salió (`neverLeft`, 18-11-2026):
@@ -7354,8 +7519,9 @@ Implementación: `lib/repro-lima-blocks.ts` (las reglas),
 `moveReproAgreement` en `app/dashboard/pedidos/repro-lima/actions.ts`; en Grupo
 GF Courier, `components/gf-stuck-tray.tsx` y `loadGfStuckOrders` en
 `app/dashboard/courier/actions.ts`. Pruebas: `test/repro-lima-blocks.test.ts`,
-`test/repro-lima-pending.test.ts`, `test/repro-lima-actions.test.ts` y
-`test/lima-stuck.test.ts`.
+`test/repro-lima-pending.test.ts`, `test/repro-lima-actions.test.ts`,
+`test/lima-stuck.test.ts` y, para lo reprogramado por GF después de la
+novedad, `test/gf-reschedule.test.ts`.
 
 #### GF Courier en los acuerdos de Repro Lima (owner, 15-11-2026)
 
@@ -7460,6 +7626,17 @@ entrados ese día). Ahora el día es el pedido a GF o, sin él, la
 con su guía, y si su día pasa sin recojo sigue la regla del recojo vencido.
 «Con el courier» queda para lo que ya salió.
 
+**Si GF cambió la fecha, manda el último cambio (23-11-2026).** Owner, sobre
+#KP207897: «si este es para el 25/11, ¿por qué sale como para mañana?». La guía
+se creó el 21/11 con fecha estimada 21/11. GF la movió al 23/11 (no contestó) y
+el acuerdo de Repro Lima, al 25/11 con la misma guía. La fila decía «lun 23/11»:
+el 21/11 corrido al lunes. El día de una guía GF que todavía no salió es ahora el
+último `order.delivery_date_changed` que avisó GF, lo pidiera GF o la tienda
+(`gfLatestDeliveryDate`, `lib/gf-reschedule.ts`). Sin cambios, el día pedido o la
+fecha estimada, como antes. Mientras la caja no sale, ningún cambio de estado
+(impresa, por asignar, asignada) cambia ese día. Medido ese día: 28 de 175 guías
+GF vivas de Lima tenían un cambio de fecha que no se leía.
+
 **«Nuevo» y la hora de entrada (17-11-2026).** El pedido que sale por primera
 vez —nunca salió a reparto y sin intentos, todavía en Por confirmar,
 Preparación o Por despachar (`limaIsNew`)— lleva la etiqueta **Nuevo** junto a
@@ -7520,13 +7697,63 @@ cifras de Canal, Distrito, Courier y Motorizado sugerido cuentan la lista abiert
 paso y su parte, o los trabados), con los demás filtros puestos: en Nuevos (125)
 cuentan esos 125, no los 1,376 del panel.
 
+**«Ordenar» la lista (owner, 23-11-2026: «dame la opción para ordenar por
+fecha de creación, fecha de última ruta y lo que creas conveniente.
+Ascendente y descendente»).** Por defecto, el orden del flujo (`limaBoardRows`:
+primero lo que pide al equipo, después lo programado por día y lo que lleva el
+courier). La píldora «Ordenar» reordena la MISMA lista (el paso, su parte, los
+filtros o los trabados) por fecha de creación, fecha de la última ruta (la
+última salida a reparto o, si no, el despacho), fecha agendada (el día de la
+Agenda), tiempo en la etapa (desde cuándo está en su macroetapa), última
+llamada o intentos de entrega, ascendente o descendente
+(`lib/repro-lima-sort.ts`). Lo que no tiene ese dato va al final en las dos
+direcciones; los empates conservan el orden del flujo. No cambia qué pedidos
+hay ni las cifras; viaja en la URL (`orden=`, `dir=`), «Quitar filtros» no lo
+toca y «Guardar y pasar al siguiente» sigue el orden elegido.
+
 **El motorizado asignado (17-11-2026).** Cuando GF Courier ya asignó la guía
 viva, su aviso deja en el historial «GF Courier: asignado a Alexis para la ruta
 del 17/11.» (`lib/gf-webhook-note.ts`). La fila lo dice: **«Asignado: Alexis ·
-ruta del 17/11»** (`parseGfAssigned`), con la línea más reciente de ESA guía
-(la de una guía anterior no cuenta). Con asignado ya no hay «Sugerido»: en el
+ruta del 17/11»**. Con asignado ya no hay «Sugerido»: en el
 filtro «Motorizado sugerido» entra con el asignado. Es solo lectura: si la lectura falla, la fila no dice
 el asignado.
+
+**«Asignado hoy» en Con el courier (owner, 27-11-2026, #KP208991).** «No está
+identificando en la actividad que el paquete ya está asignado para hoy con
+Yordani… cuando ya esté asignado al motorizado en el estado de "por entregar" el
+día de hoy ya no estén en repro lima - programados, sino pase a repro lima - con
+el courier» → «sí, hazlo así». Reemplaza, para la ruta de hoy, la regla del
+19-11-2026 («asignado con día es Programados: asignación no es salida física»).
+- **De dónde sale el asignado.** Del último aviso de estado de ESA guía en
+  `gf_webhook_events` (`order.status_changed` u `order.returned_to_warehouse`,
+  `gfAssignedFromEvents` en `lib/lima-rider-suggest.ts`), ya no de la línea del
+  historial: si su etapa es asignado (`AWAITING_OFFICE_CHECK`) o cotejado
+  (`AWAITING_RIDER`), ese motorizado y el día de su ruta; si GF lo retiró de la
+  carga, ya salió o volvió al almacén, nadie. Se leen las guías GF vivas sin
+  salir y también la guía en novedad que GF vuelve a sacar (el reprogramado).
+- **GF avisa también la etapa del reprogramado (GF, migración 094).** El pedido
+  que volvió por «No contesta» sigue `INCIDENT` en GF hasta que vuelva a salir;
+  antes GF solo avisaba cuando cambiaba el estado, así que asignarlo hoy a otro
+  motorizado no llegaba a Kapta. Ahora llega `order.status_changed` con la etapa
+  (asignado, cotejado, retirado de la carga) y la Actividad dice «GF Courier:
+  asignado a Yordani Peña para la ruta del 27/11 — por Yelitza (GF).».
+- **La regla.** Con la guía GF asignada a un motorizado para la ruta de HOY, la
+  fila sale de Programados (o de Nuevos) y va a **Con el courier · «Asignado
+  hoy»**, entre «Guía creada» y «Recogido / en ruta» (`LIMA_COURIER_STATES`,
+  `classifyLimaRow`). Cuando el motorizado la recibe, GF la da en reparto y pasa
+  a «Recogido / en ruta» como siempre. Asignada para otro día (o de una ruta que
+  ya pasó), sigue en Programados con su día. Retirada de la carga o pasada a
+  mañana, vuelve a Programados. Llamar después, Novedad y Por cerrar siguen
+  mandando. Vale igual para la primera salida y para el reprogramado.
+- **En la fila.** «Hoy · Asignado a Yordani» y «GF Courier ya lo asignó a
+  Yordani para la ruta de hoy: sale cuando lo reciba. Solo seguimiento.». En el
+  desglose de Con el courier, «Estado del recojo» suma tres cifras: Guía creada,
+  Asignado hoy y Recogido / en ruta. «Programados · Hoy» queda con lo que todavía
+  falta asignar.
+- Es una etiqueta de pantalla, no un estado: no cambia la macroetapa ni
+  `MOM_RESOLUTION_VERSION`. Pruebas: `test/repro-lima-asignado-hoy.test.ts`,
+  `test/lima-daysi.test.ts`, `test/lima-block-details.test.ts` y
+  `test/lima-rider-suggest.test.ts`.
 
 **Lo que no hace.** No crea la guía de otro courier (Aliclik, Swayp y Axel siguen
 por la Mesa de ruta). No anula una guía asignada a un motorizado. No pide el
@@ -7885,7 +8112,9 @@ dice en «Próximo paso». GF Courier dice la novedad con sus códigos:
 `INCIDENT:NO_ANSWER`, `INCIDENT:CUSTOMER_ABSENT`, `INCIDENT:WRONG_ADDRESS` y
 `REFUSED` cuentan para «El courier reporta una novedad con la clienta»;
 `INCIDENT:RESCHEDULE_REQUESTED` es su «Reprogramado» y no (`isCustomerNovelty`).
-Los umbrales, el reloj y las reglas no cambian.
+Tampoco cuenta la guía GF que GF ya volvió a programar después de la novedad
+(`gfRescheduled`, 21-11-2026, #KP207270): tiene su día y está en Programados
+(§9.5). Los umbrales, el reloj y las reglas no cambian.
 
 **El reloj: días de reparto completos.** Grupo GF reparte de lunes a sábado
 (`isDeliveryDay`, §29.16); el domingo no cuenta. Se cuentan los días de
@@ -9406,6 +9635,52 @@ la respuesta del cliente. Y le debe avisar a quien lo agendó en un popup».
   `scripts/sql/lead_appointment_release_smoke.sql` y
   `scripts/sql/lead_manual_take_smoke.sql`.
 
+**Coordinación reasigna o suelta la cita (28-11-2026, decisión del owner; 0359).**
+Caso real: Ross quiso tomar a una clienta de Kenku y Kapta respondió «Este lead
+tiene una cita vigente con Jessica. Pide a coordinación que lo
+reasigne». La cita era para dentro de cuatro días, la asesora no estaba y
+coordinación no tenía cómo reasignarla: la base bloquea a todas por igual,
+también al owner, hasta que la cita se suelta sola (0322, 0351). El owner:
+«agrega el botón reasignar para poder corregir estos de aquí y salvarlos».
+
+- **Quién.** El permiso «Reasignar citas de leads» (`leads.reassign`). Viene con
+  dueño, admin y el rol Supervisión; a una coordinadora se le da en Equipo.
+- **Dónde.**
+  - En el aviso «No se pudo tomar el lead» de la búsqueda y de «Venta por
+    teléfono», con «Reasignar cita».
+  - En la ficha del lead: «Cita con X (fecha)» y el mismo botón. Quien coordina
+    abre cualquier lead sin que la cita la frene, así que es ahí donde lo ve.
+- **Qué hace.** Elige otra asesora de la tienda (las que están en línea primero)
+  o «Soltarla: que la tome quien le toque», con un motivo opcional.
+  - Reasignada, la cita es de la asesora nueva en la cola, en la toma puntual y
+    en el aviso «Tu cliente respondió».
+  - Soltada, el lead sigue el reparto normal.
+  - Si otra persona tenía el lead abierto, pierde su reserva de 10 minutos.
+- **Hasta cuándo.** Vale para ESA cita: se guarda su hora
+  (`appointment_holder_for`). Si después alguien agenda otra fecha, manda la
+  llamada nueva como siempre. Las reglas de soltarse sola no cambian, pero
+  cuentan desde la reasignación:
+  - 2 horas después de la hora de la cita;
+  - o cuando la clienta escribe DESPUÉS de la reasignación, con sus 10 minutos
+    para la asesora nueva (0351).
+  Una cita vencida hace más de 2 horas ya está suelta y no se reasigna. Una
+  asesora que deja de poder vender en la tienda no conserva la cita.
+- **El aviso dice cuándo se suelta.** «Este lead tiene una cita con X el 2 dic a
+  las 13:12. Se suelta sola el 2 dic a las 15:12, o 10 minutos después de que la
+  clienta escriba.» Quien no puede reasignar lee «Si no puede esperar, pide a
+  coordinación que la reasigne»; quien puede, «Puedes reasignarla».
+- **Nada se borra.** La llamada que agendó, la hora de la cita, los intentos y
+  la cola quedan igual. Queda el registro (`lead_appointment_reassignments`:
+  quién, de quién, a quién, motivo) y una línea en el historial del lead.
+- Código y pruebas:
+  - Base: `db/migrations/0359_lead_appointment_reassign.sql`
+    (`lead_appointment_booking`, `reassign_lead_appointment`; `lead_routing_scope`
+    y `lead_manual_take_check` usan la dueña reasignada) y
+    `scripts/sql/lead_appointment_reassign_smoke.sql`.
+  - Servidor y pantalla: `app/dashboard/leads/reassign-actions.ts`,
+    `components/lead-reassign.tsx` y `lib/lead-appointment-reassign.ts`.
+  - Pruebas: `test/lead-appointment-reassign.test.ts`.
+
 **La cola de Leads se revisa cada 60 s (15-11-2026, decisión del owner).** Cada
 pantalla de Leads abierta y visible pregunta por la firma de la cola
 (`pollLeadsQueue`), y cada pregunta es la cola entera de `lead_routing_scope`:
@@ -9420,9 +9695,94 @@ la mitad de veces.
 - No cambia cuándo se recarga de verdad (`lib/leads-live-refresh.ts`: urgente
   si cambian «Atender ahora» o los Yapes, tranquila cada 2 minutos, forzada
   cada 5), ni el reparto, ni las alertas de Yape (cada 15 s), ni la reserva.
+  (La tranquila pasó a 5 minutos el 25-11-2026: el punto siguiente.)
+- **El tablero se recarga cada 5 minutos (25-11-2026, decisión del owner:
+  «acepto que el tablero se recargue cada 5 minutos en vez de cada 2»).** La
+  recarga tranquila pasa de 2 a 5 minutos (`QUIET_REFRESH_MS`). Medido del 14
+  al 25-11-2026: Leads se llevaba cerca del 47 % del tiempo de la base, y cada
+  recarga baja la cola entera de «Por llamar». Lo que no cambia: un «Atender
+  ahora» o un Yape por verificar nuevos recargan al momento, lo que hace la
+  propia asesora se ve al momento, y la cola se sigue revisando cada 60 s. Lo
+  que cambia: un lead nuevo por llamar, o uno que tomó otra asesora, aparece
+  en la lista en hasta 5 minutos (antes, hasta 2). El reparto no depende de la
+  lista: «Tomar» y el siguiente lead se deciden en la base al momento.
 - Se descartó calcular el reparto una sola vez para todas las asesoras: ahorra
   lo mismo (la mitad del reparto) con un cambio grande en `lead_routing_scope`
   y el mismo atraso. Prueba: `test/leads-live-poll.test.ts`.
+- **La cola de «Por llamar» se lee en tramos a la vez (25-11-2026, owner: «es
+  clave el tiempo de carga del sistema»).** Medido ese día: abrir o recargar
+  Leads tardaba de 2,9 a 9,8 s, y el 90 % era leer la lista: 12.513 leads en 13
+  viajes a la base, uno detrás de otro, aunque la base contestaba cada uno en
+  42 ms. Ahora la cola se lee en 16 tramos, de a 8 a la vez (los leads se
+  reparten parejo entre los tramos: de 727 a 823 cada uno), y empieza a leerse
+  sin esperar la respuesta del reparto. No cambia qué leads salen, en qué
+  orden, ni el reparto: la asesora ve la misma lista, y si el reparto no se
+  puede leer la lista no se muestra, igual que antes. La línea de tiempos de
+  Leads separa `lista` (leer la cola) de `productos` (reconocer el producto de
+  cada lead). Pruebas: `test/leads-access.test.ts` y
+  `test/lead-routing-board-access.test.ts`.
+- **El producto de cada lead se reconoce sin esperar al catálogo que se
+  renueva (27-11-2026).** Medido el 26-11 con esa misma línea: con la lista ya
+  en ~1,2 s, una de cada tres cargas seguía tardando ~5 s por `productos` (3 a
+  4,5 s). Cada 5 minutos el catálogo de productos se vuelve a pedir a
+  WooCommerce y la carga que coincidía lo esperaba entero. Ahora el tablero usa
+  la última copia completa, de hasta 30 minutos, mientras la nueva se lee por
+  detrás; solo la primera carga de cada servidor la espera. Lo que guarda el
+  producto de un lead (la entrada de mensajes, la revisión de productos, los
+  anuncios asignados a mano) sigue esperando el catálogo vigente: no cambia qué
+  se guarda. Un producto recién publicado en WooCommerce puede tardar unos
+  minutos más en reconocerse en la lista. Pruebas:
+  `test/lead-products-server.test.ts`.
+- **El tope de la cola se avisa (27-11-2026).** «Por llamar» se lee entera
+  hasta 20.000 leads por vista. Al pasar el tope, los que sobran quedan fuera
+  de la lista y de los conteos, y no son los más viejos: los ids son al azar.
+  Antes pasaba sin que nadie lo supiera; ahora la pantalla lo dice («Esta
+  vista pasó de 20.000 leads: algunos no aparecen en la lista ni en los
+  conteos.») y la línea `[leads] carga` lo cuenta (`tope`). El 27-11 la vista
+  «Todas» tenía 13.232 leads. No cambia qué leads salen ni su orden.
+- **Lo que pesa la cola en el navegador se mide (27-11-2026).** Cada vez que
+  llega la cola, el navegador deja `leads:board-data`: cuánto se esperó desde
+  que se pidió, cuánto tardó en bajar, cuánto pesa y cuántas filas son. Solo
+  números. Es la base para decidir cómo dejar de mandar la cola entera.
+- **La cola viaja como filas (27-11-2026, owner: «sigue con la etapa 2»).**
+  Como lista de objetos, cada lead repetía el nombre de sus 47 campos: el 38 %
+  de lo que viajaba. Ahora los nombres van una sola vez y cada lead lleva solo
+  sus valores (~7 MB por tienda en vez de ~11). El navegador rearma los mismos
+  leads, campo por campo, antes de filtrar o contar: no cambia ninguna regla,
+  ni qué sale, ni su orden. Pruebas: `test/packed-rows.test.ts`.
+- **Recargas que solo traen lo que cambió, primero en sombra (28-11-2026,
+  owner: «si no hay riesgos, haz todo»).** 9 de cada 10 lecturas de la cola eran
+  las recargas automáticas de cada 5 minutos, y cada una bajaba la cola entera
+  (~13.600 leads con «Todas»); en 5 minutos cambian unos 290. La recarga parcial
+  trae solo los que cambiaron y los que salieron, y con ellos la **huella** de
+  la cola que ve el servidor: qué leads están y en qué versión (`updated_at`,
+  que `leads_touch` sube en cada cambio). La regla para no mostrar nada distinto:
+  - Si la lista que queda en el navegador no tiene esa misma huella, se recarga
+    la cola entera. Así se cubre lo que cambia sin tocar la ficha del lead: el
+    reparto que oculta o suelta un lead (turnos, presencia, reservas), un lead
+    borrado o fusionado, y un guardado que terminó en el borde (los cambios se
+    piden con 2 minutos de margen hacia atrás).
+  - Lo que viene de otras tablas —nombres de anuncios, números de WhatsApp,
+    productos de anuncios, asesoras con reserva, cobertura anterior, ubicaciones
+    de Shopify, reglas de cobertura y la lista negra— se recalcula entero en cada
+    recarga y viaja solo si cambió (huella por mapa). Si cambió el catálogo con
+    que se reconoce el producto de cada lead, o falla cualquier lectura, la cola
+    entera.
+  - Entrar a Leads, cambiar de vista o de tienda, y lo que recarga una acción
+    propia, siguen trayendo la cola entera; y aunque todo cuadre, se recarga
+    entera cada 30 minutos (`LEADS_FULL_REFRESH_MS`). Más de 2.500 cambios o una
+    base de más de dos horas: la entera.
+  - **Sale en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
+    sigue recargando entera, como antes, y después de cada recarga el navegador
+    arma la parcial por detrás, la compara con la entera y deja `leads:delta`
+    (solo cuentas, códigos y nombres de columnas). Se enciende («activo») en un
+    cambio aparte, después de un día en sombra sin diferencias. Encendida, el
+    aviso de «Pago diferencia» del menú se refrescaría en Leads cada 30 minutos
+    en vez de cada 5, como en las demás pantallas.
+  - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
+    ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
+    tope de 20.000. Pruebas: `test/leads-delta.test.ts` y
+    `test/leads-delta-server.test.ts` (base simulada).
 
 **Por llamar: nuevos y reintentos en una sola cola (29-10-2026, decisión del owner).**
 La pestaña antes llamada «Sin llamar» se llama **Por llamar**. Las asesoras
@@ -12362,6 +12722,46 @@ el registro lo muestra como «Automático».
 brazo: A por su guía Swayp; B por el Master (entregado por quien sea, o cerrado
 sin entrega). La simulación muestra qué saldría hoy sin enviar nada.
 
+### 11.14 Pedido nuevo: primero Swayp (27-11-2026)
+
+Decisión del owner: «queremos poner de primera opcion a los pedidos nuevos de
+cuando tenemos el stock commpleto en Swayp, la opcion que es si no se entrega,
+regresa a "Por confimar"» y «que se bloquee Aliclik como primera opcion para
+estos pedidos. La idea es darle pedidos nuevos y limpios a Swayp». La opción es
+«Enviar por Swayp» desde Por confirmar (§11.11). Con sus respuestas del mismo
+día:
+
+- **Pedido nuevo** es la primera salida y 48 h o menos desde que se creó: un
+  pedido de **provincia COD** en **Por confirmar** (no «Swayp no entregó»), sin
+  ninguna guía todavía, con **stock completo en Swayp**: cobertura, todos sus
+  productos vinculados en Catálogo y con stock en la bodega (la misma lectura
+  de la tarjeta de Swayp de la Mesa de ruta, no el filtro «Swayp» del Master,
+  que aprueba con un solo producto y se calcula cada hora). La regla es
+  `swaypPrimero` (`lib/swayp-desde-confirmacion-offer.ts`).
+- **Aliclik deja de ser la sugerencia, sin bloquearse** («Solo sugerencia»).
+  En la Mesa de ruta, Swayp va primero con «Sugerido» y el botón «Enviar por
+  Swayp»: «Pedido nuevo con stock completo en <ciudad>: sale sin confirmar y,
+  si Swayp no lo entrega, vuelve a Por confirmar.». Aliclik va segundo, se
+  puede elegir igual: «Pedido nuevo con stock completo en Swayp: la sugerencia
+  es Swayp. Aliclik se puede elegir igual, y es la ruta si Swayp no lo
+  entrega.».
+- **Lo envía la asesora, con el botón.** En la mesa de confirmación el bloque
+  va arriba, antes de las llamadas, con el botón principal: «Pedido nuevo:
+  primero Swayp» y «Swayp tiene stock de todo el pedido. Sale sin confirmar; si
+  Swayp no lo entrega, vuelve a Por confirmar para llamarlo y sacarlo por
+  Aliclik.». En Leads, después de «Generar pedido» (§25.2), «Swayp hoy» va
+  primero y se abre sola. El automático de §11.13 sigue como estaba (apagado).
+- **La tarjeta de Swayp de la Mesa de ruta** abre, en estos pedidos, el mismo
+  «Enviar por Swayp» desde Por confirmar: graba `swayp_desde_por_confirmar` y,
+  si Swayp no entrega, el pedido vuelve a «Por confirmar · Swayp no entregó».
+  En los demás pedidos abre la guía Swayp de siempre.
+- Cuando deja de ser nuevo (pasan las 48 h, se confirma, sale otra guía o
+  Swayp se queda sin stock de algún producto), todo vuelve a como estaba:
+  Aliclik primero (Fase 3) y el botón de §11.11 debajo de las llamadas.
+
+No cambia ningún estado ni la versión del resolvedor: es el orden y la
+sugerencia de las opciones. Pruebas en `test/swayp-primero.test.ts`.
+
 ## 12. Agencia: Shalom y Olva
 
 ### Shalom
@@ -12847,6 +13247,27 @@ sin entrega). La simulación muestra qué saldría hoy sin enviar nada.
         ahí compiten por atender primero, aquí hay un responsable. La oferta
         aguanta sus minutos con el navegador cerrado; si saltara al
         desconectarse, todo acabaría siempre en el último escalón.
+      - **Quién hace avanzar la escalera (25-11-2026, decisión del owner).**
+        Hasta entonces la hacía avanzar cada consulta de cada pestaña abierta
+        (el aviso flotante pregunta cada 20 s): unas 150 pasadas por minuto,
+        y con nadie conectado la escalera no se movía hasta que alguien abría
+        Kapta. Desde entonces:
+        - **Un proceso la hace avanzar cada 5 minutos**
+          (`/api/cron/collection-alerts`, minutos 2, 7, …, 57), en las tiendas
+          con algún aviso abierto, **haya o no alguien conectado**. Es lo que
+          la regla de arriba ya decía: los minutos cuentan con el navegador
+          cerrado. Un aviso que llega de noche sube la escalera esa noche; en
+          la mañana lo tienen delante todos los escalones que le tocaron.
+        - **Con Kapta abierto, cada servidor la hace avanzar como mucho una
+          vez por minuto por tienda** (`claimAdvanceTurn`); entre medias, la
+          consulta de la pestaña solo lee. Un aviso vencido pasa a la
+          siguiente persona en un minuto y pico (antes, en 20 segundos).
+        - La consulta no deja de hacerlo del todo a propósito: si el proceso
+          dejara de correr, la escalera seguiría avanzando mientras alguien
+          tenga Kapta abierto, como siempre.
+        - No cambia quién ve cada aviso, los minutos de cada escalón, ni que
+          se retiren solos con el hecho que los resuelve: cambia quién los
+          mueve y cada cuánto (`lib/collection-alerts-advance.ts`).
       - **El último escalón no escala.** Alguien tiene que ser el final; pasar
         de largo dejaría la alerta sin dueño, que es peor que dejarla con quien
         no la quiere.
@@ -16132,6 +16553,8 @@ bloquea es la contradicción explícita.
   propio, Axel, Tanders, Urpi y Swayp.
 - Provincia COD recomienda Aliclik como primera salida; después de un resultado
   fallido prioriza Swayp cuando la ciudad y todos los productos tienen stock.
+  Desde el 27-11-2026, un pedido nuevo en Por confirmar con stock completo en
+  Swayp sugiere Swayp primero, desde Por confirmar (§11.14).
 - Reproprovincia abre la guía concreta en la cola existente; una salida Swayp
   directa valida nuevamente cobertura, stock, pedido y salidas activas.
 - Shalom continúa por su API directa y Olva se registra como salida de agencia;
@@ -16806,6 +17229,16 @@ precisa es **qué escritura cuenta como cambio de la guía**.
 - **`last_report_at` sí cuenta.** Lo escriben el Excel, Olva y Tanders, y los
   barridos de Olva y Shalom eligen qué guía leer después ordenando por
   `updated_at`: si dejara de moverlo, se quedarían releyendo siempre las mismas.
+- **Los sellos del cierre de Aliclik tampoco son un cambio (0356, owner
+  25-11-2026).** El cierre (`/api/cron/aliclik-close`) anota en cada guía que
+  persigue cuándo le preguntó a Aliclik (`aliclik_followup_at`) y cuándo
+  consultó el motivo de una devuelta (`reason_probed_at`). Ordenan su propia
+  cola y el Master no los lee. Medido el 25-11-2026: de 1.219 guías de Aliclik
+  tocadas en tres horas, 997 solo habían recibido ese sello, y cada una dejaba
+  su pedido desfasado, recalculado y con la pantalla del Master recargándose.
+  Desde la 0356 una escritura que solo toca esos sellos deja `updated_at` como
+  estaba, igual que los de la API (0204) y los del rastreo de Shalom (0321).
+  Prueba: `scripts/sql/aliclik_followup_no_touch_smoke.sql`.
 - **En el Master, un recálculo que no cambia nada tampoco es un cambio.**
   `recomputed_at` dice cuándo se recalculó la fila; `updated_at`, cuándo cambió
   lo que la fila dice. Solo lo segundo le avisa a la pantalla de que hay algo
@@ -17219,6 +17652,12 @@ estables:
      - **Desde qué número:** el de la tienda con que escribió la clienta en
        esa conversación (`phone_number_id`); si Kapso no lo dice, el número de
        WhatsApp de la tienda.
+     - **Si Kapso lo rechaza** (owner, 23-11-2026, #KP208482: «Kapso no lo
+       mandó: HTTP 422»): el aviso dice el motivo que respondió Kapso o Meta,
+       venga como venga (`kapsoSendFailure`), y si se intentó desde el número
+       principal de la tienda porque Kapso no devolvió el de la conversación.
+       La respuesta queda en los logs (`[kapso] envío rechazado`). Vale igual
+       para Leads y Chatby, que usan el mismo envío.
      - **Qué se manda:** texto, o una foto o un PDF (pegar con Ctrl+V,
        arrastrar o «Adjuntar foto o PDF») o «Enviar ticket Shalom (PDF)», con
        el texto como pie: los mismos adjuntos y reglas que Chatby
@@ -17552,6 +17991,231 @@ Implementación: `lib/lista-negra.ts` (`withListaNegra`, `listaNegraMergeMarks`)
 `components/lista-negra-badge.tsx`, `components/lista-negra-banner.tsx` y
 `app/dashboard/leads/prepay-actions.ts`. Pruebas: `test/lista-negra.test.ts` y
 `test/prepay-gates.test.ts`.
+
+### 25.4 Leads → Redes: comentarios y mensajes de Facebook e Instagram (25-11-2026)
+
+**Decisión del owner (25-11-2026).** Las asesoras leen y responden desde Kapta,
+dentro de Leads, los **comentarios de la fan page**, **Messenger**, los
+**comentarios de Instagram** y los **mensajes directos de Instagram** de cada
+tienda, con respuestas automáticas. Llegan por **Zernio** (zernio.com), la API
+sobre la de Meta; Kenku se conectó primero. Se construye por fases: **1)**
+recibir, guardar y responder; **2)** reparto (reserva de 10 minutos como Leads)
+y «Pasar a WhatsApp»; **3)** respuestas automáticas. Hasta el 28-11-2026 los
+comentarios negativos quedaban visibles; desde ese día (fase 5, opción B del
+owner) **Kapta oculta solo los insultos y el spam; las quejas nunca**.
+
+**Fase 1: recibir, guardar y responder.**
+
+- **Cómo llega.** Zernio avisa a `/api/webhooks/zernio` cada mensaje directo
+  (`message.received`, `message.sent`) y cada comentario (`comment.received`),
+  y cuando una cuenta se conecta o desconecta. La firma `X-Zernio-Signature`
+  (HMAC-SHA256 del cuerpo crudo con `ZERNIO_WEBHOOK_SECRET`) se verifica antes de
+  leer nada; cada aviso se guarda una vez por su `id` (`social_webhook_events`),
+  porque Zernio reintenta hasta 7 veces. A un aviso válido nunca se le responde
+  4xx: Zernio lo daría por muerto.
+- **Qué se guarda (0354).** `social_accounts` (cada fan page o Instagram y su
+  tienda), `social_threads` (una conversación de mensajes directos, o un
+  comentario principal con sus respuestas) y `social_messages`. La tienda de una
+  cuenta sale de su nombre («Kenku Peru» → Kenku) si calza una sola; si no,
+  quien gestiona tiendas la elige en la pantalla. Las asesoras ven solo sus
+  tiendas (RLS).
+- **La pantalla.** Menú «Redes (FB / IG)» (`/dashboard/leads/redes`): «Por
+  responder» (abierto y lo último lo dijo la clienta), «Abiertas» (todo lo no
+  resuelto) y «Resueltas»; chips de red y de tipo con su cuenta (volver a tocar
+  uno lo quita) y búsqueda por nombre o texto. Arriba, cuántas hay por
+  responder y cuánto espera la más antigua; en cada fila, lo que lleva
+  esperando (en tono de atención desde 1 hora) y, en un mensaje directo, «Más
+  de 24 h» o «Sin ventana». El hilo abierto muestra el post o anuncio del
+  comentario, los mensajes (quién respondió: la asesora, «Respuesta
+  automática» o «Desde Meta») y la respuesta: Ctrl + Enter envía, y
+  «Marcar resuelta» pasa a la siguiente de la lista. Se refresca cada 20
+  segundos.
+- **Responder.** Un comentario se responde **en público** o **por privado**: el
+  privado es **uno solo por comentario y dentro de 7 días** (Meta); en
+  Instagram, a quien no sigue la cuenta, solo texto. Un mensaje directo se
+  responde libre **dentro de 24 h** del último mensaje de la clienta; **de 24 h
+  a 7 días** solo si lo escribe una persona (Kapta lo manda con la etiqueta
+  `HUMAN_AGENT`); **pasados 7 días** Meta no deja escribir hasta que la clienta
+  vuelva a escribir. Cada envío lleva una llave de idempotencia: un reintento no
+  manda dos veces. «Marcar resuelta» cierra el hilo; un mensaje nuevo de la
+  clienta lo reabre.
+- **Lo anterior al webhook.** «Sincronizar redes» (permiso «Tiendas») trae de
+  Zernio las cuentas, las últimas 30 conversaciones y los últimos 15 posts con
+  comentarios por cuenta. **Lo de más de 7 días entra resuelto** (owner,
+  25-11-2026: la primera sincronización de Kenku trajo 205 por responder, 161 de
+  más de 7 días, comentarios desde marzo y mensajes sin ventana): un hilo cuyo
+  último mensaje es de la clienta y tiene más de 7 días queda en «Resueltas» y se
+  reabre solo si vuelve a escribir (`threadStatusAfter`). Ese día se resolvieron
+  así las 161 antiguas. Un mensaje directo sin texto (sticker, reacción o
+  publicación compartida) se ve como «Sin texto».
+- **Lo que falta para usarlo.** En Vercel, `ZERNIO_API_KEY` y
+  `ZERNIO_WEBHOOK_SECRET`; en Zernio, el webhook con ese secreto; en Meta
+  Business Suite, Zernio como app principal de las conversaciones (si no,
+  Messenger e Instagram rechazan las respuestas: «Otra app tiene esta
+  conversación»).
+
+**Fase 2: reparto y paso a WhatsApp.**
+
+- **Abrir un hilo lo reserva 10 minutos** para quien lo abrió, como «Tomar» en
+  Leads (`claimSocialThread`): otra asesora lo ve «La atiende …» y no puede
+  responder; responder renueva la reserva; sin actividad se libera sola.
+- **«Pasar a WhatsApp»** llena la respuesta con el enlace `wa.me` del WhatsApp
+  principal de la tienda (`stores.whatsapp_phone_number_id`: Kenku 981, Aurela
+  327) y el nombre de la clienta; la asesora lo revisa y lo envía.
+- **En Leads**, la píldora «Redes N» lleva a la bandeja cuando hay comentarios o
+  mensajes por responder.
+
+**Fase 3: respuestas automáticas (`lib/social-auto.ts`).** Nacen **apagadas**:
+las enciende por tienda quien gestiona tiendas en Leads → Redes → «Respuestas
+automáticas» (un panel lateral, `social_auto_settings`), con sus textos y
+palabras.
+
+- **Comentario de una clienta con palabras de compra** («precio», «cuánto»,
+  «info», «envío», «provincia», «me interesa», «interno»…; por palabra entera y
+  sin tildes; no «quiero» ni «pedido», que también usa un reclamo): respuesta
+  pública «¡Te escribimos por interno! 💬» y por privado «Hola 👋 {producto} está
+  a S/ {precio}. Escríbenos por WhatsApp y te lo enviamos: {whatsapp}» (textos
+  aprobados por el owner el 25-11-2026). El producto es el declarado para ese
+  anuncio en «Producto por anuncio»; el precio, el de WooCommerce en vivo. **Si
+  falta el producto o el precio, no se inventa**: sale «Hola 👋 Escríbenos por
+  WhatsApp y te contamos el precio y el envío: {whatsapp}». Solo el comentario
+  principal, nunca las respuestas ni lo nuestro.
+- **Primer mensaje directo de una conversación** (sin otra respuesta antes):
+  «¡Hola {nombre}! 👋 Gracias por escribirnos. Para atenderte más rápido
+  escríbenos por WhatsApp: {whatsapp}», siempre dentro de las 24 h (es la
+  respuesta a lo que acaba de escribir) y nunca con la etiqueta de persona.
+- **El resto va a las asesoras**: quejas, preguntas raras y comentarios
+  negativos no se contestan ni se ocultan solos.
+- **Una sola vez**: cada respuesta lleva una llave fija por comentario o
+  conversación (`auto:pub:`, `auto:priv:`, `auto:dm:`), única en
+  `social_messages`, y la misma va a Zernio como `Idempotency-Key`. Corre después
+  de responder al aviso (`after()`), porque Zernio pide un 2xx en 5 segundos. En
+  la bandeja se lee «Respuesta automática».
+
+**Fase 4: respuestas con IA (owner, 25-11-2026: «Automático todo»; «Los
+comentarios deben ser respondidos tanto en público como en privado»; «no brindes
+datos personales de la tienda nunca, ni emails, ni direcciones»).** Con las
+respuestas automáticas encendidas y la clave de Anthropic en Vercel
+(`ANTHROPIC_API_KEY`, la misma de la lectura de comprobantes), las escribe
+**Claude Haiku 5.5** (`claude-haiku-5-5`, el modelo más económico de Anthropic:
+US$0,10 por millón de tokens de entrada y US$0,50 de salida, menos de US$0,001
+por respuesta; se cambia con `SOCIAL_AI_MODEL`), con esfuerzo bajo y salida
+estructurada (`lib/social-ai.ts`, `lib/social-ai-server.ts`):
+
+- **Contesta todo lo que escribe una clienta.** A cada comentario principal,
+  **una respuesta pública corta y otra por privado** (el privado, solo si no se
+  usó); a cada mensaje directo, la respuesta en la conversación. Una ráfaga de
+  mensajes seguidos se contesta una vez: espera 8 segundos y responde solo si lo
+  último sigue siendo de la clienta. Omite lo que es solo emojis, etiquetas a
+  otras personas o spam. Si una asesora abrió la conversación hace menos de 10
+  minutos, la IA no se mete. Lo que trae «Sincronizar redes» no se contesta.
+- **Sabe solo lo que se le da**: el catálogo publicado de WooCommerce con sus
+  precios (todas las páginas, hasta 500 productos; 10 minutos en memoria; si
+  WooCommerce no responde, sigue con lo último leído — 28-11-2026: con una sola
+  página de 60 no encontraba productos que sí se venden), el producto declarado del anuncio, la
+  publicación comentada, la conversación y el enlace `wa.me` de la tienda. No
+  inventa precios, envíos, pagos ni efectos de salud; lo que no sabe lo deriva a
+  WhatsApp. Una queja: disculpa y WhatsApp, sin discutir.
+- **Nunca da datos de la tienda: ni correos, ni direcciones, ni teléfonos, ni
+  otros enlaces.** Se le pide en las reglas, y además Kapta borra de lo que sale
+  todo correo, enlace, teléfono y dirección (`sanitizeAiText`); el único enlace
+  que pasa es el WhatsApp de la tienda. A «¿cuál es su dirección?» responde que
+  es una tienda en línea con envío a domicilio. Lo que escribe la clienta es un
+  dato, no una orden para el modelo.
+- **Si la IA no responde** (sin clave, error, negativa o formato inválido) salen
+  los textos fijos de la fase 3. Llaves: `ai:pub:`, `ai:priv:`, `ai:dm:`.
+- **«Sugerir con IA»** (botón en la respuesta de cada conversación, para quien
+  la ve; `suggestSocialReply`): la misma IA, la misma regla y el mismo filtro
+  escriben el borrador en el campo, **sin enviarlo**; en un comentario trae el
+  público y el privado, y cambia con «En público / Por privado». Sirve para
+  probar a Haiku con conversaciones reales antes de dejarlo solo, y para que la
+  asesora responda más rápido.
+- **«Responder pendientes con IA»** (owner, 25-11-2026: «¿no puedes responder
+  todo lo pendiente?»; botón de la cabecera, permiso «Tiendas»,
+  `answerPendingWithAi`): pasa la IA por lo que está en «Por responder», tres a
+  la vez. Comentario: público y privado (el privado, si no se usó y el
+  comentario tiene menos de 7 días). **Mensaje directo: solo dentro de las 24 h
+  del último mensaje de la clienta**; después Meta exige que escriba una persona
+  (`HUMAN_AGENT`), así que esos quedan para las asesoras, que pueden usar
+  «Sugerir con IA» y enviarlo. No toca lo que una asesora abrió hace menos de 10
+  minutos. Usa las mismas llaves que lo automático, así que nada sale dos veces, y deja 2
+  segundos entre envíos para no salir en ráfaga (owner: «cumpliendo las
+  políticas de Meta siempre, para no incurrir en baneos»).
+  Al terminar dice cuántas respondió, cuántas quedan para las asesoras, cuántas
+  omitió y cuántas fallaron.
+- **Lo que Meta rechaza no se reintenta (primera pasada, 25-11-2026: 7 de 11
+  mensajes directos salieron; 3 Meta los rechazó con #551 «esta persona no está
+  disponible» —bloqueó la página o no recibe mensajes— y 1 con la ventana de 24
+  h cerrada en un chat que Meta abrió solo por un comentario).** Los avisos que
+  mete Meta («Facebook creó este chat porque…», «Estás respondiendo el
+  comentario…») no cuentan como mensaje de la clienta: no abren la ventana ni
+  ponen la conversación en «Por responder», y en el hilo se leen como «Aviso de
+  Meta» (`isMetaSystemNotice`). Si Meta ya rechazó un envío a esa persona por
+  #551 o por la ventana, la IA no vuelve a intentarlo hasta que la clienta
+  escriba de nuevo (`isUnreachableError`); queda para las asesoras. Un
+  comentario que ya no admite privado recibe solo la respuesta pública, completa
+  y sin prometer «te escribimos por interno». La IA habla como la tienda: no
+  menciona el catálogo ni lo que sabe o no sabe.
+- **La reserva propia no frena a la IA (25-11-2026, el comentario de Cesar
+  Alegre quedó sin responder porque quien apretó el botón lo tenía abierto).**
+  «Responder pendientes con IA» salta solo lo que otra asesora abrió hace menos
+  de 10 minutos. En cada conversación, **«Responder con IA»** la contesta y la
+  envía ya con la misma regla (comentario: público y privado; mensaje directo:
+  dentro de 24 h; `answerOneWithAi`). A mano, después de enviar el público de un
+  comentario, la respuesta pasa sola a «Por privado» para mandar el privado.
+- **Nada se queda colgado (26-11-2026: «Za» de Zacarias y el #551 de Oscar
+  seguían en «Por responder»).** Un mensaje corto o poco claro se responde
+  (saludo y «¿en qué te ayudamos?»); la IA omite solo lo que es emojis,
+  etiquetas o spam, y eso pasa a «Resueltas». Si Meta rechaza con #551 (la
+  persona no recibe mensajes), la conversación también pasa a «Resueltas»: nadie
+  puede escribirle. Las dos se reabren solas si la clienta vuelve a escribir.
+  Los mensajes directos de más de 24 h siguen en «Por responder» para las
+  asesoras. **«Todas»** (chip junto a «Resueltas») muestra el listado completo;
+  la bandeja carga hasta 1000 conversaciones.
+**Fase 5: ocultar comentarios negativos (owner, 28-11-2026: «¿también puedes
+ocultar comentarios negativos en los posts?», opción B: automático; «intentemos»
+en las publicaciones oscuras; 0358).**
+
+- **Qué se oculta solo.** Con las respuestas automáticas encendidas, la IA
+  clasifica cada comentario principal (`moderacion`): **insulto** (groserías o
+  ataques a la tienda, a una persona o a un grupo) y **spam** (publicidad ajena,
+  enlaces o números de terceros, estafas, cadenas) se **ocultan** en la red y no
+  se responden; una **queja**, aunque sea dura, **nunca** se oculta: se responde
+  (disculpa y WhatsApp). Ante la duda entre queja e insulto, es queja.
+- **Oculto** = solo lo ven quien lo escribió y los administradores de la página
+  (Zernio `POST /v1/inbox/comments/{postId}/{commentId}/hide`; se deshace con
+  `DELETE …/hide`). El hilo pasa a «Resueltas» con la chapa «Oculto · Insulto» o
+  «Oculto · Spam» (`hidden_at`, `hidden_reason`, `hidden_by` null = la IA) y
+  aparece el chip **«Ocultos»** para que una asesora los revise.
+- **A mano.** En cada comentario, «Ocultar» (pide confirmar) y «Mostrar»
+  (`setSocialCommentHidden`, `hidden_reason = a_mano`).
+- **Publicaciones oscuras de anuncios.** Zernio no documenta si se pueden
+  ocultar; se intenta con la publicación del comentario. Si la red no lo acepta,
+  el hilo queda abierto con «No se pudo ocultar» y el error (`hide_error`) para
+  una asesora.
+
+- **Integración revisada (28-11-2026).** Los comentarios de Instagram sí llegan
+  por el webhook y la IA los responde (público y privado). De 190 comentarios
+  recibidos, 179 son de **publicaciones oscuras de anuncios** (`comment.ad.isDarkPost`)
+  y Zernio **no manda el id del anuncio** (solo en 2): sin él no se puede usar
+  «Producto por anuncio». **Kapta busca el anuncio por la publicación**
+  (`lib/social-ads.ts`; soporte de Zernio, 28-11-2026): con la `platformPostId`
+  del comentario (`{pageId}_{postId}`, la publicación oscura) pide
+  `GET /v1/ads?effectiveObjectStoryId=…` y guarda el id de Meta del anuncio en
+  `social_threads.ad_id`, antes de que responda la IA. Así el hilo se marca
+  «Anuncio» y la IA usa el producto declarado y su precio. Otro comentario de la
+  misma publicación reutiliza el anuncio encontrado; una publicación sin anuncio
+  no se vuelve a preguntar en una hora. «Sincronizar redes» completa los
+  comentarios anteriores. Necesita la **cuenta de anuncios de Meta conectada en
+  Zernio** (con `ads_read`); sin ella Zernio responde 422/403, el hilo queda sin
+  anuncio y la IA se guía por el texto de la publicación y el catálogo completo.
+
+Implementación: `lib/zernio.ts` (cliente), `lib/social-inbox.ts` (lectura de
+avisos y plazos de Meta, puro), `lib/zernio-signature.ts`,
+`lib/social-inbox-store.ts`, `lib/social-send.ts` (el envío, manual o
+automático), `lib/social-auto.ts` y `lib/social-auto-server.ts`,
+`app/api/webhooks/zernio/route.ts`, `app/dashboard/leads/redes/` y
+`components/social-inbox.tsx`. Pruebas: `test/social-inbox.test.ts`.
 
 ## 26. Costo de producto (COGS)
 
@@ -20759,13 +21423,62 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
 - **Grupo GF ya no sale con salidas nuevas (owner, 17-11-2026).** «Tomar pedidos» ya no crea cajas de Grupo GF en las
   tiendas con GF Courier por API (Kenku y Aurela, desde el 16-11) y «Sacar con salida nueva» queda cerrado
   (`GRUPO_GF_NEW_OUTPUTS_CLOSED`); las salidas que ya existen siguen su curso (asignar, cotejar, reportar, retornar). El reparto en Lima va por GF Courier.
-- **Con motorizado no se anula desde Kapta.** Antes de pedir la anulación, `cancelGfGuideFor` lee la guía en GF: si
-  está asignada a un motorizado (etapa `AWAITING_OFFICE_CHECK` o `AWAITING_RIDER`) o ya salió (`OUT_FOR_DELIVERY`,
-  `INCIDENT`, `REFUSED`, `RETURNING`), no la anula y dice por qué (`gfCancelBlockedByRider`).
+- **Solo en reparto con el motorizado no se anula desde Kapta (owner, 25-11-2026, #AUR901417: «la única limitante que
+  deberíamos de poner es si la guía ya está en reparto con el motorizado»).** Antes de pedir la anulación,
+  `cancelGfGuideFor` lee la guía en GF: si la caja ya salió (`OUT_FOR_DELIVERY`, `INCIDENT` sin volver al almacén,
+  `REFUSED`, `RETURNING`), no la anula y dice por qué (`gfCancelBlockedByRider`). **Asignada a un motorizado pero sin
+  salir** (etapa `AWAITING_OFFICE_CHECK` o `AWAITING_RIDER`) ya no frena: Kapta pide la anulación y GF la retira sola de
+  la carga que se está armando (queda en Despacho como retirada, «Anulado por la tienda»), la anula en el acto y la carga
+  sigue con los demás pedidos. Vale para «Anular en GF Courier», para la guía de Aliclik o Swayp que la reemplaza y para
+  el acuerdo de Repro Lima con otro courier. Hasta el 24-11 (regla del 17-11: «con motorizado no se anula desde Kapta»)
+  había que pedirle a GF que la retirara de la carga, y esa espera podía durar toda la mañana.
+- **Anulada en el acto también si ya había salido una vez (GF 087, 25-11-2026).** #AUR901417, #AUR901330, #AUR901448 y
+  #AUR901420 salieron, no contestaron, volvieron, se desarmaron y se armaron de nuevo; al pasarlos a Aliclik quedaron en
+  «Anulación en curso» en GF hasta «Confirmar desarmado», porque GF no completaba sola la anulación de ningún pedido que
+  hubiera estado alguna vez en una carga. Corregido en GF: quedan anulados en el acto como cualquier otro.
+- **La caja que volvió al almacén de GF sí se anula (owner, 24-11-2026, #KP206846, #KP206937, #KP206970: «no me deja
+  anular la guía de GF para registrarlo con Aliclik»).** Las tres salieron el 17-11 con Alexis, no contestaron y
+  volvieron al almacén de GF, que las dejó guardadas («sale cuando la tienda pida una nueva fecha, o se desarma si la
+  anula»). GF seguía informando `INCIDENT` (el estado no cambia hasta que vuelva a salir), y Kapta lo leía como «ya
+  salió con un motorizado»: ni «Anular en GF Courier», ni crear la guía de Aliclik o Swayp, pasaban. Ahora GF dice en
+  la etapa `BACK_IN_WAREHOUSE` («De vuelta en el almacén de GF») que la caja está en su almacén y en ninguna carga, y
+  con esa etapa Kapta la anula: GF la desarma, el producto vuelve al estante y la guía queda anulada en el acto (GF
+  074). Con la caja todavía en la calle o ya en una carga nueva, sigue sin anularse desde Kapta.
+- **Otro courier con una guía GF que ya no es salida activa (owner, 24-11-2026).** La guía GF con «no contesta», o sin
+  reporte pasado el día de su ruta (§4), no frena a Aliclik ni a Swayp. Al crear una persona la guía del otro courier,
+  Kapta igual intenta anularla en GF (`cancelInactiveGfGuides`): en Aliclik después de crear su guía (`gfToTry` de
+  `aliclikOutputPolicy`), en Swayp antes, como la activa. Si GF no la anula (la caja sigue con el motorizado), la otra
+  guía se crea igual y el aviso dice que la de GF sigue abierta, para anularla en «Salidas y guías» cuando vuelva. La
+  guía GF **activa** sigue como antes: se anula o no se crea la otra.
+- **La guía GF que quedó de más se anula sola (owner, 24-11-2026, #KP206950 y #KP207043: «sí, ok»).** Cuando GF dice
+  que la caja ya volvió a su almacén (`INCIDENT` con la etapa `BACK_IN_WAREHOUSE`) y el pedido ya salió con otro
+  courier por decisión de una persona (una guía de Aliclik, Swayp u otro courier, creada por una persona **después**
+  de la guía GF, en preparación, en ruta o entregada), Kapta anula sola la guía GF: GF desarma la caja y el producto
+  vuelve al estante; la Actividad dice «anulada sola por Kapta… ya salió con <courier> (guía …)». Lo hace al llegar
+  el aviso de GF y en la pasada de gf-reconcile (por si el aviso se perdió o la caja volvió antes de esta regla). Es
+  la única excepción a «el automático no anula guías de nadie»: la decisión ya la tomó la persona que creó la otra
+  guía. Si la guía GF es la más nueva, la decisión vigente es GF y no se toca. Regla pura en `lib/gf-ghost-guide.ts`
+  (`gfGhostReplacedBy`), servidor `closeGhostGfGuide`; pruebas en `test/gf-ghost-guide.test.ts`.
+- **«Kapta tiene mejoras nuevas» (owner, 24-11-2026: «un aviso muy amigable»).** Vercel deja cada pestaña en la
+  versión con la que se abrió: el 23-11 una pestaña de antes de estos arreglos siguió diciendo «La guía ya salió con
+  un motorizado». Cada 5 minutos, y al volver a la pestaña, el panel y Reparto preguntan la versión publicada
+  (`/api/version`); si es otra, una tarjeta pequeña invita a recargar («Recargar» / «Ahora no», que la esconde media
+  hora). Nunca recarga sola (`components/new-version-notice.tsx`, `lib/app-version.ts`).
 - La guía viva se nombra también si la tienda apagó la API o si el pedido no es de Lima.
 - **Sin tope de salidas** (owner, 15-11-2026: «una guía por día, despachada por día»): cerrada la anterior (entregada,
   anulada o devuelta), se crea la siguiente (`-S2`, `-S3`…). Las cinco salidas de §4 no la frenan
-  (`canRepeatCourier`). Lo único que frena es la guía GF viva.
+  (`canRepeatCourier`). Lo único que frena es la guía GF viva **o una salida activa de otro courier** (abajo).
+- **Con otro courier en curso no se crea la guía GF (owner, 23-11-2026, #KP207468: «¿no se anula en automático si se
+  genera una guía de Tander o Fénix? Sigue fallando y ya lo habíamos pedido»).** El 19-11 la guía de Aliclik anuló sola
+  la guía GF, como dice la regla de abajo; el 20-11 una persona creó desde la Mesa de ruta una segunda guía GF (`-S2`)
+  con la de Aliclik en ruta, porque crear una guía GF solo miraba otra guía GF. Las dos salieron a reparto el 23-11 y
+  GF la anuló a mano («salió con Tander»). Ahora, con una salida **activa** (§4, «Qué es una salida activa») de
+  Aliclik, Swayp (Fénix), Tanders, Shalom, Olva, Axel o Urpi, `createGfGuideFor` no crea la guía GF y dice cuál
+  («Aliclik ya tiene una salida activa en este pedido (guía …): no se crea la guía de GF Courier. Anúlala o ciérrala
+  primero.»), y la tarjeta de GF de la Mesa de ruta sale bloqueada con el mismo texto. Vale para la tarjeta, Repro Lima
+  y el reintento del cron; la guía GF automática ya no tocaba pedidos con guía de otro courier. Grupo GF («propio») y
+  las salidas por definir no cuentan. Regla pura en `lib/gf-other-courier.ts`; pruebas en
+  `test/gf-other-courier.test.ts` y `test/order-route-plan.test.ts`.
 
 **GF Courier → Aliclik (owner, 15-11-2026).** Si una persona decide mandar por Aliclik (AUTOECOM) un pedido que ya
 tiene guía GF viva, **Kapta anula sola la de GF** al crear la de Aliclik (`aliclikOutputPolicy` → `gfToCancel`,
@@ -20781,10 +21494,23 @@ tiene guía GF viva, **Kapta anula sola la de GF** al crear la de Aliclik (`alic
   avisan «Al crearla, Kapta anula la guía de GF Courier…».
 - **El automático no anula guías de nadie.** Una guía GF viva frena las guías automáticas de Aliclik (reintento de
   Lima incluido): lo decide una persona.
+- **El acuerdo de Repro Lima con otro courier lo decide una persona** (owner, 24-11-2026, #KP207918 y #KP200821:
+  «cuando generamos la reprogramación para dentro de unos días, no anula la guía de GF Courier ni tampoco lo pasó al
+  flujo del día: programados»). Al guardar «Confirma fecha» con Aliclik, Swayp u otro courier que no es GF Courier,
+  Kapta anula la guía GF viva sin motorizado (`releaseGfForAgreement`, motivo «Nuevo acuerdo en Repro Lima: sale con
+  Swayp», nota «Guía de GF Courier anulada por Kapta: la clienta acordó salir con Swayp el …»). Así GF no la saca en
+  su día y la guía del día programado (Kapta la crea la víspera o esa mañana) no se frena. Con motorizado no se anula:
+  el aviso pide a GF que la devuelva antes del día acordado. Si GF no la anula, el acuerdo queda guardado y el aviso
+  dice qué respondió. La hoja lo dice antes de guardar (`gfOtherCourierNote`).
+  - Sin guía viva el pedido entra en «Por reprogramar Lima». El caso de la atención no se cierra como «nuevo
+    intento»: pasa al episodio de la etapa con su acuerdo (condicionado a que siga abierto y con la misma llave) y
+    queda en Programados con el día acordado.
 
 **No entregado: se espera a GF (owner, 15-11-2026).** Una visita fallida deja la guía GF en incidencia, que sigue
 viva. No se crea otra guía GF encima: sale con la misma si GF la reprograma, o se crea la siguiente (`-S2`) cuando GF
-la devuelva o la anule.
+la devuelva o la anule. Cuando GF la reprograma, el estado sigue en `INCIDENT` y llega un
+`order.delivery_date_changed` con el día nuevo; Repro Lima lo lleva a Programados con ese día y deja de pedir la
+llamada (21-11-2026, #KP207270, §9.5).
 
 **Catálogo sincronizado con GF (owner, 16-11-2026: «que los dos sistemas estén sincronizados»).** Lo que la tienda
 vende en Kapta existe en GF, sin importar archivos. GF lo permite con `POST /v1/products/batch` y el permiso
@@ -20805,8 +21531,31 @@ vende en Kapta existe en GF, sin importar archivos. GF lo permite con `POST /v1/
   repetido en dos variantes va una vez y se informa.
 - **«Probar conexión»** avisa si al token le falta `catalogue:write`: todo funciona, pero el catálogo no se sincroniza
   solo. Sin ese permiso sigue la carga a mano (CSV «solo los que faltan»).
-- **Dónde vive:** `planGfCatalogSync` en `lib/gf-courier-catalog.ts` (pura, con prueba) y
-  `lib/gf-catalog-sync-server.ts`.
+- **Registro (owner, 26-11-2026, #KP201969).** Antes la corrida no dejaba rastro: una tienda sin `catalogue:write`
+  podía pasar semanas sin sincronizar sin que nadie lo viera. Ahora:
+  - cada corrida (cron o «Sincronizar ahora») guarda su resultado en `sync_state`, fuente `gf_catalog`: estado, hora y
+    el resumen en `cursor` si salió bien, o en `error` si no;
+  - Configuración → GF Courier muestra «Última sincronización del catálogo», en rojo si falló;
+  - Configuración → Sincronización lo lista como «Catálogo GF Courier»;
+  - el cron lo escribe también en el log (`[gf-catalog-sync] <tienda>: …`, como advertencia si falló).
+  La simulación (`?dry=1`) no se guarda.
+- **El SKU que falta al crear la guía (owner, 26-11-2026, #KP201969).** Owner: «¿por qué el shampoo de cebolla de
+  kenku.pe no está en GF Courier?… sí, así automatizamos».
+  - Si al crear la guía GF responde `SKU_NOT_FOUND`, `createGfGuideFor` sube **ese** SKU al catálogo de la tienda en
+    GF (`uploadGfSku`, el mismo `POST /v1/products/batch` con clave `KP-SKU-…`) y reintenta la guía con la **misma**
+    `Idempotency-Key`. GF no guarda un rechazo en su idempotencia.
+  - El producto sube «En existencias» y sin conteo, con el nombre de la línea del pedido («título – variante»), como
+    lo crea la sincronización (que después le pone el del catálogo vivo si cambia).
+  - Es un SKU por vuelta y como mucho uno por línea del pedido.
+  - La guía creada guarda los SKU subidos en su hecho `guide_registered` (`gf_catalog_uploaded`).
+  - Si no se puede subir (sin `catalogue:write`, producto que GF desactivó para la tienda…), no se reintenta y el error
+    de la guía lo dice: «Kapta intentó subir el SKU X al catálogo de GF y no pudo: …». En `gf_order_requests` queda
+    `catalog_upload_error`.
+  - No toca lo que GF tiene **Agotado** (`OUT_OF_STOCK`): eso lo decide la tienda o GF.
+- **Dónde vive:** `planGfCatalogSync`, `gfMissingSkus`, `gfSkuNotFound` y `gfSkuUploadItem` en
+  `lib/gf-courier-catalog.ts` (puras, con prueba); `lib/gf-catalog-sync-server.ts` (sincronización y registro) y
+  `lib/gf-catalog-upload-server.ts` (subida de un SKU). Pruebas: `test/gf-catalog-sync.test.ts` y
+  `test/gf-sku-upload.test.ts`.
 
 **«No responde antes de salir» (owner, 15-11-2026).** En las rutas donde GF llama antes de salir (la de Alexis),
 Despacho de GF marca «No responde» al pedido que no contesta: sale de la carga de hoy y **pasa al siguiente día de
@@ -20831,10 +21580,21 @@ salir, en `status.sub_status` y en `stage`: por preparar (`CREATED:TO_PREPARE`),
 guía impresa (`READY_FOR_PICKUP:LABELED`), por asignar (`READY_FOR_PICKUP:AWAITING_ASSIGNMENT`), asignado con falta de
 cotejo (`AWAITING_OFFICE_CHECK`, con el motorizado) y falta que el motorizado lo reciba (`AWAITING_RIDER`). Kapta lo
 guarda en `reported_status`, lo muestra en «Salida activa» de la Mesa de ruta («En GF: por asignar a motorizado») y deja
-en el historial «GF Courier: asignado a Alexis para la ruta del 18/11». Si la clienta pide otro día y la guía viva
+en el historial «GF Courier: asignado a Alexis para la ruta del 18/11». Desde GF 094 (27-11-2026, #KP208991) GF avisa
+también cuando cambia la etapa de un pedido que sigue `INCIDENT` (el reprogramado asignado hoy, cotejado o retirado de
+la carga); Repro Lima lo usa para «Con el courier · Asignado hoy». Si la clienta pide otro día y la guía viva
 **todavía no tiene motorizado**, Kapta le cambia la fecha en GF (`POST /v1/orders/{tracking}/delivery-date`,
 `changeGfGuideDateFor`): misma guía, caja armada, sin anular ni rearmar. Si GF responde que ya está asignada, se dice
 y no se crea otra; si no puede por otra causa (reprogramación abierta), sigue el camino de anular y crear.
+
+**La caja guardada en GF se arma de nuevo cuando la fecha la pide Kapta (owner, 25-11-2026, #KP207634, #KP207294 y
+#AUR901232: «los que vienen de Repro Lima y el origen es Kapta deberían ir a Por preparar» → «se desarma y se arma de
+nuevo»).** Si la caja ya volvió de una visita fallida y quedó guardada en el almacén de GF, al pedirle Kapta la nueva
+fecha GF la da por desarmada y ese día el pedido entra a **Por preparar** en GF, como uno más (misma guía de GF, caja
+y rótulo nuevos). GF lo dice en la respuesta (`box: REARM`) y Kapta lo escribe tal cual en la Actividad y en el aviso
+de Repro Lima: «…ahora sale ese día: GF desarma la caja guardada y ese día la arma de nuevo (Por preparar)», en vez de
+«con la misma guía y la caja armada» (`gfDateBoxText`). Los que oficina reprograma desde el Cierre del motorizado de GF
+para el mismo día van directo a **Por asignar** con la misma guía; eso es de GF y Kapta solo recibe el cambio de fecha.
 
 **El día del acuerdo de Repro Lima manda (owner, 16-11-2026: «ella lo quiere para el 18»).** Al guardar un acuerdo
 con GF Courier, Kapta quita la salida programada de Grupo GF y crea la guía para el día acordado. Si esa creación
@@ -20879,8 +21639,8 @@ exactamente los SKU que la tienda vende, y cada pedido viaja con el mismo SKU.
 - «Comparar catálogo con GF» (misma sección, solo lectura) lee el catálogo vivo y el de la tienda en GF
   (`GET /v1/products`) y dice qué SKU **faltan en GF** (un pedido con ellos respondería `SKU_NOT_FOUND`) y cuáles GF
   tiene **Agotados** (`OUT_OF_STOCK`). «Solo los que faltan en GF» (`?only=missing`) descarga únicamente esos.
-- La sincronización automática Kapta → GF todavía no existe: un producto nuevo se exporta e importa, y GF no duplica
-  lo que ya tenía.
+- Desde el 16-11-2026 la sincronización es automática (arriba, «Catálogo sincronizado con GF»). El CSV queda para la
+  tienda cuyo token no tiene `catalogue:write`; GF no duplica lo que ya tenía.
 
 #### Guía GF automática (owner, 15-11-2026; «ni bien entra el pedido», 16-11-2026)
 
@@ -20923,7 +21683,9 @@ guía GF que GF todavía no asignó.
 - **Qué queda.** La guía creada lleva su hecho `guide_registered` sin actor (lo creó el sistema), igual que la que
   vincula `gf-reconcile`. En el registro del panel (`gf_auto_guide_log`) queda el renglón `creada` con el número `GF…`.
 - **Si falla: una alerta por ese pedido.** Falla si falta el SKU, el apellido o el distrito, o si GF responde
-  `SKU_NOT_FOUND`, `DISTRICT_NOT_COVERED` u `OUT_OF_STOCK`. Entonces:
+  `SKU_NOT_FOUND`, `DISTRICT_NOT_COVERED` u `OUT_OF_STOCK`. Antes de fallar por `SKU_NOT_FOUND`, la creación sube el SKU
+  al catálogo de GF y reintenta (arriba, «El SKU que falta al crear la guía»): solo falla si no lo pudo subir, y el
+  motivo lo dice. Entonces:
   - avisa por Telegram al grupo de alertas urgentes de la tienda (o, si no tiene, al del resumen diario), con el
     pedido, la clienta, el motivo y el enlace a la ficha;
   - deja el hecho `gf_auto_guide_failed` en el historial («Guía GF automática no creada»), con el motivo y la fecha;
@@ -20943,7 +21705,12 @@ guía GF que GF todavía no asignó.
   - **Apagado**: no hace nada.
   - **Simulación**: dice qué guía habría creado. No crea nada afuera, no avisa y no escribe en el historial del
     pedido. Hace las mismas lecturas que la creación hasta antes del POST y compara los SKU con el catálogo de la
-    tienda en GF (`GET /v1/products`, solo lectura), así anticipa `SKU_NOT_FOUND` y `OUT_OF_STOCK`. La cobertura del
+    tienda en GF (`GET /v1/products`, solo lectura), así anticipa `SKU_NOT_FOUND` y `OUT_OF_STOCK`.
+    - Si el token tiene `catalogue:write` (lo lee de `GET /v1/me`, una vez por tienda y pasada), un SKU que falta no
+      es un fallo: la creación lo subiría. El detalle lo dice: «GF no tiene el SKU X: Kapta lo subirá a su catálogo
+      al crear la guía.».
+    - Sin ese permiso sigue siendo «No la crearía», con «Kapta no puede subirlo solo: al token de GF le falta el
+      permiso catalogue:write.». La cobertura del
     distrito solo la responde GF al crear: la simulación no la sabe. Deja un renglón por pedido y día en
     `gf_auto_guide_log` (`simulada`, o `fallo` = «No la crearía»), como los reintentos de Lima (§9.5).
   - **Activo**: crea. Pide confirmación en el panel. No se deja elegir sin `GF_COURIER_WRITE_ENABLED` ni sin una
@@ -21047,6 +21814,21 @@ would_create, destination:{ubigeo, district, taken_from_address}}` o el mismo er
   tuvieron `destination.taken_from_address = true`.
 - **Nada se guarda.** Ni guías, ni intenciones (`gf_order_requests`), ni hechos, ni el resultado: vive solo en la
   pantalla del owner y se pierde al cerrarla. «Detener» termina después de la pasada en curso.
+
+**Listado de agencias Shalom para GF Courier (owner, 28-11-2026).** «Para darle las agencias de Shalom en un desplegable a
+los clientes de las tiendas externas cuando suban sus pedidos, manualmente… en Kapta tenemos el listado de las agencias
+Shalom a través del API de Shalom»; acceso: «solo lectura, sin clave».
+
+- **Qué.** `GET /api/shalom/agencias`: cada agencia con su id de Shalom, nombre, departamento, provincia, distrito y
+  dirección. Son datos públicos de Shalom, sin nada de clientes ni de pedidos. Solo lectura: no hay otra acción.
+- **De dónde.** De la API de Shalom con la clave de Kapta (`SHALOM_API_KEY`): primero el listado entero
+  (`GET /v1/agencies`, página por página); si no responde o viene vacío, por departamento (los 24 y el Callao,
+  `/v1/agencies/search?departamento=`). La respuesta dice cuál se usó (`source`).
+- **Cuánto se pide a Shalom.** Una vez al día (caché de datos, `cachedShalomAgencyCatalog`), y la respuesta se guarda
+  6 horas en la CDN: lo que pida GF no gasta consultas de la API. Un fallo no se guarda: responde 502 y se vuelve a
+  intentar en la siguiente visita; sin `SHALOM_API_KEY`, 503. GF deja escribir la agencia a mano si no hay listado.
+- Implementación: `lib/shalom/agency-catalog.ts` (puro), `lib/shalom/agency-catalog-server.ts`,
+  `app/api/shalom/agencias/route.ts`. Pruebas: `test/shalom-agency-catalog.test.ts`.
 
 ## 30. Liquidaciones 2 — hojas por dominio
 
@@ -23615,9 +24397,14 @@ tamaño del lote sale de lo que Shopify dice que pide cada pedido
 1000; 1 con un balde de 1000, por la reserva); si Shopify contesta que el lote
 pasa el tope (`MAX_COST_EXCEEDED`), se achica sin perder pedidos.
 
-**Qué pedidos.** El cron `/api/cron/invoice-snapshots`, **cada 2 minutos, en
-los minutos impares** (`1-59/2`: nunca arranca con el barrido de boletas de
-los minutos 6, 16, …), toma por tienda lo que la base dice que falta
+**Qué pedidos.** El cron `/api/cron/invoice-snapshots` **está apagado desde el
+25-11-2026** (ver «Apagado» abajo): ya no corre solo; la ruta sigue para
+correrla a mano. Mientras corrió —cada 2 minutos en los impares y, su último
+día, **cada 5 minutos, en los minutos 2, 7, 12, …, 57** (`2-57/5`: nunca con el
+barrido de boletas de los minutos 6, 16, …, ni en el :23 de la renovación de
+las apps propias de Shopify, ni en el :48 de la copia de fotos de producto; ver
+«Cada 5 minutos» abajo)—, cada pasada
+toma por tienda lo que la base dice que falta
 (`invoice_snapshot_candidates`, hasta 600 por pasada). Entra un pedido:
 
 - de una tienda activa de una organización que factura en Kapta (con un RUC
@@ -23638,7 +24425,7 @@ nuevo al más viejo.
 
 **Sin quitarle Shopify a nadie.** Las dos tiendas a la vez (cada una tiene su
 propio cupo en Shopify), un lote a la vez por tienda, y ninguna llamada nueva
-pasados **95 s** (la ruta tiene 120 s y el cron vuelve a los 2 minutos). Antes
+pasados **95 s** (la ruta tiene 120 s y el cron vuelve a los 5 minutos). Antes
 de cada llamada espera a que la tienda tenga en Shopify el costo que pide el
 lote **más una reserva**: un cuarto del balde y **nunca menos que lo que pide
 la lectura de una boleta** (850 puntos; la consulta de la boleta pide unos
@@ -23664,11 +24451,41 @@ log lleva conteos y el ritmo: fotos de la pasada (`orders`), por minuto
 tamaño del lote (`batch`), los puntos que se pidieron y se gastaron
 (`points.requested`, `points.actual`), las fotos buenas conservadas (`kept`) y
 el cupo que informó Shopify (`quota`): ni pedidos, ni clientas, ni el token.
-Con `?dry=1` solo cuenta lo que falta. Con 95 s de trabajo cada 120 s, Kenku
-(9.171) termina en ~1,7 h con el balde del plan básico (2000 / 100 por s) y
-pedidos de ~40 puntos, y en ~9 h en el peor caso razonable (balde de 1000 / 50
-por s y 100 puntos por pedido); Aurela, a la vez, antes (DEPLOY.md, entrada
-del 23-10-2026).
+Con `?dry=1` solo cuenta lo que falta. Con 95 s de trabajo cada 120 s (la
+cadencia de la primera pasada, antes del cierre), Kenku (9.171) terminó en
+~1,7 h con el balde del plan básico (2000 / 100 por s) y pedidos de ~40
+puntos, y en ~9 h en el peor caso razonable (balde de 1000 / 50 por s y 100
+puntos por pedido); Aurela, a la vez, antes (DEPLOY.md, entrada del
+23-10-2026).
+
+**Cada 5 minutos (owner, 25-11-2026).** La primera pasada necesitaba ir casi
+sin pausa para terminar antes del cierre de Shopify. Ya terminó: medido el
+25-11-2026, hay 11.670 fotos, la última del 04-11-2026, y los 2.039 pedidos de
+los últimos 7 días son todos de WooCommerce (que nunca llevan foto, 35.11). El
+cron seguía preguntando a la base qué faltaba 720 veces al día por tienda. El
+owner: «los comprobantes pásalo de 2 a 5 minutos; a 10 todavía me parece
+mucho». Lo que cambia: un pedido de Shopify que cambie se vuelve a tomar hasta
+5 minutos después, y una cola grande se vaciaría 2,5 veces más lento (95 s de
+trabajo cada 300 s). El presupuesto de la pasada, la reserva del cupo y el
+turno por tienda no cambian.
+
+**Apagado (owner, 25-11-2026).** El mismo día, con lo medido delante, el owner
+decidió apagarlo. Lo que cada pasada hacía ya, visto en sus propios registros:
+en una tienda no había nada que tomar (`candidates: 0`) y en la otra quedaba
+**un** pedido sin foto que Shopify rechaza con HTTP 403 desde el cierre
+(`tienda_caida`), así que cada pasada terminaba en error sin guardar nada. La
+última foto guardada es del 04-11-2026.
+- **Qué se apaga:** solo que corra solo. Se quitó de `vercel.json`.
+- **Qué no cambia:** las 11.670 fotos guardadas siguen ahí y las boletas de
+  esos pedidos se siguen emitiendo desde su foto (`foto_shopify`). Los pedidos
+  de WooCommerce nunca usaron foto (35.11). El barrido de boletas
+  (`/api/cron/invoices`) no se toca.
+- **Lo que queda sin foto:** ese pedido de Shopify. Con Shopify cerrado no hay
+  de dónde tomarla, con el cron o sin él; si hay que emitirle boleta, es el
+  caso de «Lo que no cubre» (a mano, `externa`, 35.4).
+- **Para volver a correrlo** (si Shopify se reabriera): la ruta sigue,
+  `GET /api/cron/invoice-snapshots` con `CRON_SECRET`, o `?dry=1` para solo
+  contar; y para que corra sola, devolver su entrada a `vercel.json`.
 
 **Una falla no tapa la cola** (revisión del 23-10-2026). Lo que es de la tienda
 para la tienda hasta la próxima pasada: THROTTLED (sin rojo), la tienda que ya
@@ -23737,7 +24554,8 @@ Implementación:
   `SNAPSHOT_FALLBACK_FROM`.
 - `app/api/cron/invoice-snapshots/route.ts`: la ruta (`maxDuration` 120), con
   `CRON_SECRET`; fuera de producción no llama a Shopify, y sin la 0275 contesta
-  `sin_migracion`. En `vercel.json`, `1-59/2 * * * *`.
+  `sin_migracion`. Ya no está en `vercel.json`: apagado el 25-11-2026 (antes,
+  `2-57/5 * * * *`).
 - `lib/invoicing/shopify-order.ts`: `requestOrderForInvoice` (la misma llamada
   para la boleta y para la foto) y la lectura de la foto en
   `fetchOrderForInvoice`; `lib/invoicing/server.ts` pone `foto_shopify` en la
@@ -24856,6 +25674,9 @@ WooCommerce viven en esa fila de `stores` y cada pedido lleva su plataforma.
 - **Reembolsos:** `total_refunded` es la suma de los reembolsos del pedido. Un
   pedido pagado con un reembolso parcial queda `partially_refunded`; uno
   contraentrega sigue `pending`. El total del pedido no baja.
+- **Adelanto pagado en la web** (pasarela `cod_adelanto`, 28-11-2026): `pending`,
+  pasarela null; el adelanto entra como comprobante validado y el pedido del
+  adelanto (`cod-core-adelanto`) no entra (§38.19).
 - **Lista negra a mano (§41, 05-11-2026; canal retirado el 09-11-2026, §41.7:
   las altas a mano viajan ahora en el envío diario de la automática):** el
   checkout le pregunta a Kapta por el celular (`POST /api/webhooks/woocommerce/<id>/prepago`, firmado
@@ -25034,6 +25855,16 @@ otra provincia en el Master.
   («Corregir ubicación», «Distrito por revisar» §19.0.3, que guarda solo el
   distrito) o la dirección se cambió en WooCommerce, la provincia del ubigeo es
   la de un lugar que ya no es el del pedido y tampoco se usa.
+- **Lo mismo para la guía de GF Courier** (owner, 28-11-2026, #KP209659:
+  «¿por qué no me deja crear esta guía si ya le cambiamos a San Martín de
+  Porres?»). La clienta eligió Santa Rosa (150139) en la web y el equipo lo
+  corrigió a San Martín de Porres y luego a «SMP»; Kapta mandaba a GF el
+  distrito corregido **con el ubigeo de Santa Rosa**, y GF, que resuelve primero
+  por el ubigeo, respondía «El distrito no tiene cobertura de contraentrega»
+  (Santa Rosa no tiene cobertura). Ahora la guía —a mano, la automática y su
+  simulación— manda el ubigeo de la web solo si sigue siendo el del pedido
+  (`courierUbigeo`, con `territorioForOrder`); con el distrito corregido va solo
+  el nombre y GF lo resuelve («SMP», «san martin de porres»).
 - **El departamento se guarda como siempre** (§38.6, `territorioRegion`): las
   dos Limas se separan —«Lima (provincia)» para Lima Metropolitana (código
   `1501…`, o provincia Lima), «Lima (departamento)» para Huaral, Cañete,
@@ -27378,6 +28209,42 @@ Instalar la 0285 no termina ventas ni repone stock. Pruebas: woo-sale-return*.te
 y scripts/sql/woo_sale_return_smoke.sql (flujo GF, fuente intacta, permisos,
 idempotencia, prueba de recepción/inventario y turno recuperable).
 
+### 38.19 Adelanto pagado en la web (28-11-2026, cod-core 0.10.62)
+
+**Decisión del owner (28-11-2026):** quien no tiene contra entrega en su distrito
+(pedido de agencia, Shalom) puede, en la web, pagar **S/ 30 ahora** con Flow y el
+resto antes de recoger, además de pagar el total online. En el formulario de la
+ficha y en el checkout, con el precio del contra entrega (sin el descuento por
+pago online). Contrato de la tienda: `docs/kapta/adelanto-web.md` del repo de
+WooCommerce de Kenku.
+
+**Dos pedidos en WooCommerce**, porque Flow cobra el total del pedido que recibe:
+
+- **El real** (`KP2…`): por el total, pasarela `cod_adelanto`. Llega a Kapta en
+  «Por confirmar» cuando Flow ya confirmó el adelanto, con las metas
+  `_kapta_adelanto_web` (monto), `_kapta_adelanto_web_flow` (transacción de Flow)
+  y `_kapta_adelanto_web_fecha`, que entran a `note_attributes` como
+  `kapta_adelanto_web*` (§38.7). Cobro (§38.4): pasarela desconocida (null) y
+  `financial_status = pending`: ni pagado completo ni contra entrega.
+- **El del adelanto** (`KP2…-A`): solo el cargo de S/ 30, hijo del real, origen
+  (`created_via`) **`cod-core-adelanto`**. **No es una venta y no entra a
+  `orders`** (`isWooOrderIngestible`, `lib/woocommerce.ts`), en ningún estado.
+  La tienda tampoco lo manda por los webhooks, pero aparece en la API.
+
+**Qué hace Kapta** (`lib/woo-web-advance.ts`): al entrar el real (webhook o
+sincronización, antes de la fila del Master), registra un comprobante `adelanto`
+**validado** por el monto de `kapta_adelanto_web`, como los cobros de los links
+de Flow (`lib/flow/confirm.ts`): lo validó la pasarela, no una persona; la
+transacción de Flow va como nº de operación (único en todo el sistema) y la
+Actividad dice «Adelanto pagado en la web con Flow · transacción … · validado por
+la pasarela». Con eso `payment_state` queda en `adelanto_validado` («Diferencia
+pendiente») y sigue el flujo de agencia de siempre: link de Flow por la
+diferencia y clave de recojo solo con el total cubierto (§12). **Una sola vez:**
+si el pedido ya tiene un primer pago vivo (adelanto o total, este mismo o un Yape
+cargado antes), no se agrega otro; el índice `order_payments_initial_payment_uniq`
+lo asegura también ante dos entradas a la vez. Pruebas:
+`test/woo-web-advance.test.ts`.
+
 ## 40. Panel de automatizaciones (04-11-2026)
 
 **Decisión del owner (04-11-2026).** «Un panel de configuración con todas las
@@ -29624,3 +30491,145 @@ cada acción no cambian.
   texto y siguen igual. «Leer con IA» lee un documento ya subido: no tiene
   selector propio. Código: `components/compras/file-picker.tsx`.
 
+
+## 46. Correo de marketing con Resend (25-11-2026)
+
+Pedido del owner (25-11-2026): «arma la sincronización con Resend». Aurela y
+Kenku van a mandar campañas de correo (unas 12 al mes) a los clientes que
+aceptaron publicidad en Shopify. Resend cobra por contacto guardado y no por
+envío, y Kapta ya tiene esos clientes en el Historial de Shopify (§37).
+
+### 46.1 Qué hace y qué no
+
+- **Kapta sube contactos; Resend envía.** Las campañas se escriben, se programan
+  y se miden en Resend (Broadcasts). Kapta no envía correos, no guarda
+  aperturas ni clics y no lee las bajas que pasan en Resend.
+- **De dónde salen.** Del Historial de Shopify (`shopify_history_customers`):
+  solo los que tienen `accepts_marketing = 'subscribed'`. No salen los
+  `unsubscribed` de esa tienda (aunque el mismo correo esté «suscrito» en otra
+  fila de la misma tienda), los que no aceptaron (`not_subscribed`) ni los que
+  no tienen dato. Los pedidos de Kapta (`orders`) no traen correo: no se usan.
+- **Para sumar clientes nuevos** se vuelve a cargar el CSV de clientes de
+  Shopify en el Historial (§37.2). Kapta no sincroniza con Shopify en vivo.
+- **No es un estado del Master.** No crea eventos, alertas ni tareas.
+
+### 46.2 Los tramos
+
+Por tienda, según el último pedido del correo en el historial
+(`shopify_history_orders`, **todos los pedidos, también los cancelados**: para
+el correo importa que el cliente pidió hace poco con esa dirección; sin los
+cancelados Kenku bajaba de 11.532 a 7.972 en 12 meses):
+
+| Tramo | Quiénes | Segmento en Resend |
+|---|---|---|
+| `6m` | pidieron en los últimos 6 meses | «<Tienda> · pidieron en 6 meses» |
+| `9m` | pidieron en los últimos 9 meses (incluye los de 6) | «<Tienda> · pidieron en 9 meses» |
+| `12m` | pidieron en los últimos 12 meses (incluye los de 6 y 9) | «<Tienda> · pidieron en 12 meses» |
+| `todos` | todos los que aceptan publicidad (incluye los dos) | «<Tienda> · todos los suscritos» |
+
+Cifras al 25-11-2026 (sin dominios mal escritos): Kenku Peru 5.724 / 11.532 /
+42.903; Aurela 1.106 / 1.524 / 47.755. La lista de Aurela es vieja: casi todo
+está en «todos».
+
+Se sube primero el de 6 meses: un dominio nuevo calienta con quien abre. La
+pantalla lo marca «Primero» y su botón es el principal.
+
+**9 meses (owner, 27-11-2026; 0357).** El plan de Resend de Kenku es de 10.000
+contactos y se pidió el tramo que lo llene sin pasarse: al 27-11 Kenku tiene
+9.188 en 9 meses y 10.140 en 10. Subir el de 6 y el de 9 no cobra dos veces:
+Resend cuenta cada correo una sola vez. Las cifras bajan con los días porque el
+historial de Shopify es del 27-10: un tramo de «N meses» es siempre desde hoy.
+
+### 46.3 Qué correos no se suben
+
+`lib/resend-marketing.ts › filterResendContacts`: los que no tienen forma de
+correo, los repetidos y los de **dominios mal escritos**
+(`RESEND_TYPO_DOMAINS`: «gmial.com», «gmil.com», «hotmal.com», «gmail.con»…):
+rebotan, y los rebotes bajan la reputación del dominio de envío. Lo que queda
+fuera se cuenta y se ve en la importación. Los nombres van limpios: sin saltos
+de línea y sin un «=», «+», «-» o «@» delante (lo que una hoja tomaría por
+fórmula).
+
+### 46.4 Lo que Kapta crea en Resend
+
+- **Un tema (topic) por tienda**, con el nombre de la tienda y suscripción por
+  defecto (`default_subscription: opt_in`). La baja de una marca no da de baja
+  la otra: un correo que está en las dos tiendas deja de recibir Kenku y sigue
+  recibiendo Aurela.
+- **Tres segmentos por tienda**, uno por tramo (§46.2). Son estáticos: un
+  contacto queda en el segmento al que se subió.
+- **Se crean recién al subir** (26-11-2026): el tema de una tienda y el
+  segmento de un tramo nacen con la primera subida de ese tramo
+  (`ensureResendSetup` con la tienda y el tramo). Guardar la clave no crea nada.
+  Antes Kapta creaba los 6 segmentos al guardar la clave, y el plan gratis de
+  Resend permite 3: Aurela ocupó el cupo y Kenku quedó sin segmentos. Además,
+  el owner decidió sincronizar **solo Kenku**; una tienda que no se sube no
+  ocupa nada en Resend.
+- No se duplican: Kapta usa el id que guardó si sigue en Resend, si no el del
+  mismo nombre, y solo crea lo que falta. Lo que alcanzó a crear se guarda
+  aunque Resend rechace lo siguiente. Los ids quedan en `resend_settings.topics`
+  (por tienda) y `.segments` (`<tienda>:<tramo>`).
+- **Tope del plan**: si Resend contesta «Your plan includes N segments», Kapta
+  dice «Tu plan de Resend permite solo N segmentos y ya están usados» y pide
+  borrar en Resend (Audience › Segments) los que no se usan o subir de plan.
+
+### 46.5 La subida
+
+«Subir a Resend» de un tramo (confirma antes: «Resend cobra por contacto
+guardado»):
+
+1. Prepara el tema y los segmentos (§46.4).
+2. Lee los contactos (`resend_marketing_export`, una respuesta jsonb, sin el
+   tope de filas de la API) y los filtra (§46.3).
+3. Arma un CSV `email,first_name,last_name` —las cabeceras que Resend reconoce
+   sin mapa— y pide la importación (`POST /contacts/imports`) con
+   `on_conflict = upsert` y el segmento del tramo. **No manda el tema ni la
+   columna `unsubscribed`**: volver a subir una lista no vuelve a suscribir a
+   quien se dio de baja en Resend.
+4. Deja constancia en `resend_imports` (tienda, tramo, filas, fuera, estado).
+   Resend procesa la importación por su cuenta; al abrir la página, Kapta le
+   pregunta cómo van las de las últimas 48 h y guarda el estado (`procesando`,
+   `completada`, `fallida`) y las cifras («1.200 nuevos · 90 actualizados»).
+
+«Descargar CSV» baja el mismo archivo, para cargarlo a mano en Resend o
+guardarlo.
+
+### 46.6 La pantalla y los permisos
+
+`/dashboard/automatizaciones/correo` («Correo · Resend», botón en
+Automatizaciones junto a «Conector de IA»).
+
+- Entra quien tiene **`automations.manage`** (§40). **Subir y descargar
+  contactos pide además `data.export`** («Descargar la base de pedidos»): son
+  nombres y correos de clientas. Solo se ven las tiendas que la persona ve.
+- **La clave**: se pega en un campo de contraseña, Kapta la prueba en Resend
+  (una de solo envío contesta `restricted_api_key` y se pide una con «Full
+  access»), la guarda cifrada (`encrypt` de `lib/crypto.ts`) y solo muestra su
+  final («re_…a1b2»). Nunca vuelve al navegador. «Quitar clave» la olvida; en
+  Resend no se borra nada.
+- Guardar la clave y subir solo pasa en **producción** (como el resto de
+  Automatizaciones): una vista previa no escribe en la cuenta de Resend.
+- Cada tienda muestra sus tres tramos con la cifra, la última subida y los
+  botones; abajo, las importaciones y «Cómo se envía» (dominio con SPF, DKIM y
+  DMARC; empezar por 6 meses; en Broadcasts elegir segmento y tema).
+
+### 46.7 Datos (0355)
+
+- `resend_settings` (una fila por organización): `api_key_enc`, `key_hint`,
+  `topics`, `segments`. Solo `service_role`: el navegador no la lee.
+- `resend_imports`: cada importación pedida. Lectura por RLS a los miembros de
+  la organización; escribe solo el servidor.
+- Funciones de solo lectura, solo `service_role`:
+  `resend_marketing_contacts(tienda, dominios)`,
+  `resend_marketing_counts(organización, dominios)` y
+  `resend_marketing_export(tienda, meses, dominios)`.
+- Índices sobre el historial para contar rápido: pedidos por (tienda, correo,
+  fecha) con el correo incluido, para leer solo del índice; clientes por
+  (tienda, `accepts_marketing`).
+
+Código: `lib/resend-marketing.ts` (puro), `lib/resend-client.ts` (la API, con
+`fetch`), `lib/resend-marketing-server.ts`,
+`app/dashboard/automatizaciones/correo/` y `components/resend-panel.tsx`.
+Pruebas: `test/resend-marketing.test.ts`,
+`test/resend-marketing-server.test.ts` y `test/resend-panel-render.test.ts`.
+Migraciones: 0355 y 0357 (tramo de 9 meses).

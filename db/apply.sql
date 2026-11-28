@@ -707,4 +707,16 @@
 \ir migrations/0352_repro_box_con_courier.sql
 \echo 'Applying 0353_lima_rider_district_share.sql'
 \ir migrations/0353_lima_rider_district_share.sql
+\echo 'Applying 0354_social_inbox.sql'
+\ir migrations/0354_social_inbox.sql
+\echo 'Applying 0355_resend_marketing.sql'
+\ir migrations/0355_resend_marketing.sql
+\echo 'Applying 0356_aliclik_followup_no_touch.sql'
+\ir migrations/0356_aliclik_followup_no_touch.sql
+\echo 'Applying 0357_resend_9_meses.sql'
+\ir migrations/0357_resend_9_meses.sql
+\echo 'Applying 0358_social_hidden.sql'
+\ir migrations/0358_social_hidden.sql
+\echo 'Applying 0359_lead_appointment_reassign.sql'
+\ir migrations/0359_lead_appointment_reassign.sql
 \echo 'Done.'

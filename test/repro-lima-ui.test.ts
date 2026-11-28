@@ -65,11 +65,12 @@ describe("quién entra (D11, E32, E36)", () => {
     expect(page).toContain('export const dynamic = "force-dynamic";');
     // Con `retries`: Despacho entra solo a «Reintentos Aliclik» (03-11-2026).
     const gate = page.indexOf("await requireReproLima({ retries: true })");
-    const load = page.indexOf("loadReproLima(createAdminSupabase(), scope, new Date(), { attention: true })");
+    // `times`: las dos lecturas dejan el tiempo de sus esperas en la línea de carga (25-11-2026).
+    const load = page.indexOf("loadReproLima(createAdminSupabase(), scope, new Date(), { attention: true, times })");
     expect(gate).toBeGreaterThan(-1);
     expect(load).toBeGreaterThan(gate);
     // «Todos» también se cuenta después del permiso, y llega al tablero.
-    expect(page.indexOf("loadLimaPending(createAdminSupabase(), scope)")).toBeGreaterThan(gate);
+    expect(page.indexOf("loadLimaPending(createAdminSupabase(), scope, new Date(), times)")).toBeGreaterThan(gate);
     expect(page).toContain("pending={pending}");
     expect(page).not.toContain("loadLimaOpenCounts");
   });
@@ -482,7 +483,9 @@ describe("el tablero (E31, E33)", () => {
     ]) expect(board + blocksRules).toContain(text);
   });
 
-  it("se relee tras cada acción y al volver a la pestaña", () => {
+  // Desde el 25-11-2026 guardar trae la pantalla en su misma respuesta (test/repro-lima-una-lectura.test.ts):
+  // el tablero solo la pide él mismo tras un lote y al volver a la pestaña.
+  it("se relee tras los lotes y al volver a la pestaña", () => {
     expect(board).toContain("startRefresh(() => router.refresh())");
     expect(board).toContain('window.addEventListener("focus", onFocus);');
   });
@@ -490,12 +493,13 @@ describe("el tablero (E31, E33)", () => {
   it("«Guardar y pasar al siguiente» no tapa un error ni un aviso con la pestaña siguiente", () => {
     const onSaved = between(drawer, "function onReproSaved(saved: ReproSaved, advance: boolean) {", "\n  }\n");
     // Un error o la Mesa de ruta: no pasa; el aviso queda arriba de esta pestaña.
-    expect(onSaved).toContain("const next = advance && !saved.error && !saved.mesa ? reproLimaNext(saved.orderId) : null;");
+    expect(onSaved).toContain("const wantsNext = advance && !saved.error && !saved.mesa;");
+    expect(onSaved).toContain("const next = wantsNext ? reproLimaNext(saved.orderId) ?? reproNextRef.current : null;");
     expect(onSaved).toContain('mode: "read",');
     expect(onSaved).toContain('tone: saved.error ? "crit" : "ok",');
     // Lo demás («Avisa a Almacén…») va arriba de la pestaña del siguiente, en la misma pestaña.
     expect(onSaved).toContain("handOffReproLima(next, { orderName: saved.orderName, text });");
-    expect(onSaved).toContain('orderDrawerHref(next, "reprolima", { pathname: window.location.pathname, search: window.location.search })');
+    expect(drawer).toContain('orderDrawerHref(next, "reprolima", { pathname: window.location.pathname, search: window.location.search })');
     expect(drawer).toContain("previous={reproSession.notice}");
     expect(panel).toContain('<Banner tone={previous.tone ?? "ok"} role={previous.tone === "crit" ? "alert" : "status"} title={previous.orderName}>');
     // Arriba de todo: antes del candado.

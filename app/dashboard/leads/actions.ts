@@ -58,6 +58,8 @@ import { claimYapeReconcileTick } from "@/lib/yape-reconcile-tick";
 import { onlineVendedorasForStore } from "@/lib/presence";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LeadCallRow, LeadRow } from "@/lib/types";
+import type { LeadsDeltaRequest, LeadsDeltaResult } from "@/lib/leads-delta";
+import type { PackedRows } from "@/lib/packed-rows";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import { insertOrderIfAbsent, recomputeRollupsForLocalDay, recordOrderSale } from "@/lib/order-sale";
 import { getMasterPermissions, hasOrgPermission } from "@/lib/permissions-access";
@@ -266,6 +268,30 @@ export async function pollLeadsQueue(
     return { signature: snap.signature, counts: snap.counts };
   } catch {
     return null; // el board se queda con la firma que tenía y reintenta luego
+  }
+}
+
+/**
+ * La recarga parcial de «Por llamar» (28-11-2026, lib/leads-delta.ts): los
+ * leads que cambiaron desde la última lectura, con la huella de la cola para
+ * que el navegador compruebe que su lista es la del servidor. Si la persona
+ * perdió una tienda de la vista, o cualquier cosa no cuadra, contesta
+ * `{ ok: false }` y el tablero recarga la cola entera.
+ */
+export async function loadLeadsQueueDelta(
+  storeIds: StoreScope,
+  input: LeadsDeltaRequest,
+): Promise<LeadsDeltaResult<LeadRow[] | PackedRows>> {
+  try {
+    const stores = await getAccessibleStores();
+    const accessible = new Set(stores.map((store) => store.id));
+    const scope = storeIds.filter((id) => accessible.has(id));
+    if (!scope.length || scope.length !== storeIds.length) return { ok: false, reason: "alcance" };
+    // Se carga al usarse: trae la lista negra y los nombres de asesoras (solo servidor).
+    const { readLeadsQueueDelta } = await import("@/lib/leads-delta-server");
+    return await readLeadsQueueDelta(scope, stores, input);
+  } catch {
+    return { ok: false, reason: "lectura" };
   }
 }
 
@@ -940,7 +966,7 @@ export async function listCallbackReturns(): Promise<CallbackReturn[]> {
   const since = new Date(nowMs - RETURN_HOLD_MINUTES * 60_000).toISOString();
   const { data: leadRows, error } = await admin
     .from("leads")
-    .select("id,store_id,name,phone,wa_id,status,last_inbound_at,next_followup_at,claimed_by,claimed_at")
+    .select("id,store_id,name,phone,wa_id,status,last_inbound_at,next_followup_at,claimed_by,claimed_at,appointment_holder,appointment_holder_for,appointment_holder_since")
     .in("store_id", stores.map((s) => s.id))
     .in("category", ["open", "hot"])
     .not("next_followup_at", "is", null)
@@ -2557,6 +2583,12 @@ export interface OrderFormPrefill {
    * no hay ítems manuales: cada línea va por SKU.
    */
   platform: "shopify" | "woocommerce";
+  /**
+   * El nombre de la tienda del lead, para decir en qué catálogo no está un
+   * producto (owner, 23-11-2026: la astaxantina es de Kenku y el lead era de
+   * Aurela). Null si no se pudo leer: el buscador dice «esta tienda».
+   */
+  storeName: string | null;
   /** `sku`: solo en WooCommerce, el del carrito guardado (`draft_orders`). */
   /** `needsVariant`: la línea del carrito llegó sin su variante (`cartLineNeedsVariant`): hay que elegirla. */
   lineItems: { variantId: string | null; title: string; quantity: number; unitPrice: number | null; sku?: string | null; needsVariant?: boolean }[];
@@ -2601,11 +2633,14 @@ export async function loadOrderDraft(leadId: string): Promise<OrderFormPrefill |
   const plataforma = await loadStoreOrderPlatform(admin, ctx.storeId);
   if (!plataforma.ok) return { error: plataforma.error };
   const enWoo = plataforma.platform === "woocommerce";
+  // Best-effort: sin el nombre, el buscador dice «esta tienda».
+  const { data: storeRow } = await admin.from("stores").select("name").eq("id", ctx.storeId).maybeSingle();
 
   const out: OrderFormPrefill = {
     isCart: !!l.draft_order_gid,
     draftGid: l.draft_order_gid,
     platform: enWoo ? "woocommerce" : "shopify",
+    storeName: (storeRow as { name?: string | null } | null)?.name?.trim() || null,
     lineItems: [],
     customerName: l.name,
     phone: l.phone,

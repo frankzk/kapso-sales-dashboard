@@ -1,3 +1,4 @@
+import { gfBlockedByOtherCourierText, otherCourierLabel } from "@/lib/gf-other-courier";
 import { ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
 import type { OperationKind } from "@/lib/order-macro-stage";
 import { sameDayCutoffLabel, sameDayCutoffMinute, type GroupGfCourierRouteCheck } from "@/lib/grupo-gf-courier";
@@ -7,6 +8,7 @@ import {
   canRepeatCourier,
   isFillableRouteOutput,
   pickFillableRouteOutput,
+  salidaActiva,
 } from "@/lib/shipment-output";
 
 export type RouteKey =
@@ -56,6 +58,11 @@ export interface RouteOutputSnapshot {
   outputNumber?: number | null;
   /** El envío que cotizó el courier; la tarjeta de GF Courier lo dice junto a su guía. */
   quotedCost?: number | null;
+  /** Para «salida activa» de otro courier (owner, 23-11-2026, `salidaActiva`). */
+  returnedAt?: string | null;
+  nextFollowupAt?: string | null;
+  dispatchedAt?: string | null;
+  lastCourierChangeAt?: string | null;
 }
 
 /**
@@ -77,6 +84,11 @@ export interface RouteBlockingOutput {
   swaypState: number | null;
   reportedStatus: string | null;
   quotedCost?: number | null;
+  /**
+   * ¿Sigue activa (`salidaActiva`, owner 23-11-2026)? Una que ya no lo es (su courier reportó que no la entregó, o
+   * sin reporte pasado su día) sigue frenando que se repita el MISMO courier, pero la mesa no la llama «activa».
+   */
+  active?: boolean;
 }
 
 export interface SwaypRouteCheck {
@@ -131,6 +143,11 @@ export interface OrderRoutePlan {
   maxOutputs: number;
   warnings: string[];
   candidates: RouteCandidate[];
+  /**
+   * Pedido nuevo con stock completo en Swayp (MOM §11.14): Swayp va primero y
+   * sugerido, y su tarjeta abre «Enviar por Swayp» desde Por confirmar.
+   */
+  swaypFirst?: boolean;
 }
 
 /**
@@ -155,6 +172,8 @@ export interface OrderRoutePlanInput {
   grupoGfCourier?: GroupGfCourierRouteCheck | null;
   gfCourier?: GfCourierRouteCheck | null;
   now?: Date;
+  /** `swaypPrimero` (lib/swayp-desde-confirmacion-offer.ts), calculado con el pedido. */
+  swaypFirst?: boolean;
 }
 
 export interface RouteDeskBlocker {
@@ -322,6 +341,21 @@ function isActive(output: RouteOutputSnapshot): boolean {
 }
 
 /**
+ * ¿Activa para OTRO courier? (owner, 23-11-2026). La definición única de `salidaActiva`: en preparación, en ruta o
+ * reprogramada; no si su courier ya reportó que no la entregó ni si sigue en ruta sin reporte pasado el día de su
+ * ruta. `isActive` sigue decidiendo si se repite el MISMO courier.
+ */
+function isActiveForOther(output: RouteOutputSnapshot): boolean {
+  return salidaActiva({
+    courier: output.courier, delivery_status: output.deliveryStatus, guide_code: output.guideCode ?? null,
+    custody_state: output.custodyState ?? null, reported_status: output.reportedStatus ?? null, swayp_state: output.swaypState ?? null,
+    created_via: output.createdVia ?? null, custody_transferred_at: output.custodyTransferredAt ?? null,
+    returned_at: output.returnedAt ?? null, next_followup_at: output.nextFollowupAt ?? null,
+    dispatched_at: output.dispatchedAt ?? null, last_courier_change_at: output.lastCourierChangeAt ?? null,
+  });
+}
+
+/**
  * ¿Esta salida se rellenará al crear la guía?
  *
  * Traduce el snapshot en camelCase a la fila que esperan los predicados, y
@@ -387,7 +421,14 @@ function groupGfCandidate(input: OrderRoutePlanInput, minute: number): RouteCand
  * necesita para ofrecer «Anular guía».
  */
 function gfCourierCandidate(input: OrderRoutePlanInput): RouteCandidate {
-  const blockedReason = hasActiveWith(input, "gf_courier") ? null : input.gfCourier?.blockedReason ?? null;
+  // Con una salida activa de otro courier no se crea la de GF (owner, 23-11-2026, #KP207468): misma regla que el
+  // servidor (`otherCourierBlocksGf`). No se nombra como `blockingOutput`: su «Anular guía» es solo para la de GF.
+  const other = hasActiveWith(input, "gf_courier") ? null : input.outputs.find(
+    (output) => otherCourierLabel(output.courier) !== null && isActiveForOther(output),
+  );
+  const blockedReason = hasActiveWith(input, "gf_courier") ? null
+    : other ? gfBlockedByOtherCourierText(otherCourierLabel(other.courier)!, other.guideCode ?? null)
+    : input.gfCourier?.blockedReason ?? null;
   return candidate(
     "gf_courier",
     "Según la programación de GF",
@@ -409,7 +450,7 @@ function hasActiveWith(input: OrderRoutePlanInput, key: RouteKey): boolean {
 function withGfHandover(route: RouteCandidate, input: OrderRoutePlanInput): RouteCandidate {
   if (route.key !== "aliclik" || route.availability === "blocked") return route;
   const liveGf = input.outputs.filter(
-    (output) => courierKey(output.courier) === "gf_courier" && isActive(output) && output.deliveryStatus !== "entregado",
+    (output) => courierKey(output.courier) === "gf_courier" && isActiveForOther(output) && output.deliveryStatus !== "entregado",
   );
   if (liveGf.length === 0) return route;
   const code = liveGf.map((output) => output.guideCode).filter(Boolean).join(", ");
@@ -501,6 +542,7 @@ function applyOutputPolicy(
     // el paquete viene de regreso. Decirle a la operadora que la anule la manda
     // a cancelar en el panel del courier una devolución en curso.
     const vuelve = shipmentIsReturning(blocking);
+    const stillActive = isActiveForOther(blocking);
     return {
       ...route,
       recommended: false,
@@ -515,15 +557,16 @@ function applyOutputPolicy(
         // Despacho del día (06-10-2026, MOM §29.13): anularla gastaba el
         // consecutivo y obligaba a armar otra caja para el mismo paquete.
         : route.key === "propio"
-        ? `${route.label} ya tiene una salida activa en este pedido${blocking.outputCode ? ` (${blocking.outputCode})` : ""}. Si no se entregó, se reprograma con esa misma salida desde Despacho del día («Desde la lista»).`
+        ? `${route.label} ya tiene una salida ${stillActive ? "activa" : "sin entregar"} en este pedido${blocking.outputCode ? ` (${blocking.outputCode})` : ""}. Si no se entregó, se reprograma con esa misma salida desde Despacho del día («Desde la lista»).`
         : route.key === "gf_courier"
         ? "GF Courier ya tiene la guía de este pedido. GF solo la anula antes de prepararla; después sigue su estado en «Salidas y guías»."
         : route.key === "shalom"
         ? canRegisterShalomReplacement
           ? "Shalom no reconoce la guía activa. Si la caja salió con otra guía, usa «Ya la creé en Shalom Pro» para registrar la que la reemplaza."
           : "Shalom ya tiene una salida activa en este pedido. Continúa su seguimiento en «Salidas y guías»."
-        : `${route.label} ya tiene una salida activa en este pedido. Anúlala o ciérrala antes de crear otra.`,
+        : `${route.label} ya tiene una salida ${stillActive ? "activa" : "sin entregar"} en este pedido. Anúlala o ciérrala antes de crear otra.`,
       blockingOutput: {
+        active: stillActive,
         id: blocking.id,
         guideCode: blocking.guideCode ?? null,
         shortCode: blocking.shortCode ?? null,
@@ -620,13 +663,22 @@ function swaypCandidate(input: OrderRoutePlanInput, recommended: boolean): Route
   };
 }
 
+/** Pedido nuevo con stock completo en Swayp (MOM §11.14): la tarjeta de Swayp. */
+export const SWAYP_PRIMERO_ROUTE_REASON = (city: string): string =>
+  `Pedido nuevo con stock completo en ${city}: sale sin confirmar y, si Swayp no lo entrega, vuelve a Por confirmar.`;
+/** La de Aliclik: deja de ser la sugerencia, no se bloquea (owner, 27-11-2026). */
+export const SWAYP_PRIMERO_ALICLIK_REASON =
+  "Pedido nuevo con stock completo en Swayp: la sugerencia es Swayp. Aliclik se puede elegir igual, y es la ruta si Swayp no lo entrega.";
+
 /**
  * Decisión operativa de Fase 3. No crea guías: ordena y explica las opciones
  * que luego ejecutan los paneles especializados o la salida manual con QR.
  */
 export function buildOrderRoutePlan(input: OrderRoutePlanInput): OrderRoutePlan {
   const operation = input.operation;
-  const active = input.outputs.filter(isActive);
+  const swaypFirst = !!input.swaypFirst && operation === "provincia_cod";
+  // Activas con la definición única (`salidaActiva`, owner 23-11-2026); las «por definir» se cuentan aparte (abajo).
+  const active = input.outputs.filter((o) => isActiveForOther(o) || (isActive(o) && isFillableSnapshot(o)));
   // Una salida «por definir» no cuenta como salida que estorba: crear la guía
   // del courier la RELLENA en vez de abrir otra (lib/route-output-fill.ts), así
   // que ni exige motivo ni gasta una del presupuesto de cinco. Separarlas es lo
@@ -732,17 +784,28 @@ export function buildOrderRoutePlan(input: OrderRoutePlanInput): OrderRoutePlan 
       ),
     ];
   } else {
-    const swayp = swaypCandidate(input, hasFailedAliclik);
-    routes = [
-      candidate(
-        "aliclik",
-        "Ruta interprovincial",
-        hasFailedAliclik
-          ? "Ya existe una salida Aliclik fallida; prioriza Reproprovincia si hay stock."
+    // Pedido nuevo con stock completo en Swayp (MOM §11.14, 27-11-2026): Swayp
+    // primero y sugerido; Aliclik deja de ser la sugerencia, sin bloquearse.
+    // Solo si la tarjeta de Swayp de verdad está disponible: si no, Aliclik
+    // sigue siendo la sugerencia y nada dice «la sugerencia es Swayp».
+    const swaypIfFirst = swaypFirst && !hasFailedAliclik ? swaypCandidate(input, true) : null;
+    const first = swaypIfFirst?.availability === "available";
+    const swayp =
+      first && swaypIfFirst
+        ? { ...swaypIfFirst, reason: SWAYP_PRIMERO_ROUTE_REASON(input.swayp?.city || "la ciudad de destino") }
+        : swaypCandidate(input, hasFailedAliclik);
+    const aliclik = candidate(
+      "aliclik",
+      "Ruta interprovincial",
+      hasFailedAliclik
+        ? "Ya existe una salida Aliclik fallida; prioriza Reproprovincia si hay stock."
+        : first
+          ? SWAYP_PRIMERO_ALICLIK_REASON
           : "Primera ruta sugerida para Provincia COD.",
-        { recommended: !hasFailedAliclik },
-      ),
-      swayp,
+      { recommended: !hasFailedAliclik && !first },
+    );
+    routes = [
+      ...(first ? [swayp, aliclik] : [aliclik, swayp]),
       withAgencyPaymentGate(
         candidate("shalom", "Recojo en agencia", "Tercera ruta: requiere adelanto validado."),
         input.paymentState,
@@ -778,6 +841,9 @@ export function buildOrderRoutePlan(input: OrderRoutePlanInput): OrderRoutePlan 
     maxOutputs: MAX_OUTPUTS_PER_ORDER,
     warnings,
     candidates: routes,
+    swaypFirst:
+      swaypFirst &&
+      routes.some((route) => route.key === "swayp" && route.recommended && route.availability !== "blocked"),
   };
 }
 

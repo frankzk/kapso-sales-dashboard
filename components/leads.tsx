@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { loadLeadStoreDistribution } from "@/lib/leads-read-client";
 import { pickDistributedLead, type LeadStoreDistribution } from "@/lib/lead-store-distribution";
 import { attributedProductHandle, productTextKey } from "@/lib/lead-products";
@@ -47,6 +48,8 @@ import {
 } from "@/lib/lead-urgency";
 import type { LeadsInsights } from "@/lib/leads-insights";
 import { FORCED_REFRESH_MS, decideQueueRefresh } from "@/lib/leads-live-refresh";
+import { LEADS_DELTA_MODE, LEADS_FULL_REFRESH_MS, type LeadsDeltaState, type LeadsSideMaps } from "@/lib/leads-delta";
+import { fetchLeadsDelta, reportLeadsDelta, runLeadsShadow, type LeadsDeltaBase } from "@/lib/leads-delta-client";
 import { patchLeadRows, patchLeadCounts } from "@/lib/leads-local-update";
 import {
   buildMetaAudienceCsv,
@@ -105,7 +108,8 @@ import {
   resolveHandoff,
 } from "@/app/dashboard/leads/actions";
 import { claveAnuncio, handleDeAnuncioPara, type AdDeclaration } from "@/lib/ad-products";
-import { takeLeadManually } from "@/app/dashboard/leads/manual-take-actions";
+import { takeLeadManually, type ReassignOffer } from "@/app/dashboard/leads/manual-take-actions";
+import { LeadReassignButton } from "@/components/lead-reassign";
 import { cn } from "@/components/ui";
 import {
   AttentionPill,
@@ -128,7 +132,8 @@ import { Sheet } from "@/components/filter-sheet";
 import { NextLeadCard, SegmentBadge, useNextLead } from "@/components/leads-next";
 import { VentaTelefonica } from "@/components/venta-telefonica";
 import type { LeadDrawerProps, LeadDrawerUpdate } from "@/components/leads-drawer";
-import { reportClientPerformanceMetric } from "@/lib/client-performance";
+import { reportClientPerformanceMetric, reportLeadsBoardData } from "@/lib/client-performance";
+import { unpackRows, type PackedRows } from "@/lib/packed-rows";
 
 const LeadsInsightsPanel = dynamic(
   () => import("@/components/leads-insights").then((module) => module.LeadsInsightsPanel),
@@ -480,7 +485,7 @@ const WIN_LABEL = { fresca: "A tiempo", por_vencer: "Por vencer", cerrada: "Venc
 // «Bloques por asesora»). Lo propio se ve al momento; lo de las demás, en
 // hasta un minuto. Al volver a la pestaña se pregunta en el acto.
 const LEADS_LIVE_POLL_MS = 60_000;
-// Cuándo recargar de verdad —urgente, tranquila cada dos minutos, o forzada
+// Cuándo recargar de verdad —urgente, tranquila cada cinco minutos (dos hasta el 25-11-2026), o forzada
 // cada cinco— lo decide lib/leads-live-refresh.ts, que es puro y está probado.
 // El panel de gráficos se recarga con la misma calma: ve una semana entera, y
 // bajarlo en cada refresco era la segunda partida del egress.
@@ -498,14 +503,14 @@ export function LeadsBoard({
   view,
   counts: serverCounts,
   queueSignature,
-  leads: serverLeads,
-  adNames,
-  adDeclarations,
-  waNumbers,
-  agentNames,
-  priorCoverage,
-  shopifyLocations,
-  coverageRules,
+  leads: serverLeadsWire,
+  adNames: adNamesProp,
+  adDeclarations: adDeclarationsProp,
+  waNumbers: waNumbersProp,
+  agentNames: agentNamesProp,
+  priorCoverage: priorCoverageProp,
+  shopifyLocations: shopifyLocationsProp,
+  coverageRules: coverageRulesProp,
   currency,
   timezone,
   insights,
@@ -520,7 +525,10 @@ export function LeadsBoard({
   scope,
   allStoresAvailable = false,
   canHoldNext = false,
-  routingLabel,
+  routingLabel: routingLabelProp,
+  socialPending: socialPendingProp = 0,
+  queueCapped = false,
+  deltaState = null,
 }: {
   stores: StoreSummary[];
   /** Id de la tienda activa, o ALL_STORES cuando la vista es combinada. */
@@ -535,7 +543,8 @@ export function LeadsBoard({
   /** Resumen del estado de la cola en el servidor. El refresco en vivo solo
    *  recarga cuando esta cadena cambia (ver `getLeadQueueSnapshot`). */
   queueSignature?: string;
-  leads: LeadRow[];
+  /** La cola: como filas empaquetadas (`packRows`) o, si no se pudo, como lista. */
+  leads: LeadRow[] | PackedRows;
   adNames?: Record<string, AdMeta>;
   /** `tienda::anuncio → declaraciones con fecha` (ver lib/ad-products.ts). */
   adDeclarations?: Record<string, AdDeclaration[]>;
@@ -566,14 +575,68 @@ export function LeadsBoard({
   leadsComplete?: boolean;
   /** Tiene el rol `vendedora`: se le reserva su siguiente lead (MOM §11). */
   canHoldNext?: boolean;
+  /** Comentarios y mensajes de Facebook e Instagram por responder (Leads → Redes, MOM §25.4). */
+  socialPending?: number;
   routingLabel?: string;
+  /** La lectura llegó al tope de 20.000 filas: faltan leads en la lista y en los conteos (27-11-2026). */
+  queueCapped?: boolean;
+  /** Con qué arranca la recarga parcial de «Por llamar» (lib/leads-delta.ts). */
+  deltaState?: LeadsDeltaState | null;
 }) {
+  // La cola llega empaquetada (27-11-2026): se rearma una vez por llegada, y la
+  // misma lista mientras no llegue otra.
+  const serverLeads = useMemo(() => unpackRows<LeadRow>(serverLeadsWire), [serverLeadsWire]);
   const [board, setBoard] = useState({ sourceLeads: serverLeads, sourceCounts: serverCounts, leads: serverLeads, counts: serverCounts });
+  // Cada vez que llega la cola del servidor: cuánto se esperó y cuánto pesa (27-11-2026).
+  useEffect(() => {
+    reportLeadsBoardData(serverLeads.length);
+  }, [serverLeads]);
   // A route/periodic refresh replaces the local confirmed writes atomically.
   if (board.sourceLeads !== serverLeads || board.sourceCounts !== serverCounts) {
     setBoard({ sourceLeads: serverLeads, sourceCounts: serverCounts, leads: serverLeads, counts: serverCounts });
   }
   const { counts } = board;
+  // La recarga parcial de «Por llamar» (28-11-2026, lib/leads-delta.ts). Lo que
+  // trae una recarga parcial vale mientras no llegue otra cola entera: los mapas
+  // y la cabecera se leen de aquí si son de la cola vigente, si no de la página.
+  const [live, setLive] = useState<{
+    source: LeadRow[];
+    maps: Partial<LeadsSideMaps>;
+    routingLabel: string | null;
+    socialPending: number;
+  } | null>(null);
+  const liveNow = live && live.source === serverLeads ? live : null;
+  const liveMap = <T,>(name: keyof LeadsSideMaps, fallback: T): T =>
+    liveNow && name in liveNow.maps ? (liveNow.maps[name] as T) : fallback;
+  const adNames = liveMap("adNames", adNamesProp);
+  const adDeclarations = liveMap("adDeclarations", adDeclarationsProp);
+  const waNumbers = liveMap("waNumbers", waNumbersProp);
+  const agentNames = liveMap("agentNames", agentNamesProp);
+  const priorCoverage = liveMap("priorCoverage", priorCoverageProp);
+  const shopifyLocations = liveMap("shopifyLocations", shopifyLocationsProp);
+  const coverageRules = liveMap("coverageRules", coverageRulesProp);
+  const routingLabel = liveNow ? (liveNow.routingLabel ?? undefined) : routingLabelProp;
+  const socialPending = liveNow ? liveNow.socialPending : socialPendingProp;
+  // La cola que se da por buena: la del servidor, sin escrituras locales. La
+  // pone cada cola entera y la avanza cada recarga parcial que cuadra.
+  const deltaBaseRef = useRef<LeadsDeltaBase | null>(null);
+  const shadowBusyRef = useRef(false);
+  const serverCountsRef = useRef(serverCounts);
+  serverCountsRef.current = serverCounts;
+  useEffect(() => {
+    const prev = deltaBaseRef.current;
+    const fresh: LeadsDeltaBase | null = deltaState ? { rows: serverLeads, state: deltaState, fullAt: Date.now() } : null;
+    deltaBaseRef.current = fresh;
+    // Modo sombra: con cada cola entera que llega, la parcial se arma por detrás
+    // desde la anterior y se compara. Una a la vez; la pantalla no cambia.
+    if (LEADS_DELTA_MODE !== "sombra" || view !== "por_llamar" || !prev || !fresh || shadowBusyRef.current) return;
+    shadowBusyRef.current = true;
+    void runLeadsShadow(scope, prev, fresh, { ...serverCountsRef.current })
+      .catch(() => undefined)
+      .finally(() => { shadowBusyRef.current = false; });
+    // `scope` y `view` no cambian sin remontar el tablero (key de la página).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverLeads, deltaState]);
   // La lista del día (0338, owner 13-11-2026): a quien tiene «Leads por día»
   // en Equipo, «Por llamar» le muestra solo sus N más prioritarios repartidos
   // por sus porcentajes (lib/lead-daily-list.ts). Es una vista compartida: se
@@ -623,6 +686,9 @@ export function LeadsBoard({
   // freeze every "Tomar / Ver" button, which is why it's not a shared transition.
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
+  // 0359: la cita de otra asesora, cuando quien mira puede reasignarla.
+  const [reassignOffer, setReassignOffer] = useState<ReassignOffer | null>(null);
+  const [reassignDone, setReassignDone] = useState<string | null>(null);
   // Drawer is client-state driven: it opens instantly from the row we already
   // have; the claim + call history load in the background (no page navigation).
   const [selected, setSelected] = useState<LeadRow | null>(null);
@@ -822,6 +888,40 @@ export function LeadsBoard({
   useEffect(() => {
     countsRef.current = serverCounts;
   }, [serverCounts]);
+  // Recargar la cola (28-11-2026). Con la recarga parcial encendida («activo»)
+  // y una cola entera de hace menos de 30 minutos, se piden solo los cambios;
+  // si no cuadran con la huella del servidor, o algo falla, la cola entera como
+  // siempre. En «sombra» y «apagado», siempre la entera.
+  const refreshQueueRef = useRef<() => void>(() => router.refresh());
+  refreshQueueRef.current = () => {
+    const base = deltaBaseRef.current;
+    if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base || Date.now() - base.fullAt >= LEADS_FULL_REFRESH_MS) {
+      router.refresh();
+      return;
+    }
+    const source = serverLeads;
+    void fetchLeadsDelta(scope, base).then((outcome) => {
+      // Llegó otra cola (entera o parcial) mientras tanto: esta ya no vale.
+      if (deltaBaseRef.current !== base) return;
+      reportLeadsDelta("activo", outcome);
+      if (!outcome.ok) {
+        router.refresh();
+        return;
+      }
+      const { changes } = outcome;
+      deltaBaseRef.current = outcome.base;
+      // Como una recarga entera: la cola del servidor reemplaza las escrituras locales.
+      setBoard((b) => ({ ...b, leads: outcome.base.rows, counts: changes.snapshot.counts as LeadCounts }));
+      setLive((prev) => ({
+        source,
+        maps: { ...(prev && prev.source === source ? prev.maps : {}), ...changes.maps },
+        routingLabel: changes.routingLabel,
+        socialPending: changes.socialPending,
+      }));
+      signatureRef.current = changes.snapshot.signature;
+      countsRef.current = changes.snapshot.counts as LeadCounts;
+    });
+  };
   useEffect(() => {
     let alive = true;
     let lastRefreshAt = Date.now();
@@ -833,7 +933,7 @@ export function LeadsBoard({
         const now = Date.now();
         if (now - lastRefreshAt >= FORCED_REFRESH_MS) {
           lastRefreshAt = now;
-          router.refresh();
+          refreshQueueRef.current();
           return;
         }
         const next = await pollLeadsQueue(scope).catch(() => null);
@@ -853,7 +953,7 @@ export function LeadsBoard({
         signatureRef.current = next.signature;
         countsRef.current = next.counts;
         lastRefreshAt = Date.now();
-        router.refresh();
+        refreshQueueRef.current();
       } finally {
         inFlight = false;
       }
@@ -941,6 +1041,8 @@ export function LeadsBoard({
     activeLeadIdRef.current = leadId;
     setBanner(null);
     setSelected(previa ?? null);
+    setReassignOffer(null);
+    setReassignDone(null);
     setCalls(null);
     setHistory(null);
     setOpeningId(leadId); // disable only this row's button while the claim loads
@@ -948,7 +1050,7 @@ export function LeadsBoard({
       if (previa?.manual_take_required) {
         const taken = await takeLeadManually(leadId, "busqueda");
         if (taken.error) {
-          setBanner(taken.error); setSelected(null); activeLeadIdRef.current = null;
+          setBanner(taken.error); setReassignOffer(taken.reassign ?? null); setSelected(null); activeLeadIdRef.current = null;
           return false;
         }
       }
@@ -1712,6 +1814,11 @@ export function LeadsBoard({
         <div className="min-w-0">
           <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] text-ink-900">Leads</h1>
           {routingLabel && <p className="mt-1 text-sm font-medium text-brand-700">Tu cola: {routingLabel} · incluye tus reservas y citas</p>}
+          {queueCapped && (
+            <p role="status" className="mt-1 text-sm font-medium text-amber-800">
+              Esta vista pasó de 20.000 leads: algunos no aparecen en la lista ni en los conteos.
+            </p>
+          )}
           <p className="mt-0.5 text-sm text-ink-500">
             {storeLabel}
             {" · "}
@@ -1848,6 +1955,11 @@ export function LeadsBoard({
               onClick={() => navigateToView(view === "yape" ? "por_llamar" : "yape")}
               hint="Pagos por verificar y envíos por agencia"
             />
+            {socialPending > 0 && (
+              <Link href="/dashboard/leads/redes" className={choiceChipClass(false)} title="Comentarios y mensajes de Facebook e Instagram por responder">
+                Redes <span className="tabular-nums">{socialPending}</span>
+              </Link>
+            )}
             <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-line-strong" />
             {REVIEW_VIEWS.map((v) => (
               <ChoiceChip
@@ -2089,6 +2201,11 @@ export function LeadsBoard({
           {banner}
         </Banner>
       )}
+      {reassignDone && (
+        <Banner tone="ok" role="status" title="Cita reasignada">
+          {reassignDone}
+        </Banner>
+      )}
 
       {/* EL MISMO AVISO, FLOTANDO. El de arriba es el registro, pero vive en la
           cabecera: quien pincha una fila cincuenta más abajo no lo ve, y solo
@@ -2119,7 +2236,30 @@ export function LeadsBoard({
                 </p>
               </div>
             </div>
-            <OpsButton ref={bannerDismissRef} variant="primary" size="lg" className="mt-4 w-full" onClick={() => setBanner(null)}>
+            {/* 0359: si la cita es de otra asesora, coordinación la puede
+                reasignar desde aquí mismo. Esa es entonces la acción principal
+                y «Entendido» baja a secundaria: una sola acción azul por zona. */}
+            {reassignOffer && (
+              <div className="mt-4">
+                <LeadReassignButton
+                  leadId={reassignOffer.leadId}
+                  holderName={reassignOffer.holderName}
+                  onDone={(message) => {
+                    setBanner(null);
+                    setReassignOffer(null);
+                    setReassignDone(message);
+                    router.refresh();
+                  }}
+                />
+              </div>
+            )}
+            <OpsButton
+              ref={bannerDismissRef}
+              variant={reassignOffer ? "secondary" : "primary"}
+              size="lg"
+              className={cn("w-full", reassignOffer ? "mt-2" : "mt-4")}
+              onClick={() => setBanner(null)}
+            >
               Entendido
             </OpsButton>
           </div>

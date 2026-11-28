@@ -1,6 +1,6 @@
 import { swaypGuiaDeVuelta } from "@/lib/swayp-desde-confirmacion";
 import {
-  gfNoEntregadaReportada, isFillableRouteOutput, MAX_OUTPUTS_PER_ORDER, puertaDeSalidaAdicional,
+  gfNoEntregadaReportada, isFillableRouteOutput, MAX_OUTPUTS_PER_ORDER, puertaDeSalidaAdicional, salidaActiva,
   type PuertaDeSalidaAdicional, type SalidaExistente,
 } from "@/lib/shipment-output";
 
@@ -54,12 +54,15 @@ export function aliclikOutputPolicy(input: {
     // al crear la guía queda «en devolución» (`gf_replace_output_with_aliclik`).
     !gfNoEntregadaReportada(output),
   );
+  // Salida activa de OTRO courier (owner, 23-11-2026): una guía GF con la visita fallida y sin reprogramar, o sin
+  // reporte pasado el día de su ruta, ya no se anula ni frena a Aliclik (`salidaActiva`). Otra de Aliclik sigue
+  // frenando como antes (abajo): no se crea una segunda guía de Aliclik sobre la que espera su reprogramación.
   // GF Courier por API → Aliclik (owner, 15-11-2026). Si una persona decide
   // mandarlo por Aliclik, Kapta anula sola la guía GF mientras GF todavía no la
   // asignó a un motorizado. Preparada sin asignar todavía se anula. Asignada
   // («en ruta» para Kapta) ya no, y entonces no se crea la de Aliclik. El
   // automático no anula guías de nadie.
-  const liveGf = live.filter((output) => isGfCourier(output.courier) && output.delivery_status !== "entregado");
+  const liveGf = live.filter((output) => isGfCourier(output.courier) && output.delivery_status !== "entregado" && salidaActiva(output));
   const assignedGf = liveGf.find((output) => output.delivery_status !== "pendiente");
   if (assignedGf) {
     return {
@@ -74,6 +77,13 @@ export function aliclikOutputPolicy(input: {
     };
   }
   const gfToCancel = liveGf;
+  // La guía GF que ya no está activa pero sigue abierta en GF (owner, 24-11-2026, #KP206970: volvió por «no contestó»
+  // y quedó guardada en su almacén) no frena a Aliclik; Kapta intenta anularla DESPUÉS de crear la de Aliclik, para que
+  // GF desarme la caja y no quede una guía fantasma. Si GF no puede (la caja sigue con el motorizado), queda abierta.
+  const gfToTry = input.person
+    ? live.filter((output) => isGfCourier(output.courier) && !liveGf.includes(output) && !output.returned_at &&
+      ["pendiente", "en_ruta"].includes(output.delivery_status) && Boolean(output.guide_code))
+    : [];
   const candidates = live.filter((output) => !gfToCancel.includes(output));
   // El motivo no permite duplicar Aliclik ni emitir sobre una entrega ya hecha.
   const blocking = candidates.find((output) =>
@@ -104,12 +114,20 @@ export function aliclikOutputPolicy(input: {
     // reintento de Lima, con su propio motivo (`aliclikMotiveAllowed`).
     motivo: input.manual ? input.motivo : null,
   });
-  return gate.ok && gfToCancel.length > 0 ? { ...gate, gfToCancel } : gate;
+  if (!gate.ok) return gate;
+  return {
+    ...gate,
+    ...(gfToCancel.length > 0 ? { gfToCancel } : {}),
+    ...(gfToTry.length > 0 ? { gfToTry } : {}),
+  };
 }
 
-/** La puerta de salidas, más las guías GF que Kapta anula antes de crear la de Aliclik. */
+/**
+ * La puerta de salidas, más las guías GF que Kapta anula antes de crear la de Aliclik (`gfToCancel`: si GF no la anula,
+ * no se crea) y las que intenta anular después, sin frenar (`gfToTry`: ya no están activas).
+ */
 export type AliclikOutputPolicyResult =
-  | (Extract<PuertaDeSalidaAdicional, { ok: true }> & { gfToCancel?: AliclikExistingOutput[] })
+  | (Extract<PuertaDeSalidaAdicional, { ok: true }> & { gfToCancel?: AliclikExistingOutput[]; gfToTry?: AliclikExistingOutput[] })
   | Extract<PuertaDeSalidaAdicional, { ok: false }>;
 
 function isGfCourier(courier: string): boolean {

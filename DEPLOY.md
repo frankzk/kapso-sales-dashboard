@@ -85,6 +85,449 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 28-11-2026 · Leads: coordinación reasigna o suelta la cita de otra asesora (0359, MOM «Bloques por asesora»)
+
+**Migración 0359** (`db/migrations/0359_lead_appointment_reassign.sql`), a mano, **antes del código**:
+
+```bash
+psql "$DATABASE_URL" -f db/migrations/0359_lead_appointment_reassign.sql
+```
+
+Agrega a `leads` tres columnas que nacen vacías (`appointment_holder`,
+`appointment_holder_for`, `appointment_holder_since`), la tabla
+`lead_appointment_reassignments` (solo el servidor) y las funciones
+`lead_appointment_booking` y `reassign_lead_appointment`. Reescribe
+`lead_routing_scope` y `lead_manual_take_check` con su cuerpo de la 0351 letra a
+letra, más la dueña reasignada. Sin índices nuevos y sin tocar filas: mientras
+nadie reasigne, la cola da lo mismo que antes. Correrla otra vez no cambia nada.
+Si el código sale antes: el botón dice que no pudo, el aviso no dice cuándo se
+suelta la cita y el aviso «Tu cliente respondió» deja de salir (lee las columnas
+nuevas) hasta aplicarla. Por eso, la migración primero.
+
+- Permiso nuevo «Reasignar citas de leads» (`leads.reassign`): dueño, admin y
+  Supervisión lo traen; se concede persona por persona en Equipo.
+- Verificar: con un lead que tenga la cita de otra asesora, abrir su ficha →
+  «Cita con X» con «Reasignar cita». Pasarla a otra asesora → a ella le aparece
+  en su cola y la que agendó ya no lo toma. En el historial queda la línea
+  «Cita (…) reasignada de X a Y por Z».
+
+### 28-11-2026 · Adelanto de S/ 30 pagado en la web: entra validado (sin migración, MOM §38.19)
+
+Kenku (cod-core 0.10.62) deja pagar S/ 30 en la web a quien no tiene contra
+entrega, y el resto antes de recoger en Shalom. El pedido real llega con las metas
+`_kapta_adelanto_web*` y Kapta registra un comprobante `adelanto` **validado**
+(como un link de Flow): queda «Diferencia pendiente». El pedido del adelanto
+(`KP…-A`, origen `cod-core-adelanto`) no entra a `orders`.
+
+- Código: `lib/woo-web-advance.ts` (nuevo), `isWooOrderIngestible` en
+  `lib/woocommerce.ts`, y el webhook y la sincronización de `lib/ingest.ts`.
+- Pruebas: `test/woo-web-advance.test.ts`.
+- Orden de despliegue: **Kapta primero**, después la tienda (rama `produccion` de
+  `kenkupe-woo`). Si la tienda saliera antes, el real entraría sin el comprobante
+  (se registra en la próxima entrada del pedido) y el `-A` no llega por webhook.
+- Verificación: el primer pedido con adelanto web en Kenku → en Kapta,
+  «Diferencia pendiente» con el comprobante «Adelanto pagado en la web con Flow».
+
+### 28-11-2026 · Leads: la lectura parcial deja sus tiempos y no espera lo que no necesita (sin migración)
+
+Sin migración, variables ni crons. No cambia lo que se ve (la recarga parcial sigue en sombra) ni lo que devuelve.
+
+Medido la primera hora en sombra: las parciales coincidieron con la entera (`same: true`, cero diferencias), pero la
+lectura tardaba 1,2–5,2 s en el servidor contra ~2 s de la entera, sin etapas para saber qué esperaba. Ahora:
+
+- Deja `[leads-parcial] carga {…}` como la entera: `versiones`, `cambios`, `reparto`, `cola`, `filas`, `listaNegra`,
+  `catalogos`, `anuncios`, `productos`… y `filas`, `cambiados`, `quitados`. Si pide la entera, `entera_<motivo>: 1`.
+- Lo que no hace falta para saber qué cambió (conteos, coberturas, redes, catálogo) empieza al principio y se
+  recoge al final; antes la segunda tanda de lecturas lo esperaba entero.
+- Código: `lib/leads-delta-server.ts`. Pruebas: `test/leads-delta-server.test.ts` (la línea).
+
+Verificar, en Vercel → Logs, buscando `[leads-parcial] carga`: qué etapa pesa, y que `leads.read`
+(`loadLeadsQueueDelta`) baje.
+
+### 28-11-2026 · Leads: recarga parcial de «Por llamar», en modo sombra (sin migración, etapa B)
+
+Sin migración, variables ni crons. **Sale en modo sombra: la pantalla sigue recargando la cola entera, como hoy.**
+
+Por qué: 9 de cada 10 lecturas de la cola eran recargas automáticas (cada 5 min por pestaña), y cada una bajaba la
+cola entera (~13.600 leads, 2,9 MB por la red con «Todas»). En 5 minutos cambian ~290 (medido el 28-11). La recarga
+parcial trae solo esos, más la **huella** de la cola del servidor (qué leads y en qué versión, `updated_at`). Si la
+lista mezclada en el navegador no tiene la misma huella —un lead que el reparto ocultó o soltó, uno borrado, un
+guardado larguísimo—, o cambió el catálogo, o falla cualquier lectura, se recarga entera. Los mapas que acompañan a
+la cola (anuncios, números, asesoras, coberturas, lista negra) se recalculan enteros y viajan solo si su huella
+cambió. Detalle en `lib/leads-delta.ts`.
+
+- Modo (`LEADS_DELTA_MODE`): **«sombra»**. Después de cada recarga entera, el navegador arma la parcial por detrás
+  (desde la anterior), la compara con la entera y deja `leads:delta`. Nadie ve la parcial. Se pasa a «activo» en
+  un cambio aparte, solo con un día de sombra sin diferencias y con el visto bueno del owner.
+- Lo que sí cambia ya: la cola trae `updated_at` (~3 % más), la página calcula la huella, y por cada recarga entera
+  sale una lectura parcial más (ocho columnas de la cola entera, ~55 ms de base para lo que cambió en cualquier
+  estado, las cuarenta y ocho solo de lo cambiado).
+- Código: `lib/leads-delta.ts` (huella, mezcla, comparación), `lib/leads-delta-server.ts` (la lectura),
+  `lib/leads-delta-client.ts` (navegador y medición), `loadLeadsQueueDelta` en `app/dashboard/leads/actions.ts`
+  y `app/api/leads/read/route.ts`, `components/leads.tsx`, `app/dashboard/leads/page.tsx`,
+  `lib/lead-queue-order.ts` (el orden de «Por llamar», ahora compartido).
+- Pruebas: `test/leads-delta.test.ts` y `test/leads-delta-server.test.ts` (base simulada: leads editados, nuevos,
+  que salen, ocultados o soltados por el reparto, borrados, guardados en el borde y fuera del margen).
+- Verificar, en Vercel → Logs, buscando `leads:delta`: `deltaMode: "sombra"`. Lo que importa: `same: true` en todas
+  las de `deltaResult: "parcial"` (y `content`, `stale`, `missing`, `extra` en 0); cuántas salen «completa» y por
+  qué (`deltaReason`); y `kb` de la parcial frente a los ~14.000 de la entera.
+
+### 27-11-2026 · La ficha dice por dónde llegó la clienta: «Llegó por · Correo · black_friday_2026» (sin migración, MOM §3)
+
+Debajo de «Origen», el cajón del Master muestra **Llegó por**, leído de las
+`utm_*` del pedido (atributos de WooCommerce o Shopify, o la URL de entrada en
+Shopify): correo, anuncio de Meta, de TikTok, Google o la fuente tal cual, con
+la campaña. Sin marcas no aparece. No cambia «Origen» ni ningún canal.
+
+- Código: `lib/order-origin.ts` (`orderArrival`, `utm` en
+  `orderOriginRawFacts`) y `components/order-drawer.tsx`. Lee `raw`, que el
+  detalle ya traía: ninguna consulta nueva.
+- Pruebas: `test/order-origin.test.ts` («Llegó por»).
+- Verificación en producción: abrir #KP209492 o #KP209504 → «Llegó por Correo ·
+  black_friday_2026».
+
+### 27-11-2026 · Leads: la cola viaja como filas, 38 % más liviana (sin migración, etapa 2)
+
+Sin migración, variables ni crons. No cambia ninguna regla ni lo que se ve.
+
+«Por llamar» mandaba la cola como lista de objetos y cada lead repetía el nombre de sus 47 campos: medido el 27-11, el
+38 % de lo que viajaba (11 MB por tienda). Ahora va como filas (`lib/packed-rows.ts`): los nombres una vez y cada lead
+solo con sus valores (~7 MB). El navegador rearma los mismos objetos antes de filtrar o contar. Comprobado con una
+página de prueba en esta versión de Next, por carga directa y por navegación interna: llegan los mismos campos y
+valores, también los que valen `undefined`.
+
+Verificar, en Vercel → Logs, buscando `leads:board-data`: `kb` baja de ~11.000 a ~7.000 en «Por llamar» de una tienda.
+En la pantalla: la lista, sus filtros y conteos son los mismos.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 27-11-2026 · Leads: el tope de 20.000 se avisa y se mide lo que pesa la cola en el navegador (sin migración)
+
+Sin migración, variables ni crons. No cambia qué leads salen ni su orden.
+
+- **Tope.** «Por llamar» se lee entera hasta 20.000 leads. Si una vista llega, la pantalla avisa «Esta vista pasó de
+  20.000 leads: algunos no aparecen en la lista ni en los conteos.» y la línea `[leads] carga` trae `"tope":1`.
+  El 27-11 «Todas» tenía 13.232.
+- **Medición en el navegador.** Métrica nueva `leads:board-data` en `/api/performance`: `durationMs` (desde que se
+  pidió la pantalla hasta que la lista se ve), `downloadMs`, `kb`, `transferKb` y `rows`. Solo números.
+
+Verificar, en Vercel → Logs:
+1. Buscar `leads:board-data`: aparece una línea por cada carga o recarga de Leads, con `kb` cerca de 11.000 en
+   «Por llamar» de una tienda.
+2. Buscar `"tope":1`: no debería aparecer todavía.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 27-11-2026 · Leads: el producto de cada lead se reconoce sin esperar al catálogo que se renueva (sin migración)
+
+Sin migración, variables ni crons. Solo cambia cuándo se espera el catálogo de productos al pintar el tablero.
+
+Por qué: medido el 26-11 con `[leads] carga`, la mayoría de las cargas ya tardaba 1,5–2,2 s, pero una de cada tres
+tardaba 4,6–6,3 s, siempre por `productos` (3–4,5 s): cada 5 minutos el catálogo se vuelve a pedir a WooCommerce y la
+carga que coincidía lo esperaba. Ahora el tablero usa la última copia completa (hasta 30 minutos) y la nueva se lee
+por detrás. Lo que guarda el producto de un lead sigue esperando el catálogo vigente.
+
+Verificar, en Vercel → Logs, buscando `[leads] carga`: `productos` queda por debajo de ~400 ms salvo en la primera
+carga de cada servidor; ya no hay cargas de ~5 s cada pocos minutos.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 25-11-2026 · Repro Lima: «Guardar y pasar al siguiente» pasa en el acto y no vuelve al mismo pedido (sin migración, MOM §9.5)
+
+Sin migración, variables ni crons.
+
+Por qué: la usuaria principal, con video: después de guardar, la ficha quedaba en blanco unos 4,5 s y volvía a abrir
+el mismo pedido, en «Operar». Reproducido en un navegador real: el guardado traía la lista entera y al pasar al
+siguiente el navegador la descartaba y la pedía dos veces más (tres lecturas a la vez); además reponía la dirección
+del pedido guardado cuando llegaba la lectura. Ahora, al pasar al siguiente, el guardado solo guarda, la ficha queda
+fijada al siguiente y la lista se pide una vez, de fondo, a los 2,5 s.
+
+**Cada persona tiene que recargar la página una vez (F5)** para recibir el cambio: las pestañas abiertas siguen con
+la versión anterior.
+
+Verificar con un pedido real de Repro Lima:
+1. «Atender» un pedido, marcar «No contesta» y «Guardar y pasar al siguiente»: se abre el siguiente, en la pestaña
+   «Repro Lima», sin quedarse en blanco.
+2. Unos 3 segundos después, la fila del pedido guardado cambia de lugar en la lista de atrás.
+3. En Vercel → Logs, buscando `[repro-lima] carga`: por cada guardado con paso al siguiente hay una sola línea
+   (un `GET`), no tres (`POST`, `GET`, `GET`).
+4. En el pedido guardado, «Actividad» muestra una sola llamada nueva, no dos.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 25-11-2026 · Repro Lima: la línea de carga dice cuánto tarda cada etapa (sin migración)
+
+Sin migración, variables ni crons. No cambia lo que se lee ni lo que se ve: solo se anotan más tiempos.
+
+Por qué: con los lotes anchos Repro Lima bajó de 2,3–3,6 s a 1,6–2,3 s (13 cargas medidas tras el despliegue), menos
+de lo estimado. `casos` y `pendientes` solos no dicen cuál de sus esperas en fila pesa.
+
+Verificar, en Vercel → Logs, buscando `[repro-lima] carga`: la línea trae además `c.etapa`, `c.filtro`, `c.hechos`
+(con `c.hechos.tablas`, `c.hechos.rutas`, `c.hechos.armado`), `c.llamadas`, `p.etapa`, `p.lecturas` (con `p.gf`,
+`p.gf.salidas`, `p.gf.detalle`, `p.gf.cajas`, `p.courier`, `p.gestion`) y `p.gfDias`. Solo milisegundos.
+
+### 25-11-2026 · Leads: la cola de «Por llamar» se lee en tramos a la vez (sin migración, MOM «La cola de Leads se revisa cada 60 s»)
+
+Sin migración, variables ni crons. Solo cambia cómo lee el servidor; la asesora ve la misma lista en el mismo orden.
+
+Por qué: medido el 25-11-2026, abrir o recargar Leads tardaba de 2,9 a 9,8 s y el 90 % era leer la lista (12.513
+leads en 13 viajes a la base, uno detrás de otro). Ahora son 16 tramos de ids, de a 8 a la vez, y la lectura empieza
+sin esperar la respuesta del reparto. A la base le cuesta menos que antes: medido igual en las dos formas, 10 ms y
+unos 950 bloques por tramo, contra 21 ms y 7.700 bloques por página de mil.
+
+Verificar, en Vercel → Logs, buscando `[leads] carga`:
+1. `lista` debería bajar: antes era cerca del 90 % de una carga de 2,9 a 9,8 s. Aparece un tiempo nuevo,
+   `productos`: lo que tarda en reconocer el producto de cada lead (antes iba sumado a `lista`).
+2. `filas` es el mismo número que el contador de «Por llamar» de la pantalla.
+3. En la pantalla: la lista, sus filtros y sus conteos son los mismos que antes del despliegue.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 25-11-2026 · Repro Lima: cada lectura hace la cuarta parte de las consultas (sin migración, MOM §9.5)
+
+Sin migración, variables ni crons. Solo cambia cómo lee el servidor; la pantalla muestra lo mismo.
+
+Por qué: medido el 25-11-2026, cada lectura de Repro Lima hacía unas 260 consultas pequeñas (cada tabla de a 100
+pedidos, con 1.184 pendientes de Lima) y tardaba de 2,3 a 3,6 s. Ahora cada tabla se lee de a 400 pedidos, los
+pedidos de la etapa no esperan sus páginas en fila y las lecturas de Grupo GF que no dependían entre sí van juntas.
+Cada tanda pide el conteo exacto: si el servidor corta una respuesta, la tanda se parte y se relee, nunca queda una
+lista a medias.
+
+Verificar, en Vercel → Logs, buscando `[repro-lima] carga`:
+1. `totalMs` debería bajar frente a los 2.300–3.600 ms de antes. Mirar también `casos` y `pendientes`.
+2. No aparece el error «Una lectura por lotes trajo más filas de las que caben en una respuesta para un solo id».
+   Si aparece, esa lectura necesita ir paginada: avisar.
+3. En la pantalla, los conteos de «Por decidir», «Llamar después», «Programados» y la cola de pendientes son los
+   mismos que antes del despliegue.
+
+Marcha atrás: revertir el commit. No toca datos.
+
+### 25-11-2026 · Se apaga la foto de pedidos de Shopify para boletas (sin migración, MOM §35.10)
+
+Sin migración ni variables. **Se quita un cron** de `vercel.json`: `/api/cron/invoice-snapshots` ya no corre solo.
+La ruta se queda para correrla a mano.
+
+Por qué: Shopify cerró el 28-10-2026 y la última foto guardada es del 04-11-2026. En los registros, cada pasada
+terminaba en error sin guardar nada: una tienda sin nada que tomar y la otra con un pedido que Shopify rechaza con
+HTTP 403. Los pedidos nuevos son todos de WooCommerce, que no usan foto.
+
+No cambia: las fotos guardadas siguen ahí y sus boletas se emiten igual; el barrido de boletas
+(`/api/cron/invoices`) no se toca.
+
+Verificar, en Vercel → Logs: deja de aparecer la línea `[invoice-snapshots]` (y su error de cada 5 minutos).
+
+### 25-11-2026 · Los avisos de cobranza avanzan con un proceso y las pestañas casi solo leen (sin migración, MOM §12)
+
+Sin migración ni variables. **Cron nuevo** en `vercel.json`: `/api/cron/collection-alerts`, cada 5 minutos
+(`2-57/5 * * * *`), con `CRON_SECRET` como los demás. Solo producción.
+
+Antes, cada consulta del aviso flotante de cobranza (cada 20 s, en cada pestaña abierta) hacía avanzar los avisos
+de todas las tiendas: unas 150 pasadas por minuto. Y sin nadie conectado no avanzaban. Ahora los mueve el proceso
+cada 5 minutos, y la consulta de una pestaña como mucho una vez por minuto por servidor y tienda.
+
+Lo que cambia para el equipo: con Kapta abierto, un aviso vencido pasa a la siguiente persona en un minuto y pico
+(antes, 20 segundos). Sin nadie conectado, ahora sí avanza: un aviso que llega de noche sube la escalera esa noche.
+
+Verificar, en Vercel → Logs: la línea `[collection-alerts] {"stores":…,"resolved":…,"unattributed":…,"moved":…}`
+cada 5 minutos, sin `errors`.
+
+### 25-11-2026 · Los sellos del cierre de Aliclik no cuentan como cambio de la guía (0356, MOM §19.2)
+
+**Migración 0356** (`db/migrations/0356_aliclik_followup_no_touch.sql`): solo cambia la función del trigger de
+`shipments.updated_at` (la de la 0204 y la 0321) para que `aliclik_followup_at` y `reason_probed_at` no lo muevan.
+Sin columnas, índices ni datos nuevos. Se puede desplegar el código **antes o después** de aplicarla: ningún código
+depende de ella. Correrla otra vez no cambia nada. **No se aplica sola**:
+
+```bash
+psql "$DATABASE_URL" -f db/migrations/0356_aliclik_followup_no_touch.sql
+```
+
+Toma un bloqueo corto sobre `shipments` (el `create or replace` de la función): mejor fuera de horario.
+
+El caso, medido el 25-11-2026: el cierre de Aliclik (minutos 10, 30 y 50) anota en cada guía que persigue que ya le
+preguntó. La base contaba esa anotación como un cambio de la guía: el pedido quedaba desfasado, el Master lo
+recalculaba y cada pestaña del Master se recargaba. De 1.219 guías de Aliclik tocadas en tres horas, 997 solo habían
+recibido esa anotación.
+
+Verificar después de aplicarla, pasados los minutos 10, 30 o 50 (solo lee):
+
+```sql
+select count(*) as tocadas,
+       count(*) filter (where abs(extract(epoch from (updated_at - aliclik_followup_at))) < 3) as solo_por_el_sello
+from shipments
+where courier = 'aliclik' and updated_at > now() - interval '30 minutes';
+```
+
+`solo_por_el_sello` debe quedar en 0 (antes, unas 130 por pasada).
+
+### 27-11-2026 · Correo · Resend: tramo «Pidieron en los últimos 9 meses» (0357, MOM §46.2)
+
+**Migración 0357_resend_9_meses: ya aplicada en producción (27-11-2026), antes del código.** `resend_imports.bucket`
+acepta `9m` y `resend_marketing_counts` devuelve también `last_9m` (se borra y se vuelve a crear con los mismos
+permisos: solo `service_role`). Aditiva; no toca filas. Sin variables nuevas.
+
+El plan de Resend de Kenku es de 10.000 contactos: 9 meses son 9.188 y 10 meses ya pasan (10.140). La página muestra
+el tramo nuevo entre 6 y 12 meses, con su «Subir a Resend» y su CSV.
+
+### 26-11-2026 · Correo · Resend: el tema y el segmento se crean al subir, no al guardar la clave (sin migración, MOM §46.4)
+
+Sin migración ni variables. El plan gratis de Resend permite 3 segmentos y Kapta creaba 6 al guardar la clave
+(3 por tienda): Aurela ocupó el cupo y Kenku quedó sin segmentos. Ahora guardar la clave no crea nada; «Subir a
+Resend» crea el tema de esa tienda y el segmento de ese tramo. Lo que alcanzó a crear se guarda aunque Resend
+rechace lo siguiente, y el tope del plan se explica en palabras. El owner sincroniza solo Kenku.
+
+Después del deploy, en Resend → Audience → Segments, borrar los segmentos «Aurela · …» que quedaron del primer
+intento (y el tema «Aurela» en Topics, si no se va a usar), para dejar el cupo a Kenku.
+
+### 25-11-2026 · Correo · Resend: subir a Resend los clientes que aceptan publicidad (0355, MOM §46)
+
+**Migración 0355_resend_marketing: ya aplicada en producción (25-11-2026), antes del código.** Crea
+`resend_settings` (la clave de Resend cifrada por organización y los ids de temas y segmentos; solo
+`service_role`) y `resend_imports` (cada importación pedida; lectura por RLS a la organización), las funciones de
+solo lectura `resend_marketing_contacts`, `resend_marketing_counts` y `resend_marketing_export` (solo
+`service_role`) y dos índices sobre el historial de Shopify (`shopify_history_orders_store_email_recent_idx`,
+`shopify_history_customers_store_marketing_idx`). Aditiva: no toca filas; se puede correr otra vez. Sin ella, la
+página dice «Falta la migración 0355».
+
+Sin variables nuevas: la clave de Resend se pega en Automatizaciones › Correo · Resend (no en Vercel) y se guarda
+con `ENCRYPTION_KEY`, como las demás. Al guardarla, Kapta crea en Resend un tema por tienda y tres segmentos
+(6 meses, 12 meses, todos). Subir pide `automations.manage` y `data.export`, y solo pasa en producción.
+
+### 25-11-2026 · Carga del sistema: Repro Lima recarga una vez, Aliclik no reescribe entregadas y se mide cada pantalla (sin migración, MOM §9.5 y §35.10)
+
+Sin migración ni variables. Sale de `docs/plan/rendimiento-carga.md` (fase 0 y tres cambios de la fase 1) y de dos
+decisiones del owner del mismo día.
+
+- **Repro Lima.** Abrir y cerrar una ficha ya no vuelven a leer la pantalla; guardar la lee una vez (antes tres).
+  «Lo atiendes tú» lo marca la ficha de esa pestaña.
+- **Aliclik.** Una guía entregada ya no se reescribe ni recalcula su pedido en cada barrido (eran unas 23.800
+  veces al día). La fecha de cierre no cambia.
+- **Leads.** El tablero se recarga cada 5 minutos en vez de cada 2. «Atender ahora» y los Yapes siguen al momento.
+- **Foto de pedidos para boletas.** El cron pasa de cada 2 minutos a cada 5 (`2-57/5 * * * *` en `vercel.json`).
+- **Medición.** Leads, Master, Courier y Envíos dejan en los logs una línea por carga, como Repro Lima:
+  `[leads] carga {…}`, `[pedidos] carga {…}`, `[courier] carga {…}`, `[envios] carga {…}`. Solo tiempos y conteos.
+
+Verificar, en Vercel → Logs:
+1. Buscar `carga {`: aparecen las cinco pantallas con su `totalMs`.
+2. En Repro Lima, «Atender» y cerrar sin guardar: no aparece ninguna línea `[repro-lima] carga` nueva. Al guardar
+   una llamada aparece una sola.
+3. Al día siguiente, las líneas `[repro-lima] carga` de un día deberían ser bastante menos que las 1.056 del 24-11.
+4. `/api/cron/invoice-snapshots` corre en los minutos 2, 7, 12, …
+
+### 28-11-2026 · Leads → Redes: ocultar insultos y spam (0358, MOM §25.4 fase 5)
+
+**Migración `0358_social_hidden.sql`: aplicar en producción ANTES del código.** Agrega a `social_threads`
+`hidden_at`, `hidden_reason`, `hidden_by` y `hide_error` (nulas; no cambia datos; se puede correr otra vez).
+Sin ella, Leads → Redes falla al leer la bandeja. Sin variables nuevas. Con las respuestas automáticas
+encendidas, la IA oculta los insultos y el spam (nunca las quejas); en cada comentario, «Ocultar» y «Mostrar».
+
+### 25-11-2026 · Leads → Redes: respuestas con IA (Claude Haiku 5.5, MOM §25.4 fase 4)
+
+Sin migración ni variables nuevas: usa `ANTHROPIC_API_KEY`, que ya está en Vercel. Opcional:
+`SOCIAL_AI_MODEL` para cambiar el modelo (por defecto `claude-haiku-5-5`). Con las respuestas automáticas
+encendidas en una tienda, la IA contesta cada comentario (en público y por privado) y cada mensaje directo;
+nunca da correos, direcciones, teléfonos ni otros enlaces de la tienda. Sin la clave, o si la IA falla, salen
+los textos fijos de siempre.
+
+### 25-11-2026 · Leads → Redes: comentarios y mensajes de Facebook e Instagram por Zernio, con reparto y respuestas automáticas (0354, MOM §25.4)
+
+**Migración `0354_social_inbox.sql`: aplicar en producción ANTES del código.** Crea `social_accounts`,
+`social_webhook_events`, `social_threads`, `social_messages` y `social_auto_settings` (respuestas automáticas,
+apagadas por defecto) (RLS de lectura por tienda con `auth_store_ids()`;
+escritura solo del servidor). Tablas nuevas: no toca datos y se puede correr otra vez. Sin ella, Leads → Redes
+falla al leer y el webhook responde 500 (Zernio reintenta).
+
+Variables nuevas en Vercel (Production), las pone el owner, nunca en el chat:
+- `ZERNIO_API_KEY`: la clave de la API de Zernio (Dashboard → API keys, empieza con `sk_`).
+- `ZERNIO_WEBHOOK_SECRET`: un secreto largo inventado por el owner; el mismo va en Zernio.
+
+En Zernio (Dashboard → Webhooks): URL `https://kapso-sales-dashboard.vercel.app/api/webhooks/zernio`, el mismo
+secreto y los eventos `message.received`, `message.sent`, `comment.received`, `account.connected` y
+`account.disconnected`. En Meta Business Suite: Zernio como app principal de las conversaciones.
+
+Verificar:
+1. Leads → Redes (menú «Redes (FB / IG)») abre; con permiso «Tiendas», «Sincronizar redes» trae las cuentas
+   y lo reciente.
+2. Un comentario nuevo en la fan page aparece en «Por responder» en menos de un minuto
+   (`social_webhook_events.processed_at` con `error` vacío).
+3. Responder en público y por privado desde Kapta; el mensaje sale en Facebook o Instagram.
+4. Abrir un hilo desde dos usuarios: el segundo ve «La atiende …» y no puede responder.
+5. Encender «Respuestas automáticas» de Kenku, comentar «precio» en un anuncio declarado: llega la respuesta
+   pública y el privado con producto, precio y WhatsApp (en la bandeja, «Automático»).
+
+### 24-11-2026 · Repro Lima: «Guardar y pasar al siguiente» se queda en el siguiente (sin migración, MOM §9.5)
+
+Sin migración ni variables. A veces, al guardar, la ficha volvía al mismo pedido y el equipo registraba otra vez el
+mismo «No contesta» (#AUR900995, #KP201989, #KP202284). Ahora usa el siguiente que se veía al pulsar, no recarga la
+página entera al pasar (una carga de 3–5 s menos por guardado) y, si la URL vuelve al pedido guardado, reabre el
+siguiente. Los logs de Vercel lo cuentan: «[Kapso performance]» con `repro:next`, `repro:next-missing` y
+`repro:next-reverted`.
+
+Verificar: en Repro Lima, «Atender» → «No contesta» → «Guardar y pasar al siguiente» abre el siguiente de la lista; en
+los logs aparece `repro:next` y no `repro:next-missing`.
+
+### 24-11-2026 · Repro Lima: acordar con otro courier anula la guía GF (sin migración, MOM §9.5 y §29.17)
+
+Sin migración ni variables. Al guardar «Confirma fecha» con Aliclik, Swayp u otro courier que no es GF Courier, Kapta
+anula la guía GF viva sin motorizado (antes había que anularla a mano, #KP207918 y #KP200821). El caso conserva su
+acuerdo aunque el pedido pase a «Por reprogramar Lima» y queda en Programados con el día acordado. Con motorizado no se
+anula: se avisa.
+
+Verificar: un pedido con guía GF «Por asignar» acordado con Swayp para pasado mañana: la guía GF queda anulada («Nuevo
+acuerdo en Repro Lima: sale con Swayp») y el pedido aparece en Programados con ese día.
+
+### 23-11-2026 · Repro Lima: «Ordenar» la lista (sin migración, MOM §9.5)
+
+Sin migración ni variables. La barra de la lista suma «Ordenar»: el orden del flujo (por defecto), fecha de creación,
+fecha de la última ruta, fecha agendada, tiempo en la etapa, última llamada o intentos, ascendente o descendente. Lo que
+no tiene el dato va al final. Viaja en la URL (`orden=`, `dir=`).
+
+Verificar: en Repro Lima, «Ordenar» → «Fecha de la última ruta» → «Descendente»: arriba lo que salió más recientemente y
+al final los que nunca salieron.
+
+### 23-11-2026 · Kapso: el aviso de un envío rechazado dice el motivo (sin migración, MOM §25)
+
+Sin migración ni variables. Responder por Kapso desde la ficha decía «Kapso no lo mandó: HTTP 422» sin el motivo
+(#KP208482): la respuesta de Kapso venía en una forma que no se leía. Ahora el aviso dice el motivo, si se intentó desde
+el número principal de la tienda, y la respuesta queda en los logs de Vercel como «[kapso] envío rechazado HTTP …».
+
+Verificar: volver a mandar el mensaje en #KP208482; si falla, el aviso dice por qué y el log lo trae.
+
+### 23-11-2026 · Repro Lima: la lista con menos texto (sin migración, MOM §9.5)
+
+Sin migración ni variables. En la lista de Repro Lima cada dato va en un solo lugar: «Próximo paso» lleva una raya si
+el pedido solo espera su día; «Fecha agendada» dice «mié 25/11» y debajo «GF Courier · acordado»; «Qué pasa» no repite
+el chip del acuerdo ni la línea «Listo: sale con…»; el historial dice «0 intentos» o «2 intentos · salió con …». La
+ficha del pedido no cambia.
+
+Verificar: en Repro Lima, #KP207897 dice «mié 25/11» con «GF Courier · acordado» debajo y una raya en «Próximo paso».
+
+### 23-11-2026 · Reintentos Aliclik de Lima: la cadena dura 10 días (sin migración, MOM §9.5)
+
+Sin migración ni variables. La cadena de reintentos por Aliclik se cortaba a los 7 días del primer intento
+(`CHAIN_MAX_DAYS`); ahora a los 10. Los pedidos que vencieron entre el día 7 y el 10 vuelven a la bandeja «Reintentos
+Aliclik» y, con AUTOECOM en Activo, a la pasada automática.
+
+Verificar: los diez pedidos del sáb 14/11 con Alexis (#KP206166, #KP205423…) vuelven a «Reintentos Aliclik» hasta el
+24/11 a las 12:29.
+
+### 23-11-2026 · Repro Lima: el día de la guía GF sigue el último cambio de fecha de GF (sin migración, MOM §9.5)
+
+Sin migración ni variables. El día de una guía GF que no salió salía del pedido original a GF (o de la fecha estimada)
+y no leía los cambios de fecha posteriores (`order.delivery_date_changed`). #KP207897, acordado y movido al 25/11,
+se veía «lun 23/11». Ahora manda el último cambio. Eran 28 de 175 guías GF vivas de Lima.
+
+Verificar: en Repro Lima, #KP207897 dice «mié 25/11» en la fecha agendada y «Lo recoge GF Courier el mié 25/11».
+
+### 23-11-2026 · Leads: el buscador de productos de WooCommerce dice en qué catálogo buscó (sin migración)
+
+Sin migración ni variables. En una tienda WooCommerce, el buscador de «Generar pedido» sin resultados decía «o falta
+el permiso read_products», que es de Shopify. Ahora dice «No está en el catálogo publicado de WooCommerce de
+<tienda>. Si debería estar, publícalo allí con su SKU.» (la astaxantina es de Kenku y el lead era de Aurela).
+Shopify no cambia.
+
+Verificar: en un lead de Aurela, buscar «asta» en «Producto del catálogo» muestra el aviso con «Aurela».
+
 ### 21-11-2026 · Repro Lima carga más rápido (sin migración)
 
 Sin migración ni variables. `courierRowsByIds` (lib/courier-flow.ts) leía sus lotes de 100 ids uno tras otro; ahora
@@ -103,6 +546,24 @@ de No entregados cuando hay reintentos.
 
 Verificar: en Repro Lima, tocar «No entregados»; si hay reintentos, aparece «Reintentos Aliclik N» junto a «Trabados»,
 y al tocarlo se ve «Aprobar todos los listos».
+
+### 21-11-2026 · Repro Lima: lo que GF ya reprogramó después de la novedad pasa a Programados (sin migración, MOM §9.5, §9.6 y §29.17)
+
+Sin migración ni variables. Reporte de GF (#KP207270): GF dejó el pedido listo para salir el 24/11 con la misma guía,
+pero Repro Lima seguía mostrándolo en «Novedad del courier» y como trabado. Cuando GF reprograma una guía en
+incidencia, el estado se queda en `INCIDENT:NO_ANSWER` hasta que sale, y lo único que cambia es la fecha
+(`order.delivery_date_changed`, que Kapta guardaba en `gf_webhook_events` pero no leía).
+
+Ahora, si GF mandó un cambio de fecha después de su último cambio de estado, el pedido:
+- sale de «Novedad del courier» y del trabado «El courier reporta una novedad con la clienta»;
+- pasa a Programados con el día de GF;
+- la fila dice «GF Courier lo reprogramó después de la novedad: vuelve a salir el mar 24/11 con la misma guía».
+
+Si GF manda otro estado después, manda ese estado. Si el día de GF pasa sin que salga, va a No entregados. Una
+lectura más por carga: solo los avisos de las guías GF en novedad (unas 60), en la misma espera que las demás; si
+falla, quedan como antes. El 21-11 eran 22 pedidos.
+
+Verificar: en Repro Lima, #KP207270 ya no está en «Novedad del courier» y sí en Programados con el mar 24/11.
 
 ### 20-11-2026 · Repro Provincia: «Cliente cancela / anula» saca el pedido de la cola (sin migración, MOM §11.5)
 

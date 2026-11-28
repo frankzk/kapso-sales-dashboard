@@ -1,8 +1,13 @@
 // La foto de los pedidos de Shopify para sus boletas (MOM §35.10, owner
 // 23-10-2026).
 //
-// Shopify cierra Kenku Perú y Aurela el 28-10-2026. Cada 2 minutos (en los
-// minutos impares, `1-59/2` en vercel.json), mientras
+// APAGADO DESDE EL 25-11-2026 (owner): ya no está en vercel.json y no corre
+// solo. La ruta se queda para correrla a mano (o `?dry=1`). Desde el cierre de
+// Shopify cada pasada terminaba en error sin guardar nada: una tienda sin
+// candidatos y la otra con un pedido que Shopify rechaza con HTTP 403.
+//
+// Shopify cierra Kenku Perú y Aurela el 28-10-2026. Cada 2 minutos (y su último
+// día cada 5: `2-57/5`), mientras
 // Shopify responde, guarda lo que la boleta leería de cada pedido que todavía
 // puede necesitarla (lib/invoicing/snapshots.ts), para emitirla desde esa foto
 // cuando Shopify ya no conteste. Cada pasada trabaja hasta 95 s

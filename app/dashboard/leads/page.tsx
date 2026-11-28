@@ -8,10 +8,10 @@ import {
   getLeadPriorCoverage,
   getLeadShopifyLocations,
   getLeadQueueSnapshot,
-  getStoreLeads,
   leadsViewLimit,
   type LeadView,
   type StoreScope,
+  getStoreLeadsRead,
 } from "@/lib/leads-access";
 import {
   activeClaimHolders,
@@ -34,6 +34,9 @@ import { routingLabel } from "@/lib/lead-routing";
 import { createAdminSupabase } from "@/lib/db";
 import { listaNegraMarksAmong } from "@/lib/lista-negra-server";
 import { withListaNegra } from "@/lib/lista-negra";
+import { pageLoadTimer } from "@/lib/page-load-log";
+import { packRows } from "@/lib/packed-rows";
+import { LEADS_DELTA_MODE, buildLeadsDeltaState, listaNegraByLead } from "@/lib/leads-delta";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +85,8 @@ async function LeadsContent({
 }: {
   searchParams: Promise<LeadsSearchParams>;
 }) {
+  // Una línea por carga en los logs (lib/page-load-log.ts): solo tiempos y conteos.
+  const load = pageLoadTimer("leads");
   const sp = await searchParams;
   const stores = await getAccessibleStores();
 
@@ -140,13 +145,21 @@ async function LeadsContent({
   const currency = store?.currency ?? "PEN";
   const timezone = store?.timezone ?? "America/Lima";
 
-  const snapshotPromise = getLeadQueueSnapshot(scope);
-  const routingPromise = getLeadRoutingScope(scope);
+  const snapshotPromise = load.timed("cola", getLeadQueueSnapshot(scope));
+  const routingPromise = load.timed("reparto", getLeadRoutingScope(scope));
   // "Por llamar" se filtra/cuenta en cliente (jerarquía de facetas), así que la
   // cola se pagina completa (`null`) para que los conteos y drill-downs usen el
   // mismo universo que el gráfico; las demás vistas mantienen el tope estándar.
-  const leadsPromise = getStoreLeads(scope, view, leadsViewLimit(view))
-    .then((rows) => withProductOpeners(createAdminSupabase(), rows));
+  // Dos tiempos (25-11-2026): `lista` es leer la cola y `productos` reconocer el
+  // producto de cada lead. Iban sumados y no se sabía cuál pesaba.
+  // `capped`: la lectura llegó al tope de 20.000 filas (27-11-2026); la pantalla lo avisa.
+  // La recarga parcial (28-11-2026, lib/leads-delta.ts) parte de la hora de
+  // ANTES de leer y del catálogo con que se reconoció el producto de cada tienda.
+  const deltaSince = new Date().toISOString();
+  const catalogVersions: Record<string, string> = {};
+  const readPromise = load.timed("lista", getStoreLeadsRead(scope, view, leadsViewLimit(view)));
+  const leadsPromise = readPromise
+    .then(({ rows }) => load.timed("productos", withProductOpeners(createAdminSupabase(), rows, { versions: catalogVersions })));
   const userPromise = getCurrentUser();
   // El siguiente lead (MOM §11) se reserva solo a quien vende: quien solo
   // supervisa la cola no retiene leads por mirarla.
@@ -184,7 +197,7 @@ async function LeadsContent({
   // El filtro de cobertura (Lima / Provincia) solo existe en «Por llamar». Sus
   // lecturas son independientes de la lista y no la esperan.
   const inQueue = view === "por_llamar";
-  const priorCoveragePromise = inQueue ? getLeadPriorCoverage(scope) : Promise.resolve<Record<string, string>>({});
+  const priorCoveragePromise = inQueue ? load.timed("coberturaAnterior", getLeadPriorCoverage(scope)) : Promise.resolve<Record<string, string>>({});
   const coverageRulesPromise = inQueue ? getDistrictCoverageRules(scope) : Promise.resolve<DistrictCoverageRule[]>([]);
   const shopifyLocationsPromise = inQueue
     ? getLeadShopifyLocations(scope)
@@ -217,8 +230,26 @@ async function LeadsContent({
     routingPromise,
   ]);
   const listaNegra = await listaNegraPromise;
+  // Leads → Redes (MOM §25.4): cuántos comentarios y mensajes de redes esperan respuesta.
+  // Sin la 0354 todavía, la cuenta queda en 0 y no se muestra.
+  const { count: socialPending } = await createAdminSupabase().from("social_threads")
+    .select("id", { count: "exact", head: true }).in("store_id", scope).eq("status", "abierto").eq("last_direction", "in");
+  const { capped: queueCapped } = await readPromise;
+  load.done({ filas: leads.length, ...(queueCapped ? { tope: 1 } : {}) });
   const storeOrg = new Map(stores.map((s) => [s.id, s.org_id]));
   const markedLeads = withListaNegra(leads, listaNegra, storeOrg, (l) => l.phone);
+  const adDeclarations = Object.fromEntries(adProductMap);
+  // Con qué arranca la recarga parcial: la huella de la cola y de cada mapa que
+  // la acompaña. Solo «Por llamar», que es la que se manda entera.
+  const deltaState = inQueue && LEADS_DELTA_MODE !== "apagado"
+    ? buildLeadsDeltaState({
+      since: deltaSince,
+      rows: markedLeads,
+      maps: { adNames, waNumbers, adDeclarations, agentNames, priorCoverage, shopifyLocations, coverageRules },
+      listaNegra: listaNegraByLead(markedLeads, listaNegra !== null),
+      catalogs: catalogVersions,
+    })
+    : null;
 
   return (
     <LeadsBoard
@@ -231,14 +262,15 @@ async function LeadsContent({
       counts={snapshot.counts}
       queueSignature={snapshot.signature}
       routingLabel={routing.enabled ? routingLabel(routing.blocks) : undefined}
-      leads={markedLeads}
+      // Los nombres de los campos una sola vez: 38 % menos que viaja (27-11-2026).
+      leads={packRows(markedLeads)}
       adNames={adNames}
       waNumbers={waNumbers}
       agentNames={agentNames}
       priorCoverage={priorCoverage}
       shopifyLocations={shopifyLocations}
       coverageRules={coverageRules}
-      adDeclarations={Object.fromEntries(adProductMap)}
+      adDeclarations={adDeclarations}
       currency={currency}
       timezone={timezone}
       insights={null}
@@ -250,7 +282,10 @@ async function LeadsContent({
       initialOpenNonce={typeof sp.oid === "string" ? sp.oid : null}
       currentUserId={user?.id ?? ""}
       canHoldNext={roles.includes("vendedora")}
+      socialPending={socialPending ?? 0}
       leadsComplete={leadsViewLimit(view) === null}
+      queueCapped={queueCapped}
+      deltaState={deltaState}
     />
   );
 }

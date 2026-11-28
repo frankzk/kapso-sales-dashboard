@@ -35482,3 +35482,744 @@ $$;
 
 revoke all on function public.lima_rider_district_share(integer) from public, anon, authenticated;
 grant execute on function public.lima_rider_district_share(integer) to service_role;
+
+-- ---- 0354 ----
+-- ============================================================================
+-- 0354_social_inbox.sql — la bandeja de redes en Leads (owner, 25-11-2026:
+-- «las asesoras desde Kapta, dentro de Leads. Con respuestas automáticas»;
+-- MOM §25.4).
+--
+-- Los comentarios de la fan page y de Instagram, Messenger y los mensajes
+-- directos de Instagram llegan por Zernio (zernio.com, la API sobre la de
+-- Meta). Kapta guarda su copia para que las asesoras lean y respondan desde
+-- Leads → Redes: recibir, guardar y responder (fase 1), reservar el hilo 10
+-- minutos y «Pasar a WhatsApp» (fase 2) y responder solo (fase 3).
+--
+--   * `social_accounts`: cada cuenta conectada en Zernio (una fan page o un
+--     Instagram) y la tienda de Kapta a la que pertenece.
+--   * `social_webhook_events`: cada aviso de Zernio, una vez (su `id` es la
+--     llave: Zernio reintenta hasta 7 veces y puede repetir el mismo aviso).
+--   * `social_threads`: una conversación de mensajes directos, o un comentario
+--     principal de un post con sus respuestas.
+--   * `social_messages`: cada mensaje o comentario, entrante o saliente.
+--
+-- Lectura: los miembros con acceso a la tienda (RLS `auth_store_ids()`), igual
+-- que `leads`. Escritura: solo el servidor (service_role), desde el webhook y
+-- las acciones de Leads → Redes, que revisan el acceso antes de escribir.
+-- Tablas nuevas: no cambia datos existentes. Correrla otra vez no cambia nada.
+-- ============================================================================
+
+create table if not exists social_accounts (
+  account_id    text primary key,              -- el `accountId` de Zernio
+  store_id      uuid references stores(id) on delete set null,
+  profile_id    text,                          -- el perfil de Zernio (una marca)
+  platform      text not null,                 -- facebook | instagram
+  username      text,
+  display_name  text,
+  page_id       text,
+  active        boolean not null default true,
+  updated_at    timestamptz not null default now()
+);
+
+create table if not exists social_webhook_events (
+  event_id      text primary key,              -- `id` / X-Zernio-Event-Id
+  event         text not null,
+  account_id    text,
+  payload       jsonb not null,
+  received_at   timestamptz not null default now(),
+  processed_at  timestamptz,
+  error         text
+);
+create index if not exists social_webhook_events_received_idx on social_webhook_events (received_at desc);
+
+create table if not exists social_threads (
+  id                    uuid primary key default gen_random_uuid(),
+  store_id              uuid references stores(id) on delete set null,
+  account_id            text not null,
+  platform              text not null,          -- facebook | instagram
+  kind                  text not null check (kind in ('dm', 'comment')),
+  -- dm: el `conversationId` de Zernio; comment: el id del comentario principal.
+  external_id           text not null,
+  post_id               text,                   -- comment: el id del post en la red
+  post_text             text,
+  post_permalink        text,
+  post_image_url        text,
+  ad_id                 text,
+  participant_id        text,
+  participant_name      text,
+  participant_username  text,
+  participant_picture   text,
+  last_inbound_at       timestamptz,
+  last_message_at       timestamptz,
+  last_message_text     text,
+  last_direction        text check (last_direction in ('in', 'out')),
+  unread                integer not null default 0,
+  status                text not null default 'abierto' check (status in ('abierto', 'respondido', 'cerrado')),
+  private_reply_at      timestamptz,            -- comment: la única respuesta por privado que Meta permite
+  claimed_by            uuid references auth.users(id) on delete set null,
+  claimed_at            timestamptz,
+  created_at            timestamptz not null default now(),
+  updated_at            timestamptz not null default now(),
+  unique (account_id, kind, external_id)
+);
+create index if not exists social_threads_store_idx on social_threads (store_id, last_message_at desc);
+create index if not exists social_threads_status_idx on social_threads (status, last_message_at desc);
+
+create table if not exists social_messages (
+  id                    uuid primary key default gen_random_uuid(),
+  thread_id             uuid not null references social_threads(id) on delete cascade,
+  store_id              uuid references stores(id) on delete set null,
+  direction             text not null check (direction in ('in', 'out')),
+  channel               text not null check (channel in ('dm', 'comment_public', 'comment_private')),
+  -- dm: el `mid` de Meta (platformMessageId); comentario: el id del comentario.
+  external_id           text,
+  text                  text,
+  attachments           jsonb not null default '[]'::jsonb,
+  author_id             text,
+  author_name           text,
+  sent_by               uuid references auth.users(id) on delete set null,
+  via                   text not null default 'cliente' check (via in ('cliente', 'kapta', 'auto', 'nativo')),
+  occurred_at           timestamptz not null default now(),
+  idempotency_key       text,
+  status                text not null default 'ok' check (status in ('ok', 'enviando', 'fallo')),
+  error                 text,
+  created_at            timestamptz not null default now()
+);
+create unique index if not exists social_messages_external_uniq on social_messages (thread_id, external_id) where external_id is not null;
+create unique index if not exists social_messages_idem_uniq on social_messages (idempotency_key) where idempotency_key is not null;
+create index if not exists social_messages_thread_idx on social_messages (thread_id, occurred_at);
+
+-- Respuestas automáticas por tienda (fase 3). Nace apagada: la enciende quien
+-- gestiona la tienda en Leads → Redes. Textos con {producto}, {precio},
+-- {whatsapp} y {nombre}; vacío = el texto por defecto de lib/social-auto.ts.
+create table if not exists social_auto_settings (
+  store_id          uuid primary key references stores(id) on delete cascade,
+  enabled           boolean not null default false,
+  comment_keywords  text[],
+  public_text       text,
+  private_text      text,
+  dm_text           text,
+  updated_by        uuid references auth.users(id) on delete set null,
+  updated_at        timestamptz not null default now()
+);
+
+alter table social_accounts enable row level security;
+alter table social_auto_settings enable row level security;
+drop policy if exists social_auto_settings_select on social_auto_settings;
+create policy social_auto_settings_select on social_auto_settings for select to authenticated
+  using (store_id in (select auth_store_ids()));
+alter table social_webhook_events enable row level security;
+alter table social_threads enable row level security;
+alter table social_messages enable row level security;
+
+drop policy if exists social_accounts_select on social_accounts;
+create policy social_accounts_select on social_accounts for select to authenticated
+  using (store_id in (select auth_store_ids()));
+drop policy if exists social_threads_select on social_threads;
+create policy social_threads_select on social_threads for select to authenticated
+  using (store_id in (select auth_store_ids()));
+drop policy if exists social_messages_select on social_messages;
+create policy social_messages_select on social_messages for select to authenticated
+  using (store_id in (select auth_store_ids()));
+-- social_webhook_events: sin política, solo el servidor.
+
+-- ---- 0355 ----
+-- ============================================================================
+-- 0355_resend_marketing.sql — Correo de marketing con Resend
+-- (owner, 25-11-2026: «arma la sincronización con Resend»; MOM §46).
+--
+-- Kapta guarda el historial de Shopify de Aurela y Kenku (clientes, pedidos y
+-- carritos). De ahí salen los clientes que aceptaron publicidad en Shopify
+-- (`accepts_marketing = 'subscribed'`), por tienda y por su última compra. Kapta
+-- los sube a Resend en importaciones por segmento; las campañas se arman y se
+-- envían en Resend.
+--
+-- 1. `resend_settings`: por organización, la clave de Resend cifrada (como las
+--    demás claves: `encrypt` de lib/crypto.ts) y los ids que Kapta creó allá
+--    (un tema por tienda, un segmento por tienda y tramo). Solo el servidor la
+--    lee: la clave nunca llega al navegador.
+-- 2. `resend_imports`: cada importación pedida a Resend, con su estado.
+-- 3. `resend_marketing_counts`, `resend_marketing_contacts` y
+--    `resend_marketing_export`: lectura de los contactos (solo service_role).
+--    Excluyen los dados de baja en la tienda y los dominios que se pasan (mal
+--    escritos: «gimail.com», «gmil.com»…). Dos índices nuevos sobre el
+--    historial de Shopify para que contar no recorra los 320.000 pedidos.
+--
+-- Aditiva: tablas nuevas y funciones de solo lectura; no toca filas existentes.
+-- Sin ella, la página «Correo · Resend» dice «Falta la migración 0355».
+-- ============================================================================
+
+create table if not exists public.resend_settings (
+  org_id      uuid primary key references public.organizations(id) on delete cascade,
+  api_key_enc text,
+  key_hint    text,
+  topics      jsonb not null default '{}'::jsonb,
+  segments    jsonb not null default '{}'::jsonb,
+  updated_by  uuid references auth.users(id) on delete set null,
+  updated_at  timestamptz not null default now()
+);
+comment on table public.resend_settings is
+  'Correo · Resend (0355, MOM §46): clave cifrada por organización y los ids de temas (por tienda) y segmentos (tienda:tramo) creados en Resend. Solo servidor.';
+
+create table if not exists public.resend_imports (
+  id               uuid primary key default gen_random_uuid(),
+  org_id           uuid not null references public.organizations(id) on delete cascade,
+  store_id         uuid not null references public.stores(id) on delete cascade,
+  bucket           text not null,
+  resend_import_id text,
+  rows             integer not null default 0,
+  excluded         integer not null default 0,
+  status           text not null default 'enviada',
+  detail           text,
+  created_by       uuid references auth.users(id) on delete set null,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+alter table public.resend_imports drop constraint if exists resend_imports_bucket_check;
+alter table public.resend_imports add constraint resend_imports_bucket_check
+  check (bucket in ('6m', '12m', 'todos'));
+alter table public.resend_imports drop constraint if exists resend_imports_status_check;
+alter table public.resend_imports add constraint resend_imports_status_check
+  check (status in ('enviada', 'procesando', 'completada', 'fallida'));
+create index if not exists resend_imports_org_idx on public.resend_imports (org_id, created_at desc);
+comment on table public.resend_imports is
+  'Correo · Resend (0355): cada importación de contactos pedida a Resend (tienda y tramo), con su estado.';
+
+alter table public.resend_settings enable row level security;
+alter table public.resend_imports enable row level security;
+
+-- La configuración tiene la clave cifrada: nadie la lee desde el navegador.
+revoke all on public.resend_settings from anon, authenticated;
+grant all on public.resend_settings to service_role;
+
+drop policy if exists resend_imports_read on public.resend_imports;
+create policy resend_imports_read on public.resend_imports
+  for select to authenticated using (org_id in (select auth_org_ids()));
+revoke all on public.resend_imports from anon, authenticated;
+grant select on public.resend_imports to authenticated;
+grant all on public.resend_imports to service_role;
+
+-- Índices para leer rápido por tienda y correo (sin ellos, contar era un
+-- recorrido entero de 320.000 pedidos: 5,6 s). El de pedidos lleva `email` para
+-- que la lectura salga del índice solo, sin tocar las filas (con la tabla fría,
+-- 5 s → menos de 1 s).
+drop index if exists public.shopify_history_orders_store_email_idx;
+drop index if exists public.shopify_history_orders_store_email_inc_idx;
+create index if not exists shopify_history_orders_store_email_recent_idx
+  on public.shopify_history_orders (store_id, (lower(trim(email))), created_at) include (email)
+  where email is not null;
+create index if not exists shopify_history_customers_store_marketing_idx
+  on public.shopify_history_customers (store_id, accepts_marketing);
+
+-- Los contactos que aceptaron publicidad en una tienda, con su último pedido y
+-- cuántos pedidos tiene ahí. Cuenta todo pedido, también el cancelado: para el
+-- correo lo que importa es que el cliente pidió hace poco con ese correo (con
+-- los cancelados fuera, Kenku bajaba de 11.532 a 7.972 en 12 meses). Un correo
+-- dado de baja en la tienda no sale.
+create or replace function public.resend_marketing_contacts(p_store uuid, p_exclude_domains text[] default '{}')
+returns table(email text, first_name text, last_name text, last_order_at timestamptz, orders integer)
+language sql stable security invoker set search_path=public,pg_temp as $$
+  with subs as (
+    select distinct on (lower(trim(c.email)))
+      lower(trim(c.email)) as email,
+      nullif(trim(c.first_name), '') as first_name,
+      nullif(trim(c.last_name), '') as last_name
+    from shopify_history_customers c
+    where c.store_id = p_store
+      and c.accepts_marketing = 'subscribed'
+      and c.email ~* '^[^@\s,;<>]+@[^@\s,;<>]+\.[a-z]{2,}$'
+      and split_part(lower(trim(c.email)), '@', 2) <> all(coalesce(p_exclude_domains, '{}'))
+    order by lower(trim(c.email)), c.imported_at desc nulls last
+  ), bajas as (
+    select distinct lower(trim(u.email)) as email
+    from shopify_history_customers u
+    where u.store_id = p_store and u.accepts_marketing = 'unsubscribed' and u.email is not null
+  ), ord as (
+    select lower(trim(o.email)) as email, max(o.created_at) as last_order_at, count(*)::integer as orders
+    from shopify_history_orders o
+    where o.store_id = p_store and o.email is not null
+    group by 1
+  )
+  select s.email, s.first_name, s.last_name, ord.last_order_at, coalesce(ord.orders, 0)
+  from subs s
+  left join ord on ord.email = s.email
+  where not exists (select 1 from bajas b where b.email = s.email)
+  order by s.email
+$$;
+
+-- Cuántos hay por tienda de la organización: los que pidieron en 6 y 12 meses,
+-- y todos los que aceptan publicidad.
+create or replace function public.resend_marketing_counts(p_org uuid, p_exclude_domains text[] default '{}')
+returns table(store_id uuid, store_name text, total bigint, last_6m bigint, last_12m bigint)
+language sql stable security invoker set search_path=public,pg_temp as $$
+  select s.id, s.name,
+    count(*)::bigint,
+    count(*) filter (where c.last_order_at > now() - interval '6 months')::bigint,
+    count(*) filter (where c.last_order_at > now() - interval '12 months')::bigint
+  from stores s
+  cross join lateral public.resend_marketing_contacts(s.id, p_exclude_domains) c
+  where s.org_id = p_org
+  group by s.id, s.name
+  order by s.name
+$$;
+
+-- Los contactos de un tramo en una sola respuesta (jsonb, sin el tope de filas
+-- de la API): los que pidieron en los últimos `p_months` meses, o todos con
+-- null. Kapta arma el CSV.
+create or replace function public.resend_marketing_export(p_store uuid, p_months integer default null, p_exclude_domains text[] default '{}')
+returns jsonb
+language sql stable security invoker set search_path=public,pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'email', c.email, 'first_name', c.first_name, 'last_name', c.last_name,
+    'last_order_at', c.last_order_at, 'orders', c.orders) order by c.email), '[]'::jsonb)
+  from public.resend_marketing_contacts(p_store, p_exclude_domains) c
+  where p_months is null or c.last_order_at > now() - make_interval(months => p_months)
+$$;
+
+revoke all on function public.resend_marketing_contacts(uuid, text[]) from public, anon, authenticated;
+revoke all on function public.resend_marketing_export(uuid, integer, text[]) from public, anon, authenticated;
+grant execute on function public.resend_marketing_export(uuid, integer, text[]) to service_role;
+revoke all on function public.resend_marketing_counts(uuid, text[]) from public, anon, authenticated;
+grant execute on function public.resend_marketing_contacts(uuid, text[]) to service_role;
+grant execute on function public.resend_marketing_counts(uuid, text[]) to service_role;
+
+-- ---- 0356 ----
+-- ============================================================================
+-- 0356_aliclik_followup_no_touch.sql — anotar que el cierre de Aliclik revisó
+-- una guía no es cambiar la guía (MOM §19.2, owner 25-11-2026).
+--
+-- LO QUE SE MIDIÓ (25-11-2026, producción, solo lectura). El cierre de Aliclik
+-- (`/api/cron/aliclik-close`, minutos 10, 30 y 50) persigue las guías que se
+-- quedaron sin desenlace. A cada una que pregunta le sella el turno
+-- (`aliclik_followup_at`, 0116), responda Aliclik lo que responda, y a las
+-- devueltas sin motivo les sella la consulta (`reason_probed_at`, 0119).
+--
+--   * De 1.219 guías de Aliclik tocadas en tres horas, 997 (el 82 %) tenían su
+--     `updated_at` en el mismo segundo que su `aliclik_followup_at`: lo único
+--     que les pasó fue el sello.
+--   * 2.308 guías distintas selladas en 24 horas.
+--   * La cadena es la de la 0204: el sello sube `shipments.updated_at` →
+--     `order_master_stale` da el pedido por desfasado (MOM §19.1) → el barrido
+--     del Master lo recalcula → la fila del Master cambia → cada pestaña del
+--     Master abierta recarga la página entera.
+--
+-- LA REGLA. La misma de la 0204 (`api_report_at`, `api_updated_at`) y de la
+-- 0321 (los tres sellos del rastreo de Shalom): un sello dice CUÁNDO miramos,
+-- no QUÉ vimos. Una escritura que solo toca sellos deja `updated_at` como
+-- estaba. Cualquier otra columna distinta lo sigue moviendo, también junto con
+-- un sello. `last_report_at` sigue fuera de la lista, por lo que explica la
+-- 0204.
+--
+-- Ninguna de las dos columnas se lee fuera del cierre de Aliclik: ordenan su
+-- propia cola (`lib/aliclik-followup.ts`). El Master no las mira, así que
+-- dejar de recalcular por ellas no esconde nada.
+--
+-- Sin columnas, índices ni datos nuevos: solo la función del trigger. Se puede
+-- desplegar el código antes o después; correrla otra vez no cambia nada.
+-- ============================================================================
+
+-- ⚠️ AL APLICAR EN PRODUCCIÓN: `create or replace function` toma un bloqueo
+-- corto. Es cuestión de milisegundos, pero mejor fuera de horario, como la
+-- 0204 y la 0321.
+
+create or replace function public.shipments_touch_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  if (to_jsonb(new) - array['updated_at', 'api_report_at', 'api_updated_at',
+                            'shalom_checked_at', 'shalom_not_found_since', 'shalom_not_found_count',
+                            'aliclik_followup_at', 'reason_probed_at'])
+     is not distinct from
+     (to_jsonb(old) - array['updated_at', 'api_report_at', 'api_updated_at',
+                            'shalom_checked_at', 'shalom_not_found_since', 'shalom_not_found_count',
+                            'aliclik_followup_at', 'reason_probed_at']) then
+    new.updated_at := old.updated_at;
+  else
+    new.updated_at := now();
+  end if;
+  return new;
+end
+$$;
+
+-- ---- 0357 ----
+-- ============================================================================
+-- 0357_resend_9_meses.sql — Correo · Resend: el tramo «pidieron en 9 meses»
+-- (owner, 27-11-2026: «¿puede ser uno de 9 meses? o lo que cubra poco menos de
+-- 10 mil para cubrir la cuota»; MOM §46.2).
+--
+-- El plan de Resend de Kenku es de 10.000 contactos: 9 meses son 9.188 y 10
+-- meses ya pasan (10.140). Se agrega el tramo `9m` entre `6m` y `12m`:
+-- 1. `resend_imports.bucket` acepta '9m'.
+-- 2. `resend_marketing_counts` devuelve también `last_9m` (cambia lo que
+--    devuelve, así que se borra y se vuelve a crear; mismos permisos).
+--
+-- Aditiva: no toca filas. Sin ella, la página cuenta los demás tramos y la
+-- subida de 9 meses no queda registrada.
+-- ============================================================================
+
+alter table public.resend_imports drop constraint if exists resend_imports_bucket_check;
+alter table public.resend_imports add constraint resend_imports_bucket_check
+  check (bucket in ('6m', '9m', '12m', 'todos'));
+
+drop function if exists public.resend_marketing_counts(uuid, text[]);
+create function public.resend_marketing_counts(p_org uuid, p_exclude_domains text[] default '{}')
+returns table(store_id uuid, store_name text, total bigint, last_6m bigint, last_9m bigint, last_12m bigint)
+language sql stable security invoker set search_path=public,pg_temp as $$
+  select s.id, s.name,
+    count(*)::bigint,
+    count(*) filter (where c.last_order_at > now() - interval '6 months')::bigint,
+    count(*) filter (where c.last_order_at > now() - interval '9 months')::bigint,
+    count(*) filter (where c.last_order_at > now() - interval '12 months')::bigint
+  from stores s
+  cross join lateral public.resend_marketing_contacts(s.id, p_exclude_domains) c
+  where s.org_id = p_org
+  group by s.id, s.name
+  order by s.name
+$$;
+
+revoke all on function public.resend_marketing_counts(uuid, text[]) from public, anon, authenticated;
+grant execute on function public.resend_marketing_counts(uuid, text[]) to service_role;
+
+-- ---- 0358 ----
+-- ============================================================================
+-- 0358_social_hidden.sql — ocultar comentarios negativos en Leads → Redes
+-- (owner, 28-11-2026: «¿también puedes ocultar comentarios negativos en los
+-- posts?», opción B: automático; MOM §25.4 fase 5).
+--
+-- La IA clasifica cada comentario principal; los insultos y el spam se ocultan
+-- en la red (Zernio, `POST /v1/inbox/comments/{postId}/{commentId}/hide`): solo
+-- los ven quien los escribió y los administradores de la página. Las quejas
+-- nunca se ocultan. Una asesora puede ocultar o mostrar a mano.
+--
+--   * hidden_at: cuándo se ocultó (null = visible).
+--   * hidden_reason: «insulto», «spam» o «a_mano».
+--   * hidden_by: la asesora que lo ocultó a mano (null = la IA).
+--   * hide_error: lo que respondió la red si no se pudo ocultar.
+--
+-- Columnas nuevas y nulas: no cambia datos. Correrla otra vez no cambia nada.
+-- ============================================================================
+
+alter table social_threads add column if not exists hidden_at     timestamptz;
+alter table social_threads add column if not exists hidden_reason text;
+alter table social_threads add column if not exists hidden_by     uuid references auth.users(id) on delete set null;
+alter table social_threads add column if not exists hide_error    text;
+
+-- ---- 0359 ----
+-- ============================================================================
+-- 0359_lead_appointment_reassign.sql — coordinación reasigna o suelta la cita
+-- de un lead (decisión del owner, 28-11-2026; MOM «Bloques por asesora»).
+--
+-- POR QUÉ. Caso real (28-11-2026): Ross quiso tomar a una clienta de Kenku y
+-- Kapta respondió «Este lead tiene una cita vigente con Jessica. Pide
+-- a coordinación que lo reasigne». La cita era para dentro de cuatro días y la
+-- asesora no estaba; coordinación no tenía cómo reasignarla: la base bloquea a
+-- todos por igual (también al owner) hasta 2 h después de la cita (0322) o 10
+-- minutos después de que la clienta escriba (0351). El owner: «agrega el botón
+-- reasignar para poder corregir estos de aquí y salvarlos».
+--
+-- LA REGLA.
+--   * Quien tiene `leads.reassign` (dueño, admin, Supervisión, o concedido en
+--     Equipo; lo comprueba el servidor) pasa la cita vigente del lead a otra
+--     asesora de la tienda, o la suelta para que siga el reparto normal.
+--   * La reasignación vale para ESA cita: se guarda la hora agendada
+--     (`appointment_holder_for`). Si después alguien agenda otra fecha, manda la
+--     llamada nueva como siempre y la reasignación queda sin efecto.
+--   * Con la cita reasignada, la dueña es la nueva asesora y las reglas de
+--     siempre cuentan desde la reasignación: se suelta 2 h después de la hora de
+--     la cita, o cuando la clienta escribe DESPUÉS de la reasignación (con sus 10
+--     minutos para la nueva dueña, 0351).
+--   * Una asesora que deja de poder vender en la tienda no conserva la cita.
+--   * Si otra persona tenía el lead abierto (reserva de 10 minutos), se le quita:
+--     coordinación decide quién lo atiende ahora.
+--   * Nada se borra: la llamada que agendó, la hora de la cita, los intentos y la
+--     cola siguen igual. Queda el registro en `lead_appointment_reassignments`
+--     (quién, de quién, a quién, motivo) y una línea en el historial del lead.
+--
+-- ALCANCE. Columnas nuevas en `leads`, una tabla de historial y dos funciones
+-- nuevas; se reescriben con su cuerpo vigente letra a letra:
+--   * `lead_routing_scope` (0351): la dueña de la cita sale de la reasignación
+--     si la hay (`ap`); el resto, igual.
+--   * `lead_manual_take_check` (0351): misma dueña, y dice CUÁNDO se suelta
+--     (`releasesAt`, `byReply`) para que el aviso lo diga.
+-- Rendimiento: tres columnas más del lead ya leído y, solo en los leads con una
+-- reasignación vigente, la comprobación de la asesora. Sin índices nuevos. No
+-- cambia datos. Correrla otra vez no cambia nada.
+-- ============================================================================
+
+alter table public.leads
+  add column if not exists appointment_holder uuid references auth.users(id),
+  add column if not exists appointment_holder_for timestamptz,
+  add column if not exists appointment_holder_since timestamptz;
+comment on column public.leads.appointment_holder is
+  'Asesora a la que coordinación reasignó la cita (0359). Nula con appointment_holder_for = cita soltada para el reparto normal.';
+comment on column public.leads.appointment_holder_for is
+  'La hora de la cita (next_followup_at) que se reasignó. Si el lead agenda otra fecha, la reasignación deja de valer.';
+comment on column public.leads.appointment_holder_since is
+  'Cuándo se reasignó: desde ahí cuenta el mensaje de la clienta que suelta la cita.';
+
+create table if not exists public.lead_appointment_reassignments (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.organizations(id),
+  store_id uuid not null references public.stores(id),
+  lead_id uuid not null references public.leads(id) on delete cascade,
+  actor uuid not null references auth.users(id),
+  from_user uuid references auth.users(id),
+  to_user uuid references auth.users(id),
+  followup_at timestamptz not null,
+  reason text,
+  occurred_at timestamptz not null default clock_timestamp()
+);
+create index if not exists lead_appointment_reassignments_lead_idx on public.lead_appointment_reassignments(lead_id,occurred_at desc);
+alter table public.lead_appointment_reassignments enable row level security;
+revoke all on public.lead_appointment_reassignments from public,anon,authenticated;
+grant select,insert on public.lead_appointment_reassignments to service_role;
+
+-- La dueña de la cita vigente de UN lead y desde cuándo cuenta. Es la misma
+-- regla que `lead_routing_scope` aplica a la cola entera (allí en bloque, por
+-- rendimiento): la última llamada de una asesora habilitada con la misma fecha
+-- agendada, salvo que coordinación la haya reasignado (0359).
+create or replace function public.lead_appointment_booking(p_lead uuid)
+returns table(owner uuid, booked_at timestamptz, reassigned boolean)
+language sql stable security invoker set search_path=public,pg_temp as $$
+  with l as (
+    select x.*,s.org_id from leads x join stores s on s.id=x.store_id where x.id=p_lead
+  ), booking as (
+    select c.vendedora,c.occurred_at from lead_calls c
+    join l on l.id=c.lead_id and l.store_id=c.store_id
+    join memberships m on m.user_id=c.vendedora and m.org_id=l.org_id
+    where c.kind='call' and l.category in ('open','hot') and l.next_followup_at is not null and c.next_followup_at=l.next_followup_at
+      and c.occurred_at<=now()
+      and (m.role in ('owner','admin','vendedora') or exists(select 1 from membership_roles r where r.org_id=l.org_id and r.user_id=c.vendedora and r.role='asesora'))
+      and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.user_id=c.vendedora and sa.store_id=l.store_id))
+    order by c.occurred_at desc,c.id desc limit 1
+  ), r as (
+    select l.*,(l.category in ('open','hot') and l.next_followup_at is not null
+      and l.appointment_holder_for is not null and l.appointment_holder_for=l.next_followup_at) as reassigned from l
+  )
+  select
+    case when r.reassigned then
+      case when r.appointment_holder is not null and exists(select 1 from memberships m
+        where m.user_id=r.appointment_holder and m.org_id=r.org_id
+        and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.user_id=m.user_id and sa.store_id=r.store_id))
+        and (m.role in ('owner','admin','vendedora') or exists(select 1 from membership_roles mr where mr.org_id=m.org_id and mr.user_id=m.user_id and mr.role='asesora')))
+      then r.appointment_holder end
+    else (select vendedora from booking) end,
+    case when r.reassigned then greatest((select occurred_at from booking),r.appointment_holder_since)
+    else (select occurred_at from booking) end,
+    r.reassigned
+  from r
+$$;
+revoke all on function public.lead_appointment_booking(uuid) from public,anon,authenticated;
+grant execute on function public.lead_appointment_booking(uuid) to service_role;
+
+create or replace function public.lead_routing_scope(p_actor uuid,p_stores uuid[],p_lead uuid default null)
+returns jsonb language sql stable security invoker set search_path=public,pg_temp as $$
+with scope as materialized (
+  select s.id,s.org_id,coalesce(cfg.enabled,false) as enabled,coalesce(cfg.fresh_hours,24) as hours,coalesce(cfg.revision,0) as revision,
+    (m.role='vendedora' or exists(select 1 from membership_roles r where r.org_id=m.org_id and r.user_id=m.user_id and r.role='asesora'))
+    and m.role<>'owner' and not exists(select 1 from membership_roles r where r.org_id=m.org_id and r.user_id=m.user_id and r.role in ('administracion','supervision')) as advisor,
+    coalesce(a.blocks,'{}'::text[]) as blocks,coalesce(a.backup,false) as backup
+  from stores s join memberships m on m.org_id=s.org_id and m.user_id=p_actor
+  left join lead_routing_settings cfg on cfg.org_id=s.org_id
+  left join lead_routing_assignments a on a.org_id=s.org_id and a.user_id=p_actor
+  where s.id=any(p_stores) and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.store_id=s.id and sa.user_id=p_actor))
+), base as materialized (
+  select l.id,l.store_id,l.category,l.status,l.call_attempt_count,l.first_seen_at,l.last_inbound_at,l.draft_order_gid,l.next_followup_at,l.claimed_by,l.claimed_at,l.updated_at,l.needs_attention,l.handoff_at,l.call_queue_ready,l.contact_opt_out_at,l.has_order,l.order_id,l.appointment_holder,l.appointment_holder_for,l.appointment_holder_since,sc.hours,sc.revision,sc.enabled and sc.advisor as restricted,sc.blocks,sc.backup,
+    (coalesce(l.cart_item_count,0)>0 or nullif(l.draft_order_gid,'') is not null) as cart,
+    (nullif(trim(l.district),'') is not null or coalesce(l.first_inbound_text,'') ~* 'https?://[^[:space:]]*/products/[^[:space:]]' or l.status in ('casi_cierra','yape_por_verificar')) as interest
+  -- 0312: dos ramas excluyentes en vez de un OR sobre p_lead. La cola entera
+  -- (p_lead nulo) entra por leads_store_category_idx y un lead suelto por
+  -- leads_pkey; el OR obligaba a recorrer `leads` entera en las dos. Mismas
+  -- filas que el filtro de la 0299.
+  from scope sc cross join lateral (
+    select l.id,l.store_id,l.category,l.status,l.call_attempt_count,l.first_seen_at,l.last_inbound_at,l.draft_order_gid,l.next_followup_at,l.claimed_by,l.claimed_at,l.updated_at,l.needs_attention,l.handoff_at,l.call_queue_ready,l.contact_opt_out_at,l.has_order,l.order_id,l.cart_item_count,l.district,l.first_inbound_text,l.appointment_holder,l.appointment_holder_for,l.appointment_holder_since from leads l
+     where p_lead is null and sc.enabled and sc.advisor and l.store_id=sc.id and l.category in ('open','hot')
+    union all
+    select l.id,l.store_id,l.category,l.status,l.call_attempt_count,l.first_seen_at,l.last_inbound_at,l.draft_order_gid,l.next_followup_at,l.claimed_by,l.claimed_at,l.updated_at,l.needs_attention,l.handoff_at,l.call_queue_ready,l.contact_opt_out_at,l.has_order,l.order_id,l.cart_item_count,l.district,l.first_inbound_text,l.appointment_holder,l.appointment_holder_for,l.appointment_holder_since from leads l
+     where l.id=p_lead and l.store_id=sc.id
+  ) l
+), drafts as materialized (
+  select d.store_id,d.draft_order_gid,max(d.created_at) as created_at from draft_orders d
+  join (select distinct store_id,draft_order_gid from base where category in ('open','hot') and restricted and draft_order_gid is not null)b using(store_id,draft_order_gid)
+  where d.created_at<=now() group by d.store_id,d.draft_order_gid
+), calls as materialized (
+  -- 0322: la llamada que agendó la cita vigente con una asesora habilitada se
+  -- marca una vez (`appointment`) y da la dueña y CUÁNDO se agendó. Mismas
+  -- filas y mismo índice que la 0312; `offset 0` evita que la marca se copie
+  -- en los dos agregados.
+  select x.lead_id,max(x.occurred_at) as last_call_at,
+    (array_agg(x.vendedora order by x.occurred_at desc,x.id desc) filter(where x.appointment))[1] as appointment_owner,
+    max(x.occurred_at) filter(where x.appointment) as appointment_booked_at
+  from (
+    select c.lead_id,c.occurred_at,c.id,c.vendedora,
+      (b.next_followup_at is not null and c.next_followup_at=b.next_followup_at
+      and exists(select 1 from memberships m join stores st on st.org_id=m.org_id and st.id=c.store_id
+        where m.user_id=c.vendedora and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.user_id=m.user_id and sa.store_id=st.id))
+        and (m.role in ('owner','admin','vendedora') or exists(select 1 from membership_roles mr where mr.org_id=m.org_id and mr.user_id=m.user_id and mr.role='asesora')))) as appointment
+    from lead_calls c join base b on b.id=c.lead_id and b.store_id=c.store_id
+    where b.restricted and b.category in ('open','hot') and c.kind='call' and c.vendedora is not null and c.occurred_at<=now()
+    offset 0
+  ) x group by x.lead_id
+), classified as materialized (
+  select b.*,ap.appointment_owner,
+    -- 0322: la reserva por cita se suelta 2 h después de la hora de la cita, o
+    -- cuando la clienta escribió después de que se agendó (lib/lead-appointment-hold.ts).
+    -- 0351: salvo durante los 10 minutos que siguen a ese mensaje, en los que el
+    -- lead vuelve a ser de quien agendó, aunque la cita ya esté vencida.
+    -- `coalesce`: sin mensaje entrante la comparación da nulo, y un nulo en el
+    -- `case` de `permitted` saltaría la reserva en vez de mantenerla.
+    coalesce(ap.appointment_owner is not null
+      and not coalesce(b.last_inbound_at<=now() and b.last_inbound_at>ap.appointment_booked_at
+        and b.last_inbound_at>now()-interval '10 minutes',false)
+      and (b.next_followup_at<=now()-interval '2 hours'
+      or (b.last_inbound_at<=now() and b.last_inbound_at>ap.appointment_booked_at)),false) as appointment_released,
+    case
+    when status='yape_por_verificar' then 'interes_reciente'
+    when greatest(case when b.first_seen_at<=now() then b.first_seen_at end,case when b.last_inbound_at<=now() then b.last_inbound_at end,d.created_at)>=now()-make_interval(hours=>b.hours)
+      and (coalesce(call_attempt_count,0)=0 or c.last_call_at is null or greatest(case when b.first_seen_at<=now() then b.first_seen_at end,case when b.last_inbound_at<=now() then b.last_inbound_at end,d.created_at)>c.last_call_at)
+      then case when cart then 'carrito_reciente' when interest then 'interes_reciente' else 'nuevo_sin_intencion' end
+    when cart or interest then 'pendiente_con_interes' else 'recuperacion' end as block
+  from base b left join drafts d using(store_id,draft_order_gid) left join calls c on c.lead_id=b.id
+  -- 0359: si coordinación reasignó la cita que el lead tiene ahora
+  -- (`appointment_holder_for` = `next_followup_at`), la dueña es la nueva
+  -- asesora —o nadie, si la soltó— y la reserva cuenta desde la reasignación.
+  -- Una asesora que ya no puede vender en la tienda no conserva la cita.
+  cross join lateral (
+    select case when b.appointment_holder_for is not null and b.appointment_holder_for=b.next_followup_at
+        then case when b.appointment_holder is not null and exists(select 1 from memberships m join stores st on st.org_id=m.org_id and st.id=b.store_id
+          where m.user_id=b.appointment_holder and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.user_id=m.user_id and sa.store_id=st.id))
+          and (m.role in ('owner','admin','vendedora') or exists(select 1 from membership_roles mr where mr.org_id=m.org_id and mr.user_id=m.user_id and mr.role='asesora')))
+          then b.appointment_holder end
+        else c.appointment_owner end as appointment_owner,
+      case when b.appointment_holder_for is not null and b.appointment_holder_for=b.next_followup_at
+        then greatest(c.appointment_booked_at,b.appointment_holder_since)
+        else c.appointment_booked_at end as appointment_booked_at
+  ) ap
+), available as materialized (
+  select a.org_id,sa.store_id,a.user_id,a.blocks from lead_routing_assignments a
+  join memberships m on m.user_id=a.user_id and m.org_id=a.org_id
+  join user_store_access sa on sa.user_id=a.user_id
+  join scope s on s.id=sa.store_id and s.org_id=a.org_id
+  join user_presence p on p.user_id=a.user_id and p.last_seen_at>=now()-interval '40 seconds'
+  where (m.role='vendedora' or exists(select 1 from membership_roles mr where mr.org_id=m.org_id and mr.user_id=m.user_id and mr.role='asesora'))
+  and (select count(*) from leads held where held.claimed_by=a.user_id and held.claimed_at>now()-interval '10 minutes' and held.category not in ('won','lost'))<2
+), permitted as materialized (
+  select c.*,case
+    when not restricted or category not in ('open','hot') then true
+    when claimed_by=p_actor and claimed_at>now()-interval '10 minutes' then true
+    -- 0322: una cita suelta ya no reserva; sigue el reparto normal de abajo.
+    when appointment_owner is not null and not appointment_released then appointment_owner=p_actor
+    when block=any(blocks) then true
+    when backup and block<>'recuperacion' and not exists(select 1 from available av where av.store_id=c.store_id and c.block=any(av.blocks)) then true
+    else false end as allowed from classified c
+)
+select jsonb_build_object(
+  'enabled',coalesce((select bool_or(enabled and advisor) from scope),false),
+  'blocks',coalesce((select jsonb_agg(distinct b) from scope cross join unnest(blocks)b),'[]'::jsonb),
+  'blockedIds',coalesce(jsonb_agg(id) filter(where not allowed),'[]'::jsonb),
+  'allowed',case when p_lead is null then exists(select 1 from scope) else coalesce(bool_and(allowed),false) end,
+  'signature',concat(max(updated_at),'|',max(revision),'|',md5(coalesce(string_agg(id::text,',' order by id) filter(where not allowed),'')),'|',floor(extract(epoch from now())/60)),
+  'counts',jsonb_build_object(
+    'por_llamar',count(*) filter(where allowed and category in ('open','hot') and status<>'yape_por_verificar'),
+    'handoff',count(*) filter(where allowed and needs_attention and handoff_at>=now()-interval '24 hours'),
+    'yape',count(*) filter(where allowed and status='yape_por_verificar'),
+    'seguimientos',count(*) filter(where allowed and next_followup_at<=now()),
+    -- 0312: solo la cola entera lee ganados/perdidos; un lead suelto no los cuenta.
+    'ganados',case when p_lead is null and (select bool_or(enabled and advisor) from scope) then (select count(*) from leads l join scope s on s.id=l.store_id where l.category='won') else 0 end, 'perdidos',case when p_lead is null and (select bool_or(enabled and advisor) from scope) then (select count(*) from leads l join scope s on s.id=l.store_id where l.category='lost') else 0 end,
+    'sin_llamar',count(*) filter(where allowed and public.lead_in_call_queue(status,category,call_queue_ready,contact_opt_out_at,has_order,order_id,next_followup_at)))
+) from permitted
+$$;
+revoke all on function public.lead_routing_scope(uuid,uuid[],uuid) from public,anon,authenticated;
+grant execute on function public.lead_routing_scope(uuid,uuid[],uuid) to service_role;
+revoke all on function public.lead_routing_scope(uuid,uuid[],uuid) from public,anon,authenticated;
+grant execute on function public.lead_routing_scope(uuid,uuid[],uuid) to service_role;
+comment on function public.lead_routing_scope(uuid,uuid[],uuid) is
+  'Alcance del reparto de Leads por bloques (MOM «Bloques por asesora»; 0295, 0299, 0312). Desde la 0322 la reserva por cita se suelta 2 h después de la cita o cuando la clienta vuelve a escribir; desde la 0351 ese mensaje la devuelve 10 minutos a quien agendó; desde la 0359 coordinación puede reasignar la cita o soltarla.';
+
+create or replace function public.lead_manual_take_check(p_actor uuid,p_lead uuid)
+returns jsonb language plpgsql stable security invoker set search_path=public,pg_temp as $$
+declare l leads%rowtype; o uuid; routed boolean; appointment record; by_reply boolean;
+begin
+  select * into l from leads where id=p_lead;
+  if not found then return jsonb_build_object('ok',false,'reason','store'); end if;
+  select s.org_id into o from stores s join memberships m on m.org_id=s.org_id and m.user_id=p_actor
+    where s.id=l.store_id
+    and (m.role in ('owner','admin','vendedora') or exists(select 1 from membership_roles r where r.org_id=m.org_id and r.user_id=m.user_id and r.role='asesora'))
+    and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.user_id=p_actor and sa.store_id=s.id));
+  if o is null then return jsonb_build_object('ok',false,'reason','store'); end if;
+  if l.claimed_by is not null and l.claimed_by<>p_actor and l.claimed_at>now()-interval '10 minutes' then
+    return jsonb_build_object('ok',false,'reason','claimed','holder',l.claimed_by);
+  end if;
+  -- Same appointment ownership/release rule as 0322 and 0351. A manual
+  -- permission cannot take a different advisor's still-valid appointment.
+  -- 0359: the owner is the reassigned advisor when coordination reassigned it.
+  select b.owner as vendedora,b.booked_at as occurred_at into appointment from lead_appointment_booking(l.id) b;
+  by_reply:=coalesce(l.last_inbound_at<=now() and l.last_inbound_at>appointment.occurred_at
+        and l.last_inbound_at>now()-interval '10 minutes',false);
+  if appointment.vendedora is not null and appointment.vendedora<>p_actor
+    and (by_reply
+      or (l.next_followup_at>now()-interval '2 hours'
+        and not coalesce(l.last_inbound_at<=now() and l.last_inbound_at>appointment.occurred_at,false))) then
+    -- 0359: también cuándo se suelta sola, para que el aviso lo diga.
+    return jsonb_build_object('ok',false,'reason','appointment','holder',appointment.vendedora,
+      'releasesAt',case when by_reply then l.last_inbound_at+interval '10 minutes' else l.next_followup_at+interval '2 hours' end,
+      'byReply',by_reply);
+  end if;
+  routed:=coalesce((lead_routing_scope(p_actor,array[l.store_id],l.id)->>'allowed')::boolean,false);
+  if not routed and not(l.store_id=any(lead_manual_take_stores(p_actor,array[l.store_id]))) then
+    return jsonb_build_object('ok',false,'reason','permission');
+  end if;
+  if (select count(*) from leads held where held.claimed_by=p_actor and held.claimed_at>now()-interval '10 minutes'
+    and held.id<>l.id and held.category not in ('won','lost'))>=2 then
+    return jsonb_build_object('ok',false,'reason','capacity');
+  end if;
+  return jsonb_build_object('ok',true,'manualException',not routed);
+end $$;
+
+revoke all on function public.lead_manual_take_check(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.lead_manual_take_check(uuid,uuid) to service_role;
+
+-- Coordinación pasa la cita vigente a otra asesora (p_to) o la suelta (p_to
+-- nulo). El permiso `leads.reassign` lo comprueba el servidor antes de llamar;
+-- aquí se comprueba que quien reasigna y la asesora nueva pertenecen a la tienda.
+-- p_note es la línea que queda en el historial del lead (con los nombres).
+create or replace function public.reassign_lead_appointment(p_actor uuid,p_lead uuid,p_to uuid,p_reason text,p_note text)
+returns jsonb language plpgsql security invoker set search_path=public,pg_temp as $$
+declare l leads%rowtype; o uuid; cur record;
+begin
+  select * into l from leads where id=p_lead for update;
+  if not found then return jsonb_build_object('ok',false,'reason','store'); end if;
+  select s.org_id into o from stores s join memberships m on m.org_id=s.org_id and m.user_id=p_actor
+    where s.id=l.store_id and m.role<>'viewer'
+    and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.user_id=p_actor and sa.store_id=s.id));
+  if o is null then return jsonb_build_object('ok',false,'reason','store'); end if;
+  if l.category not in ('open','hot') or l.next_followup_at is null then
+    return jsonb_build_object('ok',false,'reason','sin_cita');
+  end if;
+  if l.next_followup_at<=now()-interval '2 hours' then
+    return jsonb_build_object('ok',false,'reason','vencida');
+  end if;
+  select b.owner,b.booked_at,b.reassigned into cur from lead_appointment_booking(l.id) b;
+  -- Sin llamada que la agendara ni reasignación previa, no hay cita que mover.
+  -- Una cita ya soltada por coordinación sí se puede volver a asignar.
+  if cur.owner is null and not coalesce(cur.reassigned,false) then return jsonb_build_object('ok',false,'reason','sin_cita'); end if;
+  if p_to is not distinct from cur.owner then return jsonb_build_object('ok',false,'reason','misma'); end if;
+  if p_to is not null and not exists(select 1 from memberships m
+      where m.user_id=p_to and m.org_id=o
+      and (m.role in ('owner','admin') or exists(select 1 from user_store_access sa where sa.user_id=m.user_id and sa.store_id=l.store_id))
+      and (m.role in ('owner','admin','vendedora') or exists(select 1 from membership_roles mr where mr.org_id=m.org_id and mr.user_id=m.user_id and mr.role='asesora'))) then
+    return jsonb_build_object('ok',false,'reason','destino');
+  end if;
+  update leads set appointment_holder=p_to,appointment_holder_for=l.next_followup_at,appointment_holder_since=clock_timestamp(),
+    claimed_by=case when claimed_by is distinct from p_to then null else claimed_by end,
+    claimed_at=case when claimed_by is distinct from p_to then null else claimed_at end
+  where id=l.id;
+  insert into lead_appointment_reassignments(org_id,store_id,lead_id,actor,from_user,to_user,followup_at,reason)
+    values(o,l.store_id,l.id,p_actor,cur.owner,p_to,l.next_followup_at,nullif(trim(coalesce(p_reason,'')),''));
+  insert into lead_calls(lead_id,store_id,vendedora,kind,note)
+    values(l.id,l.store_id,p_actor,'system',coalesce(nullif(trim(coalesce(p_note,'')),''),'Cita reasignada por coordinación'));
+  return jsonb_build_object('ok',true,'from',cur.owner,'to',p_to);
+end $$;
+revoke all on function public.reassign_lead_appointment(uuid,uuid,uuid,text,text) from public,anon,authenticated;
+grant execute on function public.reassign_lead_appointment(uuid,uuid,uuid,text,text) to service_role;

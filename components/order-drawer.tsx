@@ -69,15 +69,9 @@ import { ReproLimaPanel, type ReproNotice, type ReproSaved } from "@/components/
 import { loadReproRow } from "@/app/dashboard/pedidos/repro-lima/actions";
 import type { ReproRow } from "@/lib/repro-lima-access";
 import { isReproLimaCandidate, reproAttendMode } from "@/lib/repro-lima-pending";
-import {
-  clearReproLimaHandoff,
-  handOffReproLima,
-  reproLimaHandoff,
-  reproLimaNext,
-  reproLimaQueueVersion,
-  subscribeReproLimaQueue,
-} from "@/lib/repro-lima-queue";
-import { orderDrawerHref } from "@/lib/order-drawer-href";
+import { advanceReproLima, clearReproLimaHandoff, handOffReproLima, reproLimaHandoff, reproLimaNext, reproLimaQueueVersion, subscribeReproLimaQueue } from "@/lib/repro-lima-queue";
+import { DRAWER_PARAM, orderDrawerHref } from "@/lib/order-drawer-href";
+import { reportClientPerformanceMetric } from "@/lib/client-performance";
 import { AliclikDuplicatePanel } from "@/components/aliclik-duplicate-panel";
 import { CopyButton, copyLabel, useCopyToClipboard } from "@/components/copy-button";
 import { GuideNumber } from "@/components/guide-number";
@@ -782,6 +776,10 @@ function DrawerNextActionCard({
   );
 }
 
+
+/** Cuánto se espera para comprobar que «Guardar y pasar al siguiente» se quedó en el siguiente. */
+const REPRO_NEXT_CHECK_MS = 1500;
+
 export function OrderDrawer({
   orderId,
   canEdit,
@@ -1155,31 +1153,64 @@ export function OrderDrawer({
     requestCloseRef.current = requestClose;
   });
   const reproQueueVersion = useSyncExternalStore(subscribeReproLimaQueue, reproLimaQueueVersion, () => 0);
-  const reproHasNext = useMemo(
-    () => Boolean(reproRow && reproLimaNext(orderId)),
+  const reproNext = useMemo(
+    () => (reproRow ? reproLimaNext(orderId) : null),
     // `reproQueueVersion` cambia cuando el tablero publica su lista.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [orderId, reproRow, reproQueueVersion],
   );
+  const reproHasNext = Boolean(reproNext);
+  // El siguiente que veía quien pulsó «Guardar y pasar al siguiente»: si al
+  // terminar de guardar la lista ya no da uno, se usa este (owner, 24-11-2026,
+  // Akemi: «cuando marco el estado y le doy a pasar al siguiente me devuelve
+  // al mismo»; el mismo «No contesta» quedaba dos y tres veces).
+  const reproNextRef = useRef<string | null>(null);
+  useEffect(() => {
+    reproNextRef.current = reproNext;
+  }, [reproNext]);
+
+  /**
+   * Abre el siguiente en la misma pestaña. Si algo devuelve la URL al pedido
+   * que se acaba de guardar (un refresco que termina después), se vuelve a
+   * abrir el siguiente una vez y queda en los logs (`repro:next-reverted`).
+   */
+  function goToNextRepro(savedId: string, next: string) {
+    const href = orderDrawerHref(next, "reprolima", { pathname: window.location.pathname, search: window.location.search });
+    window.history.pushState(null, "", href);
+    reportClientPerformanceMetric("repro:next", 0);
+    window.setTimeout(() => {
+      if (new URLSearchParams(window.location.search).get(DRAWER_PARAM) !== savedId) return;
+      reportClientPerformanceMetric("repro:next-reverted", 0);
+      window.history.pushState(null, "", href);
+    }, REPRO_NEXT_CHECK_MS);
+  }
 
   function onReproSaved(saved: ReproSaved, advance: boolean) {
-    void reload();
-    onSaved();
     const text = saved.error ?? saved.notice ?? "Guardado.";
     // Lo que pide algo (un error, como «no se pudo programar», o crear la
     // salida en la Mesa de ruta) no pasa al siguiente: el aviso queda arriba de
     // esta pestaña. Lo demás («Avisa a Almacén…») pasa al siguiente de la lista
     // del tablero, en la misma pestaña, y va arriba de la suya.
-    const next = advance && !saved.error && !saved.mesa ? reproLimaNext(saved.orderId) : null;
+    const wantsNext = advance && !saved.error && !saved.mesa;
+    const next = wantsNext ? reproLimaNext(saved.orderId) ?? reproNextRef.current : null;
     if (next && next !== orderId) {
       handOffReproLima(next, { orderName: saved.orderName, text });
-      window.history.pushState(
-        null,
-        "",
-        orderDrawerHref(next, "reprolima", { pathname: window.location.pathname, search: window.location.search }),
-      );
+      // Sin `router.refresh()` aquí: guardar ya refrescó Repro Lima
+      // (`revalidatePath`). Era una carga entera más (3–5 s) por guardado, a
+      // la vez que el cambio de URL. Tomar el caso del siguiente y soltar
+      // este tampoco la piden desde el 25-11-2026: una lectura por guardado.
+      goToNextRepro(saved.orderId, next);
+      // Después del cambio de URL: la ficha se queda en el siguiente aunque la
+      // URL regrese, y si el guardado no trajo la lista, se pide una vez de
+      // fondo (`OrderDrawerHost`).
+      advanceReproLima(saved.orderId, next, !saved.refreshed);
       return;
     }
+    if (wantsNext) reportClientPerformanceMetric("repro:next-missing", 0);
+    void reload();
+    // La pantalla de atrás ya volvió con el guardado; solo se pide si no
+    // (la venta se anuló pero la llamada no llegó a registrarse).
+    if (!saved.refreshed) onSaved();
     setReproSession((current) => ({
       orderId,
       key: current.key + 1,
@@ -1298,7 +1329,9 @@ export function OrderDrawer({
       return;
     }
     if (route.action === "swayp") {
-      setSwaypOrigen(undefined);
+      // MOM §11.14: en un pedido nuevo con stock completo, la tarjeta de Swayp
+      // es «Enviar por Swayp» desde Por confirmar (si no entrega, vuelve).
+      setSwaypOrigen(detail?.routePlan.swaypFirst ? "por_confirmar" : undefined);
       setSwaypOpen(true);
       return;
     }
@@ -1988,6 +2021,19 @@ export function OrderDrawer({
                   data-drawer-section="confirmacion"
                   className={cn("order-3", SECTION)}
                 >
+                  {/* MOM §11.14: pedido nuevo con stock completo en Swayp. La
+                      primera opción es enviarlo por Swayp, antes de llamar. */}
+                  {detail.routePlan.swaypFirst && (
+                    <EnviarPorSwaypDesdeConfirmacion
+                      first
+                      className="mb-4"
+                      pending={pending}
+                      onOpen={() => {
+                        setSwaypOrigen("por_confirmar");
+                        setSwaypOpen(true);
+                      }}
+                    />
+                  )}
                   <ConfirmationDesk
                     brief={brief}
                     onDuplicateChanged={() => { void reload(); onSaved(); }}
@@ -2004,7 +2050,7 @@ export function OrderDrawer({
                   {/* MOM §11.11: provincia COD que Swayp puede llevar hoy sale sin
                       confirmar; si Swayp no entrega, vuelve aquí. No se ofrece en
                       «Swayp no entregó»: ese pedido se llama para salir por otra vía. */}
-                  {swaypDesdeConfirmacionOffer(detail.row).offered && (
+                  {!detail.routePlan.swaypFirst && swaypDesdeConfirmacionOffer(detail.row).offered && (
                       <EnviarPorSwaypDesdeConfirmacion
                         pending={pending}
                         onOpen={() => {
@@ -2638,6 +2684,15 @@ export function OrderDrawer({
                     {detail.origin.evidence.length > 0 && (
                       <dd className="mt-0.5 text-[12px] leading-4 text-ink-500">
                         {detail.origin.evidence.join(" · ")}
+                      </dd>
+                    )}
+                    {/* De dónde llegó la clienta, por las marcas del enlace (MOM §3,
+                        «Llegó por», 27-11-2026): el correo, un anuncio de Meta… */}
+                    {detail.origin.arrival && (
+                      <dd className="mt-1.5 text-[13px] leading-5 text-ink-700" title={detail.origin.arrival.evidence}>
+                        <span className="text-ink-500">Llegó por </span>
+                        <span className="font-medium text-ink-900">{detail.origin.arrival.label}</span>
+                        <span className="block text-[12px] leading-4 text-ink-500">{detail.origin.arrival.evidence}</span>
                       </dd>
                     )}
                   </div>
