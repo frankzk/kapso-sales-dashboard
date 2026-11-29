@@ -111,7 +111,7 @@ export async function createGfGuideFor(
     ?? await reproAgreedGfDay(admin, orderId);
   const built = buildGfOrderInput({
     externalId, customerName: row.customer_name, customerPhone: row.customer_phone, district: row.district,
-    ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }), address: row.address, reference: row.reference,
+    ubigeo: courierUbigeo(order.data.raw, { region: row.region, province: row.province, district: row.district }), address: row.address, reference: row.reference,
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     scheduledFor: day,

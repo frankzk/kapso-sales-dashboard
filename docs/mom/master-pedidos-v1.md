@@ -25865,6 +25865,16 @@ otra provincia en el Master.
   simulación— manda el ubigeo de la web solo si sigue siendo el del pedido
   (`courierUbigeo`, con `territorioForOrder`); con el distrito corregido va solo
   el nombre y GF lo resuelve («SMP», «san martin de porres»).
+  **También con otra provincia** (owner, 29-11-2026, #AUR901293: «se corrigió la
+  dirección y lo dice como si no tuviésemos cobertura, pero es Santiago de
+  Surco»). La clienta eligió el **Surco de Huarochirí** (150732) y el equipo
+  corrigió la provincia a Lima; el distrito seguía diciendo «Surco», así que el
+  ubigeo de Huarochirí se mandaba igual. Si la provincia del pedido no es la del
+  ubigeo, tampoco se manda, y GF resuelve el nombre («Surco» → Santiago de Surco).
+  Solo para el courier: el Master sigue sin mirar la provincia, porque ahí el
+  ubigeo es lo que corrige una provincia aprendida mal. Medido el 29-11-2026: de
+  2.822 pedidos de Lima con ubigeo de la web en 30 días, 10 tienen otra
+  provincia, todos corregidos a mano.
 - **El departamento se guarda como siempre** (§38.6, `territorioRegion`): las
   dos Limas se separan —«Lima (provincia)» para Lima Metropolitana (código
   `1501…`, o provincia Lima), «Lima (departamento)» para Huaral, Cañete,
