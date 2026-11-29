@@ -89,7 +89,7 @@ export async function simulateGfOrder(
   const lines = ((order.data.line_items ?? []) as any[]).map((l) => ({ sku: l.sku ?? null, title: l.title ?? null, quantity: Number(l.quantity), price: Number(l.price) }));
   const built = buildGfOrderInput({
     externalId, customerName: row.customer_name, customerPhone: row.customer_phone, district: row.district,
-    ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }), address: row.address, reference: row.reference,
+    ubigeo: courierUbigeo(order.data.raw, { region: row.region, province: row.province, district: row.district }), address: row.address, reference: row.reference,
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     scheduledFor: (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
