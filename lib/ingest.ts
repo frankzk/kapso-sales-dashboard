@@ -111,6 +111,7 @@ import {
   type WooTransitionItem,
 } from "@/lib/woocommerce-activity";
 import type { ConversationRow, DraftOrderRow, OrderRow } from "@/lib/types";
+import { registerWooWebAdvance, wooWebAdvance } from "@/lib/woo-web-advance";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1481,6 +1482,15 @@ export async function applyWooOrderEffects(
     }
   }
 
+  // Adelanto pagado en la web (MOM §38.19): comprobante validado antes de la fila del Master.
+  if (orderUuid && row.platform === "woocommerce") {
+    try {
+      await registerWooWebAdvance(admin, storeId, orderUuid, row.raw);
+    } catch {
+      /* best-effort: la próxima entrada del pedido lo intenta de nuevo */
+    }
+  }
+
   if (orderUuid) {
     try {
       await recomputeOrderMasterSafe(admin, [orderUuid]);
@@ -1871,11 +1881,26 @@ async function applyWooOrdersPage(
 
   // La fila del Master de cada pedido tocado. Los carritos del mismo teléfono
   // los saca de la cola el paso 1c de `runStoreSync`, que corre después.
+  const advances = new Map(rows.filter((r) => wooWebAdvance(r.raw)).map((r) => [r.shopify_order_id, r.raw]));
   for (const batch of chunk(rows.map((r) => r.shopify_order_id), 200)) {
-    const { data } = await admin.from("orders").select("id").eq("store_id", storeId).in("shopify_order_id", batch);
+    const { data } = await admin
+      .from("orders")
+      .select("id, shopify_order_id")
+      .eq("store_id", storeId)
+      .in("shopify_order_id", batch);
+    const found = (data ?? []) as { id: string; shopify_order_id: string }[];
+    // Adelanto pagado en la web (MOM §38.19): comprobante validado antes de la fila del Master.
+    for (const o of found) {
+      if (!advances.has(o.shopify_order_id)) continue;
+      try {
+        await registerWooWebAdvance(admin, storeId, o.id, advances.get(o.shopify_order_id));
+      } catch {
+        /* best-effort: la próxima pasada lo intenta de nuevo */
+      }
+    }
     await recomputeOrderMasterSafe(
       admin,
-      ((data ?? []) as { id: string }[]).map((r) => r.id),
+      found.map((r) => r.id),
     );
   }
   return { upserted: rows.length, skipped, kapsoDates };

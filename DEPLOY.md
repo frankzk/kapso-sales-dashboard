@@ -85,6 +85,65 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 28-11-2026 · Leads: coordinación reasigna o suelta la cita de otra asesora (0359, MOM «Bloques por asesora»)
+
+**Migración 0359** (`db/migrations/0359_lead_appointment_reassign.sql`), a mano, **antes del código**:
+
+```bash
+psql "$DATABASE_URL" -f db/migrations/0359_lead_appointment_reassign.sql
+```
+
+Agrega a `leads` tres columnas que nacen vacías (`appointment_holder`,
+`appointment_holder_for`, `appointment_holder_since`), la tabla
+`lead_appointment_reassignments` (solo el servidor) y las funciones
+`lead_appointment_booking` y `reassign_lead_appointment`. Reescribe
+`lead_routing_scope` y `lead_manual_take_check` con su cuerpo de la 0351 letra a
+letra, más la dueña reasignada. Sin índices nuevos y sin tocar filas: mientras
+nadie reasigne, la cola da lo mismo que antes. Correrla otra vez no cambia nada.
+Si el código sale antes: el botón dice que no pudo, el aviso no dice cuándo se
+suelta la cita y el aviso «Tu cliente respondió» deja de salir (lee las columnas
+nuevas) hasta aplicarla. Por eso, la migración primero.
+
+- Permiso nuevo «Reasignar citas de leads» (`leads.reassign`): dueño, admin y
+  Supervisión lo traen; se concede persona por persona en Equipo.
+- Verificar: con un lead que tenga la cita de otra asesora, abrir su ficha →
+  «Cita con X» con «Reasignar cita». Pasarla a otra asesora → a ella le aparece
+  en su cola y la que agendó ya no lo toma. En el historial queda la línea
+  «Cita (…) reasignada de X a Y por Z».
+
+### 28-11-2026 · Adelanto de S/ 30 pagado en la web: entra validado (sin migración, MOM §38.19)
+
+Kenku (cod-core 0.10.62) deja pagar S/ 30 en la web a quien no tiene contra
+entrega, y el resto antes de recoger en Shalom. El pedido real llega con las metas
+`_kapta_adelanto_web*` y Kapta registra un comprobante `adelanto` **validado**
+(como un link de Flow): queda «Diferencia pendiente». El pedido del adelanto
+(`KP…-A`, origen `cod-core-adelanto`) no entra a `orders`.
+
+- Código: `lib/woo-web-advance.ts` (nuevo), `isWooOrderIngestible` en
+  `lib/woocommerce.ts`, y el webhook y la sincronización de `lib/ingest.ts`.
+- Pruebas: `test/woo-web-advance.test.ts`.
+- Orden de despliegue: **Kapta primero**, después la tienda (rama `produccion` de
+  `kenkupe-woo`). Si la tienda saliera antes, el real entraría sin el comprobante
+  (se registra en la próxima entrada del pedido) y el `-A` no llega por webhook.
+- Verificación: el primer pedido con adelanto web en Kenku → en Kapta,
+  «Diferencia pendiente» con el comprobante «Adelanto pagado en la web con Flow».
+
+### 28-11-2026 · Leads: la lectura parcial deja sus tiempos y no espera lo que no necesita (sin migración)
+
+Sin migración, variables ni crons. No cambia lo que se ve (la recarga parcial sigue en sombra) ni lo que devuelve.
+
+Medido la primera hora en sombra: las parciales coincidieron con la entera (`same: true`, cero diferencias), pero la
+lectura tardaba 1,2–5,2 s en el servidor contra ~2 s de la entera, sin etapas para saber qué esperaba. Ahora:
+
+- Deja `[leads-parcial] carga {…}` como la entera: `versiones`, `cambios`, `reparto`, `cola`, `filas`, `listaNegra`,
+  `catalogos`, `anuncios`, `productos`… y `filas`, `cambiados`, `quitados`. Si pide la entera, `entera_<motivo>: 1`.
+- Lo que no hace falta para saber qué cambió (conteos, coberturas, redes, catálogo) empieza al principio y se
+  recoge al final; antes la segunda tanda de lecturas lo esperaba entero.
+- Código: `lib/leads-delta-server.ts`. Pruebas: `test/leads-delta-server.test.ts` (la línea).
+
+Verificar, en Vercel → Logs, buscando `[leads-parcial] carga`: qué etapa pesa, y que `leads.read`
+(`loadLeadsQueueDelta`) baje.
+
 ### 28-11-2026 · Leads: recarga parcial de «Por llamar», en modo sombra (sin migración, etapa B)
 
 Sin migración, variables ni crons. **Sale en modo sombra: la pantalla sigue recargando la cola entera, como hoy.**

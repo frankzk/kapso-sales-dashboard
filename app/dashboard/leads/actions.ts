@@ -966,7 +966,7 @@ export async function listCallbackReturns(): Promise<CallbackReturn[]> {
   const since = new Date(nowMs - RETURN_HOLD_MINUTES * 60_000).toISOString();
   const { data: leadRows, error } = await admin
     .from("leads")
-    .select("id,store_id,name,phone,wa_id,status,last_inbound_at,next_followup_at,claimed_by,claimed_at")
+    .select("id,store_id,name,phone,wa_id,status,last_inbound_at,next_followup_at,claimed_by,claimed_at,appointment_holder,appointment_holder_for,appointment_holder_since")
     .in("store_id", stores.map((s) => s.id))
     .in("category", ["open", "hot"])
     .not("next_followup_at", "is", null)

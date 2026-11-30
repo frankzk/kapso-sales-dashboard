@@ -9658,6 +9658,52 @@ la respuesta del cliente. Y le debe avisar a quien lo agendó en un popup».
   `scripts/sql/lead_appointment_release_smoke.sql` y
   `scripts/sql/lead_manual_take_smoke.sql`.
 
+**Coordinación reasigna o suelta la cita (28-11-2026, decisión del owner; 0359).**
+Caso real: Ross quiso tomar a una clienta de Kenku y Kapta respondió «Este lead
+tiene una cita vigente con Jessica. Pide a coordinación que lo
+reasigne». La cita era para dentro de cuatro días, la asesora no estaba y
+coordinación no tenía cómo reasignarla: la base bloquea a todas por igual,
+también al owner, hasta que la cita se suelta sola (0322, 0351). El owner:
+«agrega el botón reasignar para poder corregir estos de aquí y salvarlos».
+
+- **Quién.** El permiso «Reasignar citas de leads» (`leads.reassign`). Viene con
+  dueño, admin y el rol Supervisión; a una coordinadora se le da en Equipo.
+- **Dónde.**
+  - En el aviso «No se pudo tomar el lead» de la búsqueda y de «Venta por
+    teléfono», con «Reasignar cita».
+  - En la ficha del lead: «Cita con X (fecha)» y el mismo botón. Quien coordina
+    abre cualquier lead sin que la cita la frene, así que es ahí donde lo ve.
+- **Qué hace.** Elige otra asesora de la tienda (las que están en línea primero)
+  o «Soltarla: que la tome quien le toque», con un motivo opcional.
+  - Reasignada, la cita es de la asesora nueva en la cola, en la toma puntual y
+    en el aviso «Tu cliente respondió».
+  - Soltada, el lead sigue el reparto normal.
+  - Si otra persona tenía el lead abierto, pierde su reserva de 10 minutos.
+- **Hasta cuándo.** Vale para ESA cita: se guarda su hora
+  (`appointment_holder_for`). Si después alguien agenda otra fecha, manda la
+  llamada nueva como siempre. Las reglas de soltarse sola no cambian, pero
+  cuentan desde la reasignación:
+  - 2 horas después de la hora de la cita;
+  - o cuando la clienta escribe DESPUÉS de la reasignación, con sus 10 minutos
+    para la asesora nueva (0351).
+  Una cita vencida hace más de 2 horas ya está suelta y no se reasigna. Una
+  asesora que deja de poder vender en la tienda no conserva la cita.
+- **El aviso dice cuándo se suelta.** «Este lead tiene una cita con X el 2 dic a
+  las 13:12. Se suelta sola el 2 dic a las 15:12, o 10 minutos después de que la
+  clienta escriba.» Quien no puede reasignar lee «Si no puede esperar, pide a
+  coordinación que la reasigne»; quien puede, «Puedes reasignarla».
+- **Nada se borra.** La llamada que agendó, la hora de la cita, los intentos y
+  la cola quedan igual. Queda el registro (`lead_appointment_reassignments`:
+  quién, de quién, a quién, motivo) y una línea en el historial del lead.
+- Código y pruebas:
+  - Base: `db/migrations/0359_lead_appointment_reassign.sql`
+    (`lead_appointment_booking`, `reassign_lead_appointment`; `lead_routing_scope`
+    y `lead_manual_take_check` usan la dueña reasignada) y
+    `scripts/sql/lead_appointment_reassign_smoke.sql`.
+  - Servidor y pantalla: `app/dashboard/leads/reassign-actions.ts`,
+    `components/lead-reassign.tsx` y `lib/lead-appointment-reassign.ts`.
+  - Pruebas: `test/lead-appointment-reassign.test.ts`.
+
 **La cola de Leads se revisa cada 60 s (15-11-2026, decisión del owner).** Cada
 pantalla de Leads abierta y visible pregunta por la firma de la cola
 (`pollLeadsQueue`), y cada pregunta es la cola entera de `lead_routing_scope`:
@@ -21792,6 +21838,21 @@ would_create, destination:{ubigeo, district, taken_from_address}}` o el mismo er
 - **Nada se guarda.** Ni guías, ni intenciones (`gf_order_requests`), ni hechos, ni el resultado: vive solo en la
   pantalla del owner y se pierde al cerrarla. «Detener» termina después de la pasada en curso.
 
+**Listado de agencias Shalom para GF Courier (owner, 28-11-2026).** «Para darle las agencias de Shalom en un desplegable a
+los clientes de las tiendas externas cuando suban sus pedidos, manualmente… en Kapta tenemos el listado de las agencias
+Shalom a través del API de Shalom»; acceso: «solo lectura, sin clave».
+
+- **Qué.** `GET /api/shalom/agencias`: cada agencia con su id de Shalom, nombre, departamento, provincia, distrito y
+  dirección. Son datos públicos de Shalom, sin nada de clientes ni de pedidos. Solo lectura: no hay otra acción.
+- **De dónde.** De la API de Shalom con la clave de Kapta (`SHALOM_API_KEY`): primero el listado entero
+  (`GET /v1/agencies`, página por página); si no responde o viene vacío, por departamento (los 24 y el Callao,
+  `/v1/agencies/search?departamento=`). La respuesta dice cuál se usó (`source`).
+- **Cuánto se pide a Shalom.** Una vez al día (caché de datos, `cachedShalomAgencyCatalog`), y la respuesta se guarda
+  6 horas en la CDN: lo que pida GF no gasta consultas de la API. Un fallo no se guarda: responde 502 y se vuelve a
+  intentar en la siguiente visita; sin `SHALOM_API_KEY`, 503. GF deja escribir la agencia a mano si no hay listado.
+- Implementación: `lib/shalom/agency-catalog.ts` (puro), `lib/shalom/agency-catalog-server.ts`,
+  `app/api/shalom/agencias/route.ts`. Pruebas: `test/shalom-agency-catalog.test.ts`.
+
 ## 30. Liquidaciones 2 — hojas por dominio
 
 Plan y hallazgos en `docs/plan/liquidaciones-2.md`. Base en la migración 0176;
@@ -25636,6 +25697,9 @@ WooCommerce viven en esa fila de `stores` y cada pedido lleva su plataforma.
 - **Reembolsos:** `total_refunded` es la suma de los reembolsos del pedido. Un
   pedido pagado con un reembolso parcial queda `partially_refunded`; uno
   contraentrega sigue `pending`. El total del pedido no baja.
+- **Adelanto pagado en la web** (pasarela `cod_adelanto`, 28-11-2026): `pending`,
+  pasarela null; el adelanto entra como comprobante validado y el pedido del
+  adelanto (`cod-core-adelanto`) no entra (§38.19).
 - **Lista negra a mano (§41, 05-11-2026; canal retirado el 09-11-2026, §41.7:
   las altas a mano viajan ahora en el envío diario de la automática):** el
   checkout le pregunta a Kapta por el celular (`POST /api/webhooks/woocommerce/<id>/prepago`, firmado
@@ -25824,6 +25888,16 @@ otra provincia en el Master.
   simulación— manda el ubigeo de la web solo si sigue siendo el del pedido
   (`courierUbigeo`, con `territorioForOrder`); con el distrito corregido va solo
   el nombre y GF lo resuelve («SMP», «san martin de porres»).
+  **También con otra provincia** (owner, 29-11-2026, #AUR901293: «se corrigió la
+  dirección y lo dice como si no tuviésemos cobertura, pero es Santiago de
+  Surco»). La clienta eligió el **Surco de Huarochirí** (150732) y el equipo
+  corrigió la provincia a Lima; el distrito seguía diciendo «Surco», así que el
+  ubigeo de Huarochirí se mandaba igual. Si la provincia del pedido no es la del
+  ubigeo, tampoco se manda, y GF resuelve el nombre («Surco» → Santiago de Surco).
+  Solo para el courier: el Master sigue sin mirar la provincia, porque ahí el
+  ubigeo es lo que corrige una provincia aprendida mal. Medido el 29-11-2026: de
+  2.822 pedidos de Lima con ubigeo de la web en 30 días, 10 tienen otra
+  provincia, todos corregidos a mano.
 - **El departamento se guarda como siempre** (§38.6, `territorioRegion`): las
   dos Limas se separan —«Lima (provincia)» para Lima Metropolitana (código
   `1501…`, o provincia Lima), «Lima (departamento)» para Huaral, Cañete,
@@ -28167,6 +28241,42 @@ no dice que la fuente confirmó el stock hasta recibir su cancelación.
 Instalar la 0285 no termina ventas ni repone stock. Pruebas: woo-sale-return*.test.ts
 y scripts/sql/woo_sale_return_smoke.sql (flujo GF, fuente intacta, permisos,
 idempotencia, prueba de recepción/inventario y turno recuperable).
+
+### 38.19 Adelanto pagado en la web (28-11-2026, cod-core 0.10.62)
+
+**Decisión del owner (28-11-2026):** quien no tiene contra entrega en su distrito
+(pedido de agencia, Shalom) puede, en la web, pagar **S/ 30 ahora** con Flow y el
+resto antes de recoger, además de pagar el total online. En el formulario de la
+ficha y en el checkout, con el precio del contra entrega (sin el descuento por
+pago online). Contrato de la tienda: `docs/kapta/adelanto-web.md` del repo de
+WooCommerce de Kenku.
+
+**Dos pedidos en WooCommerce**, porque Flow cobra el total del pedido que recibe:
+
+- **El real** (`KP2…`): por el total, pasarela `cod_adelanto`. Llega a Kapta en
+  «Por confirmar» cuando Flow ya confirmó el adelanto, con las metas
+  `_kapta_adelanto_web` (monto), `_kapta_adelanto_web_flow` (transacción de Flow)
+  y `_kapta_adelanto_web_fecha`, que entran a `note_attributes` como
+  `kapta_adelanto_web*` (§38.7). Cobro (§38.4): pasarela desconocida (null) y
+  `financial_status = pending`: ni pagado completo ni contra entrega.
+- **El del adelanto** (`KP2…-A`): solo el cargo de S/ 30, hijo del real, origen
+  (`created_via`) **`cod-core-adelanto`**. **No es una venta y no entra a
+  `orders`** (`isWooOrderIngestible`, `lib/woocommerce.ts`), en ningún estado.
+  La tienda tampoco lo manda por los webhooks, pero aparece en la API.
+
+**Qué hace Kapta** (`lib/woo-web-advance.ts`): al entrar el real (webhook o
+sincronización, antes de la fila del Master), registra un comprobante `adelanto`
+**validado** por el monto de `kapta_adelanto_web`, como los cobros de los links
+de Flow (`lib/flow/confirm.ts`): lo validó la pasarela, no una persona; la
+transacción de Flow va como nº de operación (único en todo el sistema) y la
+Actividad dice «Adelanto pagado en la web con Flow · transacción … · validado por
+la pasarela». Con eso `payment_state` queda en `adelanto_validado` («Diferencia
+pendiente») y sigue el flujo de agencia de siempre: link de Flow por la
+diferencia y clave de recojo solo con el total cubierto (§12). **Una sola vez:**
+si el pedido ya tiene un primer pago vivo (adelanto o total, este mismo o un Yape
+cargado antes), no se agrega otro; el índice `order_payments_initial_payment_uniq`
+lo asegura también ante dos entradas a la vez. Pruebas:
+`test/woo-web-advance.test.ts`.
 
 ## 40. Panel de automatizaciones (04-11-2026)
 

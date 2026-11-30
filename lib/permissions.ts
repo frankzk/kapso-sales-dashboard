@@ -176,6 +176,12 @@ export const PERMISSIONS = [
   // firmar mal manda a toda la mesa con el argumentario equivocado. Por eso es
   // propio y no cae bajo la gestión diaria de la cola.
   "leads.map_ads",
+  // Reasignar o soltar la cita de un lead (0359, owner 28-11-2026). Una cita
+  // reserva el lead a la asesora que la agendó y la base bloquea a todas las
+  // demás —también al owner— hasta 2 h después de la cita. Si la asesora no
+  // está, el lead se pierde: coordinación la pasa a otra o la suelta. Viene con
+  // owner, admin y Supervisión; a una coordinadora se le concede en Equipo.
+  "leads.reassign",
   // Crear un pedido desde el dashboard. NO es gestión de la cola: `draftOrderCreate`
   // + `completeDraftOrder` escriben hacia AFUERA y crean un pedido real en
   // Shopify, con su stock descontado y su guía por delante. Mismo criterio que
@@ -271,6 +277,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   "repro_lima.retries": "Reintentos Aliclik en Lima",
   "riders.manage": "Dar de alta motorizados",
   "leads.map_ads": "Asignar producto a anuncios",
+  "leads.reassign": "Reasignar citas de leads",
   "orders.create": "Crear pedidos en Shopify",
   "prepay_list.manage": "Gestionar la Lista negra",
   "data.export": "Descargar la base de pedidos",
@@ -333,6 +340,7 @@ export const PERMISSION_HELP: Record<Permission, string> = {
   "repro_lima.retries": "Ver en Repro Lima los no entregados que vuelven a salir por Aliclik (AUTOECOM, luego ALIDRIVER) y crear su guía.",
   "riders.manage": "Crear la ficha del motorizado y darle acceso a su ruta en el celular.",
   "leads.map_ads": "Decir qué producto vende cada anuncio de Meta, para ordenar la cola de leads.",
+  "leads.reassign": "Pasar a otra asesora, o soltar, la cita de un lead que otra agendó: cuando no está, el lead no se pierde.",
   "orders.create": "Crear un pedido desde Kapta. Se crea de verdad en la tienda de Shopify.",
   "prepay_list.manage": "Agregar o sacar a mano, con motivo, clientes de la Lista negra, y exceptuarlos de la automática. Verla puede todo el equipo.",
   "data.export": "Descargar en Excel o CSV el Master de Pedidos, con nombres y teléfonos de las clientas.",
@@ -357,6 +365,7 @@ export const PERMISSION_AREAS = [
       "orders.cancel_woo",
       "master.override_status",
       "orders.create",
+      "leads.reassign",
       "prepay_list.manage",
       "master.import_report",
       "data.export",
@@ -588,6 +597,17 @@ export const GRANTED_ONE_BY_ONE = [
     ownerOnly: true,
   },
   {
+    permission: "leads.reassign",
+    label: PERMISSION_LABEL["leads.reassign"],
+    description: `${PERMISSION_HELP["leads.reassign"]} Viene con dueño, admin y Supervisión.`,
+    // Sin nadie con la casilla, dueño y admin siguen reasignando.
+    lastOneMatters: false,
+    // Dueño y admin ya pueden: la casilla es para una coordinadora concreta.
+    withAdminRole: true,
+    // Operativo, no dinero ni datos: un admin lo puede conceder.
+    ownerOnly: false,
+  },
+  {
     permission: "automations.manage",
     label: PERMISSION_LABEL["automations.manage"],
     description: PERMISSION_HELP["automations.manage"],
@@ -776,7 +796,7 @@ export const FUNCTIONAL_ROLES = [
   {
     role: "supervision",
     label: "Supervisión",
-    description: "Para quien cierra: devoluciones de pedidos cerrados, cerrar o reabrir el expediente, anular guías de Aliclik y ver los reportes.",
+    description: "Para quien cierra y coordina: devoluciones de pedidos cerrados, cerrar o reabrir el expediente, anular guías de Aliclik, reasignar citas de leads y ver los reportes.",
     permissions: [
       "master.edit",
       "master.override_status",
@@ -784,6 +804,8 @@ export const FUNCTIONAL_ROLES = [
       "closure.return",
       "closure.inventory",
       "aliclik.cancel_guide",
+      // Coordinar la mesa de Leads: mover la cita de quien no vino (0359).
+      "leads.reassign",
       "reports.view",
     ],
   },

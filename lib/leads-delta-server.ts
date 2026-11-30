@@ -42,6 +42,7 @@ import {
 import { withListaNegra } from "@/lib/lista-negra";
 import { listaNegraMarksAmong } from "@/lib/lista-negra-server";
 import { packRows, type PackedRows } from "@/lib/packed-rows";
+import { pageLoadTimer } from "@/lib/page-load-log";
 import type { LeadRow, ListaNegraRowMark, StoreSummary } from "@/lib/types";
 
 /** Quién falla primero manda: el motivo viaja como código, nunca el error. */
@@ -74,17 +75,30 @@ export async function readLeadsQueueDelta(
   const nextSince = new Date(startedAt).toISOString();
   const fromIso = new Date(sinceMs - LEADS_DELTA_MARGIN_MS).toISOString();
   const admin = createAdminSupabase();
+  // Una línea por lectura parcial, como `[leads] carga` (28-11-2026): medida en
+  // producción tardaba 1,2–5,2 s contra ~2 s de la entera, y sin etapas no se
+  // sabía qué esperaba. Solo milisegundos y conteos.
+  const load = pageLoadTimer("leads-parcial", { now });
   try {
     const routingRead = getLeadRoutingScope(scope);
-    const [versions, changedAny, routing, snapshot, priorCoverage, coverageRules, shopifyLocations, socialPending] = await Promise.all([
-      getPorLlamarVersions(scope),
-      getLeadIdsChangedSince(scope, fromIso, LEADS_DELTA_MAX_ROWS),
-      routingRead,
-      getLeadQueueSnapshot(scope, routingRead),
-      getLeadPriorCoverage(scope),
-      getDistrictCoverageRules(scope),
-      getLeadShopifyLocations(scope),
-      countSocialPending(scope),
+    // Lo que no hace falta para saber QUÉ cambió (conteos, coberturas, redes y
+    // el catálogo) empieza ya y se recoge al final: antes la segunda tanda de
+    // lecturas lo esperaba entero.
+    const sideRead = Promise.all([
+      load.timed("cola", getLeadQueueSnapshot(scope, routingRead)),
+      load.timed("coberturaAnterior", getLeadPriorCoverage(scope)),
+      load.timed("reglas", getDistrictCoverageRules(scope)),
+      load.timed("shopify", getLeadShopifyLocations(scope)),
+      load.timed("redes", countSocialPending(scope)),
+    ]);
+    const catalogsRead = load.timed("catalogos", loadOpenerCatalogs(admin, scope));
+    // Si algo falla antes de recogerlas, que no queden como rechazos sin dueño.
+    sideRead.catch(() => undefined);
+    catalogsRead.catch(() => undefined);
+    const [versions, changedAny, routing] = await Promise.all([
+      load.timed("versiones", getPorLlamarVersions(scope)),
+      load.timed("cambios", getLeadIdsChangedSince(scope, fromIso, LEADS_DELTA_MAX_ROWS)),
+      load.timed("reparto", routingRead),
     ]);
     if (versions.failed) throw new DeltaRefused("lectura");
     if (versions.capped) throw new DeltaRefused("tope");
@@ -103,17 +117,17 @@ export async function readLeadsQueueDelta(
     const storeOrg = new Map(stores.map((s) => [s.id, s.org_id]));
     const orgIds = [...new Set(stores.filter((s) => scope.includes(s.id)).map((s) => s.org_id))];
     const [wide, marks, catalogs, adNames, waNumbers, adProductMap, agentNames] = await Promise.all([
-      getPorLlamarRowsByIds(scope, [...changedIds]),
-      listaNegraMarksAmong(admin, orgIds, visible.map((r) => r.phone)).catch(() => {
+      load.timed("filas", getPorLlamarRowsByIds(scope, [...changedIds])),
+      load.timed("listaNegra", listaNegraMarksAmong(admin, orgIds, visible.map((r) => r.phone))).catch(() => {
         throw new DeltaRefused("lista_negra");
       }),
-      // Los catálogos de las tiendas que el navegador ya tiene marcadas, y de las
-      // que podrían traer leads nuevos: leídos UNA vez para comparar y marcar.
-      loadOpenerCatalogs(admin, scope),
-      getAdNames(visible.map((r) => r.ad_id)),
-      getWaNumbers(visible.map((r) => r.wa_phone_number_id)),
-      getAdProductMap(scope, visible.map((r) => r.ad_id)),
-      resolveAgentNames(activeClaimHolders(visible)),
+      // Los catálogos de las tiendas de la vista, leídos UNA vez para comparar y
+      // marcar (empezaron al principio).
+      catalogsRead,
+      load.timed("anuncios", getAdNames(visible.map((r) => r.ad_id))),
+      load.timed("numeros", getWaNumbers(visible.map((r) => r.wa_phone_number_id))),
+      load.timed("productosAnuncio", getAdProductMap(scope, visible.map((r) => r.ad_id))),
+      load.timed("asesoras", resolveAgentNames(activeClaimHolders(visible))),
     ]);
 
     // Un catálogo distinto cambiaría el producto de leads que no cambiaron: la cola entera.
@@ -128,7 +142,7 @@ export async function readLeadsQueueDelta(
     if (!wideVisible.every((r) => typeof r.updated_at === "string" && r.updated_at)) throw new DeltaRefused("columnas");
     const returned = new Set(wideVisible.map((r) => r.id));
     const decorated = withListaNegra(
-      await withProductOpeners(admin, wideVisible, { catalogs }),
+      await load.timed("productos", withProductOpeners(admin, wideVisible, { catalogs })),
       marks,
       storeOrg,
       (l) => l.phone,
@@ -154,6 +168,7 @@ export async function readLeadsQueueDelta(
       if (r.lista_negra) listaNegra[r.id] = r.lista_negra as ListaNegraRowMark;
     }
 
+    const [snapshot, priorCoverage, coverageRules, shopifyLocations, socialPending] = await sideRead;
     const maps: LeadsSideMaps = {
       adNames,
       waNumbers,
@@ -170,6 +185,7 @@ export async function readLeadsQueueDelta(
       if (hashes[name] !== input.hashes[name]) changedMaps[name] = maps[name];
     }
     hashes.listaNegra = listaNegraHash(listaNegra);
+    load.done({ filas: final.size, cambiados: decorated.length, quitados: removed.length });
 
     return {
       ok: true,
@@ -187,7 +203,10 @@ export async function readLeadsQueueDelta(
       catalogs: catalogVersions,
     };
   } catch (error) {
-    return { ok: false, reason: error instanceof DeltaRefused ? error.reason : "lectura" };
+    const reason = error instanceof DeltaRefused ? error.reason : "lectura";
+    // El motivo como conteo (`entera_catalogo: 1`…): la línea lleva solo números.
+    load.done({ [`entera_${reason}`]: 1 });
+    return { ok: false, reason };
   }
 }
 

@@ -84,6 +84,8 @@ vi.mock("@/lib/leads-read-client", () => ({
   listYapeAlerts: async () => [],
 }));
 vi.mock("@/app/dashboard/leads/prepay-actions", () => ({ loadLeadPrepayStatus: async () => null }));
+// 0359: el aviso «Cita con X» de la ficha lee del servidor; aquí no hay cita ajena.
+vi.mock("@/components/lead-reassign", () => ({ LeadAppointmentNotice: () => null, LeadReassignButton: () => null }));
 vi.mock("@/lib/supabase-browser", () => ({ createBrowserSupabase: () => ({}) }));
 
 import { LeadDrawer, type LeadDrawerProps } from "@/components/leads-drawer";

@@ -277,7 +277,7 @@ async function previewGfGuide(
   }));
   const built = buildGfOrderInput({
     externalId, customerName: row.customer_name, customerPhone: row.customer_phone, district: row.district,
-    ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }), address: row.address ?? null, reference: row.reference ?? null,
+    ubigeo: courierUbigeo(order.data.raw, { region: row.region, province: row.province, district: row.district }), address: row.address ?? null, reference: row.reference ?? null,
     latitude: row.latitude ?? null, longitude: row.longitude ?? null, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).

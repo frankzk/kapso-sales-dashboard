@@ -262,6 +262,14 @@ export class ShalomClient {
     return Array.isArray(body) ? body : (body?.items ?? []);
   }
 
+  /**
+   * Una página del listado completo de agencias (`GET /v1/agencies`). Devuelve el cuerpo tal cual: la documentación muestra
+   * `items`, y la paginación (si la hay) se lee en `agencyCatalogHasMore` (lib/shalom/agency-catalog.ts).
+   */
+  async listAgenciesPage(page: number, perPage: number): Promise<unknown> {
+    return this.request<unknown>(`/v1/agencies?page=${page}&per_page=${perPage}`);
+  }
+
   async getAgency(id: number): Promise<ShalomAgency> {
     return this.request<ShalomAgency>(`/v1/agencies/${id}`);
   }

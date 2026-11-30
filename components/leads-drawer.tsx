@@ -10,6 +10,7 @@
 // `CallForm` y `WhatsappChat` se exportan con `variant="card"` para la tarjeta
 // del siguiente lead de la lista: la misma conducta sin el marco de la ficha.
 
+import { LeadAppointmentNotice } from "@/components/lead-reassign";
 import { productPickerEmptyText } from "@/lib/product-picker-text";
 import { LeadAttemptBadge } from "@/components/lead-attempt-badge";
 import { mergeConversationMessages } from "@/lib/conversation-merge";
@@ -1071,6 +1072,9 @@ export function LeadDrawer({
               está abierto: una nota a medio escribir en el resultado de la
               llamada o el panel de la guía siguen ahí al cerrarlo. */}
           <div className={orderOpen ? "hidden" : "flex flex-col gap-4"}>
+            {/* 0359: la cita de otra asesora que retiene el lead, y «Reasignar
+                cita» para quien coordina. */}
+            <LeadAppointmentNotice key={lead.id} leadId={lead.id} />
             {prepayStatus?.mark && (
               <ListaNegraBanner
                 motivo={prepayStatus.mark.motivo}

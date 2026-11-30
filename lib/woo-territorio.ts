@@ -157,6 +157,11 @@ export interface TerritorioOrderContext {
   region?: string | null;
   /** El distrito del pedido: la corrección del equipo o, si no, el de la dirección. */
   district?: string | null;
+  /**
+   * La provincia del pedido. Solo la mira `courierUbigeo`: el Master (`territorioForOrder`) la ignora a propósito, porque
+   * ahí el ubigeo del formulario es justamente lo que corrige una provincia aprendida mal.
+   */
+  province?: string | null;
 }
 
 /**
@@ -190,5 +195,12 @@ export function territorioForOrder(
  * respondía «El distrito no tiene cobertura de contraentrega». Con el distrito corregido va solo el nombre y GF lo resuelve.
  */
 export function courierUbigeo(raw: unknown, order: TerritorioOrderContext): string | null {
-  return territorioForOrder(wooTerritorio(raw), order)?.code ?? null;
+  const t = territorioForOrder(wooTerritorio(raw), order);
+  if (!t) return null;
+  // La misma provincia (owner, 29-11-2026, #AUR901293): la clienta eligió el Surco de Huarochirí (150732) y el equipo
+  // corrigió la provincia a Lima; el distrito seguía diciendo «Surco», así que el ubigeo se mandaba igual y GF respondía
+  // que no había cobertura. Con otra provincia, el ubigeo es de otro lugar: va solo el nombre («Surco» → Santiago de Surco).
+  const province = normalizeDistrict(order.province);
+  if (province && province !== normalizeDistrict(t.province)) return null;
+  return t.code;
 }

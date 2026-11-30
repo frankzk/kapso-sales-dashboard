@@ -10,7 +10,9 @@
  * `listCallbackReturns` en `app/dashboard/leads/actions.ts`.
  *
  * La dueña de la cita es la misma que usa la base: la última llamada de una
- * asesora con la misma fecha que el lead tiene agendada (`next_followup_at`).
+ * asesora con la misma fecha que el lead tiene agendada (`next_followup_at`),
+ * salvo que coordinación la haya reasignado (0359): entonces es la asesora
+ * nueva —o nadie, si la soltó— y el mensaje cuenta desde la reasignación.
  * Si ya lo abrió después del mensaje (su reserva de 10 minutos es posterior),
  * no hace falta avisarle.
  */
@@ -29,6 +31,10 @@ export interface CallbackReturnLeadRow {
   next_followup_at: string | null;
   claimed_by: string | null;
   claimed_at: string | null;
+  /** 0359: a quién reasignó coordinación la cita, para qué fecha y cuándo. */
+  appointment_holder?: string | null;
+  appointment_holder_for?: string | null;
+  appointment_holder_since?: string | null;
 }
 
 export interface CallbackReturnCallRow {
@@ -79,8 +85,15 @@ export function callbackReturnsFor(input: {
     if (followup === null || !lead.last_inbound_at) continue;
     const booking = sorted.find((c) =>
       c.lead_id === lead.id && c.vendedora && t(c.next_followup_at) === followup && (t(c.occurred_at) ?? Infinity) <= nowMs);
-    if (!booking || booking.vendedora !== userId) continue;
-    const state = appointmentHoldState({ followupAt: lead.next_followup_at, bookedAt: booking.occurred_at, lastInboundAt: lead.last_inbound_at }, nowMs);
+    // 0359: la reasignación de ESTA cita manda sobre la llamada que la agendó.
+    const reassigned = lead.appointment_holder_for != null && t(lead.appointment_holder_for) === followup;
+    const owner = reassigned ? lead.appointment_holder ?? null : booking?.vendedora ?? null;
+    if (!owner || owner !== userId) continue;
+    const bookedMs = reassigned
+      ? Math.max(t(booking?.occurred_at) ?? -Infinity, t(lead.appointment_holder_since) ?? -Infinity)
+      : t(booking?.occurred_at);
+    if (bookedMs === null || !Number.isFinite(bookedMs)) continue;
+    const state = appointmentHoldState({ followupAt: lead.next_followup_at, bookedAt: new Date(bookedMs).toISOString(), lastInboundAt: lead.last_inbound_at }, nowMs);
     if (!state.held || state.reason !== "respondio") continue;
     // Ya lo abrió después del mensaje: está en eso.
     const claimed = t(lead.claimed_at);
