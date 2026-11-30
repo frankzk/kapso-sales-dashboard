@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServerSupabase } from "@/lib/db";
 import type {
   LinkedShipmentSummary,
+  OrderEventRow,
   ShipmentCallRow,
   ShipmentHistoryGuide,
   ShipmentOrderDetail,
@@ -38,6 +39,7 @@ import {
   RECOVERY_DISCARDED_KIND,
   aliclikGuideFailedAfterDispatch,
   recoveryOutcome,
+  recoveryWindow,
   recoveryWindowDaysForOperation,
   type RecoveryEventLike,
   type RecoveryGuideLike,
@@ -46,6 +48,7 @@ import { derivedGuideDates, type GuideCallLike } from "@/lib/guide-dates";
 import { chunk } from "@/lib/access";
 import { COURIER_TBD } from "@/lib/shipment-output";
 import { resolveEmails } from "@/lib/productivity";
+import { orderEventsToTimeline, type TimelineEntry } from "@/lib/orders-master-access";
 import { shopifyShippingAddress } from "@/lib/shopify-address";
 import { orderPlatform } from "@/lib/order-admin-url";
 import {
@@ -367,17 +370,16 @@ export async function withRecoveryState(
     if (row.order_id && cancelled.has(row.order_id)) return { ...row, recovery: null };
     const guides = (row.order_id && guidesByOrder.get(row.order_id)) || [row];
     const events = (row.order_id && eventsByOrder.get(row.order_id)) || [];
+    const windowDays = recoveryWindowDaysForOperation(
+      (row.order_id && operationByOrder.get(row.order_id)) || "",
+      windowByStore.get(row.store_id) ?? RECOVERY_DEFAULT_MAX_DAYS,
+    );
     return {
       ...row,
-      recovery: recoveryOutcome(
-        guides,
-        events,
-        nowIso,
-        recoveryWindowDaysForOperation(
-          (row.order_id && operationByOrder.get(row.order_id)) || "",
-          windowByStore.get(row.store_id) ?? RECOVERY_DEFAULT_MAX_DAYS,
-        ),
-      ),
+      recovery: recoveryOutcome(guides, events, nowIso, windowDays),
+      // Hasta cuándo se puede recuperar (o cuándo venció): el cajón lo dice para
+      // que se sepa si se llama (owner, 30-11-2026).
+      recovery_deadline: recoveryWindow(guides, events, nowIso, windowDays)?.deadline ?? null,
     };
   });
 }
@@ -1106,6 +1108,13 @@ export async function getShipmentWithCalls(
   guideHistory: ShipmentHistoryGuide[];
   order: ShipmentOrderDetail | null;
   linkedFenixShipment: LinkedShipmentSummary | null;
+  /**
+   * La actividad del PEDIDO (sus `order_events`, lo más reciente primero, hasta
+   * 40): confirmación, comentarios, estados del courier, plantillas, llamadas de
+   * Anura… El historial de la guía solo tenía sus gestiones y el cajón se veía
+   * vacío aunque el pedido tuviera vida (owner, 30-11-2026).
+   */
+  orderActivity: TimelineEntry[];
 } | null> {
   const sb = await createServerSupabase();
   const fetchShipment = (columns: string) => sb
@@ -1251,8 +1260,26 @@ export async function getShipmentWithCalls(
     guideHistory,
     order,
     linkedFenixShipment,
+    orderActivity: shipmentRow.order_id ? await loadOrderActivity(sb, shipmentRow.order_id) : [],
   };
 }
+
+/** La actividad del pedido para el cajón: sus `order_events`, lo más reciente primero. Nunca lanza. */
+async function loadOrderActivity(sb: SupabaseClient, orderId: string): Promise<TimelineEntry[]> {
+  const { data, error } = await sb
+    .from("order_events")
+    .select("*")
+    .eq("order_id", orderId)
+    .order("occurred_at", { ascending: false })
+    .limit(ORDER_ACTIVITY_LIMIT);
+  if (error || !data?.length) return [];
+  const events = data as unknown as OrderEventRow[];
+  const actorIds = [...new Set(events.map((e) => e.actor).filter((v): v is string => typeof v === "string" && v.length > 0))];
+  const names = actorIds.length ? await resolveEmails(actorIds) : new Map<string, string>();
+  return orderEventsToTimeline(events, names);
+}
+
+const ORDER_ACTIVITY_LIMIT = 40;
 
 
 /**

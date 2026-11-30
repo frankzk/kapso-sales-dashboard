@@ -9110,6 +9110,29 @@ vencidas y descartadas se quedan en la pestaña Anulado, que es el registro, con
 su segunda mitad escrita. No se inventa un `delivery_status` «reproprovincia»:
 el barrido de Aliclik lo pisaría en el siguiente ciclo.
 
+**«¿Se llama?» en el cajón (30-11-2026, owner: «no nos queda claro qué
+significa el estado de anulado, si lo tenemos que llamar o no» y «nos falta un
+historial de gestión»).** «Anulado» es lo que dijo el courier de la GUÍA; si se
+llama lo decide la recuperación del PEDIDO. Al abrir una guía anulada, el cajón
+empieza con un aviso (`callAdvice`, `lib/reproprovincia-call-advice.ts`):
+
+- **«Sí, llama: la venta se puede recuperar»** con «Anulado · Reproprovincia»:
+  hasta cuándo se puede reenviar (el fin de la ventana, `recovery_deadline`, y
+  cuántos días quedan), qué hacer (si quiere, reenviar; si no, «Cliente no
+  quiere») y, si Swayp no tiene stock en el destino, que el reenvío por Swayp
+  está apagado hasta que llegue stock.
+- **«No se llama»** con «Recuperación vencida» (y cuándo venció), «Rechazo no
+  reenviado», «Descartada» o sin recuperación (anulado en la tienda, resuelto por
+  otra guía o anulada antes de salir).
+- Debajo, lo que ya se hizo: «Nadie la ha llamado todavía desde Repro
+  Provincia» o «N llamadas registradas · la última el DD/MM por …».
+
+El historial del cajón pasa a **«Historial de gestión»**: las gestiones de cada
+guía (como antes) y, debajo, la **actividad del pedido** —sus `order_events`,
+los 40 más recientes: confirmación, comentarios, estados del courier,
+plantillas, llamadas de Anura…— con quién y cuándo, 8 a la vista y «Ver toda la
+actividad». Sin nada de eso, dice «Nadie ha gestionado este pedido todavía».
+
 La consulta va **acotada por ventana** —la misma anchura que usa la pantalla de
 recuperación, `RECOVERY_DEFAULT_MAX_DAYS * 2`— porque el conjunto «cerradas de
 Aliclik» crece sin fin. Se consulta más ancho que la elegibilidad a propósito:

@@ -26,6 +26,7 @@ import {
   type OrderLinkCandidate,
 } from "@/lib/shipments-access";
 import type { RecoveryCallDisposition } from "@/lib/reproprovincia";
+import type { TimelineEntry } from "@/lib/orders-master-access";
 import { discardRecovery, validarMotivoDescarte } from "@/lib/recovery-discard";
 import type { ReprogramChildRow } from "@/lib/shipments";
 import type { TeamScore } from "@/lib/team-score";
@@ -330,6 +331,8 @@ export async function loadShipmentDetail(
       guideHistory: ShipmentHistoryGuide[];
       order: ShipmentOrderDetail | null;
       linkedFenixShipment: LinkedShipmentSummary | null;
+      /** La actividad del pedido (lo más reciente primero): ver `getShipmentWithCalls`. */
+      orderActivity: TimelineEntry[];
       /**
        * Permisos que el drawer necesita para decidir qué OFRECER. La puerta de
        * verdad sigue estando en cada acción del servidor; esto sólo evita
@@ -441,6 +444,7 @@ export async function loadShipmentDetail(
     guideHistory,
     order,
     linkedFenixShipment: detail.linkedFenixShipment,
+    orderActivity: detail.orderActivity,
     can: {
       solveNovelty: perms.can("swayp.solve_novelty"),
       return: perms.can("closure.return"),

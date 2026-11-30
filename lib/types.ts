@@ -384,6 +384,8 @@ export interface ShipmentRow {
    * y es la segunda mitad del badge «Anulado · …» en Envíos.
    */
   recovery?: RecoveryKind | null;
+  /** Hasta cuándo se puede recuperar el pedido (o cuándo venció); null si no aplica. */
+  recovery_deadline?: string | null;
   ready_at?: string | null;
   ready_by?: string | null;
   custody_transferred_at?: string | null;

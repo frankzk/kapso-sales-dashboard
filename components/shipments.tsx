@@ -103,6 +103,12 @@ import type {
 } from "@/lib/types";
 import { SHIPMENT_VIEWS, type ShipmentView } from "@/lib/shipments-access";
 import { orderPlatformName } from "@/lib/order-admin-url";
+import { callAdvice } from "@/lib/reproprovincia-call-advice";
+import { courierEventTitle, timelineOriginLabel } from "@/lib/order-timeline-fact";
+import { TIMELINE_LABEL, fmtDateTime } from "@/components/order-master-shared";
+import { eventNoteLabel } from "@/lib/order-admin-url";
+import { generalLabel } from "@/lib/order-status";
+import type { TimelineEntry } from "@/lib/orders-master-access";
 import { teamConversion, teamCostPerReprogramada, type TeamScore, type TeamScoreRow } from "@/lib/team-score";
 import {
   RECOVERY_CALL_DISPOSITIONS,
@@ -2653,6 +2659,20 @@ function ShipmentDrawer({
     shipment?.delivery_status === "pendiente" &&
     (shipment.reroute_attempts ?? 0) >= MAX_INTENTOS;
   const fenixReason = shipment ? currentFenixReason(shipment) : null;
+  const callAdviceNow = useMemo(() => {
+    if (!detail || "error" in detail) return null;
+    const guideCalls = detail.calls.filter((c) => c.kind === "call");
+    const last = guideCalls[0] ?? null;
+    return callAdvice({
+      deliveryStatus: detail.shipment.delivery_status,
+      recovery: detail.shipment.recovery ?? null,
+      recoveryDeadline: detail.shipment.recovery_deadline ?? null,
+      callCount: guideCalls.length,
+      lastCall: last?.occurred_at ? { at: last.occurred_at, by: last.agent_name ?? null } : null,
+      reportedStatus: detail.shipment.reported_status,
+      swaypSinStock: currentFenixReason(detail.shipment) === "sin_stock",
+    });
+  }, [detail]);
   const fenixDeliverySchedule = shipment
     ? getFenixDeliverySchedule(shipment.city, shipment.district)
     : null;
@@ -3162,6 +3182,16 @@ function ShipmentDrawer({
                 }
               }}
             >
+
+            {/* ¿Se llama? Una guía anulada no dice sola si toca llamar (owner,
+                30-11-2026): lo dice la recuperación del PEDIDO, con hasta
+                cuándo y lo que ya se hizo (lib/reproprovincia-call-advice.ts). */}
+            {callAdviceNow && (
+              <Banner tone={callAdviceNow.tone} title={callAdviceNow.title} role="status">
+                <p>{callAdviceNow.body}</p>
+                <p className="mt-1 text-[13px] text-ink-600">{callAdviceNow.done}</p>
+              </Banner>
+            )}
 
             {/* A quién se llama: lo que se lee mientras se marca. El motivo
                 anterior primero, porque decide si vale la pena reenviar; después
@@ -4452,7 +4482,7 @@ function ShipmentDrawer({
 
             {/* El historial va DENTRO del bloqueo: con la guía reservada por otra
                 persona, «no modificarla» incluye sus notas. */}
-            <ShipmentGuideHistory guides={detail.guideHistory} onSaved={refresh} />
+            <ShipmentGuideHistory guides={detail.guideHistory} activity={detail.orderActivity ?? []} onSaved={refresh} />
 
             </fieldset>
             </div>
@@ -4527,19 +4557,29 @@ function ReprogramLoadState({
   );
 }
 
+const ACTIVITY_PREVIEW = 8;
+
 function ShipmentGuideHistory({
   guides,
+  activity,
   onSaved,
 }: {
   guides: ShipmentHistoryGuide[];
+  /** La actividad del pedido, lo más reciente primero (owner, 30-11-2026). */
+  activity: TimelineEntry[];
   onSaved: () => void;
 }) {
+  const [showAll, setShowAll] = useState(false);
+  const gestiones = guides.reduce((n, g) => n + g.calls.length, 0);
+  const shown = showAll ? activity : activity.slice(0, ACTIVITY_PREVIEW);
   return (
     <section aria-labelledby="guia-historial" className={SECTION_CARD}>
       <SectionHead
         id="guia-historial"
-        title="Historial desde el origen"
-        help="Todas las guías de esta reprogramación, de la primera a la actual."
+        title="Historial de gestión"
+        help={gestiones === 0 && activity.length === 0
+          ? "Nadie ha gestionado este pedido todavía."
+          : "Las gestiones de cada guía, de la primera a la actual, y la actividad del pedido: quién hizo qué y cuándo."}
         aside={
           <Badge>
             {guides.length} {guides.length === 1 ? "guía" : "guías"}
@@ -4596,6 +4636,46 @@ function ShipmentGuideHistory({
           </article>
         </div>
       ))}
+
+      {/* La actividad del PEDIDO: confirmación, comentarios, estados del
+          courier, plantillas, llamadas… Sin esto el cajón decía «Sin
+          gestiones» aunque el pedido tuviera vida (owner, 30-11-2026). */}
+      <div className={cn(CARD_ZONE, "pb-1")}>
+        <p className="flex items-baseline justify-between gap-2 text-sm font-semibold text-ink-900">
+          Actividad del pedido
+          <span className="text-[13px] font-medium tabular-nums text-ink-500">{activity.length >= 40 ? "últimos 40" : activity.length}</span>
+        </p>
+        {activity.length === 0 ? (
+          <p className="mt-2 text-[13px] leading-5 text-ink-500">Sin actividad registrada en el pedido.</p>
+        ) : (
+          <ul className="-mx-4 mt-2 divide-y divide-line border-t border-line sm:-mx-5">
+            {shown.map((t) => (
+              <li key={t.id} className="flex items-start justify-between gap-3 px-4 py-2.5 sm:px-5">
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium leading-5 text-ink-900">
+                    {courierEventTitle(t) ?? TIMELINE_LABEL[t.kind] ?? t.kind}
+                    {(t.statusLabel ?? (t.newStatus ? generalLabel(t.newStatus) : null)) && (
+                      <span className="font-normal text-ink-600"> → {t.statusLabel ?? generalLabel(t.newStatus!)}</span>
+                    )}
+                  </p>
+                  {(t.note || t.reason) && (
+                    <p className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-ink-600">{eventNoteLabel(t.kind, t.note ?? t.reason, null)}</p>
+                  )}
+                  <p className="mt-0.5 text-xs leading-4 text-ink-500">
+                    {t.actorName ? `${t.actorName} · ` : ""}{timelineOriginLabel(t)}
+                  </p>
+                </div>
+                <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-ink-500">{fmtDateTime(t.occurredAt)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {activity.length > ACTIVITY_PREVIEW && (
+          <OpsButton size="sm" variant="ghost" className="mt-2" onClick={() => setShowAll((v) => !v)}>
+            {showAll ? "Ver menos" : `Ver toda la actividad (${activity.length})`}
+          </OpsButton>
+        )}
+      </div>
     </section>
   );
 }
