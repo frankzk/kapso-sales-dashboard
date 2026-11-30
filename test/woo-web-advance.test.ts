@@ -8,7 +8,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { isWooOrderIngestible, mapWooOrder, WOO_DEPOSIT_CREATED_VIA, type WooOrder } from "@/lib/woocommerce";
-import { describeWooWebAdvance, registerWooWebAdvance, wooWebAdvance } from "@/lib/woo-web-advance";
+import {
+  describeWooWebAdvance,
+  registerWooWebAdvance,
+  WEB_ADVANCE_BADGE,
+  webAdvanceBadgeTitle,
+  wooWebAdvance,
+} from "@/lib/woo-web-advance";
 
 const STORE = { id: "store-kenku", woo_site_key: "kenkupe" };
 
@@ -157,5 +163,38 @@ describe("la entrada y el MOM", () => {
     expect(mom).toContain("### 38.19 Adelanto pagado en la web");
     expect(mom).toContain("`cod-core-adelanto`");
     expect(mom).toContain("`kapta_adelanto_web`");
+    expect(mom).toContain("**«Adelanto por web»**");
+    expect(mom).toContain("`order_master.web_advance_amount` (0360)");
+  });
+});
+
+describe("la chapa «Adelanto por web» del Master (0360)", () => {
+  const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+
+  it("dice qué es y, en el tooltip, cuánto y por dónde", () => {
+    expect(WEB_ADVANCE_BADGE).toBe("Adelanto por web");
+    expect(webAdvanceBadgeTitle(30)).toBe("Pagó S/ 30.00 de adelanto en la web con Flow (validado por la pasarela)");
+  });
+
+  it("el recálculo escribe el monto del payload; sin adelanto web, null", () => {
+    const master = read("lib/order-master.ts");
+    expect(master).toContain("web_advance_amount: wooWebAdvance(order.raw)?.amount ?? null");
+    // Lo que escribe para el pedido de ejemplo y para uno de siempre.
+    expect(wooWebAdvance(mapWooOrder(wooOrder(), STORE)!.raw)?.amount ?? null).toBe(30);
+    expect(wooWebAdvance(mapWooOrder(wooOrder({ meta_data: [] } as Partial<WooOrder>), STORE)!.raw)?.amount ?? null).toBeNull();
+  });
+
+  it("el listado trae la columna y la tabla pinta la chapa en `info`, al lado de «Pagado por web»", () => {
+    expect(read("lib/orders-master-access.ts")).toMatch(/MASTER_PAYMENT_COLUMNS = \[[^\]]*"web_advance_amount"/);
+    const table = read("components/orders-master.tsx").replace(/\s+/g, " ");
+    expect(table).toContain('<Badge tone="info" title={webAdvanceBadgeTitle(Number(r.web_advance_amount))}> {WEB_ADVANCE_BADGE} </Badge>');
+    expect(table.indexOf("Pagado por web")).toBeLessThan(table.indexOf("{WEB_ADVANCE_BADGE}"));
+  });
+
+  it("la migración agrega la columna y rellena solo desde el 28-11-2026", () => {
+    const sql = read("db/migrations/0360_order_master_web_advance.sql");
+    expect(sql).toContain("alter table order_master add column if not exists web_advance_amount numeric(10, 2);");
+    expect(sql).toContain("o.created_at >= '2026-11-28'");
+    expect(sql).toContain("'kapta_adelanto_web'");
   });
 });

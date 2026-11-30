@@ -638,6 +638,8 @@ export interface OrderMasterRow {
   total_refunded?: number | null;
   /** Por dónde entró el dinero (0153). Copiado de `orders` en cada recálculo. */
   payment_gateway?: PaymentGateway | null;
+  /** Adelanto pagado en la web con Flow (0360, MOM §38.19); null sin él. Lo escribe el recálculo. */
+  web_advance_amount?: number | null;
   status_locked: boolean;
   current_courier: string | null;
   last_courier: string | null;
