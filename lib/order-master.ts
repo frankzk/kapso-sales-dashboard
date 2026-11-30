@@ -52,6 +52,7 @@ import { FENIX_DIRECT_CREATED_VIA } from "@/lib/shipment-output";
 import { ttlCache } from "@/lib/ttl-cache";
 import { isWebPrepaid } from "@/lib/order-paid";
 import { paymentGatewayOf, type PaymentGateway } from "@/lib/payment-gateway";
+import { wooWebAdvance } from "@/lib/woo-web-advance";
 import {
   classifyOperation,
   MOM_RESOLUTION_VERSION,
@@ -1646,6 +1647,9 @@ export async function recomputeOrderMaster(
       financial_status: order.financial_status,
       total_refunded: order.total_refunded ?? 0,
       payment_gateway: paymentGateway,
+      // El adelanto pagado en la web con Flow (0360, MOM §38.19): la chapa
+      // «Adelanto por web» de la tabla. Del payload, como lo registra la entrada.
+      web_advance_amount: wooWebAdvance(order.raw)?.amount ?? null,
       status_since: state.since,
       status_source: state.source,
       // Que EXISTA un override no basta: uno anterior a la anulación en Shopify

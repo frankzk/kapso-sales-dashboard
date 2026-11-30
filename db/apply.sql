@@ -719,4 +719,6 @@
 \ir migrations/0358_social_hidden.sql
 \echo 'Applying 0359_lead_appointment_reassign.sql'
 \ir migrations/0359_lead_appointment_reassign.sql
+\echo 'Applying 0360_order_master_web_advance.sql'
+\ir migrations/0360_order_master_web_advance.sql
 \echo 'Done.'

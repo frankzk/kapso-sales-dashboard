@@ -149,6 +149,7 @@ import {
 import { KEY_STATE_LABEL, PAYMENT_STATE_LABEL, type KeyState, type PaymentState } from "@/lib/pickup-key";
 import { orderPaymentPanelPresentation } from "@/lib/order-payment-panel";
 import { isWebPrepaid } from "@/lib/order-paid";
+import { WEB_ADVANCE_BADGE, webAdvanceBadgeTitle } from "@/lib/woo-web-advance";
 import { PAYMENT_GATEWAY_LABEL } from "@/lib/payment-gateway";
 import {
   CONFIRMATION_CHANNELS,
@@ -2429,6 +2430,12 @@ function MasterTable({
                       totalRefunded: r.total_refunded,
                       paymentGateway: r.payment_gateway,
                     }) && <Badge tone="ok">Pagado por web</Badge>}
+                    {/* Pagó solo el adelanto en la web (0360): `info`, no `ok` — falta la diferencia. */}
+                    {Number(r.web_advance_amount) > 0 && (
+                      <Badge tone="info" title={webAdvanceBadgeTitle(Number(r.web_advance_amount))}>
+                        {WEB_ADVANCE_BADGE}
+                      </Badge>
+                    )}
                   </div>
                   <p
                     className="truncate text-[13px] leading-5 text-ink-500"
