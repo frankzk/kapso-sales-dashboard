@@ -85,6 +85,25 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 30-11-2026 · Master: chapa «Adelanto por web» al lado del código (0360, MOM §38.19)
+
+**Migración 0360** (`db/migrations/0360_order_master_web_advance.sql`), a mano, **antes del código**:
+
+```bash
+psql "$DATABASE_URL" -f db/migrations/0360_order_master_web_advance.sql
+```
+
+Agrega a `order_master` la columna `web_advance_amount` (nullable, sin valor por
+defecto: no reescribe la tabla) y rellena los pedidos desde el 28-11-2026 que
+traen `kapta_adelanto_web` en `orders.raw.note_attributes` (hoy, un puñado).
+Correrla otra vez no cambia nada. Sin la columna, el código nuevo no puede leer
+el listado ni recalcular filas: por eso va antes.
+
+Después del despliegue: en el Master, #KP209902 lleva «Adelanto por web» (azul)
+al lado del código, con el tooltip «Pagó S/ 30.00 de adelanto en la web con Flow
+(validado por la pasarela)». Los pedidos pagados en el checkout siguen con
+«Pagado por web» (verde); los adelantos por Yape, sin chapa.
+
 ### 28-11-2026 · Leads: coordinación reasigna o suelta la cita de otra asesora (0359, MOM «Bloques por asesora»)
 
 **Migración 0359** (`db/migrations/0359_lead_appointment_reassign.sql`), a mano, **antes del código**:

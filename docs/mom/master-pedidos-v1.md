@@ -28278,6 +28278,18 @@ cargado antes), no se agrega otro; el índice `order_payments_initial_payment_un
 lo asegura también ante dos entradas a la vez. Pruebas:
 `test/woo-web-advance.test.ts`.
 
+**Chapa «Adelanto por web» (30-11-2026, pedido del owner).** El primer adelanto
+web real (#KP209902, 29-11-2026) entró bien, pero en la tabla del Master no se
+distinguía de un adelanto por Yape. Ahora, al lado del código, como «Pagado por
+web», lleva la chapa **«Adelanto por web»** si el pedido trajo el adelanto pagado
+en la web; el tooltip dice cuánto («Pagó S/ 30.00 de adelanto en la web con Flow
+(validado por la pasarela)»). Va en `info` (azul) y no en `ok`: falta la
+diferencia, y «Pagado por web» (verde) queda solo para el total cobrado en el
+checkout. La chapa es de procedencia: sigue aunque después se pague la diferencia.
+El dato es `order_master.web_advance_amount` (0360), que escribe el recálculo
+con `wooWebAdvance` del payload; null sin adelanto web. Un adelanto por Yape o
+por un link de Flow de Kapta no la lleva.
+
 ## 40. Panel de automatizaciones (04-11-2026)
 
 **Decisión del owner (04-11-2026).** «Un panel de configuración con todas las
