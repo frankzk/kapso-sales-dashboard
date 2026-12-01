@@ -85,6 +85,20 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-12-2026 · Leads: resultado sugerido tras la llamada con Anura y buzón de voz (sin migración, MOM §8.7)
+
+Cuando la llamada con Anura no contestó, dio buzón o se cortó al instante, «Resultado de la llamada» queda con el
+chip preseleccionado («No contestó» o «Buzón») y la asesora solo guarda; nunca se registra solo. Una «contestada»
+que sonó 35 s o más y duró 5 s o menos se lee como posible buzón de voz en el historial (lead y pedido), en la
+tarjeta de la llamada y en la lista de llamadas del lead.
+
+Verificar:
+1. Llamar a un lead que no contesta: al terminar, «No contestó» queda marcado y debajo dice «Sugerido por la
+   llamada con Anura: no contestó.». Guardar lo registra como siempre.
+2. Una llamada que cae al buzón (suena ~40 s y dura 1 a 4 s): sugiere «Buzón» y el historial dice «posible buzón
+   de voz».
+3. Una conversación de verdad no preselecciona nada.
+
 ### 01-12-2026 · Leads: con una llamada de Anura en curso la ficha no se cierra sola (sin migración, MOM §8.7)
 
 La ficha del lead se cerraba a mitad de la llamada y la asesora no podía volver (no ve el número). Ahora, en

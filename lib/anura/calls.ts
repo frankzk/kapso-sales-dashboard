@@ -19,6 +19,9 @@ import {
   ANURA_STUCK_REASON,
   anuraBusyError,
   anuraCallNote,
+  anuraCallReading,
+  anuraRingSeconds,
+  type AnuraCallReading,
   anuraReachedHistory,
   anuraCustoms,
   isAnuraActive,
@@ -108,6 +111,10 @@ export interface AnuraCallLive {
    * teléfono de Kapta ya en la llamada, la ficha no cuelga por esto.
    */
   closedByTimeout: boolean;
+  /** Cuánto sonó antes de contestar (o de terminar). */
+  ringSeconds?: number | null;
+  /** Una «contestada» que no fue conversación: posible buzón, o se cortó al instante. */
+  reading?: AnuraCallReading | null;
 }
 
 export function anuraCallLive(row: AnuraCallRow): AnuraCallLive {
@@ -129,6 +136,8 @@ export function anuraCallLive(row: AnuraCallRow): AnuraCallLive {
     endedAt: row.ended_at,
     recordingStatus: row.recording_status,
     closedByTimeout: Boolean(row.closed_by_timeout),
+    ringSeconds: anuraRingSeconds(row),
+    reading: anuraCallReading({ status: row.status, billSeconds: row.bill_seconds, ringSeconds: anuraRingSeconds(row) }),
   };
 }
 
@@ -378,6 +387,7 @@ export async function recordAnuraLeadFact(admin: SupabaseClient, row: AnuraCallR
       phone: row.phone,
       extension: row.extension,
       failureReason: row.failure_reason,
+      ringSeconds: anuraRingSeconds(row),
     }),
   });
   return error ? error.message : null;
@@ -419,6 +429,7 @@ export async function recordAnuraOrderFact(admin: SupabaseClient, row: AnuraCall
       phone: row.phone,
       extension: row.extension,
       failureReason: row.failure_reason,
+      ringSeconds: anuraRingSeconds(row),
     }),
     payload: {
       anura_call_id: row.id,

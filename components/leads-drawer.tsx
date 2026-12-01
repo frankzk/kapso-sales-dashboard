@@ -24,11 +24,13 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useTransition,
 } from "react";
 import { AnuraCallButton, AnuraCallHistoryDetail, useAnuraLeadPanel, useAnuraLiveLeadId } from "@/components/anura-call";
+import { anuraLeadResultSuggestion, applyResultSuggestion } from "@/lib/anura/lead-result";
 import { SEGMENT_TONE } from "@/components/lead-segment-tone";
 import { CoverageBadge } from "@/components/coverage-badge";
 import type { OrderCoverage } from "@/lib/order-coverage";
@@ -676,6 +678,15 @@ export function LeadDrawer({
   // fondo no cierra y «Siguiente lead» se apaga. «Cerrar» (la X) sigue, y la
   // tarjeta de la llamada trae «Abrir el lead» para volver.
   const callLive = useAnuraLiveLeadId() === lead.id;
+  // EL RESULTADO SUGERIDO (01-12-2026): si la última llamada con Anura no
+  // contestó, dio buzón o se cortó al instante, «Resultado de la llamada»
+  // queda con ese chip preseleccionado y la asesora solo guarda. Nunca se
+  // registra solo. Con otra llamada en curso no se sugiere nada.
+  const lastAnuraCall = anura.panel?.calls[0] ?? null;
+  const callFormSuggestion = useMemo(() => {
+    const s = callLive ? null : anuraLeadResultSuggestion(lastAnuraCall, calls, Date.now());
+    return s ? { token: s.callId, status: s.status, reason: s.reason } : null;
+  }, [callLive, lastAnuraCall, calls]);
 
   // La cobertura del Master para la dirección del lead (MOM §11): junto al
   // distrito, la misma chapa que lleva el pedido. Se vuelve a preguntar si la
@@ -1342,7 +1353,7 @@ export function LeadDrawer({
 
             {/* Resultado de la llamada («Registrar el resultado» de Anura lleva aquí) */}
             <div data-lead-section="resultado">
-              <CallForm key={lead.id} leadId={lead.id} onRegistered={onRegistered} />
+              <CallForm key={lead.id} leadId={lead.id} onRegistered={onRegistered} suggestion={callFormSuggestion} />
             </div>
 
             {/* Historial (timeline) */}
@@ -1360,7 +1371,13 @@ export function LeadDrawer({
                         <p className="flex flex-wrap items-center gap-x-1.5 text-ink-900">
                           <IconPhone aria-hidden className="size-3.5 text-ink-500" />
                           <span className="font-medium">Llamada con Anura</span>
-                          {c.talkLabel && <span className="text-ink-600">· {c.talkLabel}</span>}
+                          {c.reading === "posible_buzon" ? (
+                            <span className="text-ink-600">· posible buzón de voz</span>
+                          ) : c.reading === "se_corto" ? (
+                            <span className="text-ink-600">· se cortó a los {c.billSeconds ?? 0} s</span>
+                          ) : (
+                            c.talkLabel && <span className="text-ink-600">· {c.talkLabel}</span>
+                          )}
                         </p>
                         <p className="text-xs tabular-nums text-ink-500">
                           {fmtDate(c.endedAt ?? c.requestedAt)}
@@ -3761,6 +3778,7 @@ export function CallForm({
   submitLabel = "Guardar resultado",
   variant = "panel",
   footer,
+  suggestion = null,
 }: {
   leadId: string;
   onRegistered: (update?: LeadDrawerUpdate) => void;
@@ -3768,10 +3786,35 @@ export function CallForm({
   variant?: "panel" | "card";
   /** Solo en la tarjeta: lo que va bajo el botón de guardar («Abrir ficha», «Saltar»). */
   footer?: ReactNode;
+  /**
+   * El resultado que sugiere la última llamada con Anura (no contestó, posible
+   * buzón): el chip queda preseleccionado y la asesora guarda. `token`
+   * identifica la llamada: cada una sugiere una sola vez.
+   */
+  suggestion?: { token: string; status: string; reason: string } | null;
 }) {
   const [state, action, pending] = useActionState<LeadActionState, FormData>(registerCall, {});
   const [status, setStatus] = useState("");
   const headingId = useId();
+  // Lo que Kapta preseleccionó por su cuenta. Una sugerencia nunca pisa lo que
+  // eligió la asesora, y si la llamada que la sugirió deja de valer (empezó
+  // otra, o esa sí contestó) el chip puesto por Kapta se quita solo.
+  const autoRef = useRef<{ token: string; status: string } | null>(null);
+  const seenTokens = useRef<Set<string>>(new Set());
+  const suggestionToken = suggestion?.token ?? null;
+  const suggestionStatus = suggestion?.status ?? null;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  useEffect(() => {
+    const next = applyResultSuggestion(
+      { current: statusRef.current, auto: autoRef.current, seen: seenTokens.current },
+      suggestionToken && suggestionStatus ? { token: suggestionToken, status: suggestionStatus } : null,
+    );
+    autoRef.current = next.auto;
+    if (next.markSeen) seenTokens.current.add(next.markSeen);
+    if (next.status !== null) setStatus(next.status);
+  }, [suggestionToken, suggestionStatus]);
+  const suggested = suggestion !== null && autoRef.current?.token === suggestion.token && status === suggestion.status;
   useEffect(() => {
     if (state.notice || state.error) finishUiMeasure("kapso:call-save");
     if (state.notice) {
@@ -3894,6 +3937,12 @@ export function CallForm({
       <form action={action} onSubmit={() => startUiMeasure("kapso:call-save")} className="mt-3 space-y-3">
         {fields}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{chips}</div>
+        {suggested && suggestion && (
+          <p role="status" className="text-xs leading-5 text-ink-600">
+            <span className="font-medium text-ink-900">Sugerido por la llamada con Anura:</span> {suggestion.reason} Si no fue
+            así, elige otro resultado.
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-x-2 gap-y-3 sm:grid-cols-2">
           <label className="block min-w-0">
             <span className={LABEL}>Otro estado</span>

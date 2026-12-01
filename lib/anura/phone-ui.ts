@@ -16,7 +16,7 @@
 //
 // Lo prueba `test/anura-phone-ui.test.ts`.
 
-import { ANURA_STATUS_LABEL, type AnuraCallMode, type AnuraCallStatus } from "@/lib/anura/events";
+import { ANURA_STATUS_LABEL, type AnuraCallMode, type AnuraCallReading, type AnuraCallStatus } from "@/lib/anura/events";
 import { ANURA_LINES_BUSY_TITLE } from "@/lib/anura/pool";
 import type { AnuraCallLive, AnuraStartErrorCode } from "@/lib/anura/calls";
 import {
@@ -180,7 +180,14 @@ export const ANURA_PHONE_RESUMED_HINT =
  * Anura», que aquí no existe.
  */
 export function anuraPhoneEndedLine(
-  call: { status: AnuraCallStatus; billSeconds: number | null; failureReason: string | null; closedByTimeout?: boolean },
+  call: {
+    status: AnuraCallStatus;
+    billSeconds: number | null;
+    failureReason: string | null;
+    closedByTimeout?: boolean;
+    ringSeconds?: number | null;
+    reading?: AnuraCallReading | null;
+  },
 ): string {
   if (call.status === "fallida" && call.closedByTimeout) {
     return "No se pudo llamar: Kapta no recibió los avisos de Anura de esta llamada y la cerró sola. Vuelve a intentar.";

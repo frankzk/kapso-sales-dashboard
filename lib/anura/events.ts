@@ -436,6 +436,44 @@ export function anuraReachedHistory(row: {
   return (row.mode === "pedido" || row.mode === "lead") && !isAnuraActive(row.status) && !row.closed_by_timeout && row.was_recorded !== null;
 }
 
+// ---------------------------------------------------------------------------
+// «Contestó» que no fue una conversación (01-12-2026)
+// ---------------------------------------------------------------------------
+//
+// Para Anura, que el buzón de voz atienda es «contestó». Medido el 01-12-2026
+// con las primeras llamadas de Leads: de 27 «contestadas», 10 duraron 4 s o
+// menos, y las asesoras registraron casi todas como «No contestó» o «Buzón».
+// Las que sonaron unos 40 s antes de «contestar» son el buzón del operador (el
+// celular peruano suena ~40 s y pasa al buzón); las que se cortan antes, una
+// clienta que cuelga al instante o un mensaje de la red.
+
+/** Sonó al menos esto antes de «contestar»: lo atendió el buzón, no la clienta. */
+export const ANURA_VOICEMAIL_MIN_RING_S = 35;
+/** Una «conversación» de hasta estos segundos no fue una conversación. */
+export const ANURA_SHORT_TALK_MAX_S = 5;
+
+/** Segundos que sonó: desde que Anura empezó a marcar hasta que contestaron (o terminó). */
+export function anuraRingSeconds(row: { started_at: string | null; answered_at: string | null; ended_at: string | null }): number | null {
+  const from = Date.parse(row.started_at ?? "");
+  const to = Date.parse(row.answered_at ?? row.ended_at ?? "");
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return null;
+  return Math.round((to - from) / 1000);
+}
+
+/** `posible_buzon`: lo atendió el buzón · `se_corto`: contestó y se cortó al instante. */
+export type AnuraCallReading = "posible_buzon" | "se_corto";
+
+/** Cómo leer una «contestada» demasiado corta. Null: una llamada normal (o no contestada). */
+export function anuraCallReading(call: { status: AnuraCallStatus; billSeconds: number | null; ringSeconds?: number | null }): AnuraCallReading | null {
+  if (call.status !== "contestada" || (call.billSeconds ?? 0) > ANURA_SHORT_TALK_MAX_S) return null;
+  return (call.ringSeconds ?? 0) >= ANURA_VOICEMAIL_MIN_RING_S ? "posible_buzon" : "se_corto";
+}
+
+/** «posible buzón de voz (contestó tras 40 s y duró 2 s)». */
+export function anuraVoicemailWords(ringSeconds: number | null | undefined, billSeconds: number | null): string {
+  return `posible buzón de voz (contestó tras ${ringSeconds ?? 0} s y duró ${billSeconds ?? 0} s)`;
+}
+
 /** La línea del historial (`order_events.note`), con el número enmascarado. */
 export function anuraCallNote(input: {
   status: AnuraCallStatus;
@@ -443,11 +481,14 @@ export function anuraCallNote(input: {
   phone: string | null;
   extension: string | null;
   failureReason: string | null;
+  /** Cuánto sonó antes de contestar: con él se reconoce el buzón de voz. */
+  ringSeconds?: number | null;
 }): string {
   const to = maskPhone(input.phone);
   const head = `Llamada con Anura${to ? ` al ${to}` : ""}${input.extension ? ` (anexo ${input.extension})` : ""}`;
   switch (input.status) {
     case "contestada":
+      if (anuraCallReading(input) === "posible_buzon") return `${head}: ${anuraVoicemailWords(input.ringSeconds, input.billSeconds)}.`;
       return (input.billSeconds ?? 0) > 0
         ? `${head}: contestó, ${talkTimeWords(input.billSeconds ?? 0)} de conversación.`
         : `${head}: contestó.`;

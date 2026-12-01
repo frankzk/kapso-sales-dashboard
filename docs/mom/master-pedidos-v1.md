@@ -3421,6 +3421,36 @@ Hasta ahora solo estaba en la ficha del pedido.
   clic que empieza Y termina en el fondo. Arrastrar para seleccionar un texto
   de la hoja y soltar sobre el fondo también es un «click» para el navegador,
   y cerraba la hoja.
+- **El resultado sugerido (01-12-2026).** Medido con las primeras llamadas de
+  Leads: de 64 que Anura dio por no contestadas, las asesoras registraron
+  «No contestó» en casi todas, a mano, una por una; y 3 quedaron sin
+  resultado. Ahora, cuando la última llamada con Anura del lead **no llegó a
+  ser una conversación**, «Resultado de la llamada» queda con el chip
+  preseleccionado y debajo dice por qué («Sugerido por la llamada con Anura:
+  no contestó. Si no fue así, elige otro resultado.»); la asesora solo guarda.
+  **Nunca se registra solo**: el resultado es la gestión, y la gestión es de
+  la asesora (`anuraLeadResultSuggestion`, `lib/anura/lead-result.ts`):
+  | Lo que dice Anura | Chip sugerido |
+  | --- | --- |
+  | No contestó, u ocupado | «No contestó» |
+  | Contestó, sonó 35 s o más y duró 5 s o menos (**posible buzón de voz**) | «Buzón» |
+  | Contestó antes y duró 5 s o menos (se cortó al instante) | «No contestó» |
+  | Contestó y se habló más de 5 s, o la llamada no salió | ninguno |
+  No sugiere con otra llamada en curso, si ya se registró un resultado después
+  de esa llamada, ni pasados 15 minutos. No pisa lo que la asesora eligió; cada
+  llamada sugiere una sola vez (si quita el chip, no vuelve); y si empieza
+  otra llamada, el chip que puso Kapta se quita (`applyResultSuggestion`).
+- **El buzón de voz.** Para Anura, que atienda el buzón es «contestó». El
+  celular peruano suena unos 40 s y pasa al buzón: de 27 «contestadas» del
+  01-12-2026, 10 duraron 4 s o menos y ninguna fue una conversación. Una
+  «contestada» que sonó **35 s o más** y duró **5 s o menos** se lee como
+  posible buzón (`anuraCallReading`, `lib/anura/events.ts`): la nota del
+  historial dice «Llamada con Anura … (anexo 104): posible buzón de voz
+  (contestó tras 40 s y duró 2 s).» —también en el historial del pedido—, la
+  tarjeta de la llamada «Posible buzón de voz · contestó tras 40 s y duró 2 s»
+  y la lista de llamadas del lead «· posible buzón de voz». Si se cortó antes,
+  «Contestó y se cortó a los 2 s». La llamada sigue `contestada` en la base: es
+  una lectura, no otro estado.
 
 #### Líneas compartidas (08-11-2026)
 
