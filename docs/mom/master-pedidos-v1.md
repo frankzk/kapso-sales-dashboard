@@ -3397,6 +3397,30 @@ Hasta ahora solo estaba en la ficha del pedido.
 - **El agente de voz** de leads (MOM §33), que todavía no se usa, queda en una
   línea suelta y pequeña mientras no tenga llamadas: «Agente de voz · El
   agente no ha llamado a este lead.» y «Probar».
+- **En llamada, la ficha no se va sola (01-12-2026).** Reporte de Leads el
+  mismo día del estreno: «estás hablando y se cierra, y ya no sabes cómo
+  buscarlo porque no sabes el número». Una llamada de 6 min 48 s (14:56) quedó
+  sin resultado: la ficha se cerró, el lead siguió «nuevo», volvió a la cola y
+  otra asesora lo tomó a las 15:20. Con Anura la asesora no marca ni ve el
+  número (la tarjeta lo enmascara), así que perder la ficha es perder el lead.
+  Mientras el teléfono de Kapta esté en una llamada de ESE lead:
+  - el fondo oscuro no cierra la ficha y «Siguiente lead» se apaga («Estás en
+    una llamada con este lead: cuelga antes de pasar al siguiente»); «Cerrar»
+    (la X) sigue funcionando, a propósito: una llamada que Anura nunca cierra
+    no puede dejar la ficha atrapada;
+  - la reserva del lead se renueva aunque no se toque el mouse (hablar es
+    trabajar el lead) y, si se cierra la ficha, **no se suelta**: nadie más lo
+    llama a mitad de la llamada (vence sola a los 10 minutos);
+  - si la reserva se pierde igual, la ficha no se cierra: se avisa una vez
+    («… No se cerró la ficha porque estás en una llamada con este lead: al
+    colgar, coordina antes de registrar.»);
+  - la tarjeta de la llamada que queda abajo a la derecha cuando la ficha no
+    está trae **«Abrir el lead»**, también al terminar: en Leads abre la ficha
+    ahí mismo, sin recargar; desde otra pantalla va a Leads con `?open=`.
+  Y para todas las hojas laterales (`SidePanel`): el fondo solo cierra con un
+  clic que empieza Y termina en el fondo. Arrastrar para seleccionar un texto
+  de la hoja y soltar sobre el fondo también es un «click» para el navegador,
+  y cerraba la hoja.
 
 #### Líneas compartidas (08-11-2026)
 

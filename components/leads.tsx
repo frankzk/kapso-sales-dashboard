@@ -128,6 +128,7 @@ import {
 import { ChoicePill } from "@/components/facet-pill";
 import { Sheet } from "@/components/filter-sheet";
 import { NextLeadCard, SegmentBadge, useNextLead } from "@/components/leads-next";
+import { ANURA_OPEN_LEAD_EVENT, useAnuraLiveLeadId } from "@/components/anura-phone";
 import { VentaTelefonica } from "@/components/venta-telefonica";
 import type { LeadDrawerProps, LeadDrawerUpdate } from "@/components/leads-drawer";
 import { reportClientPerformanceMetric, reportLeadsBoardData } from "@/lib/client-performance";
@@ -1196,6 +1197,14 @@ export function LeadsBoard({
   // que otra lo tomó, se le dice quién —no se le quita a nadie—.
   const openLeadId = selected?.id ?? null;
   const lastActivityRef = useRef(Date.now());
+  // EN LLAMADA CON ANURA (01-12-2026). Hablar es trabajar el lead aunque no se
+  // toque el mouse: mientras el teléfono de Kapta esté en una llamada de ESE
+  // lead, la reserva se renueva, la ficha no se cierra sola y cerrarla no
+  // suelta el lead (otra asesora no lo llama mientras ella habla).
+  const liveCallLeadId = useAnuraLiveLeadId();
+  const liveCallLeadIdRef = useRef(liveCallLeadId);
+  liveCallLeadIdRef.current = liveCallLeadId;
+  const claimWarnedRef = useRef<string | null>(null);
   useEffect(() => {
     const mark = () => {
       lastActivityRef.current = Date.now();
@@ -1215,7 +1224,8 @@ export function LeadsBoard({
     let alive = true;
     const timer = setInterval(() => {
       if (activeLeadIdRef.current !== openLeadId) return;
-      if (!shouldRenewClaim(lastActivityRef.current, Date.now())) return;
+      const onCall = liveCallLeadIdRef.current === openLeadId;
+      if (!onCall && !shouldRenewClaim(lastActivityRef.current, Date.now())) return;
       void renewLeadClaim(openLeadId)
         .then((res) => {
           if (!alive || activeLeadIdRef.current !== openLeadId) return;
@@ -1232,6 +1242,15 @@ export function LeadsBoard({
 
   function loseLeadClaim(leadId: string, message: string) {
     if (activeLeadIdRef.current !== leadId) return;
+    // En plena llamada con ese lead la ficha NO se cierra: se avisa una vez y
+    // la asesora termina de hablar con la clienta.
+    if (liveCallLeadIdRef.current === leadId) {
+      if (claimWarnedRef.current !== leadId) {
+        claimWarnedRef.current = leadId;
+        setBanner(`${message} No se cerró la ficha porque estás en una llamada con este lead: al colgar, coordina antes de registrar.`);
+      }
+      return;
+    }
     jumpingToRef.current = null;
     activeLeadIdRef.current = null;
     setSelected(null);
@@ -1250,9 +1269,26 @@ export function LeadsBoard({
     setHistory(null);
     // Release the claim in the background (fire-and-forget). No full-list refresh
     // on close, and no shared transition that would freeze the row buttons.
-    // La ficha de su siguiente se cierra sin soltarlo: sigue siendo suyo.
-    if (leadId && leadId !== nextLead.heldId) void releaseLead(leadId);
+    // La ficha de su siguiente se cierra sin soltarlo: sigue siendo suyo. Y la
+    // de un lead con el que está hablando tampoco se suelta: la reserva queda
+    // hasta que venza sola, para que nadie más lo llame a mitad de la llamada.
+    if (leadId && leadId !== nextLead.heldId && liveCallLeadIdRef.current !== leadId) void releaseLead(leadId);
   }
+
+  // «Abrir el lead» de la tarjeta de la llamada (components/anura-phone.tsx):
+  // la ficha se cerró a mitad de la llamada y la asesora no sabe el número.
+  // Se abre por id, esté o no en la lista que mira.
+  const abrirLeadPorIdRef = useRef(abrirLeadPorId);
+  abrirLeadPorIdRef.current = abrirLeadPorId;
+  useEffect(() => {
+    const onOpenLead = (e: Event) => {
+      const leadId = (e as CustomEvent<{ leadId?: string }>).detail?.leadId;
+      if (!leadId || activeLeadIdRef.current === leadId) return;
+      void abrirLeadPorIdRef.current(leadId);
+    };
+    window.addEventListener(ANURA_OPEN_LEAD_EVENT, onOpenLead);
+    return () => window.removeEventListener(ANURA_OPEN_LEAD_EVENT, onOpenLead);
+  }, []);
 
   // `now` alimenta el estado de la ventana de 24h (y sus contadores). Antes se
   // leía el reloj en CADA render, así que ningún cálculo derivado se podía

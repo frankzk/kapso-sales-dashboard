@@ -89,6 +89,10 @@ import { IconMic, IconMicOff, IconPhone } from "@/components/icons";
 import { OpsButton } from "@/components/ops-ui";
 import { cn } from "@/components/ui";
 
+// La ficha del lead pregunta por aquí si su llamada está en curso (no se
+// cierra sola mientras dure): un solo módulo de Anura que importar.
+export { useAnuraLiveLeadId } from "@/components/anura-phone";
+
 /** El selector de la mesa de confirmación en la ficha (order-drawer). */
 const CONFIRMATION_DESK = '[data-drawer-section="confirmacion"]';
 

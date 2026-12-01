@@ -52,6 +52,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { usePathname, useRouter } from "next/navigation";
 import type { AnuraCallLive, AnuraStartResult } from "@/lib/anura/calls";
 import {
   createAnuraPhone,
@@ -241,6 +242,24 @@ export function useAnuraKaptaPhone(): AnuraKaptaPhoneApi {
   if (!api) throw new Error("El teléfono de Kapta necesita AnuraPhoneProvider (app/dashboard/layout.tsx).");
   return api;
 }
+
+/** Lo mismo, pero sin exigir el proveedor (pantallas que también se montan en pruebas sin él). */
+export function useAnuraKaptaPhoneOptional(): AnuraKaptaPhoneApi | null {
+  return useContext(AnuraPhoneContext);
+}
+
+/**
+ * El lead con el que el teléfono de Kapta está en una llamada AHORA, o null.
+ * La ficha de ese lead no se cierra sola ni suelta su reserva mientras dure.
+ */
+export function useAnuraLiveLeadId(): string | null {
+  const phone = useContext(AnuraPhoneContext);
+  const meta = phone?.session?.meta;
+  return phone?.busy && meta?.origin === "lead" && meta.leadId ? meta.leadId : null;
+}
+
+/** El aviso con que la tarjeta de la llamada pide abrir la ficha de un lead (lo escucha Leads). */
+export const ANURA_OPEN_LEAD_EVENT = "kapta:anura-open-lead";
 
 /** Esta pantalla está mostrando la llamada `seq`: la tarjeta global se esconde mientras tanto. */
 export function useAnuraPhoneClaim(seq: number | null) {
@@ -623,6 +642,17 @@ function AnuraGlobalCallCard({
   const error = snap?.phase === "error" && snap.error ? { title: anuraPhoneErrorTitle(snap.error), text: snap.error.message } : null;
   const context = anuraPhoneCallContextLine(meta);
   const extension = call?.extension ?? snap?.extension ?? null;
+  // «Abrir el lead» (01-12-2026): la ficha se cerró a mitad de la llamada y la
+  // asesora no sabe el número (la tarjeta lo enmascara). En Leads la abre ahí
+  // mismo, sin recargar; desde otra pantalla va a Leads con la orden `?open=`.
+  const pathname = usePathname();
+  const router = useRouter();
+  const leadId = meta.origin === "lead" ? (meta.leadId ?? null) : null;
+  const openLead = () => {
+    if (!leadId) return;
+    if (pathname === "/dashboard/leads") window.dispatchEvent(new CustomEvent(ANURA_OPEN_LEAD_EVENT, { detail: { leadId } }));
+    else router.push(`/dashboard/leads?open=${leadId}&oid=${Date.now()}`);
+  };
 
   return (
     <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-[60] w-[min(22rem,calc(100vw-2rem))] rounded-lg bg-white p-4 shadow-pop">
@@ -682,6 +712,11 @@ function AnuraGlobalCallCard({
       )}
 
       <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+        {leadId && (
+          <button type="button" onClick={openLead} className="mr-auto text-sm font-medium text-brand-700 hover:underline">
+            Abrir el lead
+          </button>
+        )}
         {meta.origin === "pedido" && meta.orderId && (
           <Suspense fallback={null}>
             <OrderLink orderId={meta.orderId} title="Abrir la ficha del pedido de esta llamada" className="mr-auto text-sm font-medium text-brand-700 hover:underline">

@@ -28,7 +28,7 @@ import {
   useState,
   useTransition,
 } from "react";
-import { AnuraCallButton, AnuraCallHistoryDetail, useAnuraLeadPanel } from "@/components/anura-call";
+import { AnuraCallButton, AnuraCallHistoryDetail, useAnuraLeadPanel, useAnuraLiveLeadId } from "@/components/anura-call";
 import { SEGMENT_TONE } from "@/components/lead-segment-tone";
 import { CoverageBadge } from "@/components/coverage-badge";
 import type { OrderCoverage } from "@/lib/order-coverage";
@@ -669,6 +669,13 @@ export function LeadDrawer({
   // que la ficha del pedido. Se pide con el cajón ya pintado; sin Anura para
   // quien mira, no sale nada.
   const anura = useAnuraLeadPanel(lead.id, true);
+  // CON LA LLAMADA EN CURSO LA FICHA NO SE VA SOLA (01-12-2026, Grace: «si
+  // estás hablando no debería cerrarse»). La asesora no ve el número —Anura lo
+  // marca— y, sin la ficha, no tenía cómo volver al lead: una llamada de 6 min
+  // 48 s quedó sin resultado y el lead volvió a la cola. Mientras dure: el
+  // fondo no cierra y «Siguiente lead» se apaga. «Cerrar» (la X) sigue, y la
+  // tarjeta de la llamada trae «Abrir el lead» para volver.
+  const callLive = useAnuraLiveLeadId() === lead.id;
 
   // La cobertura del Master para la dirección del lead (MOM §11): junto al
   // distrito, la misma chapa que lleva el pedido. Se vuelve a preguntar si la
@@ -1005,11 +1012,13 @@ export function LeadDrawer({
               <OpsButton
                 size="sm"
                 onClick={next.onOpen}
-                disabled={!next.lead || next.opening}
+                disabled={!next.lead || next.opening || callLive}
                 title={
-                  next.lead
-                    ? `Abrir ${next.lead.name?.trim() || leadPhoneLabel(next.lead)}, el que sigue en la lista`
-                    : "Es el último de la lista"
+                  callLive
+                    ? "Estás en una llamada con este lead: cuelga antes de pasar al siguiente"
+                    : next.lead
+                      ? `Abrir ${next.lead.name?.trim() || leadPhoneLabel(next.lead)}, el que sigue en la lista`
+                      : "Es el último de la lista"
                 }
                 className="pointer-coarse:h-11"
               >
@@ -1023,6 +1032,7 @@ export function LeadDrawer({
       }
       width="max-w-[1040px]"
       onClose={onClose}
+      lockBackdrop={callLive}
     >
       {/* Conversación (izq., fija) · trabajo (der.). Una sola columna bajo 1.024 px. */}
       <div

@@ -65,6 +65,7 @@ vi.mock("@/components/anura-call", () => ({
   AnuraCallButton: () => null,
   AnuraCallHistoryDetail: () => null,
   useAnuraLeadPanel: () => ({ panel: null, reload: async () => {} }),
+  useAnuraLiveLeadId: () => null,
 }));
 vi.mock("@/components/direct-fenix-guide-modal", () => ({ DirectFenixGuideModal: () => null }));
 vi.mock("@/components/swayp-desde-confirmacion-offer", () => ({ EnviarPorSwaypDesdeConfirmacion: () => null }));

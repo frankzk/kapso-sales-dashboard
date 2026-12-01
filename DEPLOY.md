@@ -85,6 +85,20 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-12-2026 · Leads: con una llamada de Anura en curso la ficha no se cierra sola (sin migración, MOM §8.7)
+
+La ficha del lead se cerraba a mitad de la llamada y la asesora no podía volver (no ve el número). Ahora, en
+llamada: el fondo no cierra, «Siguiente lead» se apaga, la reserva se renueva y no se suelta, perderla no cierra
+la ficha, y la tarjeta de la llamada trae «Abrir el lead». En todas las hojas laterales, el fondo solo cierra con
+un clic que empieza y termina en el fondo.
+
+Verificar:
+1. En llamada desde un lead: seleccionar un texto del chat y soltar sobre el fondo oscuro no cierra la ficha;
+   «Siguiente lead» está apagado.
+2. Cerrar la ficha con la X en plena llamada: abajo a la derecha queda la tarjeta de la llamada con «Abrir el
+   lead», que la vuelve a abrir.
+3. Fuera de una llamada, un clic en el fondo oscuro cierra la ficha como siempre.
+
 ### 01-12-2026 · «Llamar con Anura» desde Leads (0361, MOM §8.7)
 
 **Migración `0361_anura_lead_calls.sql` ANTES del código.** Aditiva: `anura_calls.lead_id`, `mode = 'lead'` en
