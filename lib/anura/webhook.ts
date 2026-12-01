@@ -32,7 +32,7 @@ import {
 } from "@/lib/anura/events";
 import { anuraWebhookTokenValid } from "@/lib/anura/token";
 import { env } from "@/lib/env";
-import { ANURA_CALL_COLUMNS, recordAnuraOrderFact, type AnuraCallRow } from "@/lib/anura/calls";
+import { ANURA_CALL_COLUMNS, recordAnuraLeadFact, recordAnuraOrderFact, type AnuraCallRow } from "@/lib/anura/calls";
 import { RECORDING_CALL_COLUMNS, recordingExpiresAt, saveAnuraRecording, type RecordingCallRow } from "@/lib/anura/recording";
 
 /** El cuerpo de un aviso es pequeño; más que esto no es de Anura. */
@@ -167,8 +167,13 @@ async function applyToRow(
     if (!t) return { outcome: "repetido", detail: "Sin cambio: aviso repetido o fuera de orden.", callId: row.id };
     let detail = `${row.status} → ${t.status}`;
     if (t.final) {
-      const factError = await recordAnuraOrderFact(admin, updated, now);
-      if (factError) detail += ` (historial del pedido: ${factError.slice(0, 120)})`;
+      if (updated.mode === "lead") {
+        const factError = await recordAnuraLeadFact(admin, updated, now);
+        if (factError) detail += ` (historial del lead: ${factError.slice(0, 120)})`;
+      } else {
+        const factError = await recordAnuraOrderFact(admin, updated, now);
+        if (factError) detail += ` (historial del pedido: ${factError.slice(0, 120)})`;
+      }
     }
     return {
       outcome: "aplicado",

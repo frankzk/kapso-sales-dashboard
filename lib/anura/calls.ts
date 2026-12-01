@@ -12,6 +12,7 @@ import { requestClick2Dial, type Click2DialErrorKind } from "@/lib/anura/click2d
 import {
   ANURA_STALE_REASON,
   ANURA_STALE_REQUEST_MS,
+  ANURA_OUTGOING_MODES,
   ANURA_STATUS_HINT,
   ANURA_STATUS_LABEL,
   ANURA_STUCK_CALL_MS,
@@ -63,6 +64,10 @@ export interface AnuraCallRow {
   /** Kapta pidió el Click2Dial (0313). */
   dialed_at?: string | null;
 }
+
+/** Las salientes que pide Kapta (`ANURA_OUTGOING_MODES`). */
+export type AnuraOutgoingMode = (typeof ANURA_OUTGOING_MODES)[number];
+export { ANURA_OUTGOING_MODES };
 
 export const ANURA_CALL_COLUMNS =
   "id,org_id,store_id,order_id,user_id,mode,direction,extension,phone,status,status_rank,anura_call_id,anura_status," +
@@ -173,7 +178,7 @@ export async function releaseStaleAnuraCallsReport(
       .from("anura_calls")
       .update({ status: "fallida", status_rank: 100, failure_reason: reason, closed_by_timeout: true, ended_at: nowIso })
       .in("status", statuses)
-      .in("mode", ["pedido", "prueba"])
+      .in("mode", [...ANURA_OUTGOING_MODES])
       .lt(column, new Date(now.getTime() - ms).toISOString());
     if (kind === "propio") q = q.is("reserved_at", null);
     if (kind === "pedida") q = q.not("reserved_at", "is", null);
@@ -201,7 +206,7 @@ export async function activeAnuraCallOf(admin: SupabaseClient, userId: string): 
     .from("anura_calls")
     .select(ANURA_CALL_COLUMNS)
     .eq("user_id", userId)
-    .in("mode", ["pedido", "prueba"])
+    .in("mode", [...ANURA_OUTGOING_MODES])
     .lt("status_rank", 100)
     .order("requested_at", { ascending: false })
     .limit(1);
@@ -242,8 +247,10 @@ export interface PlaceAnuraCallInput {
   orgId: string;
   storeId: string | null;
   orderId: string | null;
+  /** El lead de una llamada desde Leads (0361). */
+  leadId?: string | null;
   userId: string;
-  mode: "pedido" | "prueba";
+  mode: AnuraOutgoingMode;
   extension: string;
   /** 9 dígitos (`anuraPeruCalled`). */
   phone: string;
@@ -274,6 +281,7 @@ export async function placeAnuraCall(admin: SupabaseClient, input: PlaceAnuraCal
     org_id: input.orgId,
     store_id: input.storeId,
     order_id: input.orderId,
+    ...(input.leadId ? { lead_id: input.leadId } : {}),
     user_id: input.userId,
     mode: input.mode,
     direction: "out",
@@ -304,7 +312,7 @@ export async function placeAnuraCall(admin: SupabaseClient, input: PlaceAnuraCal
  */
 export async function dialAnuraCall(
   admin: SupabaseClient,
-  call: { id: string; mode: "pedido" | "prueba"; extension: string; phone: string; token: string },
+  call: { id: string; mode: AnuraOutgoingMode; extension: string; phone: string; token: string },
   deps: DialDeps = {},
 ): Promise<AnuraStartResult> {
   const startedMs = Date.now();
@@ -337,6 +345,42 @@ export async function dialAnuraCall(
     return { ok: false, code: placed.kind, error: placed.error };
   }
   return { ok: true, callId: call.id, extension: call.extension, toMasked: maskPhone(call.phone) };
+}
+
+// ---------------------------------------------------------------------------
+// El hecho en el historial del lead (Leads, 01-12-2026)
+// ---------------------------------------------------------------------------
+
+/**
+ * Deja la línea en el historial del lead (`lead_calls`, tipo `system`) cuando
+ * una llamada de lead termina. Es un HECHO, no la gestión: no cuenta como
+ * intento ni cambia el estado; el resultado lo registra la asesora en
+ * «Resultado de la llamada». El webhook la llama una sola vez (el paso a un
+ * estado final es único por la concurrencia optimista de `applyToRow`). El
+ * lead se lee aparte para no exigir la 0361 en las columnas de siempre.
+ */
+export async function recordAnuraLeadFact(admin: SupabaseClient, row: AnuraCallRow, now: Date = new Date()): Promise<string | null> {
+  if (row.mode !== "lead" || !row.store_id || isAnuraActive(row.status)) return null;
+  const { data, error: readError } = await admin.from("anura_calls").select("lead_id").eq("id", row.id).maybeSingle();
+  if (readError) return readError.message;
+  const leadId = (data as { lead_id?: string | null } | null)?.lead_id ?? null;
+  if (!leadId) return null;
+  const { error } = await admin.from("lead_calls").insert({
+    lead_id: leadId,
+    store_id: row.store_id,
+    vendedora: row.user_id,
+    kind: "system",
+    occurred_at: row.ended_at ?? now.toISOString(),
+    // «Llamada con Anura al ***·123 (anexo 102): contestó, 1 min 20 s…».
+    note: anuraCallNote({
+      status: row.status,
+      billSeconds: row.bill_seconds,
+      phone: row.phone,
+      extension: row.extension,
+      failureReason: row.failure_reason,
+    }),
+  });
+  return error ? error.message : null;
 }
 
 // ---------------------------------------------------------------------------

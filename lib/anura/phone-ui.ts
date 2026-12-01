@@ -314,13 +314,15 @@ export function talkSecondsFrom(fromMs: number | null | undefined, now: number):
 // cerrar/recargar la pestaña. Estas funciones deciden quién la muestra.
 
 /** Desde dónde se pidió la llamada que tiene el teléfono de Kapta. */
-export type AnuraPhoneOrigin = "pedido" | "prueba";
+export type AnuraPhoneOrigin = "pedido" | "prueba" | "lead";
 
 /** Lo que el panel sabe de la llamada del teléfono de Kapta (sin el número entero). */
 export interface AnuraPhoneCallMeta {
   origin: AnuraPhoneOrigin;
-  /** El pedido (null en la llamada de prueba de Ajustes). */
+  /** El pedido (null en la llamada de prueba de Ajustes y en la de un lead). */
   orderId: string | null;
+  /** El lead, en una llamada desde Leads. */
+  leadId?: string | null;
   /** «#KP123456», si quien llamó lo tenía a mano. */
   orderLabel: string | null;
   /** El nombre de la tienda del pedido, si se sabe. */
@@ -329,11 +331,12 @@ export interface AnuraPhoneCallMeta {
 
 /** ¿Es esta la llamada de esa pantalla? (la ficha de ese pedido, o la prueba de Ajustes). */
 export function anuraPhoneCallIsFor(
-  meta: Pick<AnuraPhoneCallMeta, "origin" | "orderId"> | null | undefined,
-  who: { origin: AnuraPhoneOrigin; orderId?: string | null },
+  meta: Pick<AnuraPhoneCallMeta, "origin" | "orderId" | "leadId"> | null | undefined,
+  who: { origin: AnuraPhoneOrigin; orderId?: string | null; leadId?: string | null },
 ): boolean {
   if (!meta || meta.origin !== who.origin) return false;
   if (meta.origin === "prueba") return true;
+  if (meta.origin === "lead") return Boolean(meta.leadId) && meta.leadId === who.leadId;
   return Boolean(meta.orderId) && meta.orderId === who.orderId;
 }
 
@@ -354,7 +357,15 @@ export const ANURA_PHONE_BUSY_TITLE = ANURA_KAPTA_START_TITLE.ocupada ?? "Ya tie
 
 export function anuraPhoneBusyText(meta: Pick<AnuraPhoneCallMeta, "origin" | "orderLabel"> | null | undefined): string {
   const which =
-    meta?.origin === "prueba" ? "la llamada de prueba" : meta?.orderLabel ? `la llamada del pedido ${meta.orderLabel}` : "una llamada con Anura";
+    meta?.origin === "prueba"
+      ? "la llamada de prueba"
+      : meta?.origin === "lead"
+        ? meta.orderLabel
+          ? `la llamada del lead ${meta.orderLabel}`
+          : "la llamada de un lead"
+        : meta?.orderLabel
+          ? `la llamada del pedido ${meta.orderLabel}`
+          : "una llamada con Anura";
   return `Estás en ${which}. Kapta hace una llamada a la vez: cuélgala antes de llamar a otro cliente.`;
 }
 
@@ -362,6 +373,8 @@ export function anuraPhoneBusyText(meta: Pick<AnuraPhoneCallMeta, "origin" | "or
 export function anuraPhoneCallContextLine(meta: AnuraPhoneCallMeta | null | undefined): string | null {
   if (!meta) return null;
   if (meta.origin === "prueba") return "Llamada de prueba (Ajustes › Telefonía Anura)";
+  // En un lead, `orderLabel` lleva el nombre del lead.
+  if (meta.origin === "lead") return [meta.orderLabel ? `Lead ${meta.orderLabel}` : "Lead", meta.storeLabel].filter(Boolean).join(" · ");
   const parts = [meta.orderLabel ? `Pedido ${meta.orderLabel}` : "Pedido", meta.storeLabel].filter(Boolean);
   return parts.join(" · ");
 }

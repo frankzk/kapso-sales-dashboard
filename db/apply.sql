@@ -721,4 +721,6 @@
 \ir migrations/0359_lead_appointment_reassign.sql
 \echo 'Applying 0360_order_master_web_advance.sql'
 \ir migrations/0360_order_master_web_advance.sql
+\echo 'Applying 0361_anura_lead_calls.sql'
+\ir migrations/0361_anura_lead_calls.sql
 \echo 'Done.'

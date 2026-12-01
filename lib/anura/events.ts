@@ -27,7 +27,13 @@ export type AnuraCallStatus =
   | "fallida"
   | "perdida";
 
-export type AnuraCallMode = "pedido" | "prueba" | "entrante";
+export type AnuraCallMode = "pedido" | "prueba" | "lead" | "entrante";
+
+/**
+ * Las salientes que pide Kapta: del pedido, del lead (Leads, 01-12-2026) y la
+ * prueba de Ajustes. Una viva por persona y una por línea (0310, 0313, 0361).
+ */
+export const ANURA_OUTGOING_MODES = ["pedido", "prueba", "lead"] as const;
 export type AnuraDirection = "out" | "in";
 export type AnuraRank = 0 | 10 | 20 | 100;
 export type AnuraRecordingStatus = "sin_grabacion" | "pendiente" | "guardada" | "vencida";
@@ -427,7 +433,7 @@ export function anuraReachedHistory(row: {
   closed_by_timeout: boolean;
   was_recorded: boolean | null;
 }): boolean {
-  return row.mode === "pedido" && !isAnuraActive(row.status) && !row.closed_by_timeout && row.was_recorded !== null;
+  return (row.mode === "pedido" || row.mode === "lead") && !isAnuraActive(row.status) && !row.closed_by_timeout && row.was_recorded !== null;
 }
 
 /** La línea del historial (`order_events.note`), con el número enmascarado. */

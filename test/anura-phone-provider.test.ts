@@ -237,9 +237,11 @@ describe("un teléfono por pestaña, en el panel", () => {
     // La ficha: del clic a `phone.call` no hay esperas.
     const toKapta = between(button, "async function start() {", "await startWithKapta();");
     expect(toKapta).not.toContain("await");
-    const kaptaStart = between(button, "async function startWithKapta() {", "await phone.call(server, {");
+    const kaptaStart = between(button, "async function startWithKapta() {", "await phone.call(\n      server,");
     expect(kaptaStart).not.toContain("await");
-    expect(button).toContain('await phone.call(server, { origin: "pedido", orderId, orderLabel: orderName ?? null, storeLabel: storeName ?? null });');
+    expect(button).toContain('{ origin: "pedido", orderId, orderLabel: orderName ?? null, storeLabel: storeName ?? null }');
+    // Desde Leads (01-12-2026): la llamada lleva el lead, no un pedido.
+    expect(button).toContain('{ origin: "lead", orderId: null, leadId, orderLabel: orderName ?? null, storeLabel: storeName ?? null }');
     // Ajustes: la única espera antes es la de la fase 1, en su propia rama.
     const testStart = between(section, "async function start() {", "await kapta.call(server, {");
     expect(testStart.match(/await /g)).toEqual(["await "]);
@@ -247,7 +249,9 @@ describe("un teléfono por pestaña, en el panel", () => {
   });
 
   it("la ficha toma la llamada de su pedido; con otra en marcha no pide otra", () => {
-    expect(button).toContain('const owned = anuraPhoneCallIsFor(phone.session?.meta, { origin: "pedido", orderId }) ? phone.session : null;');
+    expect(button).toContain(
+      'const owned = anuraPhoneCallIsFor(phone.session?.meta, leadId ? { origin: "lead", leadId } : { origin: "pedido", orderId }) ? phone.session : null;',
+    );
     expect(button).toContain("useAnuraPhoneClaim(owned?.seq ?? null);");
     expect(button).toContain("const snap = owned ? phone.snapshot : null;");
     const decide = between(button, "const decision = anuraPhoneStartDecision(", 'if (way === "bloqueado"');
@@ -260,7 +264,7 @@ describe("un teléfono por pestaña, en el panel", () => {
     expect(button).toContain("{viaKapta && kaptaBusy && <p className=\"mt-1 text-xs text-ink-600\">{ANURA_PHONE_KEEPS_GOING}</p>}");
     expect(button).not.toContain("Si cierras la ficha o la pestaña, la llamada se corta.");
     // La fase 1 sigue igual.
-    expect(button).toContain("const res = await startAnuraCall(orderId);");
+    expect(button).toContain("const res = leadId ? await startAnuraLeadCall(leadId) : await startAnuraCall(orderId);");
     expect(button).toContain("Para colgar, cuelga en tu teléfono de Anura. Puedes ocultar este aviso: la llamada sigue.");
     // Ajustes toma la prueba igual.
     expect(section).toContain('const owned = anuraPhoneCallIsFor(kapta.session?.meta, { origin: "prueba" }) ? kapta.session : null;');

@@ -3363,6 +3363,41 @@ instala nada ni en el celular ni en la computadora. Migración 0311.
   con la dirección `sip:<usuario>@<dominio>`; no se pudo probar contra Anura.
   Si no registra, se ajusta en `anuraJsSipConfig` (`lib/anura/sip-phone.ts`).
 
+#### Llamar con Anura desde Leads (01-12-2026, 0361)
+
+Pedido del owner (01-12-2026), con las cinco líneas compartidas (101 a 105) ya
+cargadas: «¿dónde está el botón de llamar por Anura?» en el cajón de Leads.
+Hasta ahora solo estaba en la ficha del pedido.
+
+- **Dónde.** En la cabecera del cajón del lead, arriba a la derecha, antes de
+  «Siguiente lead»: «Llamar con Anura». Reemplaza al QR `tel:` («escanea y
+  llama», 14-10-2026), que ya no se usaba. El enlace «Llamar» (`tel:`) junto
+  al número sigue.
+- **Quién.** Quien ve el lead (RLS y el reparto de leads, como el resto del
+  cajón) y tiene un anexo propio activo o «Puede llamar con Anura». **No pide
+  `master.edit`**: llamar leads es el trabajo de la asesora de Leads. Sin eso,
+  sin token o sin celular peruano, no hay botón.
+- **Cómo.** Igual que en la ficha del pedido: el mismo teléfono de Kapta, la
+  misma línea libre de las compartidas, la misma tarjeta flotante y el mismo
+  sondeo. Kapta hace una llamada a la vez por persona: una llamada de lead y
+  una de pedido no van juntas, y una línea nunca tiene dos.
+- **Qué queda.** La llamada se guarda ligada al lead (`anura_calls.mode =
+  'lead'`, `lead_id`). Al terminar con el aviso de fin de Anura, una línea en
+  el historial del lead (`lead_calls`, tipo `system`, por la asesora) con la
+  nota de siempre: «Llamada con Anura al ***… (anexo 102): contestó, 1 min 20 s
+  de conversación.». Es un hecho, no la gestión: no cuenta como intento ni
+  cambia el estado; el resultado se registra en «Resultado de la llamada» (el
+  aviso lleva hasta ahí). En «Historial», arriba, las llamadas contestadas con
+  su grabación.
+- **Migración 0361**, aditiva: `anura_calls.lead_id` (borrar el lead borra sus
+  llamadas), `mode = 'lead'` en los dos chequeos y en los dos índices únicos
+  de llamada viva. Sin la 0361 el botón sale, pero la llamada no se puede
+  guardar y lo dice; los pedidos siguen igual (`lead_id` solo se escribe en
+  las llamadas de lead y no está en las columnas que se leen siempre).
+- **El agente de voz** de leads (MOM §33), que todavía no se usa, queda en una
+  línea suelta y pequeña mientras no tenga llamadas: «Agente de voz · El
+  agente no ha llamado a este lead.» y «Probar».
+
 #### Líneas compartidas (08-11-2026)
 
 Decisión del owner (08-11-2026): «¿no puede ser algo dinámico… el anexo

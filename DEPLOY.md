@@ -85,6 +85,26 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-12-2026 · «Llamar con Anura» desde Leads (0361, MOM §8.7)
+
+**Migración `0361_anura_lead_calls.sql` ANTES del código.** Aditiva: `anura_calls.lead_id`, `mode = 'lead'` en
+`anura_calls_mode_check` y `anura_calls_mode_ck`, y los dos índices únicos de llamada viva
+(`anura_calls_one_active_per_user`, `anura_calls_one_active_per_extension`) recreados con `'lead'`. No toca filas.
+
+Comprobar:
+```sql
+select column_name from information_schema.columns where table_name = 'anura_calls' and column_name = 'lead_id';
+select indexdef from pg_indexes where indexname in ('anura_calls_one_active_per_user', 'anura_calls_one_active_per_extension');
+```
+
+Verificar:
+1. En Leads, un lead con celular: arriba a la derecha sale «Llamar con Anura» (ya no el QR).
+2. Llamar: toma una línea libre, la clienta contesta y, al colgar, el historial del lead dice «Llamada con Anura…»
+   y arriba sale la grabación.
+3. El agente de voz sin llamadas es una línea pequeña.
+
+**Marcha atrás.** Revertir el commit: el código anterior no lee `lead_id`; la columna puede quedarse.
+
 ### 01-12-2026 · Renovar Shalom: clave nueva para las guías de ayer y espera ante el límite (sin migración, MOM §12)
 
 Shalom no deja repetir la clave de recojo del día anterior (422) y limita las solicitudes seguidas (503). Las guías

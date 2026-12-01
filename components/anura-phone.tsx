@@ -630,7 +630,7 @@ function AnuraGlobalCallCard({
         <div className="min-w-0">
           <p className="text-xs font-medium text-ink-500">Llamada con Anura desde Kapta</p>
           <p className="mt-0.5 truncate text-sm font-semibold tabular-nums text-ink-900">
-            {call?.toMasked || snap?.toMasked || (meta.origin === "prueba" ? "Llamada de prueba" : "Cliente del pedido")}
+            {call?.toMasked || snap?.toMasked || (meta.origin === "prueba" ? "Llamada de prueba" : meta.origin === "lead" ? "Cliente del lead" : "Cliente del pedido")}
           </p>
           {context && <p className="mt-0.5 truncate text-xs text-ink-500">{context}</p>}
           {extension && <p className="mt-0.5 text-xs text-ink-500">Anexo {extension}</p>}
@@ -665,7 +665,7 @@ function AnuraGlobalCallCard({
 
       {pollTrouble && call?.active && (
         <p className="mt-3 text-xs text-warn-fg">
-          Kapta dejó de recibir el estado de la llamada. La llamada sigue en Anura; al terminar, abre el pedido para verla en el historial.
+          Kapta dejó de recibir el estado de la llamada. La llamada sigue en Anura; al terminar, ábrela de nuevo para verla en el historial.
         </p>
       )}
 
@@ -674,6 +674,9 @@ function AnuraGlobalCallCard({
           <p className={cn("font-medium", failed ? "text-crit-fg" : "text-ink-900")}>{anuraPhoneEndedLine(ended)}</p>
           {meta.origin === "pedido" && ended.inHistory && (
             <p className="mt-1 text-xs text-ink-600">Queda en el historial del pedido. El resultado se registra en su confirmación.</p>
+          )}
+          {meta.origin === "lead" && ended.inHistory && (
+            <p className="mt-1 text-xs text-ink-600">Queda en el historial del lead. El resultado se registra en su «Resultado de la llamada».</p>
           )}
         </div>
       )}

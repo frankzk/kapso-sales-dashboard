@@ -49,6 +49,12 @@ import {
   reportAnuraPhoneRejected,
   startAnuraCall,
 } from "@/app/dashboard/pedidos/anura-actions";
+import {
+  getAnuraLeadCalls,
+  getAnuraLeadPhone,
+  reportAnuraLeadPhoneRejected,
+  startAnuraLeadCall,
+} from "@/app/dashboard/leads/anura-actions";
 import type { AnuraCallLive, AnuraKaptaPhoneView, AnuraOrderCall, AnuraOrderPanel } from "@/lib/anura/server";
 import { ANURA_POLL_INTERVAL_MS, ANURA_STATUS_HINT } from "@/lib/anura/events";
 import { ANURA_MAX_POLL_FAILURES, anuraEndedFollowUp, anuraEndedLine, anuraRecordingNote } from "@/lib/anura/ui";
@@ -101,18 +107,27 @@ const ENDED_RELOAD_AGAIN_MS = 3_000;
  * token, sin la 0310, sin anexo) responde vacío y la ficha sigue igual.
  */
 export function useAnuraOrderPanel(orderId: string, ready: boolean) {
+  return useAnuraPanel(orderId, ready, getAnuraOrderCalls);
+}
+
+/** Lo mismo para el cajón de Leads: si sale el botón y las llamadas del lead. */
+export function useAnuraLeadPanel(leadId: string, ready: boolean) {
+  return useAnuraPanel(leadId, ready, getAnuraLeadCalls);
+}
+
+function useAnuraPanel(orderId: string, ready: boolean, load: (id: string) => Promise<AnuraOrderPanel>) {
   const [panel, setPanel] = useState<AnuraOrderPanel | null>(null);
   const seq = useRef(0);
 
   const reload = useCallback(async () => {
     const n = ++seq.current;
     try {
-      const next = await getAnuraOrderCalls(orderId);
+      const next = await load(orderId);
       if (n === seq.current) setPanel(next);
     } catch {
       // Una falla de Anura no tumba la ficha: sin panel no sale el botón.
     }
-  }, [orderId]);
+  }, [orderId, load]);
 
   useEffect(() => {
     setPanel(null);
@@ -132,14 +147,16 @@ interface StartError {
 }
 
 /** La llamada recién pedida en la fase 1, hasta que el primer sondeo traiga la de verdad. */
-function requestedCall(input: { id: string; orderId: string; extension: string | null; toMasked: string | null; hint: string | null }): AnuraCallLive {
-  return anuraRequestedCall({ ...input, mode: "pedido" });
+function requestedCall(input: { id: string; orderId: string | null; lead: boolean; extension: string | null; toMasked: string | null; hint: string | null }): AnuraCallLive {
+  const { lead, ...rest } = input;
+  return anuraRequestedCall({ ...rest, mode: lead ? "lead" : "pedido" });
 }
 
 const PULSING_PHASES = new Set(["credenciales", "microfono", "conectando", "pidiendo", "esperando_anura"]);
 
 export function AnuraCallButton({
-  orderId,
+  orderId: orderIdProp,
+  leadId,
   orderName,
   storeName,
   extension,
@@ -149,8 +166,17 @@ export function AnuraCallButton({
   onEnded,
   onPhoneChanged,
   onGoToDesk,
+  deskSelector = CONFIRMATION_DESK,
 }: {
-  orderId: string;
+  /** El pedido de la ficha. Sin pedido, `leadId`. */
+  orderId?: string;
+  /**
+   * El lead del cajón de Leads (01-12-2026): la llamada queda ligada al lead y
+   * su hecho en el historial del lead. `orderName` lleva entonces su nombre.
+   */
+  leadId?: string;
+  /** Dónde se registra el resultado (para «Registrar el resultado»). */
+  deskSelector?: string;
   /** «#KP123456»: lo dice la tarjeta global si se cierra la ficha durante la llamada. */
   orderName?: string | null;
   /** La tienda del pedido, para la misma tarjeta. */
@@ -173,6 +199,8 @@ export function AnuraCallButton({
   /** Lleva a la mesa de confirmación (cambia de pestaña si hace falta). */
   onGoToDesk: () => void;
 }) {
+  const isLead = Boolean(leadId);
+  const orderId = isLead ? "" : (orderIdProp ?? "");
   // La llamada que sigue ESTA ficha por su cuenta: la de la fase 1, o una viva
   // retomada al abrir (de otra pestaña o de antes de recargar).
   const [localCall, setLocalCall] = useState<AnuraCallLive | null>(null);
@@ -201,20 +229,28 @@ export function AnuraCallButton({
 
   const way = anuraPhoneModeOf(kaptaPhone);
   const server = useMemo<AnuraPhoneServer>(
-    () => ({
-      fetchCredentials: () => getAnuraPhone(orderId),
-      requestCall: (input) => startAnuraCall(orderId, input?.reservationId ?? null),
-      reportRejected: (input) => reportAnuraPhoneRejected(orderId, input),
-      releaseReservation: (reservationId) => releaseAnuraReservation(reservationId),
-    }),
-    [orderId],
+    () =>
+      leadId
+        ? {
+            fetchCredentials: () => getAnuraLeadPhone(leadId),
+            requestCall: (input) => startAnuraLeadCall(leadId, input?.reservationId ?? null),
+            reportRejected: (input) => reportAnuraLeadPhoneRejected(leadId, input),
+            releaseReservation: (reservationId) => releaseAnuraReservation(reservationId),
+          }
+        : {
+            fetchCredentials: () => getAnuraPhone(orderId),
+            requestCall: (input) => startAnuraCall(orderId, input?.reservationId ?? null),
+            reportRejected: (input) => reportAnuraPhoneRejected(orderId, input),
+            releaseReservation: (reservationId) => releaseAnuraReservation(reservationId),
+          },
+    [orderId, leadId],
   );
   // El teléfono de Kapta es UNO por pestaña y vive en el panel
   // (`AnuraPhoneProvider`): cerrar la ficha ya no cuelga.
   const phone = useAnuraKaptaPhone();
   // La llamada del teléfono es de ESTE pedido: la ficha la muestra y la
   // tarjeta global se esconde mientras la ficha esté abierta.
-  const owned = anuraPhoneCallIsFor(phone.session?.meta, { origin: "pedido", orderId }) ? phone.session : null;
+  const owned = anuraPhoneCallIsFor(phone.session?.meta, leadId ? { origin: "lead", leadId } : { origin: "pedido", orderId }) ? phone.session : null;
   useAnuraPhoneClaim(owned?.seq ?? null);
   const snap = owned ? phone.snapshot : null;
   const phoneCallId = phone.snapshot?.callId ?? null;
@@ -336,8 +372,8 @@ export function AnuraCallButton({
   const ended = call && !call.active && !outlives ? call : null;
   const endedId = ended?.id ?? null;
   useEffect(() => {
-    if (endedId) setHasDesk(Boolean(document.querySelector(CONFIRMATION_DESK)));
-  }, [endedId]);
+    if (endedId) setHasDesk(Boolean(document.querySelector(deskSelector)));
+  }, [endedId, deskSelector]);
 
   /** Sigue la llamada viva que devolvió el servidor (ya había una, o Anura no respondió). */
   async function follow(activeCallId: string | undefined) {
@@ -356,7 +392,12 @@ export function AnuraCallButton({
     setViaKapta(true);
     setLocalCall(null);
     // Sin esperas antes: `phone.call` desbloquea el audio dentro del clic.
-    const result = await phone.call(server, { origin: "pedido", orderId, orderLabel: orderName ?? null, storeLabel: storeName ?? null });
+    const result = await phone.call(
+      server,
+      leadId
+        ? { origin: "lead", orderId: null, leadId, orderLabel: orderName ?? null, storeLabel: storeName ?? null }
+        : { origin: "pedido", orderId, orderLabel: orderName ?? null, storeLabel: storeName ?? null },
+    );
     if (!mounted.current || result.phase !== "error" || !result.error) return;
     setError({ title: anuraPhoneErrorTitle(result.error), text: result.error.message });
     if (anuraPhoneNeedsPanelReload(result.error)) onPhoneChangedRef.current?.();
@@ -402,10 +443,17 @@ export function AnuraCallButton({
     setViaKapta(false);
     setStarting(true);
     try {
-      const res = await startAnuraCall(orderId);
+      const res = leadId ? await startAnuraLeadCall(leadId) : await startAnuraCall(orderId);
       if (res.ok) {
         setLocalCall(
-          requestedCall({ id: res.callId, orderId, extension: res.extension, toMasked: res.toMasked, hint: ANURA_STATUS_HINT.solicitada ?? null }),
+          requestedCall({
+            id: res.callId,
+            orderId: isLead ? null : orderId,
+            lead: isLead,
+            extension: res.extension,
+            toMasked: res.toMasked,
+            hint: ANURA_STATUS_HINT.solicitada ?? null,
+          }),
         );
         return;
       }
@@ -433,6 +481,7 @@ export function AnuraCallButton({
   // Lo que se ofrece al terminar depende de si dejó su hecho y de qué pedido es.
   const followUp = ended ? anuraEndedFollowUp(ended, orderId) : { inHistory: false, otherOrderId: null };
   const otherOrder = call?.mode === "pedido" && call.orderId && call.orderId !== orderId ? call.orderId : null;
+  const subjectWord = isLead ? "lead" : "pedido";
   const live = Boolean(call?.active) || kaptaBusy;
   // El teléfono de Kapta está en una llamada de otro pedido (o la prueba de Ajustes).
   const busyElsewhere = phone.busy && owned === null;
@@ -473,7 +522,7 @@ export function AnuraCallButton({
         <div className="min-w-0">
           <p className="text-xs font-medium text-ink-500">{viaKapta ? "Llamada con Anura desde Kapta" : "Llamada con Anura"}</p>
           <p className="mt-0.5 truncate text-sm font-semibold tabular-nums text-ink-900">
-            {call?.toMasked || (viaKapta ? snap?.toMasked : null) || "Cliente del pedido"}
+            {call?.toMasked || (viaKapta ? snap?.toMasked : null) || `Cliente del ${subjectWord}`}
           </p>
           {(call?.extension ?? (viaKapta ? snap?.extension : null) ?? extension) && (
             <p className="mt-0.5 text-xs text-ink-500">Anexo {call?.extension ?? (viaKapta ? snap?.extension : null) ?? extension}</p>
@@ -515,7 +564,11 @@ export function AnuraCallButton({
         <div className="mt-3 text-sm text-ink-700">
           <p className={cn("font-medium", failed ? "text-crit-fg" : "text-ink-900")}>{viaKapta ? anuraPhoneEndedLine(ended) : anuraEndedLine(ended)}</p>
           {followUp.inHistory && (
-            <p className="mt-1 text-xs text-ink-600">Queda en el historial del pedido. El resultado se registra en la confirmación.</p>
+            <p className="mt-1 text-xs text-ink-600">
+              {isLead
+                ? "Queda en el historial del lead. El resultado se registra en «Resultado de la llamada»."
+                : "Queda en el historial del pedido. El resultado se registra en la confirmación."}
+            </p>
           )}
         </div>
       )}
