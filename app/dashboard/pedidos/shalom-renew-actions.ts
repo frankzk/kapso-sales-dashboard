@@ -90,7 +90,7 @@ export async function listRenewableShalomGuides(): Promise<
   const now = Date.now();
   const rows = (data ?? []) as unknown as RenewGuideRow[];
   const renewable = rows.filter((g) => !renewBlocker(g, now));
-  const olderCount = rows.length - renewable.length;
+  const olderCount = rows.filter((g) => /más de \d+ días/.test(renewBlocker(g, now) ?? "")).length;
 
   const sessions = new Map<string, boolean>();
   for (const storeId of new Set(renewable.map((g) => g.store_id))) {

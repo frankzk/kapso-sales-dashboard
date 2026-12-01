@@ -13938,6 +13938,13 @@ vincula nada: se hace al confirmar «Vincular guía externa», por el mismo cami
   caja sigue en el almacén. Las de pro.shalom.pe se renuevan allá y se
   registran con «Ya la creé en Shalom Pro». Una caja que ya se dejó en agencia
   no venció y no se renueva.
+  Tampoco se ofrecen **las ya renovadas hoy** (`shalom_raw.renewed_at` del
+  mismo día de Lima) ni **las creadas hoy**: su registro está vigente. Sin
+  esto, una guía renovada —que sigue «pendiente de envío» y conserva la fecha
+  de la caja— volvía a la lista y se renovaba otra vez: el 01-12-2026
+  #KP209149, #KP209088 y #KP209826 quedaron con una guía intermedia viva en
+  Shalom y sin caja (106112234, 106112239, 106112292), que hay que anular en
+  pro.shalom.pe.
 - **Qué hace, una guía por llamada** (`renewShalomGuide`): Shalom tarda hasta
   2 minutos por creación y un POST no se reintenta a ciegas, así que la página
   las recorre de una en una y deja el resultado en cada fila.

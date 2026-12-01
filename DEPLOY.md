@@ -95,6 +95,7 @@ Verificar:
 1. Renovar una guía creada ayer: sale «Clave de recojo NUEVA…» en la fila y en la línea de tiempo; la clave que
    muestra la salida Shalom es la nueva.
 2. Renovar varias seguidas: un 503 muestra «Shalom pidió esperar: reintento…» y termina renovada.
+3. Una guía renovada hoy ya no aparece en la lista, tampoco una creada hoy.
 
 ### 01-12-2026 · Renovar registros Shalom vencidos (sin migración, MOM §12)
 

@@ -14,7 +14,7 @@ import {
   type RenewGuideRow,
 } from "@/lib/shalom/renew";
 
-const NOW = Date.parse("2026-12-01T02:00:00Z");
+const NOW = Date.parse("2026-12-01T14:00:00Z"); // 01/12 09:00 de Lima
 
 function guide(over: Partial<RenewGuideRow> = {}): RenewGuideRow {
   return {
@@ -55,6 +55,17 @@ describe("renewBlocker", () => {
   it("no renueva guías de pro.shalom.pe ni de otro courier", () => {
     expect(renewBlocker(guide({ created_via: "shalom_pro_manual" }), NOW)).toMatch(/pro\.shalom\.pe/);
     expect(renewBlocker(guide({ courier: "olva" }), NOW)).toMatch(/Shalom/);
+  });
+
+  it("no vuelve a ofrecer una guía ya renovada hoy", () => {
+    // #KP209149: renovada a las 08:07 y otra vez a las 08:41.
+    expect(renewBlocker(guide({ shalom_raw: { renewed_at: "2026-12-01T13:07:00Z" } }), NOW)).toMatch(/Ya se renovó hoy/);
+    // Renovada ayer y vencida otra vez: se puede renovar.
+    expect(renewBlocker(guide({ shalom_raw: { renewed_at: "2026-11-30T15:00:00Z" } }), NOW)).toBeNull();
+  });
+
+  it("no ofrece una guía creada hoy: su registro sigue vigente", () => {
+    expect(renewBlocker(guide({ created_at: "2026-12-01T12:30:00Z" }), NOW)).toMatch(/Se creó hoy/);
   });
 
   it("no ofrece guías de más de una semana", () => {

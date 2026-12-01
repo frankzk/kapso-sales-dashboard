@@ -59,7 +59,17 @@ export function renewBlocker(g: RenewGuideRow, nowMs: number): string | null {
   if (g.delivery_status !== "pendiente" || g.pickup_state !== "pendiente_de_envio") {
     return "La caja ya no está pendiente de envío: no venció, no se renueva.";
   }
+  // Una guía ya renovada sigue «pendiente de envío» y con la fecha de creación
+  // de la caja: sin esto volvía a la lista y se renovaba otra vez, dejando en
+  // Shalom una guía viva sin caja (01-12-2026: #KP209149, #KP209088, #KP209826).
+  const renewed = Date.parse(String(g.shalom_raw?.renewed_at ?? ""));
+  if (Number.isFinite(renewed) && limaDay(renewed) === limaDay(nowMs)) {
+    return "Ya se renovó hoy: su registro está vigente.";
+  }
   const created = Date.parse(g.created_at ?? "");
+  if (Number.isFinite(created) && limaDay(created) === limaDay(nowMs)) {
+    return "Se creó hoy: su registro sigue vigente.";
+  }
   if (Number.isFinite(created) && nowMs - created > RENEW_WINDOW_DAYS * 86_400_000) {
     return `La guía tiene más de ${RENEW_WINDOW_DAYS} días: revisa primero si la caja sigue en el almacén.`;
   }
