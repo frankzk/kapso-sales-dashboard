@@ -15,7 +15,14 @@ import {
   type RenewableGuide,
 } from "@/app/dashboard/pedidos/shalom-renew-actions";
 
-type RowState = { kind: "waiting" } | { kind: "running" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
+type RowState = { kind: "waiting" } | { kind: "running"; text?: string } | { kind: "ok"; text: string } | { kind: "error"; text: string };
+
+// Shalom limita las solicitudes (503, 01-12-2026): se espera entre guías y,
+// si igual pide esperar, se reintenta la misma guía. Ese 503 no crea nada.
+const PAUSE_MS = 4_000;
+const RATE_LIMIT_WAIT_MS = 30_000;
+const RATE_LIMIT_TRIES = 3;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function fmt(iso: string | null): string {
   if (!iso) return "";
@@ -77,12 +84,20 @@ export function ShalomRenew() {
     if (!queue.length) return;
     setRunning(true);
     setStates((prev) => ({ ...prev, ...Object.fromEntries(queue.map((g) => [g.id, { kind: "waiting" } as RowState])) }));
-    for (const g of queue) {
+    for (const [i, g] of queue.entries()) {
+      if (i > 0) await sleep(PAUSE_MS);
       setStates((prev) => ({ ...prev, [g.id]: { kind: "running" } }));
       let state: RowState;
       try {
-        const res = await renewShalomGuide(g.id);
-        state = "error" in res ? { kind: "error", text: res.error } : { kind: "ok", text: res.notice };
+        let res = await renewShalomGuide(g.id);
+        for (let t = 1; "error" in res && res.retryable && t < RATE_LIMIT_TRIES; t++) {
+          setStates((prev) => ({ ...prev, [g.id]: { kind: "running", text: `Shalom pidió esperar: reintento ${t + 1} de ${RATE_LIMIT_TRIES} en 30 s` } }));
+          await sleep(RATE_LIMIT_WAIT_MS);
+          res = await renewShalomGuide(g.id);
+        }
+        state = "error" in res
+          ? { kind: "error", text: res.retryable ? `${res.error} Vuelve a seleccionarla y pulsa «Renovar» en un par de minutos.` : res.error }
+          : { kind: "ok", text: res.notice };
         if ("error" in res && res.sessionExpired) {
           setStates((prev) => ({ ...prev, [g.id]: state }));
           setSessionMsg(`Se cortó la sesión de Shalom de ${g.storeName}: conéctala y vuelve a pulsar «Renovar».`);
@@ -106,7 +121,8 @@ export function ShalomRenew() {
         <p className="max-w-3xl text-sm text-ink-500">
           Guías creadas desde Kapta cuya caja sigue en el almacén (pendiente de envío). Renovar crea en Shalom una guía nueva con los
           mismos datos y la <strong className="font-semibold text-ink-700">misma clave de recojo</strong>, y la escribe en la misma salida:
-          cambian el número de guía y el código. Después hay que <strong className="font-semibold text-ink-700">reimprimir el rótulo</strong>.
+          cambian el número de guía y el código. Shalom no deja repetir la clave del día anterior: las guías creadas ayer salen con
+          una clave nueva, y la fila lo avisa. Después hay que <strong className="font-semibold text-ink-700">reimprimir el rótulo</strong>.
         </p>
       </header>
 
@@ -186,6 +202,7 @@ export function ShalomRenew() {
                     <p className="text-sm text-ink-500">
                       Guía {g.guideCode} · creada {fmt(g.createdAt)}{g.agency ? ` · ${g.agency}` : ""}
                     </p>
+                    {st?.kind === "running" && st.text && <p className="mt-1 text-sm text-ink-500">{st.text}</p>}
                     {st?.kind === "ok" && <p className="mt-1 text-sm text-ok-fg">Renovada: {st.text}</p>}
                     {st?.kind === "error" && <p className="mt-1 text-sm text-crit-fg">{st.text}</p>}
                   </div>

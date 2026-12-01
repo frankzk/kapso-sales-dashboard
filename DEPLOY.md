@@ -85,6 +85,17 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-12-2026 · Renovar Shalom: clave nueva para las guías de ayer y espera ante el límite (sin migración, MOM §12)
+
+Shalom no deja repetir la clave de recojo del día anterior (422) y limita las solicitudes seguidas (503). Las guías
+creadas ayer se renuevan con una clave nueva (guardada cifrada; la nota avisa si la clienta tenía la anterior), y la
+página espera entre guías y reintenta las que Shalom frenó.
+
+Verificar:
+1. Renovar una guía creada ayer: sale «Clave de recojo NUEVA…» en la fila y en la línea de tiempo; la clave que
+   muestra la salida Shalom es la nueva.
+2. Renovar varias seguidas: un 503 muestra «Shalom pidió esperar: reintento…» y termina renovada.
+
 ### 01-12-2026 · Renovar registros Shalom vencidos (sin migración, MOM §12)
 
 Página nueva `/dashboard/pedidos/shalom-renovar` (botón «Renovar registros Shalom» en el Master, con

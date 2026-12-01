@@ -179,3 +179,45 @@ export function renewCancelNote(oldCode: string, oldCodigo: string | null, newCo
     `y se renovó con la guía ${newCode}. La caja es la misma; reimprime el rótulo.`
   );
 }
+
+// ---------------------------------------------------------------------------
+// La clave de ayer (01-12-2026)
+// ---------------------------------------------------------------------------
+
+/** Fecha de Lima (AAAA-MM-DD) de un instante. */
+function limaDay(ms: number): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Lima", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(ms));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/**
+ * ¿La guía se creó AYER (hora de Lima)? Shalom Pro no deja usar la clave de
+ * recojo del día anterior: «No puede usar la clave del día anterior. Puede
+ * reutilizar claves de días anteriores, excepto la de ayer.» (422, 01-12-2026,
+ * las 27 guías del 30-11). La de anteayer o antes sí se puede repetir.
+ */
+export function keyIsFromYesterday(guideCreatedAt: string | null, nowMs: number): boolean {
+  const created = Date.parse(guideCreatedAt ?? "");
+  if (!Number.isFinite(created)) return false;
+  return limaDay(created) === limaDay(nowMs - 86_400_000);
+}
+
+/** ¿Shalom rechazó la guía por repetir la clave de ayer? */
+export function isYesterdayKeyRejection(message: string | null | undefined): boolean {
+  return /clave del d[ií]a anterior|excepto la de ayer/i.test(message ?? "");
+}
+
+/** ¿Shalom pidió esperar (límite de solicitudes)? No creó nada: se puede reintentar. */
+export function isShalomRateLimit(status: number | null | undefined, message: string | null | undefined): boolean {
+  return status === 429 || status === 503 || /limitando las solicitudes|rate.?limit|too many/i.test(message ?? "");
+}
+
+/** Una clave válida distinta de la que se tenía. */
+export function freshPickupCode(previous: string | null, generate: () => string): string {
+  for (let i = 0; i < 16; i++) {
+    const code = generate();
+    if (code !== previous) return code;
+  }
+  return generate();
+}

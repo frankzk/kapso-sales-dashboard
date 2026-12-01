@@ -11,17 +11,21 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
-import { decryptOrNull } from "@/lib/crypto";
+import { decryptOrNull, encrypt } from "@/lib/crypto";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import { warmShalomLabel } from "@/lib/shalom/label-cache";
 import { SHALOM_ORIGIN } from "@/lib/shalom/origin";
 import { describeShalomError, findCreatedOrder, type ShalomClient } from "@/lib/shalom/client";
 import { clearRejectedSession, clientFor, configurationBlocker, loadStoreShalom, type StoreShalom } from "@/lib/shalom/session";
-import { buildShalomOrderPayload, pickupCodeError } from "@/lib/shalom/draft";
+import { buildShalomOrderPayload, generatePickupCode, pickupCodeError } from "@/lib/shalom/draft";
 import {
   RENEW_CLAIM_MS,
   RENEW_GUIDE_COLUMNS,
+  freshPickupCode,
+  isShalomRateLimit,
+  isYesterdayKeyRejection,
+  keyIsFromYesterday,
   renewBlocker,
   renewCancelNote,
   renewClaimActive,
@@ -116,7 +120,10 @@ export async function listRenewableShalomGuides(): Promise<
  */
 export async function renewShalomGuide(
   shipmentId: string,
-): Promise<{ notice: string; guideCode: string } | { error: string; sessionExpired?: boolean }> {
+): Promise<
+  | { notice: string; guideCode: string; newKey: boolean }
+  | { error: string; sessionExpired?: boolean; retryable?: boolean }
+> {
   const perms = await getMasterPermissions();
   if (!perms.can("shalom.create_guide")) return { error: "Tu rol no permite crear guías Shalom." };
   const userId = await currentUser();
@@ -157,10 +164,13 @@ export async function renewShalomGuide(
     admin.from("shalom_pickup_keys").select("key_enc").eq("order_id", orderId).maybeSingle(),
   ]);
 
-  const pickupCode = key?.key_enc ? decryptOrNull(key.key_enc as string) : null;
-  if (pickupCode && pickupCodeError(pickupCode)) {
+  const savedKey = key?.key_enc ? decryptOrNull(key.key_enc as string) : null;
+  if (savedKey && pickupCodeError(savedKey)) {
     return { error: "La clave de recojo guardada no es válida para Shalom: renueva esta guía desde el pedido." };
   }
+  // La misma clave, salvo que la guía sea de AYER: Shalom no deja repetir la
+  // clave del día anterior (MOM §12). Entonces se genera una nueva de entrada.
+  let pickupCode = savedKey && keyIsFromYesterday(guide.created_at, now) ? freshPickupCode(savedKey, () => generatePickupCode()) : savedKey;
   const input = renewalDraftInput({
     guide,
     created: ((created as { payload?: CreatedGuidePayload } | null)?.payload ?? null) as CreatedGuidePayload | null,
@@ -171,6 +181,7 @@ export async function renewShalomGuide(
   if (!input.ok) return { error: input.error };
   const built = buildShalomOrderPayload(input.input);
   if (!built.ok) return { error: `${built.errors.join(" ")} Renueva esta guía desde el pedido.` };
+  let payload = built.payload;
 
   const made = clientFor(s);
   if (!made.sessionReady) {
@@ -200,7 +211,18 @@ export async function renewShalomGuide(
   let result: ShalomOrderResult | null = null;
   let recovered = false;
   try {
-    result = await client.createOrder(built.payload);
+    try {
+      result = await client.createOrder(payload);
+    } catch (first) {
+      // Shalom no deja repetir la clave de ayer y su 422 no creó nada: se
+      // reintenta UNA vez con una clave nueva (MOM §12).
+      if (!(first instanceof ShalomApiError && first.status === 422 && isYesterdayKeyRejection(describeShalomError(first)))) throw first;
+      pickupCode = freshPickupCode(savedKey, () => generatePickupCode());
+      const again = buildShalomOrderPayload({ ...input.input, pickupCode });
+      if (!again.ok) throw first;
+      payload = again.payload;
+      result = await client.createOrder(payload);
+    }
   } catch (err) {
     if (err instanceof ShalomTimeoutError) {
       // Sin respuesta la guía puede existir igual: se busca, no se reintenta. La
@@ -212,7 +234,7 @@ export async function renewShalomGuide(
       );
       try {
         const orders = (await client.recentOrders()).filter((o) => !known.has(String(o.guia ?? "").trim()));
-        const found = findCreatedOrder(orders, { document: built.payload.receiver.document, pickupCode: built.payload.pickup_code });
+        const found = findCreatedOrder(orders, { document: payload.receiver.document, pickupCode: payload.pickup_code });
         if (found?.guia) {
           result = {
             guia: String(found.guia),
@@ -238,6 +260,9 @@ export async function renewShalomGuide(
         await clearRejectedSession(admin, guide.store_id, s);
         return { error: describeShalomError(err), sessionExpired: true };
       }
+      if (isShalomRateLimit(shalomErr?.status, describeShalomError(err))) {
+        return { error: "Shalom pidió esperar (límite de solicitudes); no creó nada.", retryable: true };
+      }
       return { error: `Shalom no creó la guía nueva: ${describeShalomError(err)}` };
     }
   }
@@ -258,6 +283,25 @@ export async function renewShalomGuide(
     return {
       error: `La guía nueva SÍ se creó en Shalom (${newCode}${result.codigo ? ` / ${result.codigo}` : ""}) pero no se pudo guardar en la salida de ${guide.order_name ?? oldCode}${updated.error ? `: ${updated.error.message}` : ""}. Anótala y regístrala como guía manual.`,
     };
+  }
+
+  // Clave nueva (la de ayer no se puede repetir): se guarda cifrada en su
+  // tabla, como al crear. Si la clienta ya tenía la anterior, hay que avisarle.
+  const newKey = payload.pickup_code !== savedKey;
+  let keyNote = "";
+  if (newKey) {
+    const keyWrite = await admin.from("shalom_pickup_keys").upsert(
+      { order_id: orderId, store_id: guide.store_id, key_enc: encrypt(payload.pickup_code), created_by: userId, replaced_at: nowIso, replaced_by: userId },
+      { onConflict: "order_id" },
+    );
+    const [{ data: viewed }, { data: shares }] = await Promise.all([
+      admin.from("order_events").select("id").eq("order_id", orderId).in("kind", ["key_view", "key_shared"]).limit(1),
+      admin.from("pickup_key_shares").select("id").eq("order_id", orderId).limit(1),
+    ]);
+    const given = Boolean((viewed ?? []).length || (shares ?? []).length);
+    keyNote = keyWrite.error
+      ? ` ATENCIÓN: la clave nueva NO se pudo guardar (${keyWrite.error.message}); regístrala desde la salida Shalom con la clave que muestra Shalom Pro.`
+      : ` Clave de recojo NUEVA: Shalom no deja repetir la del día anterior.${given ? " La clienta ya tenía la anterior: avísale la clave nueva." : ""}`;
   }
 
   const createdPayload = (created as { payload?: Record<string, unknown> } | null)?.payload ?? {};
@@ -286,7 +330,9 @@ export async function renewShalomGuide(
       shipment_id: guide.id,
       note:
         `Guía Shalom renovada${recovered ? " (recuperada tras un corte de conexión)" : ""}: reemplaza a ${oldCode}, cuyo registro venció.` +
-        ` Mismos datos y misma clave de recojo.${guide.agency_branch ? ` Destino: ${guide.agency_branch}.` : ""}`,
+        (newKey ? " Mismos datos." : " Mismos datos y misma clave de recojo.") +
+        (guide.agency_branch ? ` Destino: ${guide.agency_branch}.` : "") +
+        keyNote,
       // Los mismos campos que el `guide_created` original: así una guía renovada
       // se puede volver a renovar. La clave nunca va en la línea de tiempo.
       payload: {
@@ -297,6 +343,7 @@ export async function renewShalomGuide(
         ose_id: typeof result.ose_id === "number" ? result.ose_id : null,
         renueva: oldCode,
         recovered,
+        clave_nueva: newKey,
       },
     },
   ]);
@@ -307,6 +354,7 @@ export async function renewShalomGuide(
 
   return {
     guideCode: newCode,
-    notice: `${guide.order_name ?? ""}: ${oldCode} → ${newCode}${result.codigo ? ` · código ${result.codigo}` : ""}.`,
+    newKey,
+    notice: `${guide.order_name ?? ""}: ${oldCode} → ${newCode}${result.codigo ? ` · código ${result.codigo}` : ""}.${keyNote}`,
   };
 }

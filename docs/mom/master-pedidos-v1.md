@@ -13948,7 +13948,25 @@ vincula nada: se hace al confirmar «Vincular guía externa», por el mismo cami
      aunque el corte no sea exacto, la persona ya existe en la cuenta y Shalom
      la reconoce por el documento.
   2. **Misma clave de recojo** (decisión del owner): la de `shalom_pickup_keys`,
-     que no se toca. La clienta no recibe una clave nueva.
+     que no se toca. La clienta no recibe una clave nueva. **Salvo la de
+     ayer** (01-12-2026): Shalom Pro rechaza con 422 «No puede usar la clave
+     del día anterior. Puede reutilizar claves de días anteriores, excepto la
+     de ayer.». Las 27 guías del 30-11 fallaron así; las 28 del 29-11 y antes
+     se renovaron con su clave. Ahora una guía creada ayer (hora de Lima,
+     `keyIsFromYesterday`) sale directo con una clave nueva distinta de la
+     anterior, y si Shalom igual rechaza por la clave
+     (`isYesterdayKeyRejection`) se reintenta **una vez** con otra: ese 422 no
+     creó nada. La clave nueva se guarda cifrada en `shalom_pickup_keys`
+     (`replaced_at`), el `guide_created` lo dice («Clave de recojo NUEVA…») con
+     `payload.clave_nueva`, y si la clienta ya tenía la anterior (`key_view`,
+     `key_shared` o `pickup_key_shares`) agrega «avísale la clave nueva». La
+     clave nunca va en la nota.
+  2b. **Límite de solicitudes.** Shalom contesta 503 «está limitando las
+     solicitudes» cuando se le piden muchas seguidas (01-12-2026). Ese 503 no
+     crea nada: la acción suelta la reserva y devuelve `retryable`. La página
+     espera 4 s entre guías y, ante un 503 o 429, reintenta la misma guía hasta
+     3 veces con 30 s entre intentos; si sigue, la deja en error para volver a
+     seleccionarla.
   3. **Reserva** antes de crear: `shalom_raw.renewing_at` durante 10 minutos,
      con una escritura condicional; dos personas no crean dos guías.
   4. **Crea en Shalom.** Si Shalom no responde, se busca la guía en el listado

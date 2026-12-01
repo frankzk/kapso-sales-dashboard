@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { buildShalomOrderPayload } from "@/lib/shalom/draft";
 import {
   RENEW_CLAIM_MS,
+  freshPickupCode,
+  isShalomRateLimit,
+  isYesterdayKeyRejection,
+  keyIsFromYesterday,
   renewBlocker,
   renewCancelNote,
   renewClaimActive,
@@ -135,4 +139,42 @@ describe("renewedGuidePatch", () => {
 
 it("la nota dice qué guía reemplaza y pide reimprimir", () => {
   expect(renewCancelNote("1", "AB", "2")).toMatch(/1 \(código AB\).*guía 2.*reimprime/);
+});
+
+describe("la clave de ayer", () => {
+  // 01-12-2026 08:00 de Lima.
+  const now = Date.parse("2026-12-01T13:00:00Z");
+
+  it("reconoce una guía creada ayer en hora de Lima", () => {
+    expect(keyIsFromYesterday("2026-11-30T23:48:00Z", now)).toBe(true); // 30/11 18:48 Lima
+    expect(keyIsFromYesterday("2026-12-01T03:00:00Z", now)).toBe(true); // 30/11 22:00 Lima
+  });
+
+  it("la de anteayer o de hoy no es de ayer", () => {
+    expect(keyIsFromYesterday("2026-11-29T23:53:00Z", now)).toBe(false); // 29/11 18:53 Lima
+    expect(keyIsFromYesterday("2026-12-01T12:00:00Z", now)).toBe(false);
+    expect(keyIsFromYesterday(null, now)).toBe(false);
+  });
+
+  it("reconoce el rechazo de Shalom", () => {
+    expect(
+      isYesterdayKeyRejection(
+        "Shalom rechazó la solicitud (422): Shalom Pro: No puede usar la clave del día anterior. Puede reutilizar claves de días anteriores, excepto la de ayer.",
+      ),
+    ).toBe(true);
+    expect(isYesterdayKeyRejection("El teléfono no es válido")).toBe(false);
+  });
+
+  it("genera una clave distinta de la anterior", () => {
+    const seq = ["2749", "2749", "3816"];
+    expect(freshPickupCode("2749", () => seq.shift() as string)).toBe("3816");
+  });
+});
+
+describe("isShalomRateLimit", () => {
+  it("el 503 de límite se puede reintentar; un 422 no", () => {
+    expect(isShalomRateLimit(503, "Shalom está limitando las solicitudes en este momento")).toBe(true);
+    expect(isShalomRateLimit(429, "")).toBe(true);
+    expect(isShalomRateLimit(422, "No puede usar la clave del día anterior")).toBe(false);
+  });
 });
