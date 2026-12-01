@@ -13922,6 +13922,56 @@ guía única, otras salidas vivas y guía no reconocida. Abrirlo no crea, anula 
 vincula nada: se hace al confirmar «Vincular guía externa», por el mismo camino
 único descrito arriba. «Abrir Shalom» conserva la entrada a creación por API.
 
+#### Renovar registros Shalom vencidos (decidido el 01-12-2026)
+
+- **El caso.** El 30-11-2026 Shalom estuvo sin sistema y las preguías creadas
+  por API que esperaban en el almacén no se pudieron dejar en agencia: su
+  registro venció. Medido el 01-12: 54 guías por API en «pendiente de envío»
+  creadas el 29 y 30-11 (Kenku y Aurela), todas con los datos para recrearlas.
+  La caja sigue armada y rotulada; lo que caducó es el registro en Shalom.
+- **Dónde.** Master de Pedidos → «Renovar registros Shalom»
+  (`/dashboard/pedidos/shalom-renovar`), solo con `shalom.create_guide`. Lista
+  las guías **creadas por API** (`created_via = shalom_pro_api`), **vivas**
+  (`pendiente`) y **pendientes de envío**, de los últimos **7 días**
+  (`renewBlocker`, `lib/shalom/renew.ts`). Las más antiguas no se ofrecen —se
+  cuenta cuántas son—: llevan más de una semana y primero hay que mirar si la
+  caja sigue en el almacén. Las de pro.shalom.pe se renuevan allá y se
+  registran con «Ya la creé en Shalom Pro». Una caja que ya se dejó en agencia
+  no venció y no se renueva.
+- **Qué hace, una guía por llamada** (`renewShalomGuide`): Shalom tarda hasta
+  2 minutos por creación y un POST no se reintenta a ciegas, así que la página
+  las recorre de una en una y deja el resultado en cada fila.
+  1. **Mismos datos**: agencia de destino, paquete, cantidad, pagador,
+     declaración y vía (aérea o terrestre) del payload del `guide_created`
+     original; documento del borrador (`shalom_order_drafts`); destinatario y
+     teléfono de la salida. El nombre se corta en tres con `splitReceiverName`:
+     aunque el corte no sea exacto, la persona ya existe en la cuenta y Shalom
+     la reconoce por el documento.
+  2. **Misma clave de recojo** (decisión del owner): la de `shalom_pickup_keys`,
+     que no se toca. La clienta no recibe una clave nueva.
+  3. **Reserva** antes de crear: `shalom_raw.renewing_at` durante 10 minutos,
+     con una escritura condicional; dos personas no crean dos guías.
+  4. **Crea en Shalom.** Si Shalom no responde, se busca la guía en el listado
+     por documento y clave **descartando la vieja** (tiene los mismos); si no
+     aparece, no se reintenta y la reserva queda hasta revisar pro.shalom.pe.
+  5. **Misma salida**: la fila de `shipments` cambia número, código, serie y
+     OSE, y el rastreo empieza de cero (racha de «no encontrada», último
+     reporte y estado reportado en blanco); preparación y custodia no se tocan.
+     La guía vieja queda en `shalom_raw.renewed_from`. La escritura exige el
+     número viejo; si falla, el error lleva la guía nueva para registrarla a
+     mano.
+  6. **La vieja no se borra en Shalom**: ya venció, y buscarla en el listado
+     para borrarla cuesta minutos por guía.
+  7. Línea de tiempo: `guide_cancelled` de la vieja («Registro Shalom vencido:
+     la guía … no se dejó en agencia a tiempo y se renovó con la guía … La caja
+     es la misma; reimprime el rótulo.», `payload.motivo = registro_vencido`) y
+     `guide_created` de la nueva («Guía Shalom renovada: reemplaza a …»), con
+     los mismos campos del original y `payload.renueva`, para poder renovarla
+     otra vez. La clave nunca va en la línea de tiempo.
+  8. Se pide el rótulo nuevo a Shalom en segundo plano; hay que reimprimirlo.
+- **Sesión.** Sin sesión de Shalom activa la página ofrece «Conectar con
+  Shalom» por tienda; si la sesión se corta a mitad, se detiene y lo dice.
+
 #### Por qué «Crear guía» no se deja pulsar (decidido el 06-11-2026)
 
 - **El caso.** #KP202968: adelanto de S/ 30 por Yape validado

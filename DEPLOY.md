@@ -85,6 +85,18 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-12-2026 · Renovar registros Shalom vencidos (sin migración, MOM §12)
+
+Página nueva `/dashboard/pedidos/shalom-renovar` (botón «Renovar registros Shalom» en el Master, con
+`shalom.create_guide`). Renueva las preguías por API pendientes de envío de los últimos 7 días: guía nueva en
+Shalom con los mismos datos y la misma clave, escrita en la misma salida.
+
+Verificar:
+1. La página lista las guías por API «pendiente de envío» de los últimos 7 días, por tienda, con su sesión.
+2. Renovar una: la fila del pedido muestra la guía nueva, la clave de recojo es la misma y la línea de tiempo
+   tiene «Registro Shalom vencido…» y «Guía Shalom renovada…».
+3. Reimprimir el rótulo desde Rótulos: sale con el número nuevo.
+
 ### 30-11-2026 · Master: chapa «Adelanto por web» al lado del código (0360, MOM §38.19)
 
 **Migración 0360** (`db/migrations/0360_order_master_web_advance.sql`), a mano, **antes del código**:

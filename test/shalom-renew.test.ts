@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import { buildShalomOrderPayload } from "@/lib/shalom/draft";
+import {
+  RENEW_CLAIM_MS,
+  renewBlocker,
+  renewCancelNote,
+  renewClaimActive,
+  renewalDraftInput,
+  renewedGuidePatch,
+  type RenewGuideRow,
+} from "@/lib/shalom/renew";
+
+const NOW = Date.parse("2026-12-01T02:00:00Z");
+
+function guide(over: Partial<RenewGuideRow> = {}): RenewGuideRow {
+  return {
+    id: "s1",
+    store_id: "st",
+    order_id: "o1",
+    order_name: "#KP1",
+    courier: "shalom",
+    guide_code: "106067544",
+    created_at: "2026-11-30T20:00:00Z",
+    created_via: "shalom_pro_api",
+    delivery_status: "pendiente",
+    pickup_state: "pendiente_de_envio",
+    customer_name: "Ana María Pérez Gómez",
+    customer_phone: "51987654321",
+    agency_branch: "Arequipa Centro",
+    shalom_codigo: "AB12",
+    shalom_serie: "S1",
+    shalom_ose_id: 77,
+    shalom_raw: { guia: "106067544" },
+    ...over,
+  };
+}
+
+const CREATED = { destiny_terminal_id: 120, product_id: 1096, quantity: 1, payer: "sender", declaracion_jurada: "ropa", aereo: true };
+const DRAFT = { document_type: "DNI", document: "45678912" };
+
+describe("renewBlocker", () => {
+  it("deja renovar una guía por API pendiente de envío y reciente", () => {
+    expect(renewBlocker(guide(), NOW)).toBeNull();
+  });
+
+  it("no renueva una caja que ya se dejó en agencia", () => {
+    expect(renewBlocker(guide({ pickup_state: "registrado_en_agencia" }), NOW)).toMatch(/no venció/);
+    expect(renewBlocker(guide({ delivery_status: "entregado" }), NOW)).toMatch(/no venció/);
+  });
+
+  it("no renueva guías de pro.shalom.pe ni de otro courier", () => {
+    expect(renewBlocker(guide({ created_via: "shalom_pro_manual" }), NOW)).toMatch(/pro\.shalom\.pe/);
+    expect(renewBlocker(guide({ courier: "olva" }), NOW)).toMatch(/Shalom/);
+  });
+
+  it("no ofrece guías de más de una semana", () => {
+    expect(renewBlocker(guide({ created_at: "2026-11-20T00:00:00Z" }), NOW)).toMatch(/7 días/);
+  });
+});
+
+describe("renewClaimActive", () => {
+  it("bloquea mientras la marca es reciente y la suelta al vencer", () => {
+    expect(renewClaimActive({ renewing_at: new Date(NOW - 60_000).toISOString() }, NOW)).toBe(true);
+    expect(renewClaimActive({ renewing_at: new Date(NOW - RENEW_CLAIM_MS - 1).toISOString() }, NOW)).toBe(false);
+    expect(renewClaimActive(null, NOW)).toBe(false);
+  });
+});
+
+describe("renewalDraftInput", () => {
+  it("rehace el payload original con la misma clave", () => {
+    const res = renewalDraftInput({ guide: guide(), created: CREATED, draft: DRAFT, originTerminalId: 5, pickupCode: "2749" });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const built = buildShalomOrderPayload(res.input);
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.payload).toMatchObject({
+      origin_terminal_id: 5,
+      destiny_terminal_id: 120,
+      product_id: 1096,
+      quantity: 1,
+      payer: "sender",
+      declaracion_jurada: "ropa",
+      aereo: true,
+      pickup_code: "2749",
+      receiver: { document_type: "DNI", document: "45678912", name: "Ana María", last_name: "Pérez", sur_name: "Gómez", phone: 987654321 },
+    });
+  });
+
+  it("mantiene la vía terrestre si la original no voló", () => {
+    const res = renewalDraftInput({ guide: guide(), created: { ...CREATED, aereo: false }, draft: DRAFT, originTerminalId: 5, pickupCode: "2749" });
+    expect(res.ok && res.input.aereo).toBe(false);
+  });
+
+  it("se niega sin los datos de la guía original, el documento o la clave", () => {
+    expect(renewalDraftInput({ guide: guide(), created: null, draft: DRAFT, originTerminalId: 5, pickupCode: "2749" }).ok).toBe(false);
+    expect(renewalDraftInput({ guide: guide(), created: { ...CREATED, product_id: null }, draft: DRAFT, originTerminalId: 5, pickupCode: "2749" }).ok).toBe(false);
+    expect(renewalDraftInput({ guide: guide(), created: CREATED, draft: null, originTerminalId: 5, pickupCode: "2749" }).ok).toBe(false);
+    expect(renewalDraftInput({ guide: guide(), created: CREATED, draft: DRAFT, originTerminalId: 5, pickupCode: null }).ok).toBe(false);
+  });
+});
+
+describe("renewedGuidePatch", () => {
+  it("cambia número y código en la misma salida y reinicia el rastreo", () => {
+    const patch = renewedGuidePatch(guide(), { guia: "107000001", codigo: "ZZ99", serie: "S2", ose_id: 88 }, "2026-12-01T02:00:00.000Z", "u1");
+    expect(patch).toMatchObject({
+      guide_code: "107000001",
+      shalom_codigo: "ZZ99",
+      shalom_serie: "S2",
+      shalom_ose_id: 88,
+      shalom_not_found_count: 0,
+      shalom_not_found_since: null,
+      last_report_at: null,
+    });
+    expect((patch.shalom_raw as { renewed_from: unknown[] }).renewed_from).toEqual([
+      { guia: "106067544", codigo: "AB12", at: "2026-12-01T02:00:00.000Z" },
+    ]);
+    // No toca la preparación ni la custodia: la caja ya estaba lista.
+    expect(patch).not.toHaveProperty("preparation_state");
+    expect(patch).not.toHaveProperty("custody_state");
+    expect(patch).not.toHaveProperty("renewing_at");
+  });
+
+  it("acumula la historia si se renueva dos veces", () => {
+    const first = renewedGuidePatch(guide(), { guia: "2" }, "t1", "u");
+    const second = renewedGuidePatch(
+      guide({ guide_code: "2", shalom_codigo: null, shalom_raw: first.shalom_raw as Record<string, unknown> }),
+      { guia: "3" },
+      "t2",
+      "u",
+    );
+    expect((second.shalom_raw as { renewed_from: { guia: string }[] }).renewed_from.map((r) => r.guia)).toEqual(["106067544", "2"]);
+  });
+});
+
+it("la nota dice qué guía reemplaza y pide reimprimir", () => {
+  expect(renewCancelNote("1", "AB", "2")).toMatch(/1 \(código AB\).*guía 2.*reimprime/);
+});
