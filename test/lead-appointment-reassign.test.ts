@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appointmentLockMessage,
   cleanReassignReason,
@@ -120,7 +120,12 @@ const ROSS = "00000000-0000-0000-0000-000000000002";
 const JESSICA = "00000000-0000-0000-0000-000000000003";
 
 describe("acción de reasignar (servidor)", () => {
+  // Los avisos dicen «hoy», «mañana» o la fecha según el día en que corren:
+  // se fija el reloj en NOW (28-11) para que la prueba no venza el 1-12.
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     vi.clearAllMocks();
     mocks.claims.mockResolvedValue({ data: { claims: { sub: "coordinadora" } } });
     mocks.visible.mockResolvedValue({ data: { id: LEAD, store_id: "store", next_followup_at: "2026-12-02T18:12:00.000Z" } });
@@ -174,7 +179,12 @@ describe("acción de reasignar (servidor)", () => {
 });
 
 describe("toma puntual: ofrece reasignar solo a quien puede", () => {
+  // Los avisos dicen «hoy», «mañana» o la fecha según el día en que corren:
+  // se fija el reloj en NOW (28-11) para que la prueba no venza el 1-12.
+  afterEach(() => vi.useRealTimers());
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
     vi.clearAllMocks();
     mocks.claims.mockResolvedValue({ data: { claims: { sub: "coordinadora" } } });
     mocks.visible.mockResolvedValue({ data: { id: LEAD } });
