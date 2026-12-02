@@ -218,8 +218,8 @@ export function apiGuideReceivedBack(guide: RecoveryGuideLike): boolean {
  * Solo el RECHAZO: los dos canales automáticos de la recuperación (WhatsApp y
  * el agente de voz) y el reintento automático de Lima lo excluyen, así que abrir
  * la ventana antes no hace que nadie llame ni cree una guía sola. «No contestó»
- * y «cancelado» que vuelven siguen esperando a que Aliclik anule (decisión
- * pendiente: el agente de voz sí los llamaría antes).
+ * y «cancelado» que vuelven esperan a que Aliclik anule en provincia; en Lima
+ * ya no (owner, 02-12-2026, `aliclikNoEntregaVuelveLima`).
  */
 export function aliclikRefusedReturning(guide: RecoveryGuideLike): boolean {
   if ((guide.courier ?? "").trim().toLowerCase() !== "aliclik") return false;
@@ -233,13 +233,44 @@ export function aliclikRefusedReturning(guide: RecoveryGuideLike): boolean {
 }
 
 /**
+ * ¿Aliclik ya reportó que la clienta NO CONTESTÓ (o que se canceló) y el
+ * paquete VUELVE, en LIMA? (owner, 02-12-2026, #KP143496: «¿por qué no me deja
+ * reprogramar con otro courier? si ya Aliclik lo marcó como no responde»)
+ *
+ * #KP143496: `NOT_RESPOND · STORE_CENTRAL` desde el 01-12, la guía seguía
+ * `pendiente` y el pedido «En tránsito»; Repro Lima respondía «La guía de
+ * Aliclik sigue viva: la trabaja ese courier». La recuperación solo se abría
+ * cuando Aliclik anulaba la guía, unos nueve días después (mediana). Era la
+ * decisión pendiente del 05-11-2026 (`aliclikRefusedReturning`), y chocaba con
+ * la salida activa del 23-11-2026: «si ya reportaron que el cliente no
+ * contesta… ya no es activa».
+ *
+ * SOLO LIMA (owner, 02-12-2026: «Aplícalo solo a Lima»). En Lima el pedido pasa
+ * a «Por reprogramar Lima» sin esperar la anulación; en provincia sigue
+ * esperándola como antes. La etiqueta es la misma del rechazo que vuelve
+ * (`etiquetaDiceVuelveSinEntregar`): un fallo definitivo con el paquete de
+ * vuelta (`TO_RETURN`) o ya en el almacén central (`STORE_CENTRAL`). De 1.744
+ * pedidos que llegaron así al almacén central (120 días al 05-11-2026), ninguno
+ * se entregó después. «No contestó» con el paquete todavía en el motorizado
+ * (`NOT_RESPOND · PICKED`) no entra: puede volver a intentarlo.
+ */
+export function aliclikNoEntregaVuelveLima(guide: RecoveryGuideLike, operation: string | null | undefined): boolean {
+  if (operation !== "lima") return false;
+  if ((guide.courier ?? "").trim().toLowerCase() !== "aliclik") return false;
+  if (guide.delivery_status !== "pendiente" && guide.delivery_status !== "en_ruta") return false;
+  return etiquetaDiceVuelveSinEntregar(guide.reported_status);
+}
+
+/**
  * La guía no entregó y su paquete todavía vuelve —o ya volvió y el courier no
  * se enteró—, así que sigue `en_ruta` sin que nadie la trabaje: el `RETURNING`
- * de Tanders, la Devolución de Swayp, el rechazo de Aliclik que vuelve, o la
- * caja ya escaneada en el almacén.
+ * de Tanders, la Devolución de Swayp, el rechazo de Aliclik que vuelve (y en
+ * Lima, cualquier no entrega de Aliclik que vuelve), o la caja ya escaneada en
+ * el almacén.
  */
-function liveGuideFailed(guide: RecoveryGuideLike): boolean {
-  return tandersGuideFailed(guide) || swaypGuideFailed(guide) || aliclikRefusedReturning(guide) || apiGuideReceivedBack(guide);
+function liveGuideFailed(guide: RecoveryGuideLike, operation?: string | null): boolean {
+  return tandersGuideFailed(guide) || swaypGuideFailed(guide) || aliclikRefusedReturning(guide) ||
+    aliclikNoEntregaVuelveLima(guide, operation) || apiGuideReceivedBack(guide);
 }
 
 /**
@@ -297,9 +328,21 @@ export function guideAnnulledBeforeDispatch(guide: RecoveryGuideLike): boolean {
   return guide.delivery_status === "anulado" && !guide.dispatched_at && !guide.returned_at;
 }
 
-/** ¿Esta guía abre la recuperación del pedido? Cualquier courier que no entregó. */
-export function guideFailedAfterDispatch(guide: RecoveryGuideLike): boolean {
-  return aliclikGuideFailedAfterDispatch(guide) || liveGuideFailed(guide) || guideAnnulledAfterDispatch(guide);
+/**
+ * ¿Esta guía abre la recuperación del pedido? Cualquier courier que no entregó.
+ * Con `operation = "lima"` cuenta también la no entrega de Aliclik que vuelve
+ * (`aliclikNoEntregaVuelveLima`); sin operación, la regla de provincia.
+ */
+export function guideFailedAfterDispatch(guide: RecoveryGuideLike, operation?: string | null): boolean {
+  return aliclikGuideFailedAfterDispatch(guide) || liveGuideFailed(guide, operation) || guideAnnulledAfterDispatch(guide);
+}
+
+/**
+ * `guideFailedAfterDispatch` para lo que solo trabaja pedidos de Lima: Repro
+ * Lima, la cola de Grupo GF y sus reintentos (owner, 02-12-2026).
+ */
+export function guideFailedAfterDispatchLima(guide: RecoveryGuideLike): boolean {
+  return guideFailedAfterDispatch(guide, "lima");
 }
 
 /**
@@ -321,12 +364,12 @@ export function guideClosedAt(guide: RecoveryGuideLike): string | null {
  * SALIDA del intento fallido, que es fija y es anterior al fallo: la ventana se
  * cuenta de más, nunca de menos, y no salta al llegar la caja (`returned_at`).
  */
-export function guideFailedAt(guide: RecoveryGuideLike): string | null {
+export function guideFailedAt(guide: RecoveryGuideLike, operation?: string | null): string | null {
   // Swayp igual: su barrido sella `swayp_synced_at` —y con él `updated_at`— en
   // cada pasada, y la Devolución confirmada llega días después de la Devolución.
   // La anulada después de salir, igual: Tanders no sella `closed_at` y su
   // barrido reescribe `updated_at`; la salida es fija.
-  if (liveGuideFailed(guide) || guideAnnulledAfterDispatch(guide)) return guide.dispatched_at ?? guideClosedAt(guide);
+  if (liveGuideFailed(guide, operation) || guideAnnulledAfterDispatch(guide)) return guide.dispatched_at ?? guideClosedAt(guide);
   return guideClosedAt(guide);
 }
 
@@ -348,14 +391,14 @@ export function recoveryWindowDaysFor(
  * una Fenix entregada que Envíos listaba como «Anulado · Reproprovincia»
  * mientras el Master, con razón, los daba por entregados.
  */
-function recoveryApplies(guides: readonly RecoveryGuideLike[]): boolean {
+function recoveryApplies(guides: readonly RecoveryGuideLike[], operation?: string | null): boolean {
   // Una guía de Tanders o de Swayp que VUELVE sigue `en_ruta` —el paquete no ha
   // llegado—, pero ya no lleva ninguna gestión: es justo la que abre la
   // recuperación.
   return !guides.some(
     (g) =>
       g.delivery_status === "entregado" ||
-      ((g.delivery_status === "pendiente" || g.delivery_status === "en_ruta") && !liveGuideFailed(g)),
+      ((g.delivery_status === "pendiente" || g.delivery_status === "en_ruta") && !liveGuideFailed(g, operation)),
   );
 }
 
@@ -379,17 +422,19 @@ export function recoveryWindow(
   events: readonly RecoveryEventLike[],
   nowIso: string,
   windowDays: number = RECOVERY_DEFAULT_MAX_DAYS,
+  /** La operación del pedido: con `"lima"` cuenta la no entrega de Aliclik que vuelve (02-12-2026). */
+  operation?: string | null,
 ): RecoveryWindow | null {
   if (events.some((e) => e.kind === RECOVERY_DISCARDED_KIND)) return null;
-  if (!recoveryApplies(guides)) return null;
-  const failed = guides.filter((g) => guideFailedAfterDispatch(g) || guideAnnulledBeforeDispatch(g));
+  if (!recoveryApplies(guides, operation)) return null;
+  const failed = guides.filter((g) => guideFailedAfterDispatch(g, operation) || guideAnnulledBeforeDispatch(g));
   if (!failed.length) return null;
   // La más reciente: si hubo dos intentos con Aliclik, la ventana corre desde
   // el último cierre, no desde el primero. Y con la ventana de SU courier.
   let guide = failed[0]!;
-  let closedAt = guideFailedAt(guide);
+  let closedAt = guideFailedAt(guide, operation);
   for (const g of failed) {
-    const at = guideFailedAt(g);
+    const at = guideFailedAt(g, operation);
     if (at && (!closedAt || at > closedAt)) {
       guide = g;
       closedAt = at;
@@ -399,7 +444,7 @@ export function recoveryWindow(
   const deadline = addDays(closedAt, recoveryWindowDaysFor(guide, windowDays));
   // La anulada antes de salir solo cuenta con su ventana abierta (17-11-2026):
   // vencida, el pedido sigue «Anulado y cerrado» como antes, sin pasar a Por cerrar.
-  if (!guideFailedAfterDispatch(guide) && nowIso > deadline) return null;
+  if (!guideFailedAfterDispatch(guide, operation) && nowIso > deadline) return null;
   return {
     guide,
     closedAt,
@@ -408,7 +453,9 @@ export function recoveryWindow(
     // pero su ventana no vence mientras Aliclik no cierre la guía: la de la
     // tienda se cuenta desde ese cierre (`closed_at`), y en Provincia son 7
     // días que una salida de hace dos semanas ya habría gastado antes de abrir.
-    expired: nowIso > deadline && !aliclikRefusedReturning(guide),
+    // La no entrega de Aliclik que vuelve en Lima, igual (02-12-2026): AUTOECOM
+    // reprograma la misma caja durante semanas (#KP143496 salió el 01-11).
+    expired: nowIso > deadline && !aliclikRefusedReturning(guide) && !aliclikNoEntregaVuelveLima(guide, operation),
     // Decide la MISMA guía que ancla la ventana, la del último intento: si el
     // cliente primero no contestó y después lo rechazó en la puerta, lo que
     // cuenta es cómo terminó la última vez.
@@ -422,8 +469,9 @@ export function recoveryActive(
   events: readonly RecoveryEventLike[],
   nowIso: string,
   windowDays?: number,
+  operation?: string | null,
 ): RecoveryWindow | null {
-  const w = recoveryWindow(guides, events, nowIso, windowDays);
+  const w = recoveryWindow(guides, events, nowIso, windowDays, operation);
   return w && !w.expired ? w : null;
 }
 
@@ -471,14 +519,15 @@ export function recoveryOutcome(
   events: readonly RecoveryEventLike[],
   nowIso: string,
   windowDays?: number,
+  operation?: string | null,
 ): RecoveryKind | null {
-  if (!recoveryApplies(guides)) return null;
-  if (!guides.some(guideFailedAfterDispatch)) return null;
+  if (!recoveryApplies(guides, operation)) return null;
+  if (!guides.some((g) => guideFailedAfterDispatch(g, operation))) return null;
   // El descarte se mira DESPUÉS de saber que era recuperable: un evento suelto
   // sobre un pedido que nunca lo fue no convierte una guía cualquiera en
   // «descartada».
   if (events.some((e) => e.kind === RECOVERY_DISCARDED_KIND)) return "descartada";
-  const w = recoveryWindow(guides, events, nowIso, windowDays);
+  const w = recoveryWindow(guides, events, nowIso, windowDays, operation);
   if (!w) return null;
   if (!w.expired) return "activa";
   return expiredRecoveryKind(w);

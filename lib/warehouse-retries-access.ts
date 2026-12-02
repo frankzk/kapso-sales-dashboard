@@ -20,7 +20,7 @@ import { courierRowsByIds } from "@/lib/courier-flow";
 import { limaClock, nextDay, sameDayCutoffLabel, sameDayCutoffMinute } from "@/lib/grupo-gf-courier";
 import { loadReproLima, REPRO_NO_STORES, type ReproScope } from "@/lib/repro-lima-access";
 import { REPRO_CASE_COLUMNS, type ReproCaseRow } from "@/lib/repro-lima-program";
-import { guideFailedAfterDispatch } from "@/lib/reproprovincia";
+import { guideFailedAfterDispatchLima } from "@/lib/reproprovincia";
 import { sameCourier } from "@/lib/shipment-output";
 import {
   emptyWarehouseRetries,
@@ -351,7 +351,7 @@ function failedSinceAgreement(
       Boolean(s.returned_at) ||
       s.custody_state === "retorno" ||
       s.custody_state === "devuelto" ||
-      guideFailedAfterDispatch({ ...s, courier: s.courier ?? "", delivery_status: s.delivery_status ?? "" });
+      guideFailedAfterDispatchLima({ ...s, courier: s.courier ?? "", delivery_status: s.delivery_status ?? "" });
   });
 }
 
