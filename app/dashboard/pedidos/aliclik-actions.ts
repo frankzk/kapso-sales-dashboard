@@ -29,7 +29,9 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { swaypGuiaDeVuelta } from "@/lib/swayp-desde-confirmacion";
+import { salidaQueFrenaVincular } from "@/lib/aliclik-output-policy";
+import { SALIDA_ACTIVA_COLUMNS, withLastCourierChange } from "@/lib/salida-activa-server";
+import type { SalidaExistente } from "@/lib/shipment-output";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { legacySaleSendBlock } from "@/lib/legacy-sale-cancel-access";
 import { env } from "@/lib/env";
@@ -442,7 +444,7 @@ async function resolveExistingAliclikGuide(
 
   const { data: activeRows, error: activeError } = await admin
     .from("shipments")
-    .select("guide_code,external_order_number,delivery_status,courier,swayp_state,returned_at")
+    .select(`guide_code,output_code,external_order_number,delivery_status,courier,${SALIDA_ACTIVA_COLUMNS}`)
     .eq("order_id", orderId)
     .not("delivery_status", "in", "(anulado,transferido)");
   if (activeError) {
@@ -451,22 +453,21 @@ async function resolveExistingAliclikGuide(
         "No se pudo comprobar si este pedido ya tiene una guía activa. No se realizó ningún cambio.",
     };
   }
-  const activeOther = (
-    (activeRows ?? []) as {
+  // La misma salida activa que decide si otro courier puede salir (owner, 23-11-2026; #KP208679, 02-12-2026): la guía
+  // que su courier ya reportó como no entregada no frena el vínculo. La Swayp en Devolución tampoco (§11.11).
+  const others = (
+    (activeRows ?? []) as (SalidaExistente & {
       guide_code: string;
       external_order_number: string | null;
-      delivery_status: string;
-      courier: string;
       swayp_state: number | null;
       returned_at: string | null;
-    }[]
-  ).find(
+    })[]
+  ).filter(
     (guide) =>
-      // La Swayp en Devolución no frena: no se entrega ni se puede anular (§11.11).
-      !swaypGuiaDeVuelta(guide) &&
       guide.guide_code.toUpperCase() !== code.toUpperCase() &&
       guide.external_order_number?.toUpperCase() !== orderNumber.toUpperCase(),
   );
+  const activeOther = salidaQueFrenaVincular(await withLastCourierChange(admin, orderId, others));
   if (activeOther) {
     return {
       error:

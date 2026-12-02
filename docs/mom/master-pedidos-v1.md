@@ -344,6 +344,13 @@ Reglas:
     activa sin motorizado, y la salida adicional pide motivo solo con otra activa (`puertaDeSalidaAdicional`). Repetir
     el **mismo** courier sigue con su regla de antes: no se crea otra guía de Aliclik sobre una que espera su
     reprogramación.
+  - **Vincular una guía ya creada en Aliclik usa la misma regla (owner, 02-12-2026, #KP208679).** GF Courier reportó
+    la visita fallida (`INCIDENT:ORDER_DROPPED`) el 26-11; su guía seguía `pendiente`, GF no la dejaba anular («ya está
+    en reparto con un motorizado») y la asesora creó la de Aliclik en su portal. «Vincular una guía ya creada en
+    Aliclik» respondía «Este pedido ya tiene una guía activa (KENKU-KP208679)», porque contaba cualquier guía no
+    anulada; crearla desde Kapta sí pasaba. Ahora frena solo una entrega o una salida activa con esta definición
+    (`salidaQueFrenaVincular`, lib/aliclik-output-policy.ts, con `withLastCourierChange`); la Swayp que vuelve sigue sin
+    frenar (§11.11). La guía GF no se anula al vincular: si GF todavía la tiene abierta, se coordina con GF.
   - Regla pura `salidaActiva` (lib/shipment-output.ts) y `withLastCourierChange` (lib/salida-activa-server.ts);
     pruebas en `test/salida-activa.test.ts`. Antes, la guía de Aliclik con «no contesta» y la que seguía en ruta sin
     reporte seguían contando como activas (#KP207468 salió con Aliclik y con GF el mismo día).
@@ -9044,12 +9051,42 @@ La regla vive en `lib/reproprovincia.ts` y la leen igual el estado del pedido
     entregar, entonces debe quedar liberado para que lo tome otro motorizado o
     courier»). Ese día eran 6 pedidos (1 de Lima, 5 de Provincia); se
     recalcularon tocando su guía, sin subir la versión del MOM.
-  - **Solo el rechazo.** La recuperación por WhatsApp, el agente de voz y el
-    reintento automático de Lima ya excluyen el rechazo en la puerta, así que
-    abrir la ventana antes no hace que nadie llame ni cree una guía sola. «No
-    contestó» y «cancelado» que vuelven siguen esperando la anulación: abrirlos
-    antes haría que el agente de voz los llamara antes, y eso lo decide el
-    owner (pendiente).
+  - **Solo el rechazo, salvo en Lima.** La recuperación por WhatsApp, el agente
+    de voz y el reintento automático de Lima ya excluyen el rechazo en la
+    puerta, así que abrir la ventana antes no hace que nadie llame ni cree una
+    guía sola. En Provincia, «no contestó» y «cancelado» que vuelven siguen
+    esperando la anulación.
+  - **En Lima, «no contestó» y «cancelado» que vuelven también entran sin
+    esperar la anulación (owner, 02-12-2026: «Aplícalo solo a Lima»).**
+    #KP143496: Aliclik reportó `NOT_RESPOND · STORE_CENTRAL` el 01-12, la guía
+    seguía `pendiente` y el pedido «En tránsito», y Repro Lima respondía «La guía
+    de Aliclik sigue viva: la trabaja ese courier» al elegir otro courier
+    (owner: «¿por qué no me deja reprogramar con otro courier? si ya Aliclik lo
+    marcó como no responde»). Chocaba con la salida activa del 23-11-2026 (§4):
+    «si ya reportaron que el cliente no contesta… ya no es activa». Ahora un
+    fallo definitivo de Aliclik (`NOT_RESPOND`, `CANCEL`, `ANNULLED`) con el
+    paquete de vuelta (`TO_RETURN`) o en su almacén central (`STORE_CENTRAL`)
+    cuenta como el rechazo que vuelve **solo si el pedido es de Lima**
+    (`aliclikNoEntregaVuelveLima`, lib/reproprovincia.ts): pasa a **«Por
+    reprogramar Lima»**, Repro Lima deja acordar otro courier y Grupo GF lo
+    puede tomar. «No contestó» con el paquete todavía en el motorizado
+    (`NOT_RESPOND · PICKED`) no entra: puede volver a intentarlo.
+    - **La operación la decide el Master** (`classifyOperation`) y la reciben
+      el estado y la macroetapa por igual (`recoveryOperation`); Envíos usa la
+      operación de la fila del Master. Repro Lima, la cola de Grupo GF y sus
+      reintentos solo trabajan Lima y leen la regla con
+      `guideFailedAfterDispatchLima`. El agente de voz no pasa operación: sigue
+      como antes.
+    - **Lo que se enciende antes**, de forma deliberada: la cadena «Reintentos
+      Aliclik» (AUTOECOM → ALIDRIVER, §9.5) ve el «no contesta» de AUTOECOM
+      sin esperar la anulación, dentro de sus 10 días, y la ventana de 21 días
+      no vence mientras Aliclik no cierre la guía (AUTOECOM reprograma la misma
+      caja durante semanas: #KP143496 salió el 01-11). No es un rechazo en la
+      puerta (`doorRejection` sigue en falso).
+    - Medido el 02-12-2026: 11 pedidos de Lima así (todos `NOT_RESPOND ·
+      STORE_CENTRAL`); en Provincia quedan esperando 109. Los 11 se
+      recalcularon marcando su fila del Master como desfasada, sin subir la
+      versión del MOM.
   - **La ventana no vence mientras Aliclik no cierre la guía.** Se ancla en la
     salida, como Tanders, para que los días en la etapa no vuelvan a cero en
     cada pasada del barrido; pero en Provincia son 7 días que una salida de hace

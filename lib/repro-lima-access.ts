@@ -271,7 +271,7 @@ function daysBetweenDays(from: string | null, to: string): number | null {
 function failureOf(f: ReproFacts): { line: ReproRow["failure"]; failedOn: string | null } {
   const stop = f.lastStop;
   const output = f.failedOutput;
-  const outputAt = output ? guideFailedAt(output) : null;
+  const outputAt = output ? guideFailedAt(output, "lima") : null;
   const stopDay = stop ? stop.routeDate?.slice(0, 10) ?? limaDay(stop.reported_at) ?? "" : "";
   const outputDay = limaDay(outputAt) ?? "";
   const stopFirst = stopDay !== outputDay ? stopDay > outputDay : (stop?.created_at ?? stop?.reported_at ?? "") >= (outputAt ?? "");

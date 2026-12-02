@@ -50,7 +50,7 @@ import {
   type ChainAttempt,
   type LimaRetryChain,
 } from "@/lib/lima-retry-chain";
-import { guideFailedAfterDispatch } from "@/lib/reproprovincia";
+import { guideFailedAfterDispatch, guideFailedAfterDispatchLima } from "@/lib/reproprovincia";
 import { limaDay, programDayLabel } from "@/lib/dispatch-day";
 import { sameCourier } from "@/lib/shipment-output";
 import { otherLiveCourierOf } from "@/lib/repro-box-action";
@@ -316,7 +316,7 @@ function chainAttempts(
     attempts.push({ carrier: isChainRider(stop.riderName) ? "alexis" : "otro", reason: stopChainReason(stop.outcome_reason, stop.note), at });
   }
   for (const output of outputs) {
-    if (sameCourier(output.courier, "propio") || !guideFailedAfterDispatch(output)) continue;
+    if (sameCourier(output.courier, "propio") || !guideFailedAfterDispatchLima(output)) continue;
     const at = output.dispatched_at ?? output.updated_at;
     if (!at) continue;
     const courier = (output.courier ?? "").trim().toLowerCase();
@@ -545,7 +545,7 @@ export async function loadReproFacts(
       : reproEpisode({ orderId, outputs, failedStops });
     let failedOutput: ReproShipmentRow | null = null;
     for (const output of outputs) {
-      if (!guideFailedAfterDispatch(output)) continue;
+      if (!guideFailedAfterDispatchLima(output)) continue;
       if (!failedOutput || (output.output_number ?? 0) >= (failedOutput.output_number ?? 0)) failedOutput = output;
     }
     // La solicitud vigente de Grupo GF, antes que la caja: la salida propia en

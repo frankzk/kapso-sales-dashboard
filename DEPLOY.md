@@ -85,6 +85,35 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 02-12-2026 · Lima: «no contestó» de Aliclik que vuelve pasa a Por reprogramar Lima, y vincular guía Aliclik con la salida activa (sin migración, MOM §11 y §4)
+
+Sin migración. Dos reglas del owner:
+
+- **Solo Lima** (`aliclikNoEntregaVuelveLima`, lib/reproprovincia.ts): una guía de
+  Aliclik con `NOT_RESPOND`, `CANCEL` o `ANNULLED` y el paquete de vuelta
+  (`TO_RETURN`) o en su almacén central (`STORE_CENTRAL`) abre la recuperación sin
+  esperar a que Aliclik la anule. El pedido pasa a «Por reprogramar Lima» y Repro
+  Lima deja acordar otro courier (#KP143496). Provincia no cambia.
+- **Vincular una guía ya creada en Aliclik** frena solo con una entrega o una salida
+  activa (`salidaQueFrenaVincular`), como al crearla desde Kapta (#KP208679).
+
+No sube la versión del MOM. Después del despliegue, marcar como desfasadas las filas
+del Master de los pedidos de Lima afectados para que el barrido las recalcule
+(eran 11 el 02-12-2026):
+
+```sql
+update order_master om set macro_version = 'mom-v1.41-recalc'
+  from shipments s
+ where s.order_id = om.order_id and s.courier = 'aliclik' and om.coverage = 'lima'
+   and om.macro_stage = 'en_curso' and om.macro_substage <> 'por_reprogramar_lima'
+   and s.delivery_status in ('pendiente','en_ruta') and s.returned_at is null
+   and split_part(s.reported_status,' · ',1) in ('NOT_RESPOND','CANCEL','ANNULLED')
+   and split_part(s.reported_status,' · ',2) in ('TO_RETURN','STORE_CENTRAL');
+```
+
+Comprobar: #KP143496 en «Por reprogramar Lima» y, en Repro Lima, que acepta otro
+courier; en #KP208679, «Vincular una guía ya creada en Aliclik» con AUR5X1672113.
+
 ### 01-12-2026 · Leads: con una llamada de Anura en curso la ficha no se cierra sola (sin migración, MOM §8.7)
 
 La ficha del lead se cerraba a mitad de la llamada y la asesora no podía volver (no ve el número). Ahora, en

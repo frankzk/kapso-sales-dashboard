@@ -339,6 +339,11 @@ export interface ResolveInputs {
   now?: string;
   /** Días de la ventana de Reproprovincia (`return_recovery_max_days`). */
   recoveryWindowDays?: number;
+  /**
+   * La operación del pedido (`classifyOperation`). Con `"lima"`, la no entrega de Aliclik que vuelve abre la
+   * recuperación sin esperar la anulación (owner, 02-12-2026, `aliclikNoEntregaVuelveLima`). La macroetapa recibe la misma.
+   */
+  recoveryOperation?: string | null;
 }
 
 export interface ResolvedOrderState {
@@ -856,7 +861,7 @@ export function resolveOrderState(inputs: ResolveInputs): ResolvedOrderState {
   // fallido, es un error de dedo.
   const recovery = order.cancelled_at
     ? null
-    : recoveryActive(real, events, now, inputs.recoveryWindowDays);
+    : recoveryActive(real, events, now, inputs.recoveryWindowDays, inputs.recoveryOperation);
   if (recovery) {
     return {
       ...rollup,

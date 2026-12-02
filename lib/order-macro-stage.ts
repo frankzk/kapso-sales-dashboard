@@ -594,6 +594,11 @@ export interface ResolveMacroStageInput {
   paymentState?: string | null;
   /** Días de la ventana de Reproprovincia (`return_recovery_max_days`). */
   recoveryWindowDays?: number;
+  /**
+   * La operación con la que el estado (`resolveOrderState`) abrió la recuperación, la misma para los dos: con `"lima"`
+   * la no entrega de Aliclik que vuelve cuenta (owner, 02-12-2026). Sin ella, la que resuelve la macroetapa.
+   */
+  recoveryOperation?: string | null;
   /** Ahora, inyectable para tests. */
   now?: string;
 }
@@ -1047,6 +1052,7 @@ function closingReasons(input: ResolveMacroStageInput): MacroSubstage[] {
       events,
       input.now ?? new Date().toISOString(),
       input.recoveryWindowDays,
+      input.recoveryOperation,
     );
     if (window?.expired) {
       reasons.push(
@@ -1592,6 +1598,7 @@ export function resolveMacroStage(input: ResolveMacroStageInput): ResolvedMacroS
           input.events,
           input.now ?? new Date().toISOString(),
           input.recoveryWindowDays,
+          input.recoveryOperation ?? operation,
         )
       : null;
   if (recovery) {

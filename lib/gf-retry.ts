@@ -25,7 +25,7 @@
 // con su QR, en vez de crear otra; la que falló sigue sin rellenarse nunca.
 
 import { courierKey } from "@/lib/dispatch";
-import { guideFailedAfterDispatch, type RecoveryGuideLike } from "@/lib/reproprovincia";
+import { guideFailedAfterDispatchLima, type RecoveryGuideLike } from "@/lib/reproprovincia";
 import { listNames } from "@/lib/labels/resolve-output";
 import { NO_REPLACED_OUTPUTS, isReplacedOwnOutput, isReturningOwnOutput } from "@/lib/gf-replaced-output";
 import { MAX_OUTPUTS_PER_ORDER, isCourierTbd, nombreDeCourier } from "@/lib/shipment-output";
@@ -65,14 +65,14 @@ type OutputLike = RecoveryGuideLike & {
  * `replaced`: las salidas con `output_replaced` (`replacedOutputIds`).
  */
 export function outputsBlockingRetry<T extends OutputLike>(outputs: readonly T[], replaced: ReadonlySet<string> = NO_REPLACED_OUTPUTS): T[] {
-  return outputs.filter((output) => !guideFailedAfterDispatch(output) && !isReplacedOwnOutput(output, replaced));
+  return outputs.filter((output) => !guideFailedAfterDispatchLima(output) && !isReplacedOwnOutput(output, replaced));
 }
 
 /** La última salida que falló (la de consecutivo más alto), o null. */
 export function lastFailedOutput(outputs: readonly OutputLike[]): FailedOutput | null {
   let best: OutputLike | null = null;
   for (const output of outputs) {
-    if (!guideFailedAfterDispatch(output)) continue;
+    if (!guideFailedAfterDispatchLima(output)) continue;
     if (!best || (output.output_number ?? 0) >= (best.output_number ?? 0)) best = output;
   }
   if (!best) return null;
