@@ -44,6 +44,7 @@ import {
 import { waKindLabel, type WaNumber } from "@/lib/wa-numbers";
 import type { CustomerHistory } from "@/lib/leads-access";
 import { LeadPostOrderChoices } from "@/components/lead-post-order-choices";
+import { ANURA_MISSED_CALL_HANDOFF, ANURA_MISSED_CALL_TITLE } from "@/lib/anura/inbound-lead";
 import {
   LEAD_VOICE_AGENT_HANDOFF,
   LEAD_VOICE_AGENT_KIND,
@@ -1290,7 +1291,13 @@ export function LeadDrawer({
             {lead.handoff_context && (
               <Banner
                 tone="info"
-                title={lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF ? "Resumen del agente de voz" : "Resumen del bot"}
+                title={
+                  lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF
+                    ? "Resumen del agente de voz"
+                    : lead.handoff_reason === ANURA_MISSED_CALL_HANDOFF
+                      ? ANURA_MISSED_CALL_TITLE
+                      : "Resumen del bot"
+                }
               >
                 <p className="mt-0.5 whitespace-pre-wrap">{lead.handoff_context}</p>
               </Banner>

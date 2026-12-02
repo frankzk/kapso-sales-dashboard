@@ -2910,6 +2910,42 @@ nada instalado, y Kapta solo hace salidas.
   automático). En la fase 1 no entran al historial de ningún pedido ni se ven
   en ninguna pantalla.
 
+  **Las llamadas que entran, en la ficha del lead (owner, 02-12-2026).** Una
+  clienta de Aurela escribió por la web a las 2:17 am; la llamaron con Anura a
+  las 12:06 y 12:07 pm (1 y 5 s, no llegaron a hablar) y quedó en «No
+  responde». A las 5:12 pm devolvió la llamada al anexo 101 y nadie contestó:
+  Anura avisó y la entrante quedó «Perdida», pero no se ligaba a nadie y el
+  lead seguía en «No responde» (owner: «¿Logras ubicar esta llamada perdida?»;
+  a la propuesta de registrarlas, «siiiii»). Ahora, cuando una entrante
+  termina (`recordInboundOnLead`, lib/anura/webhook.ts; la regla en
+  lib/anura/inbound-lead.ts):
+  - Kapta busca el lead por el número que llamó (`51` + 9 dígitos, el
+    `phone` del lead) en las tiendas de la organización: Kenku y Aurela
+    comparten la central. Cuentan los leads con interacción en los últimos 30
+    días; si ninguno, el más reciente. El número entero solo se lee en ese
+    momento: la entrante y la bitácora lo siguen guardando enmascarado.
+  - Deja el hecho en el historial del lead (`lead_calls`, sistema): «Llamada
+    perdida: el 98••••996 llamó a la central (anexo 101) y nadie contestó.
+    Devuélvele la llamada.», o «Llamada entrante del 98••••996 (anexo 101):
+    contestó, 1 min 20 s.» a nombre de la asesora que la tomó. Una vez por
+    llamada.
+  - **Si nadie contestó, el lead sube a «Atender ahora»** por el mismo camino
+    que el bot cuando deriva: `needs_attention`, `handoff_reason =
+    llamada_perdida`, `handoff_context` («Llamó a la central (anexo 101) el
+    mié 2/12 a las 5:12 p. m. y nadie contestó. Devuélvele la llamada.»),
+    `handoff_at` y `last_interaction_at`. **No cambia su estado**: lo que la
+    asesora registró se conserva y su próxima gestión apaga la atención como
+    siempre. El lead que espera la validación de su Yape conserva su motivo
+    (solo se le deja la nota).
+  - En «Atender ahora» va después de los comprobantes por validar y antes de
+    los demás handoffs (`sortHandoffWithPendingVouchers`); la fila lleva la
+    chapa **«Te devolvió la llamada»** mientras sigue ahí (24 horas, como todo
+    handoff) y la ficha muestra el recuadro «Llamada perdida». En «Por llamar»
+    sube arriba por `needs_attention`.
+  - Si el número no es de ningún lead, no se escribe nada en Leads y la
+    bitácora del aviso dice «sin lead con ese número». La entrante sigue sin
+    ligarse a la fila de `anura_calls` (sin migración).
+
   Cada aviso queda en una bitácora (`anura_webhook_events`): aplicado,
   repetido, ignorado o error, con los teléfonos enmascarados. Guarda 30 días y
   la ve solo quien administra, en Ajustes.

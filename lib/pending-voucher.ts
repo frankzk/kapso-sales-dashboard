@@ -23,6 +23,7 @@
 // Puro: sin Supabase, para poder probarlo. La lectura vive en
 // lib/pending-voucher-access.ts.
 
+import { ANURA_MISSED_CALL_HANDOFF } from "@/lib/anura/inbound-lead";
 import { usesPickupKeyFlow } from "@/lib/pickup-key";
 import { MASTER_OPEN_PARAM, MASTER_PATH } from "@/lib/order-drawer-href";
 
@@ -129,14 +130,19 @@ export function pendingVoucherFilterIds(ids: readonly string[] | null | undefine
  * NO toca el puntaje de Por llamar (lib/lead-priority.ts): esa escala es una
  * probabilidad de cierre medida y su cabecera prohíbe sumarle empujones. Esto
  * es una llave APARTE, como pide esa misma nota: primero quien ya pagó y espera
- * —el más antiguo arriba, igual que el resto de la vista—, y debajo los
- * handoffs en el orden en que llegaron, sin reordenarlos. Pura y estable.
+ * —el más antiguo arriba, igual que el resto de la vista—, después quien nos
+ * llamó y nadie le contestó («Te devolvió la llamada», owner 02-12-2026,
+ * lib/anura/inbound-lead.ts), y debajo los demás handoffs en el orden en que
+ * llegaron, sin reordenarlos. Pura y estable.
  */
-export function sortHandoffWithPendingVouchers<T extends { id: string; pending_voucher?: { since: string | null } | null }>(
+export function sortHandoffWithPendingVouchers<
+  T extends { id: string; pending_voucher?: { since: string | null } | null; handoff_reason?: string | null },
+>(
   leads: readonly T[],
 ): T[] {
   const withVoucher = leads.filter((l) => l.pending_voucher);
-  const rest = leads.filter((l) => !l.pending_voucher);
+  const missedCall = leads.filter((l) => !l.pending_voucher && l.handoff_reason === ANURA_MISSED_CALL_HANDOFF);
+  const rest = leads.filter((l) => !l.pending_voucher && l.handoff_reason !== ANURA_MISSED_CALL_HANDOFF);
   const key = (l: T) => l.pending_voucher?.since ?? "";
   withVoucher.sort((a, b) => {
     const ka = key(a);
@@ -145,7 +151,7 @@ export function sortHandoffWithPendingVouchers<T extends { id: string; pending_v
     if (ka !== kb) return !ka ? 1 : !kb ? -1 : ka < kb ? -1 : 1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
-  return [...withVoucher, ...rest];
+  return [...withVoucher, ...missedCall, ...rest];
 }
 
 /**
