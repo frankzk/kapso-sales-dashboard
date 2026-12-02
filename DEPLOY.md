@@ -85,6 +85,18 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 02-12-2026 · Anura: la llamada perdida de una clienta sube su lead a «Atender ahora» (sin migración, MOM §8.7)
+
+Sin migración. Cuando una llamada que entra por Anura termina, Kapta busca el lead por
+el número que llamó (en las tiendas de la organización), deja el hecho en su historial
+y, si nadie contestó, lo sube a «Atender ahora» con la chapa «Te devolvió la llamada»
+(`recordInboundOnLead`, lib/anura/webhook.ts). No cambia el estado del lead. El número
+entero no se guarda: la entrante y la bitácora siguen enmascaradas.
+
+Comprobar después del despliegue: con la próxima entrante perdida, Ajustes → Anura →
+bitácora dice «1 lead a «Atender ahora»» (o «sin lead con ese número»), y el lead
+aparece en «Atender ahora» después de los comprobantes por validar.
+
 ### 02-12-2026 · Lima: «no contestó» de Aliclik que vuelve pasa a Por reprogramar Lima, y vincular guía Aliclik con la salida activa (sin migración, MOM §11 y §4)
 
 Sin migración. Dos reglas del owner:

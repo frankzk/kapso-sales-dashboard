@@ -495,7 +495,9 @@ describe("el historial y la ficha del lead", () => {
 
   it("«Resumen del agente de voz» cuando el handoff es suyo, y el chip «No contactar»", () => {
     const drawer = read("components", "leads-drawer.tsx");
-    expect(drawer).toContain('lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF ? "Resumen del agente de voz" : "Resumen del bot"');
+    // Con la llamada perdida de Anura en medio (02-12-2026): «Llamada perdida».
+    const flat = drawer.replace(/\s+/g, " ");
+    expect(flat).toContain('lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF ? "Resumen del agente de voz" : lead.handoff_reason === ANURA_MISSED_CALL_HANDOFF ? ANURA_MISSED_CALL_TITLE : "Resumen del bot"');
     expect(drawer).toContain("lead.contact_opt_out_at && (");
     // La chapa ya no lleva el emoji (mundo de operación, sin glifos): la
     // dicen la palabra, el tono crítico y el porqué en el título.
