@@ -85,6 +85,34 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 02-12-2026 · Leads deja de recorrer la tabla entera en cada refresco (0362, solo rendimiento)
+
+**Migración `0362_leads_scan_relief.sql`: ya aplicada en producción (02-12-2026, 10 pm de Lima), antes del código.**
+Solo rendimiento: ninguna regla cambia y ninguna función devuelve algo distinto. Se puede correr otra vez.
+
+El 02-12-2026 la base volvió a «Unhealthy» y Leads tardaba. En los logs de ese día hubo tres episodios (2:01, 3:31 y
+3:48 pm de Lima) en que todas las lecturas de Leads subieron de ~0,2 s a 2–5 s a la vez: la base sin CPU.
+
+Qué hace, con lo medido en producción antes y después:
+
+| Qué | Antes | Después |
+|---|---|---|
+| `lead_insights_rollup` (tablero de gráficos) | 741 ms | 60 ms |
+| `lead_queue_counts` por tienda (conteos de las pestañas) | 585 ms | 87 ms |
+| Reservas vigentes de una asesora (`claimed_by`) | 71 ms, 12.668 bloques | menos de 1 ms |
+| `lead_routing_scope` con la cola entera | 426 ms y 8 MB a disco | 299 ms, sin disco |
+
+- `leads_claimed_by_idx`: índice parcial de las reservas (638 filas).
+- `lead_in_call_queue` pierde su `set search_path`: una función SQL con cláusula SET no se incrusta en la consulta y
+  se ejecutaba fila por fila sobre los 108.900 leads. El cuerpo es el de la 0289.
+- `lead_routing_scope` lleva `set work_mem = '32MB'`: sus tres copias de la cola caben en memoria.
+
+**Si otra migración vuelve a crear `lead_routing_scope`, tiene que repetir el `alter function … set work_mem`**
+(lo vigila `test/leads-scan-relief.test.ts`).
+
+Verificar: en Supabase → Query Performance, `lead_insights_rollup` y `lead_queue_counts` bajan de ~800 y ~530 ms de
+media a menos de 150 ms; `lead_routing_scope` deja de escribir archivos temporales.
+
 ### 02-12-2026 · Anura: la llamada perdida de una clienta sube su lead a «Atender ahora» (sin migración, MOM §8.7)
 
 Sin migración. Cuando una llamada que entra por Anura termina, Kapta busca el lead por

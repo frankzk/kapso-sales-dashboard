@@ -149,13 +149,21 @@ begin
    raise exception 'lead_calls index predicate changed: %',pg_get_indexdef('public.lead_calls_call_lead_idx'::regclass);
  end if;
 
- -- Same contract as 0299.
+ -- Same contract as 0299. Since 0362 the function also carries work_mem = 32MB
+ -- (its three copies of the whole queue stay in memory instead of spilling to disk).
  if has_function_privilege('anon','public.lead_routing_scope(uuid,uuid[],uuid)','execute')
  or has_function_privilege('authenticated','public.lead_routing_scope(uuid,uuid[],uuid)','execute')
  or not has_function_privilege('service_role','public.lead_routing_scope(uuid,uuid[],uuid)','execute')
  or exists(select 1 from pg_proc where oid='public.lead_routing_scope(uuid,uuid[],uuid)'::regprocedure
-            and (prosecdef or provolatile<>'s' or proconfig is distinct from array['search_path=public, pg_temp'])) then
+            and (prosecdef or provolatile<>'s'
+              or not (proconfig @> array['search_path=public, pg_temp','work_mem=32MB']
+                      and array['search_path=public, pg_temp','work_mem=32MB'] @> proconfig))) then
    raise exception 'scope function contract changed';
+ end if;
+ -- 0362: lead_in_call_queue carries no SET clause, so the planner can inline it.
+ if exists(select 1 from pg_proc where oid='public.lead_in_call_queue(text,text,boolean,timestamptz,boolean,uuid,timestamptz)'::regprocedure
+            and (proconfig is not null or provolatile<>'i' or prosecdef)) then
+   raise exception 'lead_in_call_queue must stay inlinable (no SET clause, immutable, invoker)';
  end if;
 end $$;
 
