@@ -9884,6 +9884,13 @@ la mitad de veces.
     propia, siguen trayendo la cola entera; y aunque todo cuadre, se recarga
     entera cada 30 minutos (`LEADS_FULL_REFRESH_MS`). Más de 2.500 cambios o una
     base de más de dos horas: la entera.
+  - Desde el 2-12-2026, la prueba también reconstruye las altas y bajas por
+    reparto y por borrado. El navegador manda huellas de los ids visibles y el
+    servidor devuelve las filas actuales de los grupos que cambiaron. Si la
+    versión de una ficha cambia durante la lectura, o el total visible o el
+    subtotal de «Por llamar» difieren de sus contadores, se pide la cola entera.
+    La medición indica si ambas lecturas tuvieron la misma firma y las mismas
+    versiones visibles (`sameSnapshot`).
   - **Sale en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
     sigue recargando entera, como antes, y después de cada recarga el navegador
     arma la parcial por detrás, la compara con la entera y deja `leads:delta`

@@ -29,7 +29,7 @@ import {
 import { ExecutiveDashboard } from "@/components/executive-dashboard";
 import { salesAttribution } from "@/lib/metrics";
 import { EmptyState } from "@/components/ui";
-import { consolidadoTimer } from "@/lib/consolidado-timing";
+import { consolidadoTimer, measureConsolidadoBlock } from "@/lib/consolidado-timing";
 import { DashboardRouteSkeleton } from "@/components/dashboard-route-skeleton";
 import {
   MomOwnerSummaryPanel,
@@ -68,7 +68,6 @@ async function ConsolidatedContent({
   // entra al login, y el login siempre aterriza aquí: se retoma el reclamo de
   // la instalación (MOM §29.15.9). La cookie vence con la instalación.
   if ((await cookies()).get(PENDING_INSTALL_COOKIE)) redirect("/dashboard/conectar-shopify");
-  // Una semana midiendo cada consulta (lib/consolidado-timing.ts, 16-11-2026).
   const timer = consolidadoTimer();
   const t = timer.time;
   const [role, sp, stores] = await Promise.all([
@@ -96,7 +95,7 @@ async function ConsolidatedContent({
   // «Cómo van las ventas» no sigue al periodo: entra en «Hoy», se pide ya, en
   // paralelo con todo lo demás, y un fallo queda en su bloque (MOM §17.5). La
   // semana y el mes los pide el bloque al elegir su pestaña.
-  const pulsePromise: Promise<SalesPulse | null> = getSalesPulse(stores, "hoy").catch((error) => {
+  const pulsePromise: Promise<SalesPulse | null> = measureConsolidadoBlock("pulso", () => getSalesPulse(stores, "hoy")).catch((error) => {
     console.error("No se pudieron leer las ventas de hoy", error);
     return null;
   });
@@ -190,7 +189,7 @@ async function ConsolidatedContent({
   // por la etiqueta del pedido, así que las 12.667 gestiones que las asesoras
   // registran cada 30 días no contaban salvo que además hubieran creado el
   // pedido desde el dashboard.
-  const attribution = salesAttribution(orders, await t("atribucion", getAttributionInputs(storeIds, orders)));
+  const attribution = await t("atribucion", getAttributionInputs(storeIds, orders).then((inputs) => salesAttribution(orders, inputs)));
   timer.done({ tiendas: storeIds.length, dias: Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) || null });
 
   const first = stores[0]!;
@@ -272,7 +271,7 @@ async function MomOwnerSummaryLoader({
   month: string | null;
 }) {
   try {
-    const summary = await getMomOwnerSummary(storeIds, orgIds, { month });
+    const summary = await measureConsolidadoBlock("operacion", () => getMomOwnerSummary(storeIds, orgIds, { month }));
     return <MomOwnerSummaryPanel summary={summary} />;
   } catch (error) {
     console.error("No se pudo cargar el resumen operativo MOM", error);
@@ -287,7 +286,7 @@ async function MomOwnerSummaryLoader({
 /** LTV : CPA por mes de primera compra (MOM §17). Un fallo no tumba el resto. */
 async function LtvCpaLoader({ stores }: { stores: { id: string; name: string; currency: string }[] }) {
   try {
-    const { cohorts, spend } = await getLtvInputs(stores.map((store) => store.id));
+    const { cohorts, spend } = await measureConsolidadoBlock("ltv", () => getLtvInputs(stores.map((store) => store.id)));
     const currencyByStore = Object.fromEntries(stores.map((store) => [store.id, store.currency]));
     const views = buildCohorts(cohorts, spend, currencyByStore, new Date());
     return <LtvCpaPanel stores={stores} views={views} />;
