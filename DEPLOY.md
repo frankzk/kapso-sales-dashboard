@@ -85,6 +85,18 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 03-12-2026 · Ninguna página se cuelga 5 minutos esperando a Supabase, y `gf-reconcile` termina a tiempo (sin migración, MOM §29.17)
+
+- **Tope de 30 s en las lecturas con la sesión** (`lib/fetch-timeout.ts`, `createServerSupabase`). El 30-11 a las
+  3:23 pm ocho aperturas de Productividad esperaron una respuesta que no llegó (la base cortó 22 peticiones por
+  tiempo) hasta que Vercel las mató a los 5 minutos. Con la sesión la base ya corta toda consulta a los 8 s, así que
+  30 s sin respuesta es una respuesta perdida: la lectura falla y la pantalla sigue como con cualquier error.
+- **`gf-reconcile`** fallaba en todas sus pasadas desde el 03-12 a las 9:45 am (666 guías GF vivas leídas de a una).
+  Ahora lee de a 4, las que llevan más tiempo sin cambiar primero, y deja de empezar lecturas a los 200 s. No crea
+  guías (eso es `gf-auto-guide`): ningún pedido dejó de enviarse por estos cortes.
+
+Verificar: en los logs de Vercel no vuelve a aparecer «Task timed out» en `/api/cron/gf-reconcile`.
+
 ### 03-12-2026 · Leads: la recarga parcial de «Por llamar», encendida (sin migración, MOM §«Recargas que solo traen lo que cambió»)
 
 Decisión del owner («Encenderla»). `LEADS_DELTA_MODE = "activo"` (`lib/leads-delta.ts`): las recargas automáticas
