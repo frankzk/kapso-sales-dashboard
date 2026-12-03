@@ -105,3 +105,27 @@ describe("la regla sigue siendo la misma en la base y en la pantalla", () => {
     expect(isInCallQueue(lead({ status: "no_responde" }) as never)).toBe(false);
   });
 });
+
+describe("0363: el Consolidado suma el gasto de Meta desde un índice", () => {
+  const meta = flat(sinComentarios(read("0363_consolidado_meta_spend.sql")));
+
+  it("el índice lleva el gasto y la moneda: la suma no toca la tabla", () => {
+    expect(meta).toContain("create index if not exists meta_ad_insights_store_date_spend_idx on public.meta_ad_insights_daily (store_id, date) include (spend, currency);");
+  });
+
+  it("la tabla de anuncios ordena en memoria", () => {
+    expect(meta).toContain("alter function public.meta_ad_performance(uuid, date, date) set work_mem = '16MB';");
+  });
+
+  it("no borra ni cambia datos", () => {
+    expect(meta).not.toMatch(/\b(delete from|truncate|drop table|drop column|update public\.)/i);
+  });
+
+  it("quien vuelva a crear `meta_ad_performance` repite el `work_mem`", () => {
+    for (const file of files.filter((f) => f > "0363_consolidado_meta_spend.sql")) {
+      const source = sinComentarios(read(file));
+      if (!definiciones(source, "meta_ad_performance").length) continue;
+      expect(flat(source), file).toMatch(/alter function public\.meta_ad_performance\(uuid, ?date, ?date\) set work_mem = '\d+MB';/);
+    }
+  });
+});

@@ -9776,8 +9776,9 @@ la respuesta del cliente. Y le debe avisar a quien lo agendó en un popup».
   es lo mismo de la 0322: solo `last_inbound_at`.
 - **El aviso.** A quien agendó le sale un aviso flotante en cualquier pantalla
   de Kapta, «Tu cliente respondió», con la hora agendada, la cuenta atrás de sus
-  10 minutos y «Abrir lead» (`components/callback-return-alerts.tsx`, lee
-  `listCallbackReturns` cada 15 s con la pestaña visible). No sale si ya abrió
+  10 minutos y «Abrir lead» (`components/callback-return-alerts.tsx`, lee cada
+  15 s con la pestaña visible; desde el 02-12-2026 en la misma lectura que el
+  aviso de Yapes, `listAdvisorAlerts`, una vuelta por pestaña para los dos). No sale si ya abrió
   el lead después del mensaje. «Más tarde» lo oculta hasta el siguiente mensaje.
   Con el reparto por bloques apagado no hay apartado: el aviso lo dice.
 - Una llamada guardada después de agendar **no borra la cita**: la fecha queda en

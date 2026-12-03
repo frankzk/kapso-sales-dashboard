@@ -130,7 +130,8 @@ import {
   type ReplyLeadFacts,
   type ReplyTemplate,
 } from "@/lib/wa-reply-templates";
-import { getAccessibleStores, getWaNumbers } from "@/lib/access";
+import { getAccessibleStores, getCurrentUser, getWaNumbers } from "@/lib/access";
+import type { AdvisorAlerts, AdvisorYapeAlert } from "@/lib/advisor-alerts";
 import { getLeadsInsights, type LeadsInsights } from "@/lib/leads-insights";
 import { drawerConversationIds } from "@/lib/lead-drawer";
 import {
@@ -296,15 +297,7 @@ export async function loadLeadsQueueDelta(
 }
 
 /** A Yape/Shalom lead awaiting verification, surfaced to advisors as a pop-up. */
-export interface YapeAlert {
-  id: string;
-  storeId: string;
-  name: string | null;
-  phone: string;
-  cartSummary: string | null;
-  handoffContext: string | null;
-  lastInboundAt: string | null;
-}
+export type YapeAlert = AdvisorYapeAlert;
 
 /** Fetch only the drawer's critical lead + call history. External Shopify/Kapso
  * enrichment is deliberately split into `loadLeadCustomerHistory` below. */
@@ -899,16 +892,50 @@ async function reconcileYapeOffers(admin: SupabaseClient, storeId: string, nowMs
  * role to see the whole advisor pool. Drives the advisor pop-up.
  */
 export async function listYapeAlerts(): Promise<YapeAlert[]> {
-  const sb = await createServerSupabase();
-  const {
-    data: { user },
-  } = await sb.auth.getUser();
-  if (!user) return [];
-  const admin = createAdminSupabase();
+  const ctx = await advisorAlertContext();
+  if (!ctx) return [];
+  return yapeAlertsFor(ctx.userId, ctx.stores.map((s) => s.id), Date.now());
+}
+
+/**
+ * Los dos avisos flotantes en una sola lectura (owner, 02-12-2026: «se está
+ * saturando el sistema»). El de Yapes y el de «Tu cliente respondió» se pedían
+ * cada uno por su lado cada 15 s en cada pestaña visible: eran el 55 % de las
+ * lecturas de Leads (42.000 al día) y cada una preguntaba por la sesión al
+ * servidor de Auth. Ahora una sola vuelta trae los dos, con una sola sesión y
+ * una sola lectura de tiendas. Lo que muestra cada aviso no cambia.
+ *
+ * Si una de las dos partes falla, esa viene en `null` y su aviso se queda con
+ * lo que tenía, como cuando fallaba su lectura suelta.
+ */
+export async function listAdvisorAlerts(): Promise<AdvisorAlerts> {
+  const ctx = await advisorAlertContext();
+  if (!ctx) return { yape: [], callbacks: [] };
   const nowMs = Date.now();
+  const [yape, callbacks] = await Promise.all([
+    yapeAlertsFor(ctx.userId, ctx.stores.map((s) => s.id), nowMs).catch(() => null),
+    ctx.stores.length ? callbackReturnsForUser(ctx.userId, ctx.stores, nowMs).catch(() => null) : Promise.resolve([]),
+  ]);
+  return { yape, callbacks };
+}
+
+/**
+ * Quién mira y sus tiendas, para los avisos. La sesión se valida con la firma
+ * del token (`getCurrentUser`, la misma que la ruta de lecturas ya exigió), sin
+ * otra vuelta al servidor de Auth; las tiendas salen con la sesión (RLS).
+ */
+async function advisorAlertContext(): Promise<{ userId: string; stores: { id: string; org_id: string }[] } | null> {
+  const user = await getCurrentUser();
+  if (!user) return null;
+  const stores = await getAccessibleStores();
+  return { userId: user.id, stores: stores.map((s) => ({ id: s.id, org_id: s.org_id })) };
+}
+
+/** Latido, rotación y los Yapes ofrecidos a esta asesora (antes, el cuerpo de `listYapeAlerts`). */
+async function yapeAlertsFor(userId: string, storeIds: string[], nowMs: number): Promise<YapeAlert[]> {
+  const user = { id: userId };
+  const admin = createAdminSupabase();
   await admin.from("user_presence").upsert({ user_id: user.id, last_seen_at: new Date(nowMs).toISOString() });
-  const { data: storeRows } = await sb.from("stores").select("id");
-  const storeIds = ((storeRows as { id: string }[] | null) ?? []).map((s) => s.id);
   // One tab per store per YAPE_RECONCILE_MIN_MS advances the rotation; the
   // others only read what it offered (0312). Falls back to always reconciling.
   for (const sid of storeIds) if (await claimYapeReconcileTick(admin, sid)) await reconcileYapeOffers(admin, sid, nowMs);
@@ -953,16 +980,15 @@ export async function listYapeAlerts(): Promise<YapeAlert[]> {
  * visible. Solo lee: el apartado lo decide la base (`lead_routing_scope`).
  */
 export async function listCallbackReturns(): Promise<CallbackReturn[]> {
-  const sb = await createServerSupabase();
-  const {
-    data: { user },
-  } = await sb.auth.getUser();
-  if (!user) return [];
-  const { data: storeRows } = await sb.from("stores").select("id,org_id");
-  const stores = (storeRows as { id: string; org_id: string }[] | null) ?? [];
-  if (!stores.length) return [];
+  const ctx = await advisorAlertContext();
+  if (!ctx || !ctx.stores.length) return [];
+  return callbackReturnsForUser(ctx.userId, ctx.stores, Date.now());
+}
+
+/** «Tu cliente respondió» de esta asesora (antes, el cuerpo de `listCallbackReturns`). */
+async function callbackReturnsForUser(userId: string, stores: { id: string; org_id: string }[], nowMs: number): Promise<CallbackReturn[]> {
+  const user = { id: userId };
   const admin = createAdminSupabase();
-  const nowMs = Date.now();
   const since = new Date(nowMs - RETURN_HOLD_MINUTES * 60_000).toISOString();
   const { data: leadRows, error } = await admin
     .from("leads")

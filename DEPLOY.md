@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 03-12-2026 · Los dos avisos flotantes en una sola lectura y el Consolidado sin leer la tabla de Meta (0363, solo rendimiento)
+
+**Migración `0363_consolidado_meta_spend.sql`: ya aplicada en producción (03-12-2026), antes del código.** Solo
+rendimiento; se puede correr otra vez.
+
+- **Avisos flotantes.** El de Yapes y el de «Tu cliente respondió» leían cada uno por su lado cada 15 s en cada
+  pestaña visible: el 55 % de las lecturas de Leads (42.000 al día) y, cada una, una pregunta al servidor de Auth.
+  Ahora una vuelta por pestaña trae los dos (`listAdvisorAlerts`, `lib/advisor-alerts-feed.ts`), con la sesión
+  validada por la firma del token. Lo que muestra cada aviso y su ritmo no cambian. Las lecturas sueltas siguen
+  para las pestañas abiertas con el código anterior.
+- **Consolidado.** `meta_spend_by_month` (LTV : CPA) sumaba el gasto recorriendo los 158 MB de
+  `meta_ad_insights_daily`; ahora sale del índice `meta_ad_insights_store_date_spend_idx` (20.300 → 7.250 bloques
+  medidos). `meta_ad_performance` ordena en memoria (`work_mem = 16MB`).
+
+Verificar: en los logs de Vercel, `leads.read` con `operation: listAdvisorAlerts` reemplaza a la pareja
+`listYapeAlerts` + `listCallbackReturns` a medida que las pestañas se recargan.
+
 ### 02-12-2026 · Leads deja de recorrer la tabla entera en cada refresco (0362, solo rendimiento)
 
 **Migración `0362_leads_scan_relief.sql`: ya aplicada en producción (02-12-2026, 10 pm de Lima), antes del código.**
