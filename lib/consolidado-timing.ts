@@ -6,8 +6,12 @@
 // instancia del servidor estaba en frío (su primera página). Con eso se decide
 // si hace falta separar el Consolidado por bloques o si la espera es el
 // arranque en frío. Pasada la fecha ya no escribe nada. No cambia lo que se ve.
+//
+// Segunda semana (03-12-2026): el owner volvió a ver lento el Consolidado
+// («me ha demorado en cargar leads y consolidado») y la primera medición había
+// vencido el 23-11. Mide hasta el miércoles 9 de diciembre, fin del día en Lima.
 
-export const CONSOLIDADO_TIMING_UNTIL = "2026-11-23T05:00:00Z";
+export const CONSOLIDADO_TIMING_UNTIL = "2026-12-10T05:00:00Z";
 
 /** La primera página que sirve esta instancia del servidor es «en frío». */
 let warm = false;

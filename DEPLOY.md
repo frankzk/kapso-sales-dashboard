@@ -99,8 +99,12 @@ rendimiento; se puede correr otra vez.
   `meta_ad_insights_daily`; ahora sale del índice `meta_ad_insights_store_date_spend_idx` (20.300 → 7.250 bloques
   medidos). `meta_ad_performance` ordena en memoria (`work_mem = 16MB`).
 
+- **Medición del Consolidado, otra semana.** `[consolidado-timing]` vuelve a dejar una línea por carga con los
+  milisegundos de cada consulta del bloque principal, hasta el 09-12-2026 (`lib/consolidado-timing.ts`).
+
 Verificar: en los logs de Vercel, `leads.read` con `operation: listAdvisorAlerts` reemplaza a la pareja
-`listYapeAlerts` + `listCallbackReturns` a medida que las pestañas se recargan.
+`listYapeAlerts` + `listCallbackReturns` a medida que las pestañas se recargan, y aparecen líneas
+`[consolidado-timing]` al abrir el Consolidado.
 
 ### 02-12-2026 · Leads deja de recorrer la tabla entera en cada refresco (0362, solo rendimiento)
 
