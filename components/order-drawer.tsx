@@ -278,6 +278,8 @@ import {
 } from "@/lib/aliclik-route-risk";
 import { outputDisplayCode } from "@/lib/shipment-output";
 import { formatOlvaTracking, OLVA_TRACKING_URL } from "@/lib/olva/tracking";
+import { formatCurrency } from "@/lib/metrics";
+import type { GfGuideMismatch } from "@/lib/gf-courier-order";
 import { gfDeliverySentence, gfDeliverySummary, type GfDelivery } from "@/lib/gf-delivery";
 import { returnManifestPath } from "@/lib/return-manifest";
 import type { ReturnManifestDrawerEntry } from "@/lib/return-manifest-access";
@@ -1762,8 +1764,9 @@ export function OrderDrawer({
           {/* Los avisos van DENTRO de la cabecera fija: un error que se pierde
               al scrollear es un error que nadie lee, y estas acciones mueven
               dinero y estados. Se quitan con su «x». */}
-          {(error || notice || reproUnavailable) && detail && (
+          {(error || notice || reproUnavailable || detail?.gfGuideMismatch) && detail && (
             <div className="space-y-2 px-4 pt-3 sm:px-6">
+              {detail.gfGuideMismatch && <GfGuideMismatchBanner mismatch={detail.gfGuideMismatch} />}
               {reproUnavailable && (
                 <Banner tone="warn" role="alert" className="items-start">
                   <div className="flex items-start justify-between gap-3">
@@ -4963,5 +4966,36 @@ export function OrderCommentCard({
           </OpsButton>
         </div>
       </div>
+  );
+}
+
+/**
+ * La guía GF viva no coincide con el pedido de hoy (owner, 03-12-2026, #KP210502: GF cobraba S/ 149 de un pedido de
+ * S/ 350). Kapta no corrige una guía ya creada: el aviso dice qué difiere y qué hacer. No se quita con «x»: se va
+ * cuando la guía y el pedido coinciden.
+ */
+function GfGuideMismatchBanner({ mismatch }: { mismatch: GfGuideMismatch }) {
+  const pen = (n: number) => formatCurrency(n);
+  const amount = mismatch.sentCollect !== mismatch.nowCollect;
+  return (
+    <Banner tone="warn" role="alert" className="items-start">
+      <div className="space-y-1">
+        <p className="font-semibold">
+          {amount
+            ? `GF Courier cobrará ${pen(mismatch.sentCollect)}, pero hoy hay que cobrar ${pen(mismatch.nowCollect)}.`
+            : "A la guía de GF Courier le faltan productos del pedido."}
+        </p>
+        {mismatch.missing.length > 0 && (
+          <p>
+            {amount ? "Además, la guía no lleva: " : "No lleva: "}
+            {mismatch.missing.map((m) => `${m.title ?? m.sku} ×${m.quantity}`).join(", ")}.
+          </p>
+        )}
+        <p>
+          La guía se creó antes de que la tienda terminara de cambiar el pedido. Mientras la caja siga en el almacén de
+          GF, administración de GF puede editarla (monto y productos); si ya salió, avísale al motorizado.
+        </p>
+      </div>
+    </Banner>
   );
 }

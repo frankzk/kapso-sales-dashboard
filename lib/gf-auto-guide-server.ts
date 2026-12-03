@@ -55,6 +55,7 @@ import {
   gfAutoReproDetail,
   gfAutoSimulationDetail,
   gfAutoSkip,
+  gfAutoStillChanging,
   gfAutoTriedOn,
   gfCatalogCannotUpload,
   gfCatalogProblem,
@@ -89,7 +90,7 @@ const IN_FLIGHT_DETAIL =
  *   * `error`         — algo inesperado al revisarlo: no se creó ni se avisó;
  *                       queda en el error de la pasada y se mira en la siguiente.
  */
-export type GfAutoItemOutcome = GfAutoOutcome | "ya_intentado" | "acompanante" | "acuerdo_repro_lima" | "ya_tiene_guia" | "error";
+export type GfAutoItemOutcome = GfAutoOutcome | "ya_intentado" | "acompanante" | "acuerdo_repro_lima" | "esperando_cambios" | "ya_tiene_guia" | "error";
 
 export interface GfAutoItem {
   orderId: string;
@@ -412,8 +413,10 @@ export async function runGfAutoGuides(
   const triedByOrder = new Map<string, { kind: string; payload: unknown }[]>();
   const companions = new Set<string>();
   let reproCases: GfAutoReproCase[] = [];
+  // El último cambio de la tienda en cada pedido (owner, 03-12-2026, #KP210502): la guía espera a que deje de cambiar.
+  const changedAt = new Map<string, string>();
   try {
-    const [tried, rides, cases] = await Promise.all([
+    const [tried, rides, cases, changes] = await Promise.all([
       courierRowsByIds(ids, (chunk) =>
         admin.from("order_events").select("order_id,kind,payload").eq("kind", GF_AUTO_FAILED).in("order_id", chunk) as unknown as PromiseLike<{
           data: { order_id: string; kind: string; payload: unknown }[] | null;
@@ -427,7 +430,17 @@ export async function runGfAutoGuides(
           error: { message: string } | null;
         }>,
       ),
+      courierRowsByIds(ids, (chunk) =>
+        admin.from("orders").select("id,created_at,updated_at").in("id", chunk) as unknown as PromiseLike<{
+          data: { id: string; created_at: string | null; updated_at: string | null }[] | null;
+          error: { message: string } | null;
+        }>,
+      ),
     ]);
+    for (const o of changes.data) {
+      const last = [o.created_at, o.updated_at].filter((v): v is string => Boolean(v)).sort().at(-1);
+      if (last) changedAt.set(o.id, last);
+    }
     for (const event of tried.data) triedByOrder.set(event.order_id, [...(triedByOrder.get(event.order_id) ?? []), event]);
     // Vinculado como acompañante, preste o no su caja: darle salida propia
     // exige desvincularlo antes (§32.1, reglas 8 y 9).
@@ -435,7 +448,7 @@ export async function runGfAutoGuides(
     for (const ride of rides) if (idSet.has(ride.link.companionOrderId)) companions.add(ride.link.companionOrderId);
     reproCases = cases.data;
   } catch (e) {
-    errors.push(`No se pudo verificar qué pedidos ya se intentaron hoy o viajan en la caja de otro (ni sus acuerdos de Repro Lima): ${e instanceof Error ? e.message : String(e)}`);
+    errors.push(`No se pudo verificar qué pedidos ya se intentaron hoy o viajan en la caja de otro (ni sus acuerdos de Repro Lima, ni su último cambio): ${e instanceof Error ? e.message : String(e)}`);
     return done();
   }
 
@@ -505,6 +518,14 @@ export async function runGfAutoGuides(
     if (agreement) {
       item.outcome = "acuerdo_repro_lima";
       item.detail = gfAutoReproDetail(agreement);
+      continue;
+    }
+    // La tienda todavía lo está cambiando (owner, 03-12-2026, #KP210502): la guía espera a que lleve
+    // `GF_AUTO_QUIET_MINUTES` sin cambios. No es un fallo ni un intento: la pasada siguiente lo vuelve a mirar.
+    const changing = gfAutoStillChanging(changedAt.get(row.order_id), new Date());
+    if (changing) {
+      item.outcome = "esperando_cambios";
+      item.detail = changing;
       continue;
     }
 
