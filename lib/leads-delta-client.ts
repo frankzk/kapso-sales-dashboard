@@ -7,9 +7,13 @@
 import { reportClientPerformanceMetric } from "@/lib/client-performance";
 import {
   createShadowComparer,
+  LEADS_DELTA_MAX_ROWS,
   deltaMatches,
   differingHashes,
   mergeLeadsDelta,
+  membershipBucket,
+  queueCountsMatch,
+  queueMembership,
   type LeadsDeltaChanges,
   type LeadsDeltaReason,
   type LeadsDeltaState,
@@ -49,6 +53,7 @@ export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase): Pr
   try {
     response = await loadLeadsQueueDelta(scope, {
       since: base.state.since,
+      membership: queueMembership(base.rows),
       hashes: base.state.hashes,
       catalogs: base.state.catalogs,
     });
@@ -60,9 +65,24 @@ export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase): Pr
   if (!response || typeof response !== "object" || !("ok" in response)) return { ok: false, reason: "lectura", ms, kb };
   if (!response.ok) return { ok: false, reason: response.reason, ms, kb };
   const changes: LeadsDeltaChanges = { ...response, rows: unpackRows<LeadRow>(response.rows) };
+  // Solo el navegador conoce los ids que tenía antes. Cuenta también las bajas
+  // por reparto o borrado sin que el servidor revele ids de otras colas.
+  if (changes.replacedBuckets?.length) {
+    const replaced = new Set(changes.replacedBuckets);
+    const present = new Set(changes.rows.map((row) => row.id));
+    for (const row of base.rows) {
+      if (replaced.has(membershipBucket(row.id)) && !present.has(row.id)) changes.removed.push([row.id, null]);
+    }
+  }
   const rows = mergeLeadsDelta(base.rows, changes);
+  if (changes.removed.length > LEADS_DELTA_MAX_ROWS) {
+    return { ok: false, reason: "muchos", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
+  }
   if (!deltaMatches(rows, changes.digest)) {
     return { ok: false, reason: "huella", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
+  }
+  if (!queueCountsMatch(rows, changes.snapshot.counts)) {
+    return { ok: false, reason: "conteos", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
   }
   return {
     ok: true,
@@ -119,6 +139,7 @@ export async function runLeadsShadow(
   prev: LeadsDeltaBase,
   fresh: LeadsDeltaBase,
   freshCounts: Record<string, number>,
+  freshSignature: string | undefined,
 ): Promise<void> {
   const outcome = await fetchLeadsDelta(scope, prev);
   if (!outcome.ok) {
@@ -139,7 +160,7 @@ export async function runLeadsShadow(
   compareMs += performance.now() - finishStartedAt;
   const maps = differingHashes(fresh.state.hashes, outcome.changes.hashes);
   const counts = outcome.changes.snapshot.counts;
-  const countsEqual = Object.keys(freshCounts).every((key) => freshCounts[key] === counts[key]);
+  const countFields = Object.keys(freshCounts).filter((key) => freshCounts[key] !== counts[key]);
   reportLeadsDelta("sombra", outcome, {
     same: diff.same,
     timing: diff.timing,
@@ -149,7 +170,9 @@ export async function runLeadsShadow(
     extra: diff.extra,
     fields: fieldList(diff.fields),
     maps: maps.join(","),
-    countsEqual,
+    countsEqual: countFields.length === 0,
+    countFields: countFields.join(","),
+    sameSnapshot: fresh.state.digest === outcome.changes.digest && freshSignature === outcome.changes.snapshot.signature,
     compareMs: Math.round(compareMs),
   });
 }

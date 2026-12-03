@@ -1,6 +1,6 @@
 // Las piezas puras de la recarga parcial de «Por llamar» (28-11-2026).
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   LEADS_DELTA_MODE,
   LEADS_FULL_REFRESH_MS,
@@ -11,9 +11,11 @@ import {
   hashValue,
   mergeLeadsDelta,
   queueDigest,
+  queueCountsMatch,
   sideHashes,
 } from "@/lib/leads-delta";
-import { fieldList } from "@/lib/leads-delta-client";
+import { fetchLeadsDelta, fieldList } from "@/lib/leads-delta-client";
+import * as reads from "@/lib/leads-read-client";
 import { parseClientPerformanceMetric } from "@/lib/performance-metrics";
 import type { LeadRow } from "@/lib/types";
 
@@ -49,6 +51,30 @@ describe("la huella de la cola", () => {
 });
 
 describe("la mezcla", () => {
+  it("el navegador descarta una respuesta con huella válida si cambió el contador durante la lectura", async () => {
+    const rows = [row("a", "v1", { category: "open", status: "nuevo" })];
+    const state = buildLeadsDeltaState({
+      rows, since: "2026-12-02T12:00:00Z", catalogs: {}, listaNegra: {},
+      maps: { adNames: {}, waNumbers: {}, adDeclarations: {}, agentNames: {}, priorCoverage: {}, shopifyLocations: {}, coverageRules: [] },
+    })!;
+    const read = vi.spyOn(reads, "loadLeadsQueueDelta").mockResolvedValue({
+      ...state, ok: true, rows: [], removed: [], replacedBuckets: [], maps: {}, socialPending: 0, routingLabel: null, routed: false,
+      snapshot: { counts: { por_llamar: 1, sin_llamar: 0 }, signature: "cola" },
+    });
+    try {
+      const result = await fetchLeadsDelta(["tienda"], { rows, state, fullAt: 0 });
+      expect(result).toMatchObject({ ok: false, reason: "conteos" });
+      expect(rows[0]!.status).toBe("nuevo");
+    } finally {
+      read.mockRestore();
+    }
+  });
+  it("rechaza conteos del reparto que no cuadran con las filas, incluso si solo cambia la subcola", () => {
+    const rows = [row("a", "1", { category: "open", status: "nuevo" }), row("b", "2", { category: "open", status: "no_responde" })];
+    expect(queueCountsMatch(rows, { por_llamar: 2, sin_llamar: 1 })).toBe(true);
+    expect(queueCountsMatch(rows, { por_llamar: 1, sin_llamar: 1 })).toBe(false);
+    expect(queueCountsMatch(rows, { por_llamar: 2, sin_llamar: 2 })).toBe(false);
+  });
   it("quita los que salieron, pone la versión nueva, vuelve a marcar la lista negra y ordena como siempre", () => {
     const base = [row("a", "1"), row("b", "1"), row("c", "1", { lista_negra: { source: "manual", motivo: "x", requirement: "adelanto" } })];
     const merged = mergeLeadsDelta(base, {
@@ -110,6 +136,8 @@ describe("la medición `leads:delta`", () => {
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, fields: "Ana Pérez" })).toBeNull();
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, maps: "adNames,telefonos" })).toBeNull();
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, same: "si" })).toBeNull();
+    expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, sameSnapshot: true, countFields: "handoff,yape" })).toMatchObject({ sameSnapshot: true, countFields: "handoff,yape" });
+    expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, countFields: "cliente" })).toBeNull();
   });
 
   it("los nombres de columnas que no caben se cortan enteros", () => {
@@ -136,7 +164,7 @@ describe("lo que no puede cambiar sin querer", () => {
   });
 
   it("la cola trae la versión de cada lead y la página arma la huella solo en «Por llamar»", () => {
-    expect(readFileSync("lib/leads-access.ts", "utf8")).toMatch(/"claimed_at",\n(?:\s*\/\/.*\n)*\s*"updated_at",\n\]\.join\(","\);/);
+    expect(readFileSync("lib/leads-access.ts", "utf8").replaceAll("\r\n", "\n")).toMatch(/"claimed_at",\n(?:\s*\/\/.*\n)*\s*"updated_at",\n\]\.join\(","\);/);
     const page = readFileSync("app/dashboard/leads/page.tsx", "utf8");
     expect(page).toContain('const deltaState = inQueue && LEADS_DELTA_MODE !== "apagado"');
     // La hora de la base es la de ANTES de leer la cola.
