@@ -37,9 +37,16 @@ import type { LeadRow, ListaNegraRowMark } from "@/lib/types";
  *     (`leads:delta`). Nadie ve la parcial.
  *   - "activo": las recargas automáticas de «Por llamar» son parciales.
  *   - "apagado": como antes del 28-11-2026.
- * Se enciende ("activo") solo después de un día en sombra sin diferencias.
+ *
+ * ENCENDIDA el 03-12-2026 (owner, ante «se está saturando el sistema»: «Encenderla»).
+ * Cinco días en sombra: 4.296 recargas parciales, el 99,65 % idéntica a la
+ * entera, 0 leads con versión vieja, 0 de más, 0 en otro orden. Las 15
+ * diferencias: 9 por el catálogo de productos (en «activo» un catálogo
+ * distinto fuerza la entera), 3 leads que el reparto ocultó entre las dos
+ * lecturas (en «activo» los atrapa la huella) y 3 con un campo distinto en la
+ * misma versión, sin explicar, que corrige la recarga entera de cada 30 minutos.
  */
-export const LEADS_DELTA_MODE: "sombra" | "activo" | "apagado" = "sombra";
+export const LEADS_DELTA_MODE: "sombra" | "activo" | "apagado" = "activo";
 
 /**
  * Margen hacia atrás al pedir «lo que cambió desde la última vez». La versión

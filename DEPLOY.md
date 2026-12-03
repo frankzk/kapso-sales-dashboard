@@ -85,6 +85,18 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 03-12-2026 · Leads: la recarga parcial de «Por llamar», encendida (sin migración, MOM §«Recargas que solo traen lo que cambió»)
+
+Decisión del owner («Encenderla»). `LEADS_DELTA_MODE = "activo"` (`lib/leads-delta.ts`): las recargas automáticas
+de «Por llamar» traen solo lo que cambió (~300 leads, ~0,3 MB) en vez de la cola entera (15.100 leads, 15 MB).
+Entrar a Leads, cambiar de vista o de tienda y la recarga de cada 30 minutos siguen trayendo la cola entera; si
+la huella no cuadra o falla una lectura, también. Deja de correr la comparación en sombra, que se sumaba a cada
+recarga entera (~1.100 veces al día).
+
+Verificar en los logs de Vercel: las líneas `leads:delta` llegan con `"deltaMode":"activo"` y
+`"deltaResult":"parcial"` en la gran mayoría; las líneas `[leads] carga` con ~15.000 filas bajan a las entradas a
+Leads y a una cada 30 minutos por pestaña.
+
 ### 03-12-2026 · Los dos avisos flotantes en una sola lectura y el Consolidado sin leer la tabla de Meta (0363, solo rendimiento)
 
 **Migración `0363_consolidado_meta_spend.sql`: ya aplicada en producción (03-12-2026), antes del código.** Solo

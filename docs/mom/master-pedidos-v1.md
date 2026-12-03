@@ -9928,13 +9928,22 @@ la mitad de veces.
     propia, siguen trayendo la cola entera; y aunque todo cuadre, se recarga
     entera cada 30 minutos (`LEADS_FULL_REFRESH_MS`). Más de 2.500 cambios o una
     base de más de dos horas: la entera.
-  - **Sale en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
-    sigue recargando entera, como antes, y después de cada recarga el navegador
-    arma la parcial por detrás, la compara con la entera y deja `leads:delta`
-    (solo cuentas, códigos y nombres de columnas). Se enciende («activo») en un
-    cambio aparte, después de un día en sombra sin diferencias. Encendida, el
-    aviso de «Pago diferencia» del menú se refrescaría en Leads cada 30 minutos
-    en vez de cada 5, como en las demás pantallas.
+  - **Salió en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
+    siguió recargando entera y, después de cada recarga, el navegador armaba la
+    parcial por detrás, la comparaba con la entera y dejaba `leads:delta`
+    (solo cuentas, códigos y nombres de columnas). La regla era encenderla
+    después de un día en sombra sin diferencias.
+  - **Encendida el 03-12-2026 (owner: «Encenderla»)**, ante la base saturada del
+    02-12. En cinco días de sombra, de 4.296 parciales el 99,65 % salió idéntica a
+    la entera, sin leads con versión vieja, de más ni en otro orden. De las 15
+    diferencias, 9 fueron por el catálogo de productos (encendida, un catálogo
+    distinto fuerza la entera) y 3 por leads que el reparto ocultó entre las dos
+    lecturas (encendida, los atrapa la huella). Las otras 3, un campo distinto en
+    la misma versión, quedan sin explicar; la recarga entera de cada 30 minutos
+    las corrige. Ningún día salió limpio: se encendió por decisión del owner.
+    Encendida, el aviso de «Pago diferencia» del menú se refresca en Leads cada
+    30 minutos en vez de cada 5, como en las demás pantallas. La línea
+    `leads:delta` sigue: dice si cada recarga salió parcial o entera, y por qué.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y

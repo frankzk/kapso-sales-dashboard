@@ -121,8 +121,8 @@ describe("la medición `leads:delta`", () => {
 });
 
 describe("lo que no puede cambiar sin querer", () => {
-  it("sale en modo sombra: la pantalla sigue con la recarga entera", () => {
-    expect(LEADS_DELTA_MODE).toBe("sombra");
+  it("encendida (owner, 03-12-2026): las recargas automáticas de «Por llamar» son parciales", () => {
+    expect(LEADS_DELTA_MODE).toBe("activo");
     expect(LEADS_FULL_REFRESH_MS).toBe(30 * 60_000);
   });
 
