@@ -21847,6 +21847,9 @@ GF Courier cuyo día no pasó; si no, el día que decida GF.
 `X-GF-Event-Id` único en `gf_webhook_events`) solo dispara una relectura de `GET /v1/orders/{guía}`; se aplica el estado
 actual con las mismas guardas que Aliclik (precedencia, intento fallido, sello único de devolución, preparación y
 custodia monotónicas). El cron `gf-reconcile` (cada 20 min) relee las guías vivas y resuelve las intenciones huérfanas.
+Desde el 03-12-2026 las relee de a 4, empezando por las que llevan más tiempo sin cambiar, y deja de empezar lecturas
+nuevas a los 200 s: con 666 guías vivas, leerlas de a una pasaba sus 5 minutos y Vercel la cortaba en cada vuelta
+(lo que no alcanza va primero en la siguiente). No crea guías: eso es `gf-auto-guide`.
 
 | GF | Salida en Kapta |
 | --- | --- |

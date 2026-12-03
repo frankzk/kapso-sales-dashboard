@@ -54,6 +54,6 @@ describe("nota del pedido → GF", () => {
     expect(cron).toContain('.select("store_id,guide_code,order_id")');
     expect(cron).toContain('.from("orders").select("id,shopify_note")');
     expect(cron).toContain("syncGfNoteFor({ token, orderId: s.order_id, current: current.data");
-    expect(cron).toContain("report.notes < NOTES_PER_RUN");
+    expect(cron).toContain("notesStarted < NOTES_PER_RUN");
   });
 });

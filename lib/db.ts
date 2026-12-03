@@ -7,6 +7,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
+import { SESSION_FETCH_TIMEOUT_MS, fetchWithTimeout } from "@/lib/fetch-timeout";
 
 /** RLS-scoped client bound to the current request's auth cookies. */
 export async function createServerSupabase(): Promise<SupabaseClient> {
@@ -15,6 +16,8 @@ export async function createServerSupabase(): Promise<SupabaseClient> {
   const { cookies } = await import("next/headers");
   const cookieStore = await cookies();
   return createServerClient(env.supabaseUrl(), env.supabaseAnonKey(), {
+    // Una respuesta perdida no cuelga la página cinco minutos (lib/fetch-timeout.ts).
+    global: { fetch: fetchWithTimeout(SESSION_FETCH_TIMEOUT_MS) },
     cookies: {
       getAll() {
         return cookieStore.getAll();
