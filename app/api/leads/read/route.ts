@@ -45,6 +45,9 @@ const schemas = {
   listStoreVendedoras: lead,
   listYapeAlerts: z.tuple([]),
   listCallbackReturns: z.tuple([]),
+  // Los dos avisos flotantes en una sola vuelta (02-12-2026). Las dos de arriba
+  // siguen para las pestañas abiertas con el código anterior.
+  listAdvisorAlerts: z.tuple([]),
 } as const;
 
 const envelope = z.object({

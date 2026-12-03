@@ -725,4 +725,6 @@
 \ir migrations/0361_anura_lead_calls.sql
 \echo 'Applying 0362_leads_scan_relief.sql'
 \ir migrations/0362_leads_scan_relief.sql
+\echo 'Applying 0363_consolidado_meta_spend.sql'
+\ir migrations/0363_consolidado_meta_spend.sql
 \echo 'Done.'
