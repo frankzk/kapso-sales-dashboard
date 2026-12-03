@@ -128,3 +128,48 @@ export function gfNotesInSync(note: string | null, gf: string | null | undefined
 export function gfGuideConfirmed(input: { actor: string | null; scheduledDate: string | null | undefined }): boolean {
   return Boolean(input.actor) || Boolean(input.scheduledDate);
 }
+
+/** Lo que la guía GF viva no tiene igual que el pedido de hoy (owner, 03-12-2026, #KP210502). */
+export interface GfGuideMismatch {
+  /** Lo que GF cobra (`payment.amount_to_collect` de la guía creada). */
+  sentCollect: number;
+  /** Lo que habría que cobrar hoy: total − adelantos validados (0 si se pagó en la web). */
+  nowCollect: number;
+  /** Productos del pedido que la guía no lleva (o lleva en menos unidades). */
+  missing: { sku: string; title: string | null; quantity: number }[];
+}
+
+/**
+ * ¿La guía GF que se creó coincide con el pedido de hoy? La pasada automática la creaba a los pocos minutos de entrar el
+ * pedido, mientras la tienda todavía lo cambiaba (#KP210502: GF cobraba S/ 149 de un pedido de S/ 350; #KP210292: a la
+ * caja le faltaba un producto). Kapta no corrige una guía ya creada: esto es para avisarlo en el pedido. Cuenta el
+ * monto y las unidades por SKU (la guía puede llevar un SKU en dos líneas). null si coinciden. PURA.
+ */
+export function gfGuideMismatch(
+  sent: unknown,
+  now: Pick<GfOrderSource, "orderTotal" | "advancePaid" | "webPrepaid"> & { lines: { sku: string | null; title?: string | null; quantity: number }[] },
+): GfGuideMismatch | null {
+  const req = sent && typeof sent === "object" ? (sent as { payment?: { amount_to_collect?: unknown }; items?: unknown }) : null;
+  const sentRaw = Number(req?.payment?.amount_to_collect);
+  if (!req || !Number.isFinite(sentRaw) || now.orderTotal == null || !Number.isFinite(Number(now.orderTotal))) return null;
+  const total = cents(Number(now.orderTotal)), advance = now.webPrepaid ? total : Math.max(0, cents(now.advancePaid));
+  const sentCollect = cents(sentRaw), nowCollect = Math.max(0, total - advance);
+  const sentUnits = new Map<string, number>();
+  for (const item of Array.isArray(req.items) ? (req.items as { sku?: unknown; quantity?: unknown }[]) : []) {
+    const sku = clean(item?.sku as string | null);
+    if (sku) sentUnits.set(sku, (sentUnits.get(sku) ?? 0) + Math.max(0, Number(item?.quantity) || 0));
+  }
+  const wanted = new Map<string, { title: string | null; quantity: number }>();
+  for (const line of now.lines) {
+    const sku = clean(line.sku);
+    if (!sku) continue;
+    const prev = wanted.get(sku);
+    wanted.set(sku, { title: prev?.title ?? clean(line.title ?? null) ?? null, quantity: (prev?.quantity ?? 0) + Math.max(0, Number(line.quantity) || 0) });
+  }
+  const missing = [...wanted].flatMap(([sku, w]) => {
+    const short = w.quantity - (sentUnits.get(sku) ?? 0);
+    return short > 0 ? [{ sku, title: w.title || null, quantity: short }] : [];
+  });
+  if (sentCollect === nowCollect && !missing.length) return null;
+  return { sentCollect: soles(sentCollect), nowCollect: soles(nowCollect), missing };
+}

@@ -21902,7 +21902,13 @@ guía GF que GF todavía no asignó.
   - no tiene guía viva de ningún courier;
   - no es un acompañante vinculado a la caja de otro pedido (§32). Cuenta aunque la caja ya no preste su estado: para
     darle guía propia hay que desvincularlo antes (§32.1, reglas 8 y 9);
-  - no tiene un acuerdo de Repro Lima con la clienta (abajo, «GF Courier en los acuerdos de Repro Lima»).
+  - no tiene un acuerdo de Repro Lima con la clienta (abajo, «GF Courier en los acuerdos de Repro Lima»);
+  - la tienda no lo cambió en los últimos 15 minutos (`GF_AUTO_QUIET_MINUTES`; owner, 03-12-2026, #KP210502). Cuenta
+    el último cambio de la tienda (`orders.updated_at`, o su creación). Mientras tanto la pasada lo deja
+    (`esperando_cambios`: «La tienda lo cambió hace 7 min: la guía sale cuando lleve 15 min sin cambios.»). No es un
+    fallo ni un intento, y la pasada siguiente lo vuelve a mirar. Por qué: la pasada lo tomaba a los 2 o 3 minutos de
+    entrar, mientras la asesora todavía le agregaba productos, y Kapta no corrige después una guía ya creada. A
+    #KP210502 la guía le llegó con S/ 149 y el pedido terminó en S/ 350.
 - **Qué no entra.** No entran:
   - Agencia ni Provincia;
   - lo programado para un día que ya pasó (la chapa roja «no salió» es para una persona; `gfAutoSkip` →
@@ -21957,6 +21963,23 @@ guía GF que GF todavía no asignó.
     tienda con GF Courier por API y su token. Si eso falta después, el panel dice «Está en Activo, pero no corre».
 - **`?dry=1`.** El cron dice qué haría cada organización con GF Courier, esté como esté y a cualquier hora, sin crear,
   sin escribir y sin avisar.
+
+**Guía GF distinta del pedido (owner, 03-12-2026, #KP210502).** «¿Por qué sale cobrar 149 soles si es 350 soles?». Kapta
+manda el monto y los productos al crear la guía y no los vuelve a mandar. Si la tienda cambia el pedido después, la guía
+de GF se queda con lo de antes. En las dos semanas anteriores pasó en 10 pedidos: en 4 entregados se cobró solo lo de la
+guía, y a algunas cajas les faltaba un producto.
+
+- **La ficha lo avisa**, arriba y sin «x», mientras la guía GF siga viva (`pendiente` o `en_ruta`, sin devolución):
+  «GF Courier cobrará S/ 149.00, pero hoy hay que cobrar S/ 350.00.», y «Además, la guía no lleva: …» con los
+  productos o unidades que faltan. Dice qué hacer: mientras la caja siga en el almacén de GF, administración de GF puede
+  editarla (monto y productos); si ya salió, avisarle al motorizado.
+- **Cómo se compara** (`gfGuideMismatch`, lib/gf-courier-order.ts): lo que GF cobra es `payment.amount_to_collect` de
+  la guía creada (`gf_order_requests`, `sent`). Lo que hay que cobrar hoy es el total menos los adelantos validados, o 0
+  si se pagó en la web, la misma cuenta que al crear la guía. Los productos se comparan por SKU y unidades (la guía puede
+  llevar un SKU en dos líneas). Un adelanto validado después de la guía también cuenta: GF cobraría de más.
+- **No avisa** sin guía GF viva, ni si no puede leer la guía, el pedido o sus pagos: mejor no avisar que avisar mal.
+- **Qué no hace.** No cambia la guía en GF: GF deja editar el monto y los productos de un pedido solo mientras la caja
+  está en su almacén, y con la guía ya impresa lo hace su administración.
 
 Migración `0345_gf_auto_guide.sql` (`gf_auto_guide_settings`, `gf_auto_guide_log`). Código: `lib/gf-auto-guide.ts`
 (regla pura), `lib/gf-auto-guide-server.ts` (la pasada y la vista del panel) y `app/api/cron/gf-auto-guide/route.ts`.

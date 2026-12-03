@@ -50,6 +50,27 @@ export const GF_AUTO_POLICY = "gf-auto-v1";
  */
 export const GF_AUTO_CRON = "2,12,22,32,42,52 * * * *";
 
+/**
+ * Minutos que el pedido tiene que llevar sin cambios de la tienda antes de la guía automática (owner, 03-12-2026,
+ * #KP210502). La pasada lo tomaba a los 2 o 3 minutos de creado, mientras la asesora todavía le agregaba productos:
+ * a GF llegaba S/ 149 y el pedido terminó en S/ 350. Kapta no corrige después una guía ya creada.
+ */
+export const GF_AUTO_QUIET_MINUTES = 15;
+
+/**
+ * Si la tienda cambió el pedido hace menos de `GF_AUTO_QUIET_MINUTES`, lo que dice el informe de la pasada; si no,
+ * null y el pedido sigue. `changedAt` es el último cambio de la tienda (`orders.updated_at`, o su creación). No es un
+ * fallo ni un intento: la pasada siguiente lo vuelve a mirar. PURA.
+ */
+export function gfAutoStillChanging(changedAt: string | null | undefined, now: Date): string | null {
+  const at = changedAt ? Date.parse(changedAt) : NaN;
+  if (!Number.isFinite(at)) return null;
+  const minutes = (now.getTime() - at) / 60000;
+  if (minutes >= GF_AUTO_QUIET_MINUTES) return null;
+  const ago = Math.max(0, Math.floor(minutes));
+  return `La tienda lo cambió hace ${ago === 0 ? "menos de un minuto" : `${ago} min`}: la guía sale cuando lleve ${GF_AUTO_QUIET_MINUTES} min sin cambios.`;
+}
+
 /** Apagado / Simulación / Activo: las mismas tres posiciones que el resto del panel. */
 export type GfAutoMode = RetryMode;
 export const GF_AUTO_MODE_LABEL = RETRY_MODE_LABEL;
