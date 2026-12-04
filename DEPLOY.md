@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 04-12-2026 · Shalom: las declaraciones juradas nuevas del proveedor (sin migración)
+
+El 04-12 Shalom cambió sin aviso sus opciones de declaración jurada y la conexión rechazó toda guía con «Seleccione
+una opción válida de declaración jurada» hasta que el proveedor (Shalom API Perú) la corrigió. Shalom eliminó
+«Artículos de uso personal» (`art`) y agregó cinco. La lista de «Crear guía Shalom» queda con las 8 que acepta hoy:
+Ropa (la de siempre), Cosméticos / Bisutería, Calzado, Documentos, Electrodomésticos, Juguetes, Herramientas /
+Ferretería y Repuestos. Una guía vieja hecha con «Artículos de uso personal» se renueva con «Ropa». El mensaje del
+rechazo ya no dice que ninguna opción pasa: pide elegir otra y, si ninguna pasa, crearla en pro.shalom.pe y
+vincularla. Las guías que fallaron no se crearon en Shalom: se pueden volver a crear desde Kapta sin duplicar.
+
 ### 04-12-2026 · Entrega Lima: el indicador cuenta las entregas de verdad, con su panel de detalle (0364, MOM §17.1.1)
 
 **Migración:** `0364_lima_delivery_facts.sql` — una función de solo lectura (`lima_delivery_facts`). No crea tablas

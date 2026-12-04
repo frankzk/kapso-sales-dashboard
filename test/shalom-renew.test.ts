@@ -102,6 +102,20 @@ describe("renewalDraftInput", () => {
     });
   });
 
+  it("renueva con «Ropa» una guía hecha con «Artículos de uso personal», que Shalom eliminó el 04-12-2026", () => {
+    const res = renewalDraftInput({ guide: guide(), created: { ...CREATED, declaracion_jurada: "art" }, draft: DRAFT, originTerminalId: 5, pickupCode: "2749" });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.input.declaracionJurada).toBeUndefined();
+    const built = buildShalomOrderPayload(res.input);
+    expect(built.ok && built.payload.declaracion_jurada).toBe("ropa");
+  });
+
+  it("conserva una declaración que Shalom sigue aceptando", () => {
+    const res = renewalDraftInput({ guide: guide(), created: { ...CREATED, declaracion_jurada: "cosmeticos" }, draft: DRAFT, originTerminalId: 5, pickupCode: "2749" });
+    expect(res.ok && res.input.declaracionJurada).toBe("cosmeticos");
+  });
+
   it("mantiene la vía terrestre si la original no voló", () => {
     const res = renewalDraftInput({ guide: guide(), created: { ...CREATED, aereo: false }, draft: DRAFT, originTerminalId: 5, pickupCode: "2749" });
     expect(res.ok && res.input.aereo).toBe(false);
