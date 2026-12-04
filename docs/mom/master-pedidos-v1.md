@@ -16440,6 +16440,15 @@ cualquier canal y tienda, sin las anuladas (`getSalesProductOrders` en
 completa**, de más a menos unidades, por SKU o por título sin SKU. El panel
 dice «Todas las ventas». Prueba: `test/executive-products-all.test.ts`.
 
+**La cifra grande es el total de unidades (04-12-2026).** El owner: «me
+confunde que diga en grande la cantidad de unidades vendidas el primer
+producto». La tarjeta mostraba en grande las unidades del más vendido (115 u
+de Nattokinase el 03-12) y su nombre debajo. Ahora la cifra grande es la suma
+de las unidades de todos los productos del periodo (`soldUnits` en
+`lib/metrics.ts`), con «unidades vendidas, de N productos» debajo. El más
+vendido sigue en la primera de las tres barras, con sus unidades. Si la tarjeta
+vuelve a los pedidos del bot (§17.4.2), dice «unidades vendidas por el bot».
+
 **Las variantes debajo de cada producto (31-10-2026).** El owner: «Quiero
 saber qué variantes se venden en Productos. Muestras el nombre del producto,
 pero no muestras la variante». Al agrupar por SKU, las tallas de un mismo
@@ -16525,7 +16534,7 @@ cruzar el borde de una página. Ahora lee cada tienda por cursor
 (`created_at DESC, id DESC`, como los leads y las conversaciones) y, si una
 página falla o una tienda llega al tope de 50.000 pedidos, «Productos» y
 «Patrón de horas» vuelven a los pedidos del bot y lo dicen («Pedidos del bot»,
-«el más vendido por el bot»): nunca una cifra a medias con el nombre de todas.
+«unidades vendidas por el bot»): nunca una cifra a medias con el nombre de todas.
 
 Prueba: `test/consolidado-toda-la-tienda.test.ts` y
 `test/sales-product-orders.test.ts`.
