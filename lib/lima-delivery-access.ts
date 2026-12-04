@@ -3,6 +3,7 @@ import { createServerSupabase } from "@/lib/db";
 import {
   buildLimaDeliverySummary,
   limaDeliveryPeriods,
+  limaRouteProbeWindows,
   type LimaDeliveryFactRow,
   type LimaDeliverySummary,
 } from "@/lib/lima-delivery";
@@ -29,12 +30,15 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 export async function getLimaDeliverySummary(storeIds: string[], now = new Date()): Promise<LimaDeliverySummary> {
   const today = limaTodayKey(now);
   const periods = limaDeliveryPeriods(today);
+  // Las siete ventanas y, si alguna cruza el día desde el que se sabe quién
+  // salió (octubre de 2026), su tramo de antes: `limaRouteProbeWindows`.
+  const windows = [...periods, ...limaRouteProbeWindows(periods)];
   const sb = await createServerSupabase();
   const { data, error } = await sb.rpc("lima_delivery_facts", {
     p_store_ids: storeIds,
-    p_keys: periods.map((period) => period.key),
-    p_from: periods.map((period) => period.startIso),
-    p_to: periods.map((period) => period.endIso),
+    p_keys: windows.map((window) => window.key),
+    p_from: windows.map((window) => window.startIso),
+    p_to: windows.map((window) => window.endIso),
   });
   if (error) throw new Error(`No se pudo leer la entrega de Lima: ${error.message}`);
   if (!Array.isArray(data)) throw new Error("No se pudo leer la entrega de Lima: respuesta inesperada.");
@@ -57,6 +61,7 @@ export async function getLimaDeliverySummary(storeIds: string[], now = new Date(
     nowIso: now.toISOString(),
     rows,
     neverLeftKnown,
+    routeProbed: true,
     substageLabel: (substage) => (substage ? macroSubstageLabel(substage) : "Sin etapa"),
   });
 }

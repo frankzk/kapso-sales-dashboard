@@ -286,9 +286,35 @@ export interface LimaDeliveryFactRow extends LimaOrderFacts {
  * señales; desde el 5 de octubre, 1 por semana como mucho (10 la del 19). Antes
  * de esa fecha «sin señal» no quiere decir «no salió»: septiembre daría 693
  * anulados «que nunca salieron» de 991, y una entrega en ruta de 81,6 % que no
- * existió. Una ventana que empieza antes no lleva esa tasa.
+ * existió. Una ventana entera anterior no lleva esa tasa; una que la cruza
+ * (octubre de 2026) solo descuenta lo comprobable: `limaRouteProbeWindows`.
  */
 export const LIMA_ROUTE_SIGNAL_SINCE = "2026-10-05";
+
+/** La llave del sondeo de un periodo: sus días de ANTES de `LIMA_ROUTE_SIGNAL_SINCE`. */
+export function limaRouteProbeKey(key: string): string {
+  return `${key}:antes`;
+}
+
+/**
+ * Las ventanas de sondeo que hay que pedir junto a las del panel. Pura.
+ *
+ * Octubre de 2026 empieza cuatro días antes de que se registrara con quién
+ * salía cada caja. El owner pidió verlo igual (04-12-2026), con el dato firme:
+ * solo se descuentan los anulados «que nunca salieron» despachados desde el 5;
+ * los de esos cuatro días se quedan en el denominador, como en la entrega a
+ * secas. Para saber cuáles son se pide además el tramo de antes del corte
+ * (`<periodo>:antes`) y se resta: 252 − 36 = 216, y 63,3 % en vez de un 64,0 %
+ * que no se puede probar. Un periodo entero posterior o anterior no lo necesita.
+ */
+export function limaRouteProbeWindows(
+  periods: readonly Pick<LimaDeliveryPeriod, "key" | "startIso" | "endIso">[],
+): Array<{ key: string; startIso: string; endIso: string }> {
+  const since = limaStartIso(LIMA_ROUTE_SIGNAL_SINCE);
+  return periods
+    .filter((period) => period.startIso < since && period.endIso > since)
+    .map((period) => ({ key: limaRouteProbeKey(period.key), startIso: period.startIso, endIso: since }));
+}
 
 /** Dónde está en el Master un grupo de pedidos sin entrega. */
 export interface LimaDeliveryStageCount {
@@ -310,9 +336,14 @@ export interface LimaDeliveryPeriodSummary extends LimaDeliveryPeriod, LimaDeliv
   /**
    * De los anulados sin entrega, los que nunca salieron del almacén. Null si
    * no se puede saber: la lectura no lo trae (0365 sin aplicar) o la ventana
-   * empieza antes de `LIMA_ROUTE_SIGNAL_SINCE`.
+   * entera es anterior a `LIMA_ROUTE_SIGNAL_SINCE`.
    */
   cancelledNeverLeft: number | null;
+  /**
+   * La ventana cruza `LIMA_ROUTE_SIGNAL_SINCE` (octubre de 2026): solo se
+   * descuentan los anulados despachados desde ese día, y la tasa es un piso.
+   */
+  routePartial: boolean;
   /**
    * «Entrega en ruta» (owner, 04-12-2026, métrica adicional): entregados sobre
    * lo despachado SIN los anulados que nunca salieron. Null con
@@ -343,9 +374,12 @@ export function buildLimaDeliverySummary(input: {
   substageLabel?: (substage: string | null) => string;
   /** La lectura trae `never_left` (migración 0365). Sin él no hay «Entrega en ruta» ni listados. */
   neverLeftKnown?: boolean;
+  /** La lectura pidió también las ventanas de `limaRouteProbeWindows`. Sin ellas, octubre de 2026 no lleva la tasa. */
+  routeProbed?: boolean;
 }): LimaDeliverySummary {
   const labelOf = (substage: string | null) => input.substageLabel?.(substage) ?? substage ?? "Sin etapa";
   const neverLeftKnown = input.neverLeftKnown === true;
+  const since = limaStartIso(LIMA_ROUTE_SIGNAL_SINCE);
   const periods = limaDeliveryPeriods(input.today).map((period): LimaDeliveryPeriodSummary => {
     const outcomes = emptyOutcomes();
     const deliveredBy: Record<LimaDeliveredBy, number> = { salida: 0, motorizado: 0, master: 0 };
@@ -374,8 +408,19 @@ export function buildLimaDeliverySummary(input: {
     const sorted = (map: Map<string, LimaDeliveryStageCount>) =>
       [...map.values()].sort((a, b) => b.orders - a.orders || a.label.localeCompare(b.label));
     const dispatched = LIMA_DELIVERY_OUTCOMES.reduce((sum, key) => sum + outcomes[key], 0);
-    // «Entrega en ruta»: solo donde se puede saber quién no salió.
-    const routeKnown = neverLeftKnown && period.startIso >= limaStartIso(LIMA_ROUTE_SIGNAL_SINCE);
+    // «Entrega en ruta»: solo donde se puede saber quién no salió. Una ventana
+    // que cruza el corte descuenta solo lo comprobable: a sus «nunca salieron»
+    // se les restan los que tuvieron un despacho antes del corte (el sondeo).
+    const crosses = period.startIso < since && period.endIso > since;
+    const routeKnown = neverLeftKnown && (period.startIso >= since || (crosses && input.routeProbed === true));
+    if (routeKnown && crosses) {
+      const probe = limaRouteProbeKey(period.key);
+      let before = 0;
+      for (const row of input.rows) {
+        if (row.window === probe && row.orders > 0 && row.neverLeft === true && limaOrderOutcome(row) === "anulado") before += row.orders;
+      }
+      neverLeft = Math.max(0, neverLeft - before);
+    }
     const onRoute = dispatched - neverLeft;
     return {
       ...period,
@@ -389,6 +434,7 @@ export function buildLimaDeliverySummary(input: {
       },
       ...limaDeliveryRates(outcomes),
       cancelledNeverLeft: routeKnown ? neverLeft : null,
+      routePartial: routeKnown && crosses,
       routeRate: routeKnown && onRoute > 0 ? outcomes.entregado / onRoute : null,
     };
   });

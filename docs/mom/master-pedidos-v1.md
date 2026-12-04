@@ -16078,11 +16078,22 @@ ENTREGADOS —que salieron seguro—, por semana de despacho:
 
 Antes del 5 de octubre «sin señal» no quiere decir «no salió»: septiembre daría
 693 anulados «que nunca salieron» de 991 y una entrega en ruta de 81,6 % que no
-existió. Por eso **una ventana que empieza antes del 05-10-2026 no lleva
-«Entrega en ruta»** (se muestra «Sin datos» con el motivo), y octubre de 2026
-—cuatro de sus días son anteriores— tampoco: daría 64,0 %, con 36 de sus 252
-«nunca salieron» en esos cuatro días. Desde febrero de 2027 las cuatro filas de
-«Mes a mes» la llevan.
+existió. Por eso **una ventana entera anterior al 05-10-2026 no lleva «Entrega
+en ruta»** (se muestra «Sin datos» con el motivo).
+
+**Una ventana que cruza ese día descuenta solo lo comprobable** (owner,
+04-12-2026: «pon octubre con 63,3 %»). Octubre de 2026 tiene cuatro días
+anteriores al registro. De sus 252 anulados sin señal de haber salido, 36
+tuvieron un despacho del 1 al 4: de esos no se puede saber. El dato firme
+descuenta solo los otros 216 y deja los 36 en el denominador, como hace la
+entrega a secas: 1.973 ÷ (3.335 − 216) = **63,3 %**. Contarlos todos daría
+64,0 %, que no se puede probar; el valor real está entre los dos, y se muestra
+el piso. Para saber cuáles son, la lectura pide además el tramo de antes del
+corte (`limaRouteProbeWindows`: `month_2:antes`, del 1 al 4 de octubre) y resta
+sus «nunca salieron» (`routePartial`). La pantalla lo dice: «sin 216 anulados
+que nunca salieron, contados desde el 5 de octubre». No hizo falta otra
+migración: es una ventana más en la misma consulta. Desde febrero de 2027
+ninguna fila de «Mes a mes» cruza el corte.
 
 **El listado de un resultado en el Master** (owner, 04-12-2026: «a los en
 proceso y a los devueltos, un botón que me lleve a ese listado»). En el panel,

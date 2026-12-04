@@ -101,6 +101,16 @@ Ferretería y Repuestos. Una guía vieja hecha con «Artículos de uso personal�
 rechazo ya no dice que ninguna opción pasa: pide elegir otra y, si ninguna pasa, crearla en pro.shalom.pe y
 vincularla. Las guías que fallaron no se crearon en Shalom: se pueden volver a crear desde Kapta sin duplicar.
 
+### 04-12-2026 · Entrega Lima: octubre lleva «Entrega en ruta» con lo comprobable (sin migración, MOM §17.1.1)
+
+Decisión del owner («pon octubre con 63,3 %»). Octubre de 2026 tiene cuatro días anteriores al registro de salidas
+y antes decía «Sin datos». Ahora descuenta solo los anulados que nunca salieron despachados desde el 5 (216 de 252)
+y deja los otros 36 en el denominador: 63,3 % (1.973 de 3.119). El panel pide una ventana más en la misma consulta
+de la 0365; septiembre sigue en «Sin datos».
+
+Verificar: Consolidado › «Ver detalle» › «Octubre»: «Entrega en ruta 63.3 %» y debajo «…sin 216 anulados que nunca
+salieron, contados desde el 5 de octubre». En «Mes a mes», octubre con 63.3 % y septiembre con «—».
+
 ### 04-12-2026 · Entrega Lima: «Entrega en ruta» y el listado de En proceso y Devueltos (0365, MOM §17.1.1)
 
 **Migración:** `0365_lima_delivery_lists.sql` — cinco funciones de solo lectura. No crea tablas ni columnas ni toca

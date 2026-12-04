@@ -22,6 +22,7 @@ import {
   limaDeliveryRates,
   limaOrderOutcome,
   limaRiderDelivered,
+  limaRouteProbeWindows,
   type LimaDeliveryFactRow,
   type LimaOrderFacts,
 } from "@/lib/lima-delivery";
@@ -325,7 +326,8 @@ describe("la lectura (0364) y sus puertas", () => {
   it("el acceso manda las siete ventanas y no convierte un error en ceros", () => {
     const access = read("lib", "lima-delivery-access.ts");
     expect(access).toContain('sb.rpc("lima_delivery_facts", {');
-    expect(access).toContain("p_keys: periods.map((period) => period.key),");
+    expect(access).toContain("const windows = [...periods, ...limaRouteProbeWindows(periods)];");
+    expect(access).toContain("p_keys: windows.map((window) => window.key),");
     expect(access).toContain("if (error) throw new Error(");
     expect(access).toContain("createServerSupabase()");
   });
@@ -378,7 +380,47 @@ describe("«Entrega en ruta»: sin los anulados que nunca salieron (owner, 04-12
     expect(month.routeRate).toBe(month.deliveryRate);
   });
 
-  it("una ventana que empieza antes del 5 de octubre de 2026 no la lleva: no se registraba quién salía", () => {
+  it("octubre de 2026 cruza ese día: solo descuenta lo comprobable y da 63,3 % (owner, 04-12-2026)", () => {
+    const periods = limaDeliveryPeriods("2026-12-04");
+    // Se pide además su tramo de antes del 5: del 1 al 4 de octubre.
+    expect(limaRouteProbeWindows(periods)).toEqual([
+      { key: "month_2:antes", startIso: "2026-10-01T05:00:00.000Z", endIso: "2026-10-05T05:00:00.000Z" },
+    ]);
+    const october: LimaDeliveryFactRow[] = [
+      row("month_2", 1973, { shipmentDelivered: true }),
+      row("month_2", 252, { generalStatus: "anulado", neverLeft: true }),
+      row("month_2", 843, { generalStatus: "anulado" }),
+      row("month_2", 155, { generalStatus: "devuelto" }),
+      row("month_2", 112, {}),
+      // El sondeo: los mismos pedidos que tuvieron un despacho del 1 al 4.
+      row("month_2:antes", 36, { generalStatus: "anulado", neverLeft: true }),
+      row("month_2:antes", 74, { generalStatus: "anulado" }),
+      row("month_2:antes", 193, { shipmentDelivered: true }),
+      row("month_2:antes", 5, { neverLeft: true }),
+      row("month_3", 693, { generalStatus: "anulado", neverLeft: true }),
+    ];
+    const probed = buildLimaDeliverySummary({ today: "2026-12-04", nowIso: "2026-12-04T15:30:00.000Z", rows: october, neverLeftKnown: true, routeProbed: true });
+    const oct = of(probed, "month_2");
+    // El sondeo no suma a la cohorte: son los mismos pedidos.
+    expect(oct.dispatched).toBe(3335);
+    expect(oct.outcomes.anulado).toBe(1095);
+    // 252 «nunca salieron» menos los 36 de los cuatro días sin registro.
+    expect(oct.cancelledNeverLeft).toBe(216);
+    expect(oct.routePartial).toBe(true);
+    expect(oct.routeRate).toBeCloseTo(1973 / (3335 - 216), 10);
+    expect((oct.routeRate! * 100).toFixed(1)).toBe("63.3");
+    // Septiembre entero es anterior: sigue sin dato. Un periodo posterior no es parcial.
+    expect(of(probed, "month_3")).toMatchObject({ cancelledNeverLeft: null, routeRate: null, routePartial: false });
+    expect(of(build(true), "previous_month").routePartial).toBe(false);
+    // Sin haber pedido el sondeo no se inventa: octubre queda sin dato.
+    const unprobed = buildLimaDeliverySummary({ today: "2026-12-04", nowIso: "2026-12-04T15:30:00.000Z", rows: october, neverLeftKnown: true });
+    expect(of(unprobed, "month_2")).toMatchObject({ cancelledNeverLeft: null, routeRate: null, routePartial: false });
+    // En enero de 2027 octubre sigue en «Mes a mes»; en febrero ya ninguna ventana cruza el corte.
+    expect(limaRouteProbeWindows(limaDeliveryPeriods("2027-01-10")).map((w) => w.key)).toEqual(["month_3:antes"]);
+    expect(limaRouteProbeWindows(limaDeliveryPeriods("2027-02-10"))).toEqual([]);
+  });
+
+  it("una ventana entera anterior al 5 de octubre de 2026 no la lleva: no se registraba quién salía", () => {
     expect(LIMA_ROUTE_SIGNAL_SINCE).toBe("2026-10-05");
     const summary = build(true);
     expect(of(summary, "month_2")).toMatchObject({ cancelledNeverLeft: null, routeRate: null });

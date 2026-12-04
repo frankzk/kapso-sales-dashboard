@@ -40,6 +40,9 @@ const LISTED_OUTCOMES: readonly LimaDeliveryOutcome[] = ["en_proceso", "devuelto
 /** Por qué una ventana no lleva «Entrega en ruta» (`LIMA_ROUTE_SIGNAL_SINCE`). */
 const ROUTE_UNKNOWN = "Antes del 5 de octubre de 2026 Kapta no registraba con quién salía cada caja.";
 
+/** Una ventana que cruza ese día (octubre de 2026): la tasa es un piso (`routePartial`). */
+const ROUTE_PARTIAL = "Solo descuenta los anulados despachados desde el 5 de octubre de 2026: de antes no hay registro de salidas.";
+
 const count = (value: number) => value.toLocaleString("es-PE");
 const rate = (value: number | null) => (value == null ? "Sin datos" : pctText(value));
 const share = (part: number, whole: number) => (whole > 0 ? pctText(part / whole) : "—");
@@ -222,9 +225,17 @@ function Breakdown({ period, lists }: { period: LimaDeliveryPeriodSummary; lists
                   <tr className="text-[13px] leading-5">
                     <td colSpan={3} className="pb-1 pl-[30px] pr-3 text-ink-900">
                       <span className="font-medium tabular-nums">{count(neverLeft)}</span>{" "}
-                      {neverLeft === 1 ? "nunca salió del almacén" : "nunca salieron del almacén"} ·{" "}
-                      <span className="font-medium tabular-nums">{count(total - neverLeft)}</span>{" "}
-                      {total - neverLeft === 1 ? "salió a ruta y no se entregó" : "salieron a ruta y no se entregaron"}
+                      {neverLeft === 1 ? "nunca salió del almacén" : "nunca salieron del almacén"}
+                      {period.routePartial ? (
+                        // Octubre de 2026: de los despachados antes del 5 no se sabe, y no se dice que salieron.
+                        ", contando desde el 5 de octubre: de antes no hay registro de salidas"
+                      ) : (
+                        <>
+                          {" "}·{" "}
+                          <span className="font-medium tabular-nums">{count(total - neverLeft)}</span>{" "}
+                          {total - neverLeft === 1 ? "salió a ruta y no se entregó" : "salieron a ruta y no se entregaron"}
+                        </>
+                      )}
                     </td>
                   </tr>
                 )}
@@ -304,9 +315,13 @@ function Months({ periods, lists }: { periods: LimaDeliveryPeriodSummary[]; list
                 </th>
                 <td className={cn(TD, "py-2.5 font-semibold text-ink-900")}>{rate(period.deliveryRate)}</td>
                 {lists && (
-                  <td className={cn(TD, "py-2.5 font-semibold", period.routeRate == null ? "text-ink-300" : "text-ink-900")} title={period.cancelledNeverLeft == null ? ROUTE_UNKNOWN : undefined}>
+                  <td
+                    className={cn(TD, "py-2.5 font-semibold", period.routeRate == null ? "text-ink-300" : "text-ink-900")}
+                    title={period.cancelledNeverLeft == null ? ROUTE_UNKNOWN : period.routePartial ? ROUTE_PARTIAL : undefined}
+                  >
                     {period.routeRate == null ? "—" : rate(period.routeRate)}
                     {period.cancelledNeverLeft == null && <span className="sr-only"> Sin datos. {ROUTE_UNKNOWN}</span>}
+                    {period.routePartial && <span className="sr-only"> {ROUTE_PARTIAL}</span>}
                   </td>
                 )}
                 <td className={cn(TD, "py-2.5 font-semibold text-ink-900")}>{rate(period.completedRate)}</td>
@@ -379,7 +394,7 @@ function PanelBody({ data, initial }: { data: LimaDeliverySummary; initial: Lima
                 period.cancelledNeverLeft == null
                   ? ROUTE_UNKNOWN
                   : period.cancelledNeverLeft > 0
-                    ? `${count(period.outcomes.entregado)} de ${count(period.dispatched - period.cancelledNeverLeft)} que salieron a ruta: sin ${count(period.cancelledNeverLeft)} ${period.cancelledNeverLeft === 1 ? "anulado que nunca salió" : "anulados que nunca salieron"}`
+                    ? `${count(period.outcomes.entregado)} de ${count(period.dispatched - period.cancelledNeverLeft)} que salieron a ruta: sin ${count(period.cancelledNeverLeft)} ${period.cancelledNeverLeft === 1 ? "anulado que nunca salió" : "anulados que nunca salieron"}${period.routePartial ? ", contados desde el 5 de octubre" : ""}`
                     : "Igual que la entrega: ningún anulado se quedó sin salir"
               }
             />
@@ -418,8 +433,9 @@ function PanelBody({ data, initial }: { data: LimaDeliverySummary; initial: Lima
         {data.lists && (
           <p>
             Entrega en ruta saca del denominador los anulados que nunca salieron del almacén: sin «Salió con», sin despacho, custodia
-            ni retorno en ninguna salida, y sin reporte de un motorizado. {ROUTE_UNKNOWN} Por eso los periodos que empiezan antes no la
-            llevan.
+            ni retorno en ninguna salida, y sin reporte de un motorizado. {ROUTE_UNKNOWN} Por eso un periodo entero anterior no la
+            lleva, y octubre de 2026 solo descuenta los anulados despachados desde el 5: los de sus cuatro primeros días se quedan en
+            la cuenta, como en la entrega a secas.
           </p>
         )}
       </section>
