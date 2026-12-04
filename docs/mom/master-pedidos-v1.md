@@ -15346,9 +15346,9 @@ registra en cada evento.
 
   | Rol | Qué trae |
   | --- | --- |
-  | Asesora | Gestionar pedidos, subir comprobantes, ver la clave de recojo (con el cobro completo, o con la excepción por descuento, §12), crear guías de Aliclik, Tanders y Shalom, crear pedidos en la tienda (Shopify o WooCommerce según `stores.platform`, §38.12), responder novedades de Swayp, escribir a clientas con devolución, reprogramar entregas en Lima (§9.5), recibir devoluciones |
+  | Asesora | Gestionar pedidos, subir comprobantes, ver la clave de recojo (con el cobro completo, o con la excepción por descuento, §12), crear guías de Aliclik, Tanders y Shalom, crear y anular guías de GF Courier, crear pedidos en la tienda (Shopify o WooCommerce según `stores.platform`, §38.12), responder novedades de Swayp, escribir a clientas con devolución, reprogramar entregas en Lima (§9.5), recibir devoluciones |
   | Almacén | Gestionar pedidos, preparar paquetes, recibir devoluciones, reingresar al inventario |
-  | Despacho y Grupo GF | Gestionar pedidos, despachar, entregar la caja al motorizado, armar rutas, reportar entregas por un motorizado, subir reportes de couriers, manejar stock de Swayp y Fénix, preparar paquetes, crear guías, recibir devoluciones |
+  | Despacho y Grupo GF | Gestionar pedidos, despachar, entregar la caja al motorizado, armar rutas, reportar entregas por un motorizado, subir reportes de couriers, manejar stock de Swayp y Fénix, preparar paquetes, crear guías (y anular las de GF Courier), recibir devoluciones |
   | Liquidaciones | Gestionar pedidos, subir y cerrar liquidaciones de motorizados, cuadrar hojas de couriers, conciliar el dinero del pedido |
   | Cobranza | Gestionar pedidos, subir comprobantes, ver y registrar claves de recojo, aprobar cobros de Tanders rechazados |
   | Supervisión | Gestionar pedidos, registrar la devolución de pedidos cerrados, cerrar o reabrir el expediente de cierre, anular guías de Aliclik, recibir devoluciones, reingresar al inventario, ver reportes del negocio (el estado a mano, no: es de admin) |
@@ -21768,6 +21768,12 @@ interruptor «Agotado» de los productos sin conteo) y los montos.
   `gf_order_requests_key_uniq` y lo decía como «en curso». Si GF vuelve a rechazarla, se ve su motivo.
 - `external_id` es el nombre del pedido; una salida posterior lleva `-S2`, `-S3`…
 - Anular (`gf_courier.cancel_guide`): GF solo anula antes de preparar, sin costo; después responde con el estado.
+- **Quién anula (owner, 04-12-2026, #KP211071 y #KP211068: «¿por qué a Diana no le deja?»).** Anular va con crear:
+  `gf_courier.cancel_guide` lo traen los mismos que `gf_courier.create_guide` —Asesora, Despacho y Grupo GF y la
+  vendedora sin roles—, además de owner y admin. Antes solo owner y admin lo tenían: la nota de despliegue de GF por
+  API ya decía que iba «con los roles que ya crean guías de Aliclik», pero el código solo agregó crear. Sin el
+  permiso no se veía «Anular guía GF» en «Salidas y guías» y la Mesa de ruta solo decía «Ya tiene salida activa».
+  Lo fija `test/permissions.test.ts`.
 
 **En la Mesa de ruta (owner, 15-11-2026: «debería estar ahí, junto a todas las opciones logísticas»).** GF Courier
 es una opción más del plan de rutas (`lib/order-route-plan.ts`, `RouteKey = "gf_courier"`), no un panel aparte: el

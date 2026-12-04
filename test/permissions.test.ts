@@ -212,6 +212,42 @@ describe("hasPermission / roleLabel", () => {
   });
 });
 
+describe("permisos de GF Courier", () => {
+  // Owner, 04-12-2026 (#KP211071, #KP211068): Diana —vendedora con Asesora,
+  // Despacho, Liquidaciones y Almacén— no podía anular la guía de GF. Anular va
+  // con crear (MOM §29.17).
+  it("quien crea la guía de GF también la anula", () => {
+    const creators: [string[], string[]][] = [
+      [["owner"], []],
+      [["admin"], []],
+      [["vendedora"], []],
+      [["vendedora"], ["asesora"]],
+      [["vendedora"], ["despacho"]],
+      [["vendedora"], ["despacho", "asesora", "liquidaciones", "almacen"]],
+    ];
+    for (const [access, roles] of creators) {
+      const perms = permissionsFor(access, [], roles);
+      expect(perms.has("gf_courier.create_guide"), `${access}+${roles}`).toBe(true);
+      expect(perms.has("gf_courier.cancel_guide"), `${access}+${roles}`).toBe(true);
+    }
+  });
+
+  it("quien no crea guías de GF tampoco las anula", () => {
+    for (const roles of [["almacen"], ["liquidaciones"], ["cobranza"], ["supervision"], ["administracion"]]) {
+      const perms = permissionsFor(["vendedora"], [], roles);
+      expect(perms.has("gf_courier.create_guide"), roles.join()).toBe(false);
+      expect(perms.has("gf_courier.cancel_guide"), roles.join()).toBe(false);
+    }
+    expect(permissionsFor(["viewer"]).has("gf_courier.cancel_guide")).toBe(false);
+  });
+
+  it("una revocación puntual sigue ganando", () => {
+    const perms = permissionsFor(["vendedora"], [{ permission: "gf_courier.cancel_guide", granted: false }], ["asesora"]);
+    expect(perms.has("gf_courier.cancel_guide")).toBe(false);
+    expect(perms.has("gf_courier.create_guide")).toBe(true);
+  });
+});
+
 describe("permisos de Aliclik", () => {
   it("owner y admin pueden crear, cancelar y gestionar el catálogo", () => {
     for (const role of ["owner", "admin"]) {
