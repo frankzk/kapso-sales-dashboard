@@ -35,7 +35,7 @@ export function ensureFreshSession(): Promise<void> | null {
   }
   return freshness;
 }
-type Reads = Pick<typeof Actions, "loadLeadStoreDistribution" | "loadLeadCustomerHistory" | "loadLeadDetail" | "loadNextLeadCart" | "loadLeadDeliveryCoverage" | "loadLeadVoicePanel" | "loadLeadsInsightsPanel" | "pollLeadsQueue" | "loadLeadsQueueDelta" | "searchLeads" | "loadLeadsForAudience" | "listLeadTemplates" | "listQuickReplies" | "loadLeadConversation" | "loadOrderDraft" | "pollLeadState" | "searchStoreProducts" | "listStoreVendedoras" | "listYapeAlerts" | "listCallbackReturns">;
+type Reads = Pick<typeof Actions, "loadLeadStoreDistribution" | "loadLeadCustomerHistory" | "loadLeadDetail" | "loadNextLeadCart" | "loadLeadDeliveryCoverage" | "loadLeadVoicePanel" | "loadLeadsInsightsPanel" | "pollLeadsQueue" | "loadLeadsQueueDelta" | "searchLeads" | "loadLeadsForAudience" | "listLeadTemplates" | "listQuickReplies" | "loadLeadConversation" | "loadOrderDraft" | "pollLeadState" | "searchStoreProducts" | "listStoreVendedoras" | "listYapeAlerts" | "listCallbackReturns" | "listAdvisorAlerts">;
 
 export async function readLeadData<K extends keyof Reads>(
   operation: K,
@@ -86,6 +86,9 @@ export const listStoreVendedoras = (...args: Parameters<Reads["listStoreVendedor
 export const listYapeAlerts = (...args: Parameters<Reads["listYapeAlerts"]>) => readLeadData("listYapeAlerts", args);
 
 export const listCallbackReturns = (...args: Parameters<Reads["listCallbackReturns"]>) => readLeadData("listCallbackReturns", args);
+
+/** Los dos avisos flotantes en una sola lectura (lib/advisor-alerts.ts). */
+export const listAdvisorAlerts = (...args: Parameters<Reads["listAdvisorAlerts"]>) => readLeadData("listAdvisorAlerts", args);
 
 export const searchLeads = (...[scope, query, signal]: [...Parameters<Reads["searchLeads"]>, AbortSignal?]) =>
   readLeadData("searchLeads", [scope, query], signal);

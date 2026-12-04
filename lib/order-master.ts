@@ -1420,11 +1420,15 @@ export async function recomputeOrderMaster(
     // La ventana de recuperación es por operación (owner, 03-11-2026): Lima tiene
     // la suya (`LIMA_RECOVERY_DAYS`); Provincia y Agencia, la de la tienda. El
     // estado y la macroetapa usan la misma, con la operación que ve el resolvedor.
+    // La misma operación decide además si la no entrega de Aliclik que vuelve
+    // abre la recuperación sin esperar la anulación: solo en Lima (owner,
+    // 02-12-2026, `aliclikNoEntregaVuelveLima`).
+    const recoveryOperation = classifyOperation(
+      { shipping_mode: order.shipping_mode, coverage: resolvedCoverage, region, province, district },
+      stateShipments.map((s) => ({ courier: s.courier })),
+    );
     const recoveryDays = recoveryWindowDaysForOperation(
-      classifyOperation(
-        { shipping_mode: order.shipping_mode, coverage: resolvedCoverage, region, province, district },
-        stateShipments.map((s) => ({ courier: s.courier })),
-      ),
+      recoveryOperation,
       recoveryWindowByStore.get(order.store_id) ?? RECOVERY_DEFAULT_MAX_DAYS,
     );
 
@@ -1440,6 +1444,7 @@ export async function recomputeOrderMaster(
       override,
       now,
       recoveryWindowDays: recoveryDays,
+      recoveryOperation,
     });
     const macroInput: Parameters<typeof resolveMacroStage>[0] = {
       order: {
@@ -1476,6 +1481,7 @@ export async function recomputeOrderMaster(
       },
       paymentState: resolvedPaymentState,
       recoveryWindowDays: recoveryDays,
+      recoveryOperation,
       now,
     };
     let macro = resolveMacroStage(macroInput);

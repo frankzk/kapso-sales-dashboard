@@ -318,9 +318,10 @@ async function withPendingVoucherLeads(
   select: string,
   index: Awaited<ReturnType<typeof loadPendingVouchers>>,
 ): Promise<LeadRow[]> {
-  if (!index || !index.size) return handoffs;
+  // Sin comprobantes, el mismo orden: las llamadas perdidas suben igual (02-12-2026).
+  if (!index || !index.size) return sortHandoffWithPendingVouchers(handoffs);
   const voucherLeads = await loadPendingVoucherLeads<LeadRow>(sb, storeIds, index, select);
-  if (!voucherLeads.length) return handoffs;
+  if (!voucherLeads.length) return sortHandoffWithPendingVouchers(handoffs);
   const byId = new Map(voucherLeads.map((l) => [l.id, l]));
   // Un lead que ya estaba por un handoff conserva su fila; solo gana el motivo.
   const merged: LeadRow[] = handoffs.map((l) => (byId.has(l.id) ? { ...l, pending_voucher: byId.get(l.id)!.pending_voucher } : l));

@@ -344,6 +344,13 @@ Reglas:
     activa sin motorizado, y la salida adicional pide motivo solo con otra activa (`puertaDeSalidaAdicional`). Repetir
     el **mismo** courier sigue con su regla de antes: no se crea otra guía de Aliclik sobre una que espera su
     reprogramación.
+  - **Vincular una guía ya creada en Aliclik usa la misma regla (owner, 02-12-2026, #KP208679).** GF Courier reportó
+    la visita fallida (`INCIDENT:ORDER_DROPPED`) el 26-11; su guía seguía `pendiente`, GF no la dejaba anular («ya está
+    en reparto con un motorizado») y la asesora creó la de Aliclik en su portal. «Vincular una guía ya creada en
+    Aliclik» respondía «Este pedido ya tiene una guía activa (KENKU-KP208679)», porque contaba cualquier guía no
+    anulada; crearla desde Kapta sí pasaba. Ahora frena solo una entrega o una salida activa con esta definición
+    (`salidaQueFrenaVincular`, lib/aliclik-output-policy.ts, con `withLastCourierChange`); la Swayp que vuelve sigue sin
+    frenar (§11.11). La guía GF no se anula al vincular: si GF todavía la tiene abierta, se coordina con GF.
   - Regla pura `salidaActiva` (lib/shipment-output.ts) y `withLastCourierChange` (lib/salida-activa-server.ts);
     pruebas en `test/salida-activa.test.ts`. Antes, la guía de Aliclik con «no contesta» y la que seguía en ruta sin
     reporte seguían contando como activas (#KP207468 salió con Aliclik y con GF el mismo día).
@@ -2902,6 +2909,42 @@ nada instalado, y Kapta solo hace salidas.
   si no, «Perdida» (Anura marca ANSWER también cuando contesta su mensaje
   automático). En la fase 1 no entran al historial de ningún pedido ni se ven
   en ninguna pantalla.
+
+  **Las llamadas que entran, en la ficha del lead (owner, 02-12-2026).** Una
+  clienta de Aurela escribió por la web a las 2:17 am; la llamaron con Anura a
+  las 12:06 y 12:07 pm (1 y 5 s, no llegaron a hablar) y quedó en «No
+  responde». A las 5:12 pm devolvió la llamada al anexo 101 y nadie contestó:
+  Anura avisó y la entrante quedó «Perdida», pero no se ligaba a nadie y el
+  lead seguía en «No responde» (owner: «¿Logras ubicar esta llamada perdida?»;
+  a la propuesta de registrarlas, «siiiii»). Ahora, cuando una entrante
+  termina (`recordInboundOnLead`, lib/anura/webhook.ts; la regla en
+  lib/anura/inbound-lead.ts):
+  - Kapta busca el lead por el número que llamó (`51` + 9 dígitos, el
+    `phone` del lead) en las tiendas de la organización: Kenku y Aurela
+    comparten la central. Cuentan los leads con interacción en los últimos 30
+    días; si ninguno, el más reciente. El número entero solo se lee en ese
+    momento: la entrante y la bitácora lo siguen guardando enmascarado.
+  - Deja el hecho en el historial del lead (`lead_calls`, sistema): «Llamada
+    perdida: el 98••••996 llamó a la central (anexo 101) y nadie contestó.
+    Devuélvele la llamada.», o «Llamada entrante del 98••••996 (anexo 101):
+    contestó, 1 min 20 s.» a nombre de la asesora que la tomó. Una vez por
+    llamada.
+  - **Si nadie contestó, el lead sube a «Atender ahora»** por el mismo camino
+    que el bot cuando deriva: `needs_attention`, `handoff_reason =
+    llamada_perdida`, `handoff_context` («Llamó a la central (anexo 101) el
+    mié 2/12 a las 5:12 p. m. y nadie contestó. Devuélvele la llamada.»),
+    `handoff_at` y `last_interaction_at`. **No cambia su estado**: lo que la
+    asesora registró se conserva y su próxima gestión apaga la atención como
+    siempre. El lead que espera la validación de su Yape conserva su motivo
+    (solo se le deja la nota).
+  - En «Atender ahora» va después de los comprobantes por validar y antes de
+    los demás handoffs (`sortHandoffWithPendingVouchers`); la fila lleva la
+    chapa **«Te devolvió la llamada»** mientras sigue ahí (24 horas, como todo
+    handoff) y la ficha muestra el recuadro «Llamada perdida». En «Por llamar»
+    sube arriba por `needs_attention`.
+  - Si el número no es de ningún lead, no se escribe nada en Leads y la
+    bitácora del aviso dice «sin lead con ese número». La entrante sigue sin
+    ligarse a la fila de `anura_calls` (sin migración).
 
   Cada aviso queda en una bitácora (`anura_webhook_events`): aplicado,
   repetido, ignorado o error, con los teléfonos enmascarados. Guarda 30 días y
@@ -9074,12 +9117,42 @@ La regla vive en `lib/reproprovincia.ts` y la leen igual el estado del pedido
     entregar, entonces debe quedar liberado para que lo tome otro motorizado o
     courier»). Ese día eran 6 pedidos (1 de Lima, 5 de Provincia); se
     recalcularon tocando su guía, sin subir la versión del MOM.
-  - **Solo el rechazo.** La recuperación por WhatsApp, el agente de voz y el
-    reintento automático de Lima ya excluyen el rechazo en la puerta, así que
-    abrir la ventana antes no hace que nadie llame ni cree una guía sola. «No
-    contestó» y «cancelado» que vuelven siguen esperando la anulación: abrirlos
-    antes haría que el agente de voz los llamara antes, y eso lo decide el
-    owner (pendiente).
+  - **Solo el rechazo, salvo en Lima.** La recuperación por WhatsApp, el agente
+    de voz y el reintento automático de Lima ya excluyen el rechazo en la
+    puerta, así que abrir la ventana antes no hace que nadie llame ni cree una
+    guía sola. En Provincia, «no contestó» y «cancelado» que vuelven siguen
+    esperando la anulación.
+  - **En Lima, «no contestó» y «cancelado» que vuelven también entran sin
+    esperar la anulación (owner, 02-12-2026: «Aplícalo solo a Lima»).**
+    #KP143496: Aliclik reportó `NOT_RESPOND · STORE_CENTRAL` el 01-12, la guía
+    seguía `pendiente` y el pedido «En tránsito», y Repro Lima respondía «La guía
+    de Aliclik sigue viva: la trabaja ese courier» al elegir otro courier
+    (owner: «¿por qué no me deja reprogramar con otro courier? si ya Aliclik lo
+    marcó como no responde»). Chocaba con la salida activa del 23-11-2026 (§4):
+    «si ya reportaron que el cliente no contesta… ya no es activa». Ahora un
+    fallo definitivo de Aliclik (`NOT_RESPOND`, `CANCEL`, `ANNULLED`) con el
+    paquete de vuelta (`TO_RETURN`) o en su almacén central (`STORE_CENTRAL`)
+    cuenta como el rechazo que vuelve **solo si el pedido es de Lima**
+    (`aliclikNoEntregaVuelveLima`, lib/reproprovincia.ts): pasa a **«Por
+    reprogramar Lima»**, Repro Lima deja acordar otro courier y Grupo GF lo
+    puede tomar. «No contestó» con el paquete todavía en el motorizado
+    (`NOT_RESPOND · PICKED`) no entra: puede volver a intentarlo.
+    - **La operación la decide el Master** (`classifyOperation`) y la reciben
+      el estado y la macroetapa por igual (`recoveryOperation`); Envíos usa la
+      operación de la fila del Master. Repro Lima, la cola de Grupo GF y sus
+      reintentos solo trabajan Lima y leen la regla con
+      `guideFailedAfterDispatchLima`. El agente de voz no pasa operación: sigue
+      como antes.
+    - **Lo que se enciende antes**, de forma deliberada: la cadena «Reintentos
+      Aliclik» (AUTOECOM → ALIDRIVER, §9.5) ve el «no contesta» de AUTOECOM
+      sin esperar la anulación, dentro de sus 10 días, y la ventana de 21 días
+      no vence mientras Aliclik no cierre la guía (AUTOECOM reprograma la misma
+      caja durante semanas: #KP143496 salió el 01-11). No es un rechazo en la
+      puerta (`doorRejection` sigue en falso).
+    - Medido el 02-12-2026: 11 pedidos de Lima así (todos `NOT_RESPOND ·
+      STORE_CENTRAL`); en Provincia quedan esperando 109. Los 11 se
+      recalcularon marcando su fila del Master como desfasada, sin subir la
+      versión del MOM.
   - **La ventana no vence mientras Aliclik no cierre la guía.** Se ancla en la
     salida, como Tanders, para que los días en la etapa no vuelvan a cero en
     cada pasada del barrido; pero en Provincia son 7 días que una salida de hace
@@ -9733,8 +9806,9 @@ la respuesta del cliente. Y le debe avisar a quien lo agendó en un popup».
   es lo mismo de la 0322: solo `last_inbound_at`.
 - **El aviso.** A quien agendó le sale un aviso flotante en cualquier pantalla
   de Kapta, «Tu cliente respondió», con la hora agendada, la cuenta atrás de sus
-  10 minutos y «Abrir lead» (`components/callback-return-alerts.tsx`, lee
-  `listCallbackReturns` cada 15 s con la pestaña visible). No sale si ya abrió
+  10 minutos y «Abrir lead» (`components/callback-return-alerts.tsx`, lee cada
+  15 s con la pestaña visible; desde el 02-12-2026 en la misma lectura que el
+  aviso de Yapes, `listAdvisorAlerts`, una vuelta por pestaña para los dos). No sale si ya abrió
   el lead después del mensaje. «Más tarde» lo oculta hasta el siguiente mensaje.
   Con el reparto por bloques apagado no hay apartado: el aviso lo dice.
 - Una llamada guardada después de agendar **no borra la cita**: la fecha queda en
@@ -9884,13 +9958,22 @@ la mitad de veces.
     propia, siguen trayendo la cola entera; y aunque todo cuadre, se recarga
     entera cada 30 minutos (`LEADS_FULL_REFRESH_MS`). Más de 2.500 cambios o una
     base de más de dos horas: la entera.
-  - **Sale en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
-    sigue recargando entera, como antes, y después de cada recarga el navegador
-    arma la parcial por detrás, la compara con la entera y deja `leads:delta`
-    (solo cuentas, códigos y nombres de columnas). Se enciende («activo») en un
-    cambio aparte, después de un día en sombra sin diferencias. Encendida, el
-    aviso de «Pago diferencia» del menú se refrescaría en Leads cada 30 minutos
-    en vez de cada 5, como en las demás pantallas.
+  - **Salió en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
+    siguió recargando entera y, después de cada recarga, el navegador armaba la
+    parcial por detrás, la comparaba con la entera y dejaba `leads:delta`
+    (solo cuentas, códigos y nombres de columnas). La regla era encenderla
+    después de un día en sombra sin diferencias.
+  - **Encendida el 03-12-2026 (owner: «Encenderla»)**, ante la base saturada del
+    02-12. En cinco días de sombra, de 4.296 parciales el 99,65 % salió idéntica a
+    la entera, sin leads con versión vieja, de más ni en otro orden. De las 15
+    diferencias, 9 fueron por el catálogo de productos (encendida, un catálogo
+    distinto fuerza la entera) y 3 por leads que el reparto ocultó entre las dos
+    lecturas (encendida, los atrapa la huella). Las otras 3, un campo distinto en
+    la misma versión, quedan sin explicar; la recarga entera de cada 30 minutos
+    las corrige. Ningún día salió limpio: se encendió por decisión del owner.
+    Encendida, el aviso de «Pago diferencia» del menú se refresca en Leads cada
+    30 minutos en vez de cada 5, como en las demás pantallas. La línea
+    `leads:delta` sigue: dice si cada recarga salió parcial o entera, y por qué.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y
@@ -21794,6 +21877,9 @@ GF Courier cuyo día no pasó; si no, el día que decida GF.
 `X-GF-Event-Id` único en `gf_webhook_events`) solo dispara una relectura de `GET /v1/orders/{guía}`; se aplica el estado
 actual con las mismas guardas que Aliclik (precedencia, intento fallido, sello único de devolución, preparación y
 custodia monotónicas). El cron `gf-reconcile` (cada 20 min) relee las guías vivas y resuelve las intenciones huérfanas.
+Desde el 03-12-2026 las relee de a 4, empezando por las que llevan más tiempo sin cambiar, y deja de empezar lecturas
+nuevas a los 200 s: con 666 guías vivas, leerlas de a una pasaba sus 5 minutos y Vercel la cortaba en cada vuelta
+(lo que no alcanza va primero en la siguiente). No crea guías: eso es `gf-auto-guide`.
 
 | GF | Salida en Kapta |
 | --- | --- |
@@ -21849,7 +21935,13 @@ guía GF que GF todavía no asignó.
   - no tiene guía viva de ningún courier;
   - no es un acompañante vinculado a la caja de otro pedido (§32). Cuenta aunque la caja ya no preste su estado: para
     darle guía propia hay que desvincularlo antes (§32.1, reglas 8 y 9);
-  - no tiene un acuerdo de Repro Lima con la clienta (abajo, «GF Courier en los acuerdos de Repro Lima»).
+  - no tiene un acuerdo de Repro Lima con la clienta (abajo, «GF Courier en los acuerdos de Repro Lima»);
+  - la tienda no lo cambió en los últimos 15 minutos (`GF_AUTO_QUIET_MINUTES`; owner, 03-12-2026, #KP210502). Cuenta
+    el último cambio de la tienda (`orders.updated_at`, o su creación). Mientras tanto la pasada lo deja
+    (`esperando_cambios`: «La tienda lo cambió hace 7 min: la guía sale cuando lleve 15 min sin cambios.»). No es un
+    fallo ni un intento, y la pasada siguiente lo vuelve a mirar. Por qué: la pasada lo tomaba a los 2 o 3 minutos de
+    entrar, mientras la asesora todavía le agregaba productos, y Kapta no corrige después una guía ya creada. A
+    #KP210502 la guía le llegó con S/ 149 y el pedido terminó en S/ 350.
 - **Qué no entra.** No entran:
   - Agencia ni Provincia;
   - lo programado para un día que ya pasó (la chapa roja «no salió» es para una persona; `gfAutoSkip` →
@@ -21904,6 +21996,23 @@ guía GF que GF todavía no asignó.
     tienda con GF Courier por API y su token. Si eso falta después, el panel dice «Está en Activo, pero no corre».
 - **`?dry=1`.** El cron dice qué haría cada organización con GF Courier, esté como esté y a cualquier hora, sin crear,
   sin escribir y sin avisar.
+
+**Guía GF distinta del pedido (owner, 03-12-2026, #KP210502).** «¿Por qué sale cobrar 149 soles si es 350 soles?». Kapta
+manda el monto y los productos al crear la guía y no los vuelve a mandar. Si la tienda cambia el pedido después, la guía
+de GF se queda con lo de antes. En las dos semanas anteriores pasó en 10 pedidos: en 4 entregados se cobró solo lo de la
+guía, y a algunas cajas les faltaba un producto.
+
+- **La ficha lo avisa**, arriba y sin «x», mientras la guía GF siga viva (`pendiente` o `en_ruta`, sin devolución):
+  «GF Courier cobrará S/ 149.00, pero hoy hay que cobrar S/ 350.00.», y «Además, la guía no lleva: …» con los
+  productos o unidades que faltan. Dice qué hacer: mientras la caja siga en el almacén de GF, administración de GF puede
+  editarla (monto y productos); si ya salió, avisarle al motorizado.
+- **Cómo se compara** (`gfGuideMismatch`, lib/gf-courier-order.ts): lo que GF cobra es `payment.amount_to_collect` de
+  la guía creada (`gf_order_requests`, `sent`). Lo que hay que cobrar hoy es el total menos los adelantos validados, o 0
+  si se pagó en la web, la misma cuenta que al crear la guía. Los productos se comparan por SKU y unidades (la guía puede
+  llevar un SKU en dos líneas). Un adelanto validado después de la guía también cuenta: GF cobraría de más.
+- **No avisa** sin guía GF viva, ni si no puede leer la guía, el pedido o sus pagos: mejor no avisar que avisar mal.
+- **Qué no hace.** No cambia la guía en GF: GF deja editar el monto y los productos de un pedido solo mientras la caja
+  está en su almacén, y con la guía ya impresa lo hace su administración.
 
 Migración `0345_gf_auto_guide.sql` (`gf_auto_guide_settings`, `gf_auto_guide_log`). Código: `lib/gf-auto-guide.ts`
 (regla pura), `lib/gf-auto-guide-server.ts` (la pasada y la vista del panel) y `app/api/cron/gf-auto-guide/route.ts`.

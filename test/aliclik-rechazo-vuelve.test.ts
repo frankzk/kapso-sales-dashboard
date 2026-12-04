@@ -86,8 +86,8 @@ const lima = (): MacroOrderSnapshot => ({
 });
 
 /** De punta a punta: el legado sale del MISMO `resolveOrderState`, con la ventana de Lima. */
-function resolverTodo(guides: GuideSnapshot[]) {
-  const legacy = resolveOrderState({ order: pedido(), guides, events: [], override: null, now: NOW, recoveryWindowDays: 21 });
+function resolverTodo(guides: GuideSnapshot[], recoveryOperation?: string) {
+  const legacy = resolveOrderState({ order: pedido(), guides, events: [], override: null, now: NOW, recoveryWindowDays: 21, recoveryOperation });
   const macro = resolveMacroStage({
     order: lima(),
     guides: guides.map(macroGuia),
@@ -95,6 +95,7 @@ function resolverTodo(guides: GuideSnapshot[]) {
     legacy: { general: legacy.general, operational: legacy.operational, since: legacy.since },
     paymentState: "sin_pago",
     recoveryWindowDays: 21,
+    recoveryOperation,
     now: NOW,
   });
   return { legacy, macro };
@@ -131,7 +132,7 @@ describe("el rechazo que vuelve abre la recuperación", () => {
   it("solo el RECHAZO, solo vivo y solo Aliclik", () => {
     expect(aliclikRefusedReturning(aliclik())).toBe(true);
     expect(aliclikRefusedReturning(aliclik({ reported_status: "REFUSED · TO_RETURN · CONFIRMED" }))).toBe(true);
-    // «No contestó» que vuelve espera a que Aliclik anule: el agente de voz sí lo llamaría antes.
+    // «No contestó» que vuelve no es un rechazo: en Lima lo cubre `aliclikNoEntregaVuelveLima` (02-12-2026).
     expect(aliclikRefusedReturning(aliclik({ reported_status: "NOT_RESPOND · STORE_CENTRAL · CONFIRMED" }))).toBe(false);
     // 09-11-2026 (owner, #AUR900519): el REFUSED con el paquete todavía en manos
     // del motorizado también libera el pedido.
@@ -174,10 +175,14 @@ describe("el rechazo que vuelve abre la recuperación", () => {
     expect(aliclikVuelveSinEntregar(aliclik({ reported_status: "NOT_RESPOND · PICKED · CONFIRMED" }))).toBe(false);
   });
 
-  it("«no contestó» que vuelve sigue En tránsito hasta que Aliclik anule", () => {
-    const { legacy, macro } = resolverTodo([aliclik({ reported_status: "NOT_RESPOND · STORE_CENTRAL · CONFIRMED" })]);
-    expect(legacy.operational).not.toBe("pendiente_nuevo_courier");
-    expect(macro.substage).not.toBe("por_reprogramar_lima");
+  it("«no contestó» que vuelve espera a que Aliclik anule fuera de Lima; en Lima ya no (02-12-2026)", () => {
+    const guide = aliclik({ reported_status: "NOT_RESPOND · STORE_CENTRAL · CONFIRMED" });
+    for (const operation of [undefined, "provincia_cod"]) {
+      const { legacy, macro } = resolverTodo([guide], operation);
+      expect(legacy.operational, String(operation)).not.toBe("pendiente_nuevo_courier");
+      expect(macro.substage, String(operation)).not.toBe("por_reprogramar_lima");
+    }
+    expect(resolverTodo([guide], "lima").macro.substage).toBe("por_reprogramar_lima");
   });
 
   it("la ventana no vence mientras Aliclik no cierre la guía; después cuenta desde su cierre", () => {

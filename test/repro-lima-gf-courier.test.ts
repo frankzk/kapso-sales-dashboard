@@ -295,9 +295,9 @@ describe("la guía GF automática respeta el acuerdo de Repro Lima", () => {
     expect(branch).toContain('item.outcome = "acuerdo_repro_lima";');
     expect(branch).toContain("item.detail = gfAutoReproDetail(agreement);");
     expect(branch).not.toContain("fail(");
-    expect(runner).toContain('export type GfAutoItemOutcome = GfAutoOutcome | "ya_intentado" | "acompanante" | "acuerdo_repro_lima" | "ya_tiene_guia" | "error";');
+    expect(runner).toContain('export type GfAutoItemOutcome = GfAutoOutcome | "ya_intentado" | "acompanante" | "acuerdo_repro_lima" | "esperando_cambios" | "ya_tiene_guia" | "error";');
     // Sin poder leer los casos no se crea nada.
-    expect(fn).toContain("No se pudo verificar qué pedidos ya se intentaron hoy o viajan en la caja de otro (ni sus acuerdos de Repro Lima)");
+    expect(fn).toContain("No se pudo verificar qué pedidos ya se intentaron hoy o viajan en la caja de otro (ni sus acuerdos de Repro Lima, ni su último cambio)");
   });
 
   it("el episodio de atención es el mismo que usa Repro Lima al leer", () => {

@@ -236,8 +236,10 @@ describe("la guía Swayp en Devolución no frena la guía Aliclik", () => {
   });
 
   it("las dos puertas de Aliclik la usan", () => {
-    // Vincular vive en la acción; crear, en el núcleo compartido (16-10-2026).
-    expect(read("app/dashboard/pedidos/aliclik-actions.ts")).toContain("!swaypGuiaDeVuelta(guide) &&");
+    // Vincular vive en la acción, con la salida activa desde el 02-12-2026 (`salidaQueFrenaVincular`); crear, en el
+    // núcleo compartido (16-10-2026).
+    expect(read("app/dashboard/pedidos/aliclik-actions.ts")).toContain("salidaQueFrenaVincular(");
+    expect(read("lib/aliclik-output-policy.ts")).toContain("!swaypGuiaDeVuelta(output) &&");
     expect(read("lib/aliclik-guide.ts")).toContain(".find((g) => !isFillableRouteOutput(g) && !swaypGuiaDeVuelta(g));");
   });
 });

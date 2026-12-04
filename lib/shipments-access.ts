@@ -370,16 +370,18 @@ export async function withRecoveryState(
     if (row.order_id && cancelled.has(row.order_id)) return { ...row, recovery: null };
     const guides = (row.order_id && guidesByOrder.get(row.order_id)) || [row];
     const events = (row.order_id && eventsByOrder.get(row.order_id)) || [];
+    const operation = (row.order_id && operationByOrder.get(row.order_id)) || "";
     const windowDays = recoveryWindowDaysForOperation(
-      (row.order_id && operationByOrder.get(row.order_id)) || "",
+      operation,
       windowByStore.get(row.store_id) ?? RECOVERY_DEFAULT_MAX_DAYS,
     );
     return {
       ...row,
-      recovery: recoveryOutcome(guides, events, nowIso, windowDays),
+      // Con la operación: en Lima la no entrega de Aliclik que vuelve ya está en recuperación (02-12-2026).
+      recovery: recoveryOutcome(guides, events, nowIso, windowDays, operation),
       // Hasta cuándo se puede recuperar (o cuándo venció): el cajón lo dice para
       // que se sepa si se llama (owner, 30-11-2026).
-      recovery_deadline: recoveryWindow(guides, events, nowIso, windowDays)?.deadline ?? null,
+      recovery_deadline: recoveryWindow(guides, events, nowIso, windowDays, operation)?.deadline ?? null,
     };
   });
 }

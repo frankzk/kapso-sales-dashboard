@@ -85,6 +85,120 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 03-12-2026 · Ninguna página se cuelga 5 minutos esperando a Supabase, y `gf-reconcile` termina a tiempo (sin migración, MOM §29.17)
+
+- **Tope de 30 s en las lecturas con la sesión** (`lib/fetch-timeout.ts`, `createServerSupabase`). El 30-11 a las
+  3:23 pm ocho aperturas de Productividad esperaron una respuesta que no llegó (la base cortó 22 peticiones por
+  tiempo) hasta que Vercel las mató a los 5 minutos. Con la sesión la base ya corta toda consulta a los 8 s, así que
+  30 s sin respuesta es una respuesta perdida: la lectura falla y la pantalla sigue como con cualquier error.
+- **`gf-reconcile`** fallaba en todas sus pasadas desde el 03-12 a las 9:45 am (666 guías GF vivas leídas de a una).
+  Ahora lee de a 4, las que llevan más tiempo sin cambiar primero, y deja de empezar lecturas a los 200 s. No crea
+  guías (eso es `gf-auto-guide`): ningún pedido dejó de enviarse por estos cortes.
+
+Verificar: en los logs de Vercel no vuelve a aparecer «Task timed out» en `/api/cron/gf-reconcile`.
+
+### 03-12-2026 · Leads: la recarga parcial de «Por llamar», encendida (sin migración, MOM §«Recargas que solo traen lo que cambió»)
+
+Decisión del owner («Encenderla»). `LEADS_DELTA_MODE = "activo"` (`lib/leads-delta.ts`): las recargas automáticas
+de «Por llamar» traen solo lo que cambió (~300 leads, ~0,3 MB) en vez de la cola entera (15.100 leads, 15 MB).
+Entrar a Leads, cambiar de vista o de tienda y la recarga de cada 30 minutos siguen trayendo la cola entera; si
+la huella no cuadra o falla una lectura, también. Deja de correr la comparación en sombra, que se sumaba a cada
+recarga entera (~1.100 veces al día).
+
+Verificar en los logs de Vercel: las líneas `leads:delta` llegan con `"deltaMode":"activo"` y
+`"deltaResult":"parcial"` en la gran mayoría; las líneas `[leads] carga` con ~15.000 filas bajan a las entradas a
+Leads y a una cada 30 minutos por pestaña.
+
+### 03-12-2026 · Los dos avisos flotantes en una sola lectura y el Consolidado sin leer la tabla de Meta (0363, solo rendimiento)
+
+**Migración `0363_consolidado_meta_spend.sql`: ya aplicada en producción (03-12-2026), antes del código.** Solo
+rendimiento; se puede correr otra vez.
+
+- **Avisos flotantes.** El de Yapes y el de «Tu cliente respondió» leían cada uno por su lado cada 15 s en cada
+  pestaña visible: el 55 % de las lecturas de Leads (42.000 al día) y, cada una, una pregunta al servidor de Auth.
+  Ahora una vuelta por pestaña trae los dos (`listAdvisorAlerts`, `lib/advisor-alerts-feed.ts`), con la sesión
+  validada por la firma del token. Lo que muestra cada aviso y su ritmo no cambian. Las lecturas sueltas siguen
+  para las pestañas abiertas con el código anterior.
+- **Consolidado.** `meta_spend_by_month` (LTV : CPA) sumaba el gasto recorriendo los 158 MB de
+  `meta_ad_insights_daily`; ahora sale del índice `meta_ad_insights_store_date_spend_idx` (20.300 → 7.250 bloques
+  medidos). `meta_ad_performance` ordena en memoria (`work_mem = 16MB`).
+
+- **Medición del Consolidado, otra semana.** `[consolidado-timing]` vuelve a dejar una línea por carga con los
+  milisegundos de cada consulta del bloque principal, hasta el 09-12-2026 (`lib/consolidado-timing.ts`).
+
+Verificar: en los logs de Vercel, `leads.read` con `operation: listAdvisorAlerts` reemplaza a la pareja
+`listYapeAlerts` + `listCallbackReturns` a medida que las pestañas se recargan, y aparecen líneas
+`[consolidado-timing]` al abrir el Consolidado.
+
+### 02-12-2026 · Leads deja de recorrer la tabla entera en cada refresco (0362, solo rendimiento)
+
+**Migración `0362_leads_scan_relief.sql`: ya aplicada en producción (02-12-2026, 10 pm de Lima), antes del código.**
+Solo rendimiento: ninguna regla cambia y ninguna función devuelve algo distinto. Se puede correr otra vez.
+
+El 02-12-2026 la base volvió a «Unhealthy» y Leads tardaba. En los logs de ese día hubo tres episodios (2:01, 3:31 y
+3:48 pm de Lima) en que todas las lecturas de Leads subieron de ~0,2 s a 2–5 s a la vez: la base sin CPU.
+
+Qué hace, con lo medido en producción antes y después:
+
+| Qué | Antes | Después |
+|---|---|---|
+| `lead_insights_rollup` (tablero de gráficos) | 741 ms | 60 ms |
+| `lead_queue_counts` por tienda (conteos de las pestañas) | 585 ms | 87 ms |
+| Reservas vigentes de una asesora (`claimed_by`) | 71 ms, 12.668 bloques | menos de 1 ms |
+| `lead_routing_scope` con la cola entera | 426 ms y 8 MB a disco | 299 ms, sin disco |
+
+- `leads_claimed_by_idx`: índice parcial de las reservas (638 filas).
+- `lead_in_call_queue` pierde su `set search_path`: una función SQL con cláusula SET no se incrusta en la consulta y
+  se ejecutaba fila por fila sobre los 108.900 leads. El cuerpo es el de la 0289.
+- `lead_routing_scope` lleva `set work_mem = '32MB'`: sus tres copias de la cola caben en memoria.
+
+**Si otra migración vuelve a crear `lead_routing_scope`, tiene que repetir el `alter function … set work_mem`**
+(lo vigila `test/leads-scan-relief.test.ts`).
+
+Verificar: en Supabase → Query Performance, `lead_insights_rollup` y `lead_queue_counts` bajan de ~800 y ~530 ms de
+media a menos de 150 ms; `lead_routing_scope` deja de escribir archivos temporales.
+
+### 02-12-2026 · Anura: la llamada perdida de una clienta sube su lead a «Atender ahora» (sin migración, MOM §8.7)
+
+Sin migración. Cuando una llamada que entra por Anura termina, Kapta busca el lead por
+el número que llamó (en las tiendas de la organización), deja el hecho en su historial
+y, si nadie contestó, lo sube a «Atender ahora» con la chapa «Te devolvió la llamada»
+(`recordInboundOnLead`, lib/anura/webhook.ts). No cambia el estado del lead. El número
+entero no se guarda: la entrante y la bitácora siguen enmascaradas.
+
+Comprobar después del despliegue: con la próxima entrante perdida, Ajustes → Anura →
+bitácora dice «1 lead a «Atender ahora»» (o «sin lead con ese número»), y el lead
+aparece en «Atender ahora» después de los comprobantes por validar.
+
+### 02-12-2026 · Lima: «no contestó» de Aliclik que vuelve pasa a Por reprogramar Lima, y vincular guía Aliclik con la salida activa (sin migración, MOM §11 y §4)
+
+Sin migración. Dos reglas del owner:
+
+- **Solo Lima** (`aliclikNoEntregaVuelveLima`, lib/reproprovincia.ts): una guía de
+  Aliclik con `NOT_RESPOND`, `CANCEL` o `ANNULLED` y el paquete de vuelta
+  (`TO_RETURN`) o en su almacén central (`STORE_CENTRAL`) abre la recuperación sin
+  esperar a que Aliclik la anule. El pedido pasa a «Por reprogramar Lima» y Repro
+  Lima deja acordar otro courier (#KP143496). Provincia no cambia.
+- **Vincular una guía ya creada en Aliclik** frena solo con una entrega o una salida
+  activa (`salidaQueFrenaVincular`), como al crearla desde Kapta (#KP208679).
+
+No sube la versión del MOM. Después del despliegue, marcar como desfasadas las filas
+del Master de los pedidos de Lima afectados para que el barrido las recalcule
+(eran 11 el 02-12-2026):
+
+```sql
+update order_master om set macro_version = 'mom-v1.41-recalc'
+  from shipments s
+ where s.order_id = om.order_id and s.courier = 'aliclik' and om.coverage = 'lima'
+   and om.macro_stage = 'en_curso' and om.macro_substage <> 'por_reprogramar_lima'
+   and s.delivery_status in ('pendiente','en_ruta') and s.returned_at is null
+   and split_part(s.reported_status,' · ',1) in ('NOT_RESPOND','CANCEL','ANNULLED')
+   and split_part(s.reported_status,' · ',2) in ('TO_RETURN','STORE_CENTRAL');
+```
+
+Comprobar: #KP143496 en «Por reprogramar Lima» y, en Repro Lima, que acepta otro
+courier; en #KP208679, «Vincular una guía ya creada en Aliclik» con AUR5X1672113.
+
 ### 01-12-2026 · Leads: resultado sugerido tras la llamada con Anura y buzón de voz (sin migración, MOM §8.7)
 
 Cuando la llamada con Anura no contestó, dio buzón o se cortó al instante, «Resultado de la llamada» queda con el
