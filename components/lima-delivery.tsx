@@ -1,12 +1,12 @@
 "use client";
 
 // «Entrega Lima» (MOM §17.1.1, DESIGN.md › Consolidado › Entrega Lima): qué
-// pasó con los pedidos de Lima que salieron. Un panel lateral con el periodo en
+// pasó con los pedidos de Lima despachados. Un panel lateral con el periodo en
 // chips, las dos tasas, el desglose por resultado y el mes a mes; lo abren la
 // celda «Entrega Lima total» del Consolidado y el marcador de la cabecera de
 // Repro Lima. Solo lee (`/api/dashboard/entrega-lima`).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { cn } from "@/components/ui";
 import { Banner, ChoiceChip, OpsButton, SidePanel, Skeleton } from "@/components/ops-ui";
@@ -21,6 +21,7 @@ import {
   LIMA_DELIVERY_OLDER_CHIPS,
   LIMA_DELIVERY_OUTCOMES,
   LIMA_DELIVERY_OUTCOME_LABEL,
+  limaDeliveryListHref,
   type LimaDeliveryOutcome,
   type LimaDeliveryPeriodKey,
   type LimaDeliveryPeriodSummary,
@@ -32,6 +33,12 @@ const VALIDATION_QUEUE_HREF = "/dashboard/pedidos?view=por_cerrar&substage=valid
 
 /** Cuántas subetapas se nombran por resultado; el resto va en «Otras subetapas». */
 const STAGE_ROWS = 5;
+
+/** Los resultados con trabajo por hacer: su cifra abre el listado en el Master (owner, 04-12-2026). */
+const LISTED_OUTCOMES: readonly LimaDeliveryOutcome[] = ["en_proceso", "devuelto"];
+
+/** Por qué una ventana no lleva «Entrega en ruta» (`LIMA_ROUTE_SIGNAL_SINCE`). */
+const ROUTE_UNKNOWN = "Antes del 5 de octubre de 2026 Kapta no registraba con quién salía cada caja.";
 
 const count = (value: number) => value.toLocaleString("es-PE");
 const rate = (value: number | null) => (value == null ? "Sin datos" : pctText(value));
@@ -113,7 +120,26 @@ function OutcomeBar({ period, dense = false, className }: { period: LimaDelivery
 }
 
 function Swatch({ outcome }: { outcome: LimaDeliveryOutcome }) {
-  return <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: LIMA_OUTCOME_SHADE[outcome] }} />;
+  // `inline-block`: un `span` suelto no toma ancho ni alto fuera de una caja flexible.
+  return <span aria-hidden className="inline-block size-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: LIMA_OUTCOME_SHADE[outcome] }} />;
+}
+
+/** Un enlace que lleva a un listado del Master: el texto y un chevrón, en el azul de los enlaces. */
+function ListLink({ href, title, className, children }: { href: string; title?: string; className?: string; children: ReactNode }) {
+  return (
+    <Link
+      href={href}
+      prefetch={false}
+      title={title}
+      className={cn(
+        "inline-flex items-center gap-0.5 whitespace-nowrap rounded-sm font-medium text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 pointer-coarse:min-h-11",
+        className,
+      )}
+    >
+      {children}
+      <IconChevronRight aria-hidden className="size-3.5" />
+    </Link>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -145,11 +171,12 @@ function detailRows(period: LimaDeliveryPeriodSummary, outcome: LimaDeliveryOutc
   return rest > 0 ? [...named, { id: "otras", label: "Otras subetapas", orders: rest }] : named;
 }
 
-function Breakdown({ period }: { period: LimaDeliveryPeriodSummary }) {
+function Breakdown({ period, lists }: { period: LimaDeliveryPeriodSummary; lists: boolean }) {
+  const neverLeft = period.cancelledNeverLeft;
   return (
     <section aria-labelledby="lima-desglose">
       <h3 id="lima-desglose" className={SECTION_TITLE}>
-        Qué pasó con lo que salió
+        Qué pasó con lo despachado
       </h3>
       <p className={SECTION_HELP}>
         Cada pedido cuenta una vez, con su resultado de hoy. Debajo de cada resultado, quién dice que se entregó o en qué subetapa
@@ -162,7 +189,7 @@ function Breakdown({ period }: { period: LimaDeliveryPeriodSummary }) {
             <tr>
               <th scope="col" className={TH}>Resultado</th>
               <th scope="col" className={cn(TH, "text-right")}>Pedidos</th>
-              <th scope="col" className={cn(TH, "w-24 text-right")}>De lo que salió</th>
+              <th scope="col" className={cn(TH, "w-28 text-right")}>De lo despachado</th>
             </tr>
           </thead>
           {LIMA_DELIVERY_OUTCOMES.map((outcome) => {
@@ -171,27 +198,44 @@ function Breakdown({ period }: { period: LimaDeliveryPeriodSummary }) {
               <tbody key={outcome} className="border-t border-line first-of-type:border-0">
                 <tr>
                   <th scope="row" className="px-3 pb-1 pt-3 font-medium text-ink-900">
-                    <span className="flex items-center gap-2">
-                      <Swatch outcome={outcome} />
-                      {LIMA_DELIVERY_OUTCOME_LABEL[outcome]}
+                    {/* El nombre y su enlace van en un mismo renglón de texto: si no caben, baja el enlace, no el cuadro. */}
+                    <span className="flex items-start gap-2">
+                      {/* El cuadro, centrado en el primer renglón (20 px). */}
+                      <span className="flex h-5 shrink-0 items-center">
+                        <Swatch outcome={outcome} />
+                      </span>
+                      <span className="min-w-0">
+                        {LIMA_DELIVERY_OUTCOME_LABEL[outcome]}
+                        {lists && total > 0 && LISTED_OUTCOMES.includes(outcome) && (
+                          <ListLink href={limaDeliveryListHref(period, outcome)} className="ml-2.5 text-[13px]">
+                            Ver listado
+                          </ListLink>
+                        )}
+                      </span>
                     </span>
                   </th>
                   <td className={cn(TD, "pb-1 pt-3 font-semibold text-ink-900")}>{count(total)}</td>
                   <td className={cn(TD, "pb-1 pt-3 text-ink-700")}>{share(total, period.dispatched)}</td>
                 </tr>
+                {/* De los anulados, cuántos ni llegaron a salir: lo que «Entrega en ruta» saca del denominador. */}
+                {outcome === "anulado" && neverLeft != null && total > 0 && (
+                  <tr className="text-[13px] leading-5">
+                    <td colSpan={3} className="pb-1 pl-[30px] pr-3 text-ink-900">
+                      <span className="font-medium tabular-nums">{count(neverLeft)}</span>{" "}
+                      {neverLeft === 1 ? "nunca salió del almacén" : "nunca salieron del almacén"} ·{" "}
+                      <span className="font-medium tabular-nums">{count(total - neverLeft)}</span>{" "}
+                      {total - neverLeft === 1 ? "salió a ruta y no se entregó" : "salieron a ruta y no se entregaron"}
+                    </td>
+                  </tr>
+                )}
                 {detailRows(period, outcome).map((row) => (
                   <tr key={row.id} className="text-[13px] leading-5">
                     <th scope="row" className="py-[3px] pl-[30px] pr-3 font-normal text-ink-600">
                       {row.label}
                       {row.href && (
-                        <Link
-                          href={row.href}
-                          prefetch={false}
-                          className="ml-2 inline-flex items-center gap-0.5 whitespace-nowrap rounded-sm font-medium text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
-                        >
+                        <ListLink href={row.href} className="ml-2">
                           Abrir la cola
-                          <IconChevronRight aria-hidden className="size-3.5" />
-                        </Link>
+                        </ListLink>
                       )}
                     </th>
                     <td className={cn(TD, "py-[3px] align-top text-ink-700")}>{count(row.orders)}</td>
@@ -211,7 +255,7 @@ function Breakdown({ period }: { period: LimaDeliveryPeriodSummary }) {
   );
 }
 
-function Months({ periods }: { periods: LimaDeliveryPeriodSummary[] }) {
+function Months({ periods, lists }: { periods: LimaDeliveryPeriodSummary[]; lists: boolean }) {
   const months = LIMA_DELIVERY_MONTHS.map((key) => periods.find((p) => p.key === key)).filter(
     (p): p is LimaDeliveryPeriodSummary => Boolean(p),
   );
@@ -222,17 +266,22 @@ function Months({ periods }: { periods: LimaDeliveryPeriodSummary[] }) {
       </h3>
       <p className={SECTION_HELP}>
         Los tres últimos meses cerrados y el mes en curso. «Completada» no cuenta lo que sigue en proceso: por eso sirve para leer
-        un mes a medias contra uno cerrado.
+        un mes a medias contra uno cerrado.{lists && " Las cifras en azul abren ese listado en el Master."}
       </p>
       <div className="mt-3 overflow-x-auto rounded-lg ring-1 ring-line">
         {/* Las dos tasas van primero: en el teléfono quedan a la vista sin desplazar la tabla. */}
-        <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+        <table className={cn("w-full border-collapse text-left text-sm", lists ? "min-w-[860px]" : "min-w-[760px]")}>
           <thead className="shadow-[inset_0_-1px_0_var(--color-line)]">
             <tr>
               <th scope="col" className={cn(TH, "w-[168px]")}>Mes</th>
               <th scope="col" className={cn(TH, "text-right")}>Entrega</th>
+              {lists && (
+                <th scope="col" className={cn(TH, "text-right")} title="Entregados sobre lo despachado sin los anulados que nunca salieron del almacén.">
+                  En ruta
+                </th>
+              )}
               <th scope="col" className={cn(TH, "text-right")}>Completada</th>
-              <th scope="col" className={cn(TH, "text-right")}>Salieron</th>
+              <th scope="col" className={cn(TH, "text-right")}>Despachados</th>
               {LIMA_DELIVERY_OUTCOMES.map((outcome) => (
                 <th key={outcome} scope="col" className={cn(TH, "text-right")}>
                   <span className="inline-flex items-center gap-1.5">
@@ -254,13 +303,34 @@ function Months({ periods }: { periods: LimaDeliveryPeriodSummary[] }) {
                   <OutcomeBar period={period} dense className="mt-1.5" />
                 </th>
                 <td className={cn(TD, "py-2.5 font-semibold text-ink-900")}>{rate(period.deliveryRate)}</td>
+                {lists && (
+                  <td className={cn(TD, "py-2.5 font-semibold", period.routeRate == null ? "text-ink-300" : "text-ink-900")} title={period.cancelledNeverLeft == null ? ROUTE_UNKNOWN : undefined}>
+                    {period.routeRate == null ? "—" : rate(period.routeRate)}
+                    {period.cancelledNeverLeft == null && <span className="sr-only"> Sin datos. {ROUTE_UNKNOWN}</span>}
+                  </td>
+                )}
                 <td className={cn(TD, "py-2.5 font-semibold text-ink-900")}>{rate(period.completedRate)}</td>
                 <td className={cn(TD, "py-2.5 text-ink-700")}>{count(period.dispatched)}</td>
-                {LIMA_DELIVERY_OUTCOMES.map((outcome) => (
-                  <td key={outcome} className={cn(TD, "py-2.5 text-ink-700")}>
-                    {count(period.outcomes[outcome])}
-                  </td>
-                ))}
+                {LIMA_DELIVERY_OUTCOMES.map((outcome) => {
+                  const n = period.outcomes[outcome];
+                  const listed = lists && LISTED_OUTCOMES.includes(outcome);
+                  return (
+                    // En una columna con enlaces, la cifra sin enlace deja el hueco del chevrón: los dígitos siguen alineados.
+                    <td key={outcome} className={cn(TD, "py-2.5 text-ink-700", listed && n === 0 && "pr-6")}>
+                      {listed && n > 0 ? (
+                        <ListLink
+                          href={limaDeliveryListHref(period, outcome)}
+                          title={`Abrir en el Master: ${LIMA_DELIVERY_OUTCOME_LABEL[outcome].toLocaleLowerCase("es-PE")} de ${period.monthName ?? period.label}`}
+                          className="-mr-1 justify-end"
+                        >
+                          {count(n)}
+                        </ListLink>
+                      ) : (
+                        count(n)
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -292,14 +362,28 @@ function PanelBody({ data, initial }: { data: LimaDeliverySummary; initial: Lima
           <span className="font-medium text-ink-700">{period.label}</span>
           {" · "}
           {period.range}
-          {period.open && " · con hoy dentro: parte de lo que salió sigue en reparto"}
+          {period.open && " · con hoy dentro: parte de lo despachado sigue en reparto"}
         </p>
-        <dl className={cn(FIGURE_FRAME, "mt-3 grid-cols-1 shadow-none sm:grid-cols-3")}>
+        <dl className={cn(FIGURE_FRAME, "mt-3 shadow-none", data.lists ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3")}>
           <Figure
             label="Entrega"
             value={<span className={period.deliveryRate == null ? "text-ink-500" : undefined}>{rate(period.deliveryRate)}</span>}
-            sub={`${count(period.outcomes.entregado)} entregados de ${count(period.dispatched)} que salieron`}
+            sub={`${count(period.outcomes.entregado)} entregados de ${count(period.dispatched)} despachados`}
           />
+          {/* La métrica adicional (owner, 04-12-2026): la misma entrega, sin los anulados que nunca salieron. */}
+          {data.lists && (
+            <Figure
+              label="Entrega en ruta"
+              value={<span className={period.routeRate == null ? "text-ink-500" : undefined}>{rate(period.routeRate)}</span>}
+              sub={
+                period.cancelledNeverLeft == null
+                  ? ROUTE_UNKNOWN
+                  : period.cancelledNeverLeft > 0
+                    ? `${count(period.outcomes.entregado)} de ${count(period.dispatched - period.cancelledNeverLeft)} que salieron a ruta: sin ${count(period.cancelledNeverLeft)} ${period.cancelledNeverLeft === 1 ? "anulado que nunca salió" : "anulados que nunca salieron"}`
+                    : "Igual que la entrega: ningún anulado se quedó sin salir"
+              }
+            />
+          )}
           <Figure
             label="Operación completada"
             value={<span className={period.completedRate == null ? "text-ink-500" : undefined}>{rate(period.completedRate)}</span>}
@@ -310,27 +394,34 @@ function PanelBody({ data, initial }: { data: LimaDeliverySummary; initial: Lima
             value={count(period.outcomes.en_proceso)}
             sub={
               period.outcomes.en_proceso > 0
-                ? `${share(period.outcomes.en_proceso, period.dispatched)} de lo que salió, todavía sin resultado`
-                : "Todo lo que salió ya tiene resultado"
+                ? `${share(period.outcomes.en_proceso, period.dispatched)} de lo despachado, todavía sin resultado`
+                : "Todo lo despachado ya tiene resultado"
             }
           />
         </dl>
       </div>
-      <Breakdown period={period} />
-      <Months periods={data.periods} />
+      <Breakdown period={period} lists={data.lists} />
+      <Months periods={data.periods} lists={data.lists} />
       <section aria-labelledby="lima-calculo" className="flex flex-col gap-1.5 border-t border-line pt-4 text-xs leading-5 text-ink-500">
         <h3 id="lima-calculo" className="text-[13px] font-semibold text-ink-900">
           Cómo se cuenta
         </h3>
         <p>
-          Salieron: pedidos de Lima con al menos una salida despachada en el periodo (el escaneo «listo despacho», o el despacho que
-          informa el courier). Un pedido que volvió a salir cuenta una vez por periodo.
+          Despachados: pedidos de Lima con al menos una salida despachada en el periodo (el escaneo «listo despacho», o el despacho
+          que informa el courier). Un pedido que volvió a salir cuenta una vez por periodo.
         </p>
         <p>
           Entregado: lo dice la salida, el reporte del motorizado (aunque falte validar el cierre) o el Master. Entrega es entregados
-          entre todo lo que salió. Operación completada es entregados entre entregados más anulados sin entrega; no cuenta devueltos
+          entre todo lo despachado. Operación completada es entregados entre entregados más anulados sin entrega; no cuenta devueltos
           ni lo que sigue en proceso.
         </p>
+        {data.lists && (
+          <p>
+            Entrega en ruta saca del denominador los anulados que nunca salieron del almacén: sin «Salió con», sin despacho, custodia
+            ni retorno en ninguna salida, y sin reporte de un motorizado. {ROUTE_UNKNOWN} Por eso los periodos que empiezan antes no la
+            llevan.
+          </p>
+        )}
       </section>
     </div>
   );
@@ -378,10 +469,10 @@ export function LimaDeliveryPanel({
       title="Entrega Lima"
       meta={
         state.status === "ready"
-          ? `Pedidos de Lima que salieron en el periodo · actualizado ${generatedLabel(state.data.generatedAt)}`
-          : "Pedidos de Lima que salieron en el periodo"
+          ? `Pedidos de Lima despachados en el periodo · actualizado ${generatedLabel(state.data.generatedAt)}`
+          : "Pedidos de Lima despachados en el periodo"
       }
-      width="max-w-[880px]"
+      width="max-w-[960px]"
       onClose={onClose}
     >
       {state.status === "ready" ? (
@@ -432,7 +523,7 @@ export function LimaDeliveryScoreButton({ data, onOpen, className }: { data: Lim
       type="button"
       aria-haspopup="dialog"
       onClick={onOpen}
-      title="Qué pasó con los pedidos de Lima que salieron. Abre el detalle por periodo."
+      title="Qué pasó con los pedidos de Lima despachados. Abre el detalle por periodo."
       className={cn(
         "group flex w-full cursor-pointer items-stretch divide-x divide-line rounded-lg bg-white text-left shadow-control ring-1 ring-inset ring-line-strong/70 transition-colors hover:bg-wash sm:w-auto sm:min-w-[360px]",
         className,

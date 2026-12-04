@@ -2041,6 +2041,8 @@ export async function getOrderMasterPage(
   ]);
 
   if (rowsRes.error || countRes.error) {
+    // Una cohorte que no se pudo leer se dice: nunca la lista vacía ni el Master entero.
+    if (effectiveFilters.limaDelivery) throw new Error("No se pudo leer el listado de Entrega Lima. Reintenta la consulta.");
     if (effectiveFilters.agencyUnpaid || effectiveFilters.historicalPaid) throw new Error("No se pudieron verificar los pendientes de pago de Agencia. Reintenta la consulta.");
     return empty;
   }

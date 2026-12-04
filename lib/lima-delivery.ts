@@ -1,5 +1,5 @@
 // «Entrega Lima» (MOM §17.1.1, 04-12-2026): qué pasó con los pedidos de Lima
-// que salieron en una ventana. Una sola regla para el indicador del Consolidado
+// despachados en una ventana. Una sola regla para el indicador del Consolidado
 // (`buildMomOwnerSummary`) y para el panel de detalle que abren el Consolidado y
 // Repro Lima (`buildLimaDeliverySummary`). Todo puro: las lecturas viven en
 // lib/lima-delivery-access.ts.
@@ -11,8 +11,10 @@
 // reportado entregados esperando en «Validación de cierre pendiente» y otros 90
 // entregados en el Master con la salida sin actualizar.
 
-// Sin imports: este archivo también lo carga el navegador (el panel), y los
-// ayudantes de mes de Productividad arrastran lib/metrics entero.
+// Casi sin imports: este archivo también lo carga el navegador (el panel), y
+// los ayudantes de mes de Productividad arrastran lib/metrics entero.
+
+import { MASTER_PATH } from "@/lib/order-drawer-href";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -91,7 +93,7 @@ export function limaOrderOutcome(facts: LimaOrderFacts): LimaDeliveryOutcome {
 }
 
 export interface LimaDeliveryRates {
-  /** Entregados sobre todo lo que salió. Null sin cohorte. */
+  /** Entregados sobre todo lo despachado. Null sin cohorte. */
   deliveryRate: number | null;
   /**
    * «Operación completada» (owner, 04-12-2026): entregados sobre entregados más
@@ -265,7 +267,28 @@ export interface LimaDeliveryFactRow extends LimaOrderFacts {
   /** La llave de la ventana (`LimaDeliveryPeriodKey`). */
   window: string;
   orders: number;
+  /**
+   * Anulados sin entrega que NUNCA salieron del almacén (`lima_order_never_left`,
+   * migración 0365): sin «Salió con», sin ninguna salida con despacho, custodia
+   * o retorno, y sin reporte de un motorizado. Solo se calcula para ese
+   * resultado; en los demás es false.
+   */
+  neverLeft?: boolean;
 }
+
+/**
+ * Desde qué día de Lima se puede saber si un pedido salió del almacén.
+ *
+ * «Salió con», la custodia de la salida y el reporte del motorizado empezaron a
+ * registrarse de verdad la semana del 5 de octubre de 2026. Medido el
+ * 04-12-2026 sobre los pedidos de Lima ENTREGADOS —que salieron seguro—: de
+ * septiembre, entre el 6 % y el 56 % por semana no tenía ninguna de esas
+ * señales; desde el 5 de octubre, 1 por semana como mucho (10 la del 19). Antes
+ * de esa fecha «sin señal» no quiere decir «no salió»: septiembre daría 693
+ * anulados «que nunca salieron» de 991, y una entrega en ruta de 81,6 % que no
+ * existió. Una ventana que empieza antes no lleva esa tasa.
+ */
+export const LIMA_ROUTE_SIGNAL_SINCE = "2026-10-05";
 
 /** Dónde está en el Master un grupo de pedidos sin entrega. */
 export interface LimaDeliveryStageCount {
@@ -284,12 +307,26 @@ export interface LimaDeliveryPeriodSummary extends LimaDeliveryPeriod, LimaDeliv
   deliveredBy: Record<LimaDeliveredBy, number>;
   /** Lo no entregado, por subetapa del Master, de más a menos. */
   stages: Record<Exclude<LimaDeliveryOutcome, "entregado">, LimaDeliveryStageCount[]>;
+  /**
+   * De los anulados sin entrega, los que nunca salieron del almacén. Null si
+   * no se puede saber: la lectura no lo trae (0365 sin aplicar) o la ventana
+   * empieza antes de `LIMA_ROUTE_SIGNAL_SINCE`.
+   */
+  cancelledNeverLeft: number | null;
+  /**
+   * «Entrega en ruta» (owner, 04-12-2026, métrica adicional): entregados sobre
+   * lo despachado SIN los anulados que nunca salieron. Null con
+   * `cancelledNeverLeft` null o sin nada que saliera.
+   */
+  routeRate: number | null;
 }
 
 export interface LimaDeliverySummary {
   generatedAt: string;
   /** El día de Lima con el que se armaron las ventanas. */
   today: string;
+  /** La base ya tiene los listados del Master por resultado (0365). */
+  lists: boolean;
   periods: LimaDeliveryPeriodSummary[];
 }
 
@@ -304,8 +341,11 @@ export function buildLimaDeliverySummary(input: {
   rows: readonly LimaDeliveryFactRow[];
   /** El nombre de una subetapa del Master (`macroSubstageLabel`); sin él, su código. */
   substageLabel?: (substage: string | null) => string;
+  /** La lectura trae `never_left` (migración 0365). Sin él no hay «Entrega en ruta» ni listados. */
+  neverLeftKnown?: boolean;
 }): LimaDeliverySummary {
   const labelOf = (substage: string | null) => input.substageLabel?.(substage) ?? substage ?? "Sin etapa";
+  const neverLeftKnown = input.neverLeftKnown === true;
   const periods = limaDeliveryPeriods(input.today).map((period): LimaDeliveryPeriodSummary => {
     const outcomes = emptyOutcomes();
     const deliveredBy: Record<LimaDeliveredBy, number> = { salida: 0, motorizado: 0, master: 0 };
@@ -314,6 +354,7 @@ export function buildLimaDeliverySummary(input: {
       devuelto: new Map(),
       en_proceso: new Map(),
     };
+    let neverLeft = 0;
     for (const row of input.rows) {
       if (row.window !== period.key || !(row.orders > 0)) continue;
       const by = limaDeliveredBy(row);
@@ -324,6 +365,7 @@ export function buildLimaDeliverySummary(input: {
       }
       const outcome = limaOrderOutcome(row) as Exclude<LimaDeliveryOutcome, "entregado">;
       outcomes[outcome] += row.orders;
+      if (outcome === "anulado" && row.neverLeft === true) neverLeft += row.orders;
       const id = `${row.stage ?? ""}|${row.substage ?? ""}`;
       const group = stageCounts[outcome].get(id);
       if (group) group.orders += row.orders;
@@ -331,9 +373,13 @@ export function buildLimaDeliverySummary(input: {
     }
     const sorted = (map: Map<string, LimaDeliveryStageCount>) =>
       [...map.values()].sort((a, b) => b.orders - a.orders || a.label.localeCompare(b.label));
+    const dispatched = LIMA_DELIVERY_OUTCOMES.reduce((sum, key) => sum + outcomes[key], 0);
+    // «Entrega en ruta»: solo donde se puede saber quién no salió.
+    const routeKnown = neverLeftKnown && period.startIso >= limaStartIso(LIMA_ROUTE_SIGNAL_SINCE);
+    const onRoute = dispatched - neverLeft;
     return {
       ...period,
-      dispatched: LIMA_DELIVERY_OUTCOMES.reduce((sum, key) => sum + outcomes[key], 0),
+      dispatched,
       outcomes,
       deliveredBy,
       stages: {
@@ -342,7 +388,59 @@ export function buildLimaDeliverySummary(input: {
         en_proceso: sorted(stageCounts.en_proceso),
       },
       ...limaDeliveryRates(outcomes),
+      cancelledNeverLeft: routeKnown ? neverLeft : null,
+      routeRate: routeKnown && onRoute > 0 ? outcomes.entregado / onRoute : null,
     };
   });
-  return { generatedAt: input.nowIso, today: input.today, periods };
+  return { generatedAt: input.nowIso, today: input.today, lists: neverLeftKnown, periods };
+}
+
+// ---------------------------------------------------------------------------
+// El listado de un resultado en el Master
+// ---------------------------------------------------------------------------
+
+/**
+ * Los pedidos de un resultado, como filtro del Master (`?lima_entrega=`): días
+ * de Lima, `from` incluido y `to` excluido, como la lista de Agencia.
+ */
+export interface LimaDeliveryListFilter {
+  from: string;
+  to: string;
+  outcome: LimaDeliveryOutcome;
+}
+
+/** El máximo que acepta `order_master_lima_delivery` (0365): un mes. */
+export const LIMA_DELIVERY_LIST_MAX_DAYS = 31;
+
+export function isLimaDeliveryOutcome(value: string | null | undefined): value is LimaDeliveryOutcome {
+  return LIMA_DELIVERY_OUTCOMES.includes(value as LimaDeliveryOutcome);
+}
+
+/** Lee el filtro de la URL. Fechas mal escritas, al revés o de más de un mes: null. Pura. */
+export function limaDeliveryListFilter(
+  outcome: string | null | undefined,
+  from: string | null | undefined,
+  to: string | null | undefined,
+): LimaDeliveryListFilter | null {
+  if (!isLimaDeliveryOutcome(outcome) || !from || !to) return null;
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (!day.test(from) || !day.test(to)) return null;
+  const start = dayMs(from);
+  const end = dayMs(to);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  // «2026-02-31» se parsea como marzo: no es la fecha que dice.
+  if (new Date(start).toISOString().slice(0, 10) !== from || new Date(end).toISOString().slice(0, 10) !== to) return null;
+  const days = (end - start) / DAY_MS;
+  return days >= 1 && days <= LIMA_DELIVERY_LIST_MAX_DAYS ? { from, to, outcome } : null;
+}
+
+/** El enlace al Master con los pedidos de un resultado de la ventana. Pura. */
+export function limaDeliveryListHref(period: { startIso: string; endIso: string }, outcome: LimaDeliveryOutcome): string {
+  const qs = new URLSearchParams({ lima_entrega: outcome, lef: period.startIso.slice(0, 10), let: period.endIso.slice(0, 10) });
+  return `${MASTER_PATH}?${qs}`;
+}
+
+/** «1 – 30 nov» del filtro, para el aviso del Master. Pura. */
+export function limaDeliveryListRange(filter: Pick<LimaDeliveryListFilter, "from" | "to">): string {
+  return limaDayRange(filter.from, addDays(filter.to, -1));
 }

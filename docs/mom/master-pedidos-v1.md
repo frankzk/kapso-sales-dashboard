@@ -16006,10 +16006,11 @@ indicador. Las entregas que reportó el motorizado siguen esperando su
 validación de cierre, y esa cola sigue siendo trabajo pendiente.
 
 **La cohorte no cambia.** Sigue siendo «pedidos de Lima con al menos una salida
-despachada en la ventana» (§17.1), deduplicada por pedido. Incluye los pedidos
-que se armaron («listo despacho») y se anularon antes de salir: en noviembre,
-unos 290 de los anulados estaban ya cerrados sin devolución pendiente. Sacarlos
-del denominador lo decide el owner; hoy se ven en el desglose.
+despachada en la ventana» (§17.1), deduplicada por pedido: en pantalla, los
+**despachados**. Incluye los pedidos que se armaron («listo despacho») y se
+anularon antes de salir del almacén. El owner pidió sacarlos del denominador
+«como métrica adicional»: es la **Entrega en ruta**, más abajo. «Entrega Lima
+total» sigue contando sobre todo lo despachado.
 
 **El desglose: un pedido, un resultado** (`limaOrderOutcome`). Cada pedido de la
 cohorte cae en uno solo de cuatro, y los cuatro suman la cohorte:
@@ -16025,9 +16026,13 @@ Debajo de «Entregados» el panel dice qué registro lo afirma (los tres de
 arriba); debajo de los otros tres, en qué subetapa del Master están los pedidos,
 de más a menos (las cinco primeras y «Otras subetapas»).
 
-**Dos tasas.**
+**Tres tasas.**
 
-- **Entrega** = entregados ÷ todo lo que salió. Es «Entrega Lima total».
+- **Entrega** = entregados ÷ todo lo despachado. Es «Entrega Lima total».
+- **Entrega en ruta** = entregados ÷ (despachados − anulados que nunca
+  salieron). Métrica adicional (owner, 04-12-2026: «saca del denominador los
+  anulados que nunca salieron»). Noviembre: 2.334 ÷ (4.322 − 251) = 57,3 %.
+  Solo va en el panel; ver «Los anulados que nunca salieron».
 - **Operación completada** = entregados ÷ (entregados + anulados sin entrega).
   La definió el owner. No cuenta lo que sigue en proceso ni los devueltos: por
   eso sirve para leer un periodo con hoy dentro contra uno cerrado, donde la
@@ -16036,11 +16041,69 @@ de más a menos (las cinco primeras y «Otras subetapas»).
 
 Un universo vacío es «Sin datos», nunca 0 %.
 
+**Los anulados que nunca salieron** (`lima_order_never_left`, migración 0365).
+Un anulado sin entrega «nunca salió» si no tiene NINGUNA señal de haber salido
+del almacén:
+
+- sin «Salió con» en el Master (`dispatched_with`, §9.3);
+- ninguna de sus salidas con despacho, custodia entregada ni retorno
+  (`dispatched_at`, `custody_transferred_at`, `returned_at`);
+- y ningún motorizado dijo «Lo llevo», reportó su parada ni devolvió la caja
+  (`pickup_checked`, `stop_reported`, `returned_to_office`).
+
+Es por pedido, no por ventana: uno que salió en octubre, volvió, se armó otra
+vez en noviembre y se anuló sin salir cuenta como «salió». Medido el 04-12-2026
+sobre los 1.355 anulados de noviembre: 251 nunca salieron (todos «Anulado y
+cerrado»); otros 40 tampoco tenían «Salió con» ni señal en la salida, pero sí
+el reporte «no entregado» del motorizado, y cuentan como que salieron. El panel
+lo dice bajo «Anulados sin entrega»: «251 nunca salieron del almacén · 1.104
+salieron a ruta y no se entregaron».
+
+**Desde cuándo se puede saber** (`LIMA_ROUTE_SIGNAL_SINCE`, 05-10-2026). «Salió
+con», la custodia y el reporte del motorizado empezaron a registrarse de verdad
+la semana del 5 de octubre de 2026. Medido sobre los pedidos de Lima
+ENTREGADOS —que salieron seguro—, por semana de despacho:
+
+| Semana del | Entregados | Sin ninguna señal de haber salido |
+| --- | --- | --- |
+| 31-08 | 356 | 70 |
+| 07-09 | 611 | 39 |
+| 14-09 | 421 | 146 |
+| 21-09 | 382 | 214 |
+| 28-09 | 244 | 67 |
+| 05-10 | 105 | 1 |
+| 12-10 | 169 | 1 |
+| 19-10 | 176 | 10 |
+| 26-10 en adelante | 122 a 519 | 0 o 1 |
+
+Antes del 5 de octubre «sin señal» no quiere decir «no salió»: septiembre daría
+693 anulados «que nunca salieron» de 991 y una entrega en ruta de 81,6 % que no
+existió. Por eso **una ventana que empieza antes del 05-10-2026 no lleva
+«Entrega en ruta»** (se muestra «Sin datos» con el motivo), y octubre de 2026
+—cuatro de sus días son anteriores— tampoco: daría 64,0 %, con 36 de sus 252
+«nunca salieron» en esos cuatro días. Desde febrero de 2027 las cuatro filas de
+«Mes a mes» la llevan.
+
+**El listado de un resultado en el Master** (owner, 04-12-2026: «a los en
+proceso y a los devueltos, un botón que me lleve a ese listado»). En el panel,
+«Ver listado» junto a En proceso y Devueltos, y sus cifras de «Mes a mes», abren
+el Master en Todas las etapas con esos mismos pedidos
+(`?lima_entrega=en_proceso&lef=2026-11-01&let=2026-12-01`: el resultado y los
+días de Lima, el último excluido, 31 como mucho). Un aviso dice qué cohorte es
+y permite quitarla. Como la lista de Agencia (§17.1), la lista, los contadores
+de etapas, la paginación y el Excel leen la misma fuente
+(`order_master_lima_delivery`, 0365, bajo RLS) y los demás filtros del Master se
+aplican encima. Es el complemento exacto de la cifra: no se excluye nada por
+fuera de la regla. Un fallo de lectura se muestra como error, nunca como lista
+vacía ni como el Master entero. Abrirla no modifica nada. La función acepta los
+cuatro resultados; el panel enlaza los dos que el owner pidió.
+
 **El panel «Entrega Lima»** (`components/lima-delivery.tsx`). Lo abren «Ver
 detalle» en la celda «Entrega Lima total» del Consolidado —que además dice la
 operación completada del periodo elegido— y el marcador de la cabecera de Repro
-Lima (§9.5), que muestra las dos tasas del mes con las del mes anterior al
-lado. Es de lectura. Sus ventanas, en días de Lima (`limaDeliveryPeriods`):
+Lima (§9.5), que muestra la entrega y la operación completada del mes con las
+del mes anterior al lado. Es de lectura. Sus ventanas, en días de Lima
+(`limaDeliveryPeriods`):
 
 - **Este mes** (del 1 a hoy) y **Mes anterior** (entero).
 - **Últimos 7 días** y **Últimos 15 días**, con hoy dentro, como «7 días» del
@@ -16056,13 +16119,19 @@ todavía en reparto y su entrega sube con los días; el panel lo dice.
 y quien trabaja Repro Lima (`repro_lima.manage`), siempre sobre sus tiendas. En
 «Reintentos Aliclik» solo (`repro_lima.retries`) el marcador no aparece.
 
-**La lectura** (`lima_delivery_facts`, migración 0364;
+**La lectura** (`lima_delivery_facts`, migraciones 0364 y 0365;
 `lib/lima-delivery-access.ts`; `GET /api/dashboard/entrega-lima`). Una sola
 consulta devuelve, por ventana, los pedidos de la cohorte agrupados por los
 hechos que la regla necesita (si alguna de sus salidas de la ventana figura
-entregada, estado general, si tiene fecha de entrega, macroetapa y subetapa). La
-regla vive en el código; la función solo cuenta. Es `security invoker`: las
-políticas de `shipments` y `order_master` deciden qué tiendas ve cada quien. El
+entregada, estado general, si tiene fecha de entrega, macroetapa y subetapa) y,
+desde la 0365, si un anulado sin entrega nunca salió. Para el panel la regla
+vive en el código y la función solo cuenta. El listado del Master se pagina en
+la base y por eso la repite ahí (`lima_delivery_outcome`, 0365): es la misma, en
+el mismo orden, y `test/lima-delivery.test.ts` las compara caso por caso. Todo
+es `security invoker`: las políticas de `shipments`, `order_master` y
+`order_events` deciden qué tiendas ve cada quien. Sin la 0365 la lectura no trae
+esa marca: el panel no muestra «Entrega en ruta» ni los enlaces a listados, y
+lo demás sigue igual. El
 indicador del Consolidado no depende de ella: aplica la misma regla a los
 pedidos y salidas que ya leía. Si la lectura del panel falla, el panel lo dice
 y ofrece reintentar, y el marcador de Repro Lima no se muestra; ninguna de las

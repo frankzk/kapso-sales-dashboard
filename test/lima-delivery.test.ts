@@ -11,9 +11,13 @@ import {
   LIMA_DELIVERY_MONTHS,
   LIMA_DELIVERY_OLDER_CHIPS,
   LIMA_DELIVERY_OUTCOMES,
+  LIMA_ROUTE_SIGNAL_SINCE,
   buildLimaDeliverySummary,
   limaDayRange,
   limaDeliveredBy,
+  limaDeliveryListFilter,
+  limaDeliveryListHref,
+  limaDeliveryListRange,
   limaDeliveryPeriods,
   limaDeliveryRates,
   limaOrderOutcome,
@@ -21,7 +25,9 @@ import {
   type LimaDeliveryFactRow,
   type LimaOrderFacts,
 } from "@/lib/lima-delivery";
+import { buildMasterQuery, hasQueryFilters, parseMasterQuery } from "@/lib/master-query";
 import { buildMomOwnerSummary, type MomOwnerOrderFact, type MomOwnerShipmentFact } from "@/lib/mom-owner-summary";
+import { emptyFilters, hasActiveFilters } from "@/lib/order-master-filters";
 
 const read = (...parts: string[]) => readFileSync(join(process.cwd(), ...parts), "utf8");
 
@@ -333,6 +339,218 @@ describe("la lectura (0364) y sus puertas", () => {
   });
 });
 
+describe("«Entrega en ruta»: sin los anulados que nunca salieron (owner, 04-12-2026)", () => {
+  const row = (window: string, orders: number, over: Partial<LimaDeliveryFactRow> = {}): LimaDeliveryFactRow => ({ window, orders, ...facts(over) });
+  const rows: LimaDeliveryFactRow[] = [
+    row("previous_month", 2334, { shipmentDelivered: true, generalStatus: "entregado", hasDeliveredAt: true }),
+    row("previous_month", 251, { generalStatus: "anulado", stage: "finalizado", substage: "anulado_cerrado", neverLeft: true }),
+    row("previous_month", 40, { generalStatus: "anulado", stage: "finalizado", substage: "anulado_cerrado", neverLeft: false }),
+    row("previous_month", 1064, { generalStatus: "anulado", stage: "por_cerrar", substage: "devolucion_fisica_pendiente" }),
+    row("previous_month", 67, { generalStatus: "devuelto", stage: "por_cerrar", substage: "devolucion_pendiente_inventario" }),
+    row("previous_month", 566, {}),
+    // La marca solo vale en un anulado sin entrega: en otro resultado se ignora.
+    row("month", 100, { shipmentDelivered: true, generalStatus: "anulado", neverLeft: true }),
+    row("month", 50, { neverLeft: true }),
+    // Octubre y septiembre empiezan antes de que se registrara con quién salía cada caja.
+    row("month_2", 1973, { shipmentDelivered: true }),
+    row("month_2", 252, { generalStatus: "anulado", neverLeft: true }),
+    row("month_3", 693, { generalStatus: "anulado", neverLeft: true }),
+  ];
+  const build = (neverLeftKnown?: boolean) =>
+    buildLimaDeliverySummary({ today: "2026-12-04", nowIso: "2026-12-04T15:30:00.000Z", rows, neverLeftKnown });
+  const of = (summary: ReturnType<typeof build>, key: string) => summary.periods.find((p) => p.key === key)!;
+
+  it("noviembre: 251 de los anulados nunca salieron, y la entrega en ruta es 57,3 %", () => {
+    const november = of(build(true), "previous_month");
+    expect(november.outcomes.anulado).toBe(1355);
+    expect(november.cancelledNeverLeft).toBe(251);
+    expect(november.routeRate).toBeCloseTo(2334 / (4322 - 251), 10);
+    expect((november.routeRate! * 100).toFixed(1)).toBe("57.3");
+    // La entrega total y la operación completada no cambian.
+    expect((november.deliveryRate! * 100).toFixed(1)).toBe("54.0");
+    expect((november.completedRate! * 100).toFixed(1)).toBe("63.3");
+  });
+
+  it("solo cuenta en los anulados sin entrega", () => {
+    const month = of(build(true), "month");
+    expect(month.outcomes).toEqual({ entregado: 100, anulado: 0, devuelto: 0, en_proceso: 50 });
+    expect(month.cancelledNeverLeft).toBe(0);
+    expect(month.routeRate).toBe(month.deliveryRate);
+  });
+
+  it("una ventana que empieza antes del 5 de octubre de 2026 no la lleva: no se registraba quién salía", () => {
+    expect(LIMA_ROUTE_SIGNAL_SINCE).toBe("2026-10-05");
+    const summary = build(true);
+    expect(of(summary, "month_2")).toMatchObject({ cancelledNeverLeft: null, routeRate: null });
+    expect(of(summary, "month_3")).toMatchObject({ cancelledNeverLeft: null, routeRate: null });
+    // Sus otras cifras siguen ahí.
+    expect(of(summary, "month_2").outcomes.anulado).toBe(252);
+    // Con el corte ya atrás, todas las ventanas la llevan.
+    const february = buildLimaDeliverySummary({ today: "2027-02-10", nowIso: "2027-02-10T15:00:00.000Z", rows: [], neverLeftKnown: true });
+    expect(february.periods.every((p) => p.cancelledNeverLeft === 0)).toBe(true);
+    expect(february.periods.find((p) => p.key === "month_3")!.startIso >= "2026-10-05").toBe(true);
+  });
+
+  it("sin la 0365 la lectura no trae la marca: ni tasa ni listados, y lo demás igual", () => {
+    for (const summary of [build(), build(false)]) {
+      expect(summary.lists).toBe(false);
+      expect(of(summary, "previous_month")).toMatchObject({ cancelledNeverLeft: null, routeRate: null, dispatched: 4322 });
+    }
+    expect(build(true).lists).toBe(true);
+    const access = read("lib", "lima-delivery-access.ts");
+    expect(access).toContain('const neverLeftKnown = raw.length > 0 && raw.every((row) => typeof row.never_left === "boolean");');
+    expect(access).toContain("neverLeft: row.never_left === true,");
+  });
+});
+
+describe("el listado de un resultado en el Master", () => {
+  const november = limaDeliveryPeriods("2026-12-04").find((p) => p.key === "previous_month")!;
+
+  it("el enlace lleva el resultado y los días de Lima de la ventana", () => {
+    expect(limaDeliveryListHref(november, "en_proceso")).toBe("/dashboard/pedidos?lima_entrega=en_proceso&lef=2026-11-01&let=2026-12-01");
+    const week = limaDeliveryPeriods("2026-12-04").find((p) => p.key === "last_week")!;
+    expect(limaDeliveryListHref(week, "devuelto")).toBe("/dashboard/pedidos?lima_entrega=devuelto&lef=2026-11-23&let=2026-11-30");
+  });
+
+  it("la URL solo acepta un resultado conocido y hasta 31 días bien escritos", () => {
+    expect(limaDeliveryListFilter("en_proceso", "2026-11-01", "2026-12-01")).toEqual({ outcome: "en_proceso", from: "2026-11-01", to: "2026-12-01" });
+    expect(limaDeliveryListFilter("devuelto", "2026-10-01", "2026-11-01")).toMatchObject({ outcome: "devuelto" });
+    expect(limaDeliveryListFilter("perdido", "2026-11-01", "2026-12-01")).toBeNull();
+    expect(limaDeliveryListFilter("en_proceso", "2026-11-01", null)).toBeNull();
+    expect(limaDeliveryListFilter("en_proceso", "2026-12-01", "2026-11-01")).toBeNull();
+    expect(limaDeliveryListFilter("en_proceso", "2026-11-01", "2026-11-01")).toBeNull();
+    expect(limaDeliveryListFilter("en_proceso", "2026-10-01", "2026-12-01")).toBeNull();
+    expect(limaDeliveryListFilter("en_proceso", "2026-02-31", "2026-03-05")).toBeNull();
+    expect(limaDeliveryListFilter("en_proceso", "1-11-2026", "2026-12-01")).toBeNull();
+  });
+
+  it("todas las ventanas del panel caben en el listado", () => {
+    for (const period of limaDeliveryPeriods("2026-12-04")) {
+      const qs = new URLSearchParams(limaDeliveryListHref(period, "en_proceso").split("?")[1]);
+      expect(limaDeliveryListFilter(qs.get("lima_entrega"), qs.get("lef"), qs.get("let")), period.key).not.toBeNull();
+    }
+  });
+
+  it("el Master lo lee de la URL, lo conserva al navegar y lo cuenta como filtro", () => {
+    const parsed = parseMasterQuery(new URLSearchParams("lima_entrega=en_proceso&lef=2026-11-01&let=2026-12-01"));
+    expect(parsed.filters.limaDelivery).toEqual({ outcome: "en_proceso", from: "2026-11-01", to: "2026-12-01" });
+    expect(hasQueryFilters(parsed.filters)).toBe(true);
+    expect(hasActiveFilters(parsed.filters)).toBe(true);
+    const qs = buildMasterQuery({ filters: parsed.filters, sortKey: "created", page: 1 });
+    expect(qs.get("lima_entrega")).toBe("en_proceso");
+    expect(qs.get("lef")).toBe("2026-11-01");
+    expect(qs.get("let")).toBe("2026-12-01");
+    // Sin el filtro, la URL queda limpia; mal escrito, se ignora.
+    expect(emptyFilters().limaDelivery).toBeNull();
+    expect(buildMasterQuery({ filters: emptyFilters(), sortKey: "created", page: 1 }).has("lima_entrega")).toBe(false);
+    expect(parseMasterQuery(new URLSearchParams("lima_entrega=en_proceso&lef=2026-11-01")).filters.limaDelivery).toBeNull();
+    expect(hasActiveFilters(emptyFilters())).toBe(false);
+  });
+
+  it("el aviso del Master dice el rango con el último día incluido", () => {
+    expect(limaDeliveryListRange({ from: "2026-11-01", to: "2026-12-01" })).toBe("1 – 30 nov");
+    expect(limaDeliveryListRange({ from: "2026-11-28", to: "2026-12-05" })).toBe("28 nov – 4 dic");
+    const master = read("components", "orders-master.tsx");
+    expect(master).toContain("{!searchActive && filters.limaDelivery && (");
+    expect(master).toContain("navigate({ filters: { limaDelivery: null } })");
+  });
+
+  it("la lista, los contadores y el Excel leen la misma fuente, y un fallo se dice", () => {
+    const source = read("lib", "agency-payment-cohort-access.ts");
+    expect(source).toContain('return sb.rpc("order_master_lima_delivery", {');
+    expect(source).toContain("p_outcome: filters.limaDelivery.outcome,");
+    expect(read("lib", "orders-master-access.ts")).toContain('if (effectiveFilters.limaDelivery) throw new Error("No se pudo leer el listado de Entrega Lima. Reintenta la consulta.");');
+  });
+});
+
+describe("la 0365: nunca salieron y el listado, en la base", () => {
+  const sql = read("db", "migrations", "0365_lima_delivery_lists.sql");
+  const body = (name: string) => {
+    const start = sql.indexOf(`create or replace function public.${name}(`);
+    expect(start, name).toBeGreaterThan(-1);
+    return sql.slice(start, sql.indexOf("$$;", start));
+  };
+
+  it("solo crea funciones de lectura, con las políticas de quien mira", () => {
+    for (const name of ["shipment_dispatch_signal", "lima_delivery_outcome", "lima_order_never_left", "lima_delivery_facts", "order_master_lima_delivery"]) {
+      expect(body(name)).toContain("security invoker");
+    }
+    expect(sql.match(/revoke all on function public\.\w+\([^)]*\) from public, anon;/g)?.length).toBe(5);
+    expect(sql.match(/to authenticated, service_role;/g)?.length).toBe(5);
+    // Sin los comentarios: ni una escritura.
+    const code = sql.replace(/--.*$/gm, "");
+    expect(code).not.toMatch(/\b(insert|update|delete|alter table|create table|drop|truncate)\b/i);
+  });
+
+  it("«despachada» es la misma fecha que `dispatchSignalAt`", () => {
+    const signal = body("shipment_dispatch_signal");
+    expect(signal).toContain("like '%aliclik%' then p_dispatched_at");
+    expect(signal).toContain("like '%olva%' then coalesce(p_dispatched_at, p_created_at)");
+    expect(signal).toContain("else coalesce(p_dispatched_at, p_custody_at, p_ready_at)");
+  });
+
+  it("el resultado se decide con la misma regla y en el mismo orden que `limaOrderOutcome`", () => {
+    const outcome = body("lima_delivery_outcome");
+    const steps = [
+      "when coalesce(p_shipment_delivered, false) then 'entregado'",
+      "when coalesce(p_general_status, 'en_proceso') in ('en_proceso', 'pendiente')",
+      "and p_stage = 'por_cerrar' and p_substage = 'validacion_cierre_pendiente' then 'entregado'",
+      "when p_general_status = 'entregado' or coalesce(p_has_delivered_at, false) then 'entregado'",
+      "when p_general_status = 'devuelto' then 'devuelto'",
+      "when p_general_status = 'anulado' then 'anulado'",
+      "else 'en_proceso'",
+    ];
+    let at = -1;
+    for (const step of steps) {
+      const next = outcome.indexOf(step);
+      expect(next, step).toBeGreaterThan(at);
+      at = next;
+    }
+    // Y lo que esas líneas dicen es lo que hace el código, caso por caso.
+    const sqlRule = (f: LimaOrderFacts) =>
+      f.shipmentDelivered ? "entregado"
+        : ["en_proceso", "pendiente"].includes(f.generalStatus ?? "en_proceso") && f.stage === "por_cerrar" && f.substage === "validacion_cierre_pendiente" ? "entregado"
+          : f.generalStatus === "entregado" || f.hasDeliveredAt ? "entregado"
+            : f.generalStatus === "devuelto" ? "devuelto"
+              : f.generalStatus === "anulado" ? "anulado"
+                : "en_proceso";
+    for (const shipmentDelivered of [true, false]) {
+      for (const generalStatus of [null, "pendiente", "en_proceso", "entregado", "anulado", "devuelto"]) {
+        for (const hasDeliveredAt of [true, false]) {
+          for (const [stage, substage] of [["por_cerrar", "validacion_cierre_pendiente"], ["por_cerrar", "pendiente_liquidacion"], ["en_curso", "en_transito"], [null, null]] as const) {
+            const f = { shipmentDelivered, generalStatus, hasDeliveredAt, stage, substage };
+            expect(sqlRule(f), JSON.stringify(f)).toBe(limaOrderOutcome(f));
+          }
+        }
+      }
+    }
+  });
+
+  it("«nunca salió»: sin «Salió con», sin despacho, custodia ni retorno, y sin reporte del motorizado", () => {
+    const never = body("lima_order_never_left");
+    expect(never).toContain("coalesce(array_length(p_dispatched_with, 1), 0) = 0");
+    expect(never).toContain("s.dispatched_at is not null or s.custody_transferred_at is not null or s.returned_at is not null");
+    expect(never).toContain("e.kind in ('pickup_checked', 'stop_reported', 'returned_to_office')");
+    // Solo se pregunta por los anulados sin entrega.
+    const factsBody = body("lima_delivery_facts");
+    expect(factsBody).toContain("= 'anulado'\n               then public.lima_order_never_left(om.order_id, om.dispatched_with)");
+    expect(factsBody).toContain("end as never_left,");
+    expect(factsBody).toContain("group by 1, 2, 3, 4, 5, 6, 7");
+  });
+
+  it("el listado devuelve filas del Master: misma cohorte, días de Lima y un mes como mucho", () => {
+    const list = body("order_master_lima_delivery");
+    expect(list).toContain("returns setof public.order_master");
+    expect(list).toContain("p_to - p_from between 1 and 31");
+    expect(list).toContain(">= (p_from::timestamp at time zone 'America/Lima')");
+    expect(list).toContain("< (p_to::timestamp at time zone 'America/Lima')");
+    expect(list).toContain("and m.coverage = 'lima'");
+    expect(list).toContain("p_outcome in ('entregado', 'anulado', 'devuelto', 'en_proceso')");
+    expect(list).toContain("public.lima_delivery_outcome(c.shipment_delivered, m.general_status, m.delivered_at is not null, m.macro_stage, m.macro_substage) = p_outcome");
+    expect(list.match(/store_id = any\(p_store_ids\)/g)?.length).toBe(2);
+  });
+});
+
 describe("dónde se ve", () => {
   it("la celda del Consolidado dice la operación completada y abre el detalle", () => {
     const indicators = read("components", "mom-indicators.tsx");
@@ -350,6 +568,17 @@ describe("dónde se ve", () => {
     expect(panel).toContain('if (state.status === "error" && !open) return null;');
     expect(panel).toContain("Reintentar");
     expect(panel).toContain('fetch("/api/dashboard/entrega-lima"');
+  });
+
+  it("el panel dice la entrega en ruta y enlaza «En proceso» y «Devueltos» a su listado", () => {
+    const panel = read("components", "lima-delivery.tsx");
+    expect(panel).toContain('const LISTED_OUTCOMES: readonly LimaDeliveryOutcome[] = ["en_proceso", "devuelto"];');
+    expect(panel).toContain('label="Entrega en ruta"');
+    expect(panel).toContain("<ListLink href={limaDeliveryListHref(period, outcome)}");
+    expect(panel).toContain("Ver listado");
+    // Sin la 0365 no se ofrece lo que la base todavía no sabe responder.
+    expect(panel).toContain("{data.lists && (");
+    expect(panel).toContain("{lists && total > 0 && LISTED_OUTCOMES.includes(outcome) && (");
   });
 
   it("los cuatro resultados tienen su color, validado para que el verde no se confunda con el rojo", () => {

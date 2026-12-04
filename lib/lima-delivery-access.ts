@@ -21,7 +21,7 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 
 /**
  * El panel «Entrega Lima» (MOM §17.1.1): las siete ventanas en una sola
- * consulta (`lima_delivery_facts`, migración 0364). Con la sesión de quien
+ * consulta (`lima_delivery_facts`, migraciones 0364 y 0365). Con la sesión de quien
  * mira: las políticas de `shipments` y `order_master` deciden qué tiendas ve.
  * Un error se dice, no se convierte en ceros: una tasa sobre datos que faltan
  * engaña.
@@ -38,7 +38,11 @@ export async function getLimaDeliverySummary(storeIds: string[], now = new Date(
   });
   if (error) throw new Error(`No se pudo leer la entrega de Lima: ${error.message}`);
   if (!Array.isArray(data)) throw new Error("No se pudo leer la entrega de Lima: respuesta inesperada.");
-  const rows: LimaDeliveryFactRow[] = (data as Array<Record<string, unknown>>).map((row) => ({
+  const raw = data as Array<Record<string, unknown>>;
+  // Antes de la 0365 la función no trae `never_left`: sin él no hay «Entrega en
+  // ruta» ni listados, y el panel sigue con lo demás.
+  const neverLeftKnown = raw.length > 0 && raw.every((row) => typeof row.never_left === "boolean");
+  const rows: LimaDeliveryFactRow[] = raw.map((row) => ({
     window: String(row.window ?? ""),
     orders: Math.max(0, Math.trunc(Number(row.orders) || 0)),
     shipmentDelivered: row.shipment_delivered === true,
@@ -46,11 +50,13 @@ export async function getLimaDeliverySummary(storeIds: string[], now = new Date(
     hasDeliveredAt: row.has_delivered_at === true,
     stage: text(row.macro_stage),
     substage: text(row.macro_substage),
+    neverLeft: row.never_left === true,
   }));
   return buildLimaDeliverySummary({
     today,
     nowIso: now.toISOString(),
     rows,
+    neverLeftKnown,
     substageLabel: (substage) => (substage ? macroSubstageLabel(substage) : "Sin etapa"),
   });
 }

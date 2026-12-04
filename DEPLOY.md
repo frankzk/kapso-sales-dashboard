@@ -95,6 +95,28 @@ Ferretería y Repuestos. Una guía vieja hecha con «Artículos de uso personal�
 rechazo ya no dice que ninguna opción pasa: pide elegir otra y, si ninguna pasa, crearla en pro.shalom.pe y
 vincularla. Las guías que fallaron no se crearon en Shalom: se pueden volver a crear desde Kapta sin duplicar.
 
+### 04-12-2026 · Entrega Lima: «Entrega en ruta» y el listado de En proceso y Devueltos (0365, MOM §17.1.1)
+
+**Migración:** `0365_lima_delivery_lists.sql` — cinco funciones de solo lectura. No crea tablas ni columnas ni toca
+filas. **Aplicarla antes de publicar el código.** Sin ella el panel sigue como estaba (sin la cifra nueva ni los
+enlaces), pero un enlace `?lima_entrega=` guardado diría «No se pudo leer el listado de Entrega Lima».
+
+- **Entrega en ruta** (panel «Entrega Lima»): la entrega sin los anulados que nunca salieron del almacén (sin «Salió
+  con», sin despacho, custodia ni retorno, y sin reporte de un motorizado). Noviembre: 57,3 % (2.334 de 4.071; 251
+  nunca salieron). Los periodos que empiezan antes del 05-10-2026 dicen «Sin datos»: antes Kapta no registraba con
+  quién salía cada caja. «Entrega Lima total» del Consolidado no cambia.
+- **Listados:** «Ver listado» junto a En proceso y Devueltos, y sus cifras de «Mes a mes», abren el Master con esos
+  mismos pedidos y un aviso que dice la cohorte. Contadores, paginación y Excel leen la misma fuente.
+- En pantalla la cohorte se llama ahora «despachados» (antes «salieron»), para no chocar con «nunca salieron».
+
+Verificar:
+1. Que la 0365 está: `select count(*) from pg_proc where proname in ('lima_delivery_outcome',
+   'lima_order_never_left', 'order_master_lima_delivery', 'shipment_dispatch_signal');` → 4.
+2. Consolidado › «Ver detalle» › «Mes anterior»: cuatro cifras; «Entrega en ruta» ronda 57 % y, bajo «Anulados sin
+   entrega», «251 nunca salieron del almacén · …». En «Octubre» y «Septiembre», «Sin datos» con su motivo.
+3. «Mes a mes» › la cifra de «En proceso» de noviembre (566 el 04-12) abre el Master con el aviso «Entrega Lima · en
+   proceso · 1 – 30 nov» y ese mismo total de pedidos. «Quitar este filtro» vuelve al Master entero.
+
 ### 04-12-2026 · Entrega Lima: el indicador cuenta las entregas de verdad, con su panel de detalle (0364, MOM §17.1.1)
 
 **Migración:** `0364_lima_delivery_facts.sql` — una función de solo lectura (`lima_delivery_facts`). No crea tablas

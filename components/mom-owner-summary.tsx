@@ -31,7 +31,7 @@ const KPI_ROWS: Array<{ key: MomOwnerKpiKey; label: string; detail: string }> = 
   {
     key: "lima_delivery",
     label: "Entrega Lima total",
-    detail: "Pedidos de Lima entregados sobre los que salieron. Entregado: lo dice la salida, el reporte del motorizado o el Master.",
+    detail: "Pedidos de Lima entregados sobre los despachados. Entregado: lo dice la salida, el reporte del motorizado o el Master.",
   },
   {
     key: "agency_full_payment",

@@ -729,4 +729,6 @@
 \ir migrations/0363_consolidado_meta_spend.sql
 \echo 'Applying 0364_lima_delivery_facts.sql'
 \ir migrations/0364_lima_delivery_facts.sql
+\echo 'Applying 0365_lima_delivery_lists.sql'
+\ir migrations/0365_lima_delivery_lists.sql
 \echo 'Done.'
