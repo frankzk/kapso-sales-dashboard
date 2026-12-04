@@ -416,6 +416,15 @@ describe("describeShalomProbeFailure", () => {
 });
 
 describe("describeShalomError", () => {
+  it("la declaración jurada rechazada no culpa al pedido y manda a vincular la guía hecha a mano (03-12-2026)", () => {
+    const msg = describeShalomError(
+      new ShalomApiError("Shalom Pro: Seleccione una opción válida de declaración jurada", 422, "upstream_rejected"),
+    );
+    expect(msg).toContain("No es este pedido");
+    expect(msg).toContain("«Ya la creé en Shalom Pro»");
+    expect(msg).not.toContain("cuenta sin servicio de cobranza");
+  });
+
   it("traduce cada código a algo que el operador pueda hacer", () => {
     expect(describeShalomError(new ShalomApiError("token vencido", 401, "shalom_auth_failed"))).toMatch(
       /volver a conectar|Vuelve a conectar/i,

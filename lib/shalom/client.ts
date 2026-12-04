@@ -594,7 +594,14 @@ export function describeShalomError(err: unknown): string {
             /rastreo/i.test(err.message)
             ? " Es el cupo del rastreo: 120 guías por minuto, compartido por todas las tiendas."
             : " Se superaron las 60 llamadas por minuto de la API key, que es compartida por todas las tiendas: espera un momento."
-          : err.code === "upstream_rejected"
+          : err.code === "upstream_rejected" && /declaraci[oó]n jurada/i.test(err.message)
+            ? // 03-12-2026 desde las 7:20 pm: Shalom Pro dejó de aceptar la
+              // declaración jurada que manda la conexión, con cualquier opción,
+              // ruta o vía (probado en #AUR902170 con «Ropa» y «Artículos de uso
+              // personal», aérea y terrestre). No es el pedido ni el monto, y
+              // reintentar con otra opción no sirve: decirlo evita la vuelta.
+              " No es este pedido: Shalom no está aceptando la declaración jurada que manda la conexión, con ninguna opción. Crea la guía en pro.shalom.pe y vincúlala aquí con «Ya la creé en Shalom Pro»."
+            : err.code === "upstream_rejected"
             ? " Es una regla de negocio de Shalom (cuenta sin servicio de cobranza, producto restringido para esa ruta, etc.)."
             : err.code === "conflict"
               ? " Ya hay una persona registrada con ese documento con otros datos."

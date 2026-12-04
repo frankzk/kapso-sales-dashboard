@@ -110,6 +110,14 @@ Verificar:
 4. En Repro Lima, a la derecha del título, el marcador «Entrega · este mes» y «Operación completada»; al tocarlo
    abre el panel.
 
+### 04-12-2026 · Shalom: el rechazo de la declaración jurada dice qué hacer (sin migración)
+
+Desde el 03-12 a las 7:20 pm de Lima, Shalom Pro rechaza toda guía creada por la conexión con «Seleccione una opción
+válida de declaración jurada», con cualquier opción, ruta o vía (probado en #AUR902170). La última guía por la conexión
+es de las 7:19 pm; después el equipo las creó a mano. El mensaje decía «regla de negocio de Shalom (cuenta sin servicio
+de cobranza…)» y mandaba a probar cosas que no sirven. Ahora dice que no es el pedido y que la guía se crea en
+pro.shalom.pe y se vincula con «Ya la creé en Shalom Pro». El arreglo de fondo es del proveedor de la conexión.
+
 ### 03-12-2026 · Ninguna página se cuelga 5 minutos esperando a Supabase, y `gf-reconcile` termina a tiempo (sin migración, MOM §29.17)
 
 - **Tope de 30 s en las lecturas con la sesión** (`lib/fetch-timeout.ts`, `createServerSupabase`). El 30-11 a las
