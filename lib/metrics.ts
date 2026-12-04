@@ -434,6 +434,11 @@ function mostUsed(counts: Map<string, number>): string {
   return best;
 }
 
+/** Unidades vendidas de todos los productos: la cifra grande de «Productos» (MOM §17.4.1). */
+export function soldUnits(products: readonly Pick<TopProduct, "quantity">[]): number {
+  return products.reduce((sum, p) => sum + (Number.isFinite(p.quantity) ? p.quantity : 0), 0);
+}
+
 /**
  * Aggregate line_items across orders: by product and, under it, by variant
  * (MOM §17.4.1).

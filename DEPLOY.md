@@ -85,6 +85,12 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 04-12-2026 · Consolidado: «Productos» muestra en grande el total de unidades vendidas (sin migración, MOM §17.4.1)
+
+La cifra grande de la tarjeta era la cantidad del producto más vendido (115 u el 03-12) y confundía. Ahora es la
+suma de las unidades de todos los productos del periodo, con «unidades vendidas, de N productos» debajo. El más
+vendido sigue en la primera barra. El panel no cambia.
+
 ### 04-12-2026 · Shalom: las declaraciones juradas nuevas del proveedor (sin migración)
 
 El 04-12 Shalom cambió sin aviso sus opciones de declaración jurada y la conexión rechazó toda guía con «Seleccione
