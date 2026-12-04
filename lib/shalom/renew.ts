@@ -11,7 +11,7 @@
 
 import { splitReceiverName, type ShalomDraftInput } from "@/lib/shalom/draft";
 import { SHALOM_ORIGIN } from "@/lib/shalom/origin";
-import type { DeclaracionJurada, ShalomDocumentType, ShalomOrderResult, ShalomPayer } from "@/lib/shalom/types";
+import { isDeclaracionJurada, type ShalomDocumentType, type ShalomOrderResult, type ShalomPayer } from "@/lib/shalom/types";
 
 /** Columnas de `shipments` que hacen falta para decidir y renovar. */
 export const RENEW_GUIDE_COLUMNS =
@@ -133,8 +133,10 @@ export function renewalDraftInput(args: {
       productId,
       quantity: int(created.quantity) ?? 1,
       payer: (created.payer === "receiver" ? "receiver" : "sender") as ShalomPayer,
-      ...(typeof created.declaracion_jurada === "string" && created.declaracion_jurada
-        ? { declaracionJurada: created.declaracion_jurada as DeclaracionJurada }
+      // Solo si Shalom la sigue aceptando: una guía hecha antes del 04-12-2026
+      // con «Artículos de uso personal» (`art`) se renueva con la de siempre.
+      ...(isDeclaracionJurada(created.declaracion_jurada)
+        ? { declaracionJurada: created.declaracion_jurada }
         : {}),
       documentType: draft.document_type as ShalomDocumentType,
       document: draft.document,

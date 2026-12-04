@@ -15,18 +15,39 @@
 export const SHALOM_API_BASE = "https://api.shalom-api-peru.com";
 
 /**
- * Tipo de contenido declarado. Shalom lo exige en toda orden y la API acepta 4
+ * Tipo de contenido declarado. Shalom lo exige en toda orden y la API acepta
  * alias cortos además de los textos literales que imprime en la guía. Se manda
  * el alias: es lo que el proveedor documenta como estable.
+ *
+ * 04-12-2026: Shalom cambió sus opciones sin aviso y la conexión rechazó toda
+ * guía con «Seleccione una opción válida de declaración jurada» hasta que el
+ * proveedor la corrigió. Shalom eliminó «Artículos de uso personal» (`art`) y
+ * agregó calzado, repuestos, juguetes, cosméticos y herramientas. Aviso del
+ * proveedor (Shalom API Perú), con el texto que imprime cada una:
+ *   docs → Documentos (Uso personal)      ropa → Ropa (Uso personal)
+ *   electro → Electrodomésticos (Uso personal)
+ *   calzado → Calzado (Uso personal)      repuestos → Repuestos (Uso personal)
+ *   juguetes → Juguetes (Uso personal)
+ *   cosmeticos → Cosméticos / Bisutería (Uso personal)
+ *   herramientas → Herramientas / Ferretería (Uso personal)
  */
 export const DECLARACIONES_JURADAS = [
-  { value: "docs", label: "Documentos" },
   { value: "ropa", label: "Ropa" },
-  { value: "art", label: "Artículos de uso personal" },
+  { value: "cosmeticos", label: "Cosméticos / Bisutería" },
+  { value: "calzado", label: "Calzado" },
+  { value: "docs", label: "Documentos" },
   { value: "electro", label: "Electrodomésticos" },
+  { value: "juguetes", label: "Juguetes" },
+  { value: "herramientas", label: "Herramientas / Ferretería" },
+  { value: "repuestos", label: "Repuestos" },
 ] as const;
 
 export type DeclaracionJurada = (typeof DECLARACIONES_JURADAS)[number]["value"];
+
+/** ¿Es una opción que Shalom acepta hoy? Una guía vieja puede traer `art`, que Shalom eliminó el 04-12-2026. */
+export function isDeclaracionJurada(value: unknown): value is DeclaracionJurada {
+  return typeof value === "string" && DECLARACIONES_JURADAS.some((d) => d.value === value);
+}
 
 /** Quién paga el flete: el remitente al despachar, o el destinatario al recoger. */
 export type ShalomPayer = "sender" | "receiver";
