@@ -7899,6 +7899,17 @@ Implementación: `lib/repro-lima.ts` (`reproCourierChoices`,
 `createGfGuideFor` con `scheduledFor` en `lib/gf-courier-guide.ts`. Pruebas:
 `test/repro-lima-gf-courier.test.ts` y `test/repro-lima-actions.test.ts`.
 
+#### El marcador de la entrega de Lima en Repro Lima (owner, 04-12-2026)
+
+«El equipo de Lima usa básicamente Repro Lima: sería bueno comunicar la métrica
+también en esa pantalla». A la derecha del título (debajo en pantallas
+angostas) va un marcador con la **Entrega** y la **Operación completada** del
+mes, cada una con la del mes anterior al lado, y todo el marcador abre el panel
+«Entrega Lima» con los periodos, el desglose y el mes a mes. Las reglas son las
+de §17.1.1; aquí solo se muestran. Se pide después de cargar la página, para no
+frenarla, y si la lectura falla no se muestra nada: el resto de Repro Lima
+sigue igual. En «Reintentos Aliclik» solo (`repro_lima.retries`) no aparece.
+
 #### Almacén: «Reintentos por salir» (fase 1, entrega 1c, 13-10-2026)
 
 Decisiones del owner sobre el diseño de la entrega 1c (13-10-2026):
@@ -15794,7 +15805,7 @@ punto y medio de diferencia en Provincia).
 | Confirmación Provincia COD | Pedidos Shopify creados en la ventana cuya cobertura actual es Provincia COD | Pedido que actualmente conserva evidencia de confirmación: evento `confirmed`, `guide_registered` o `label_generated`, cualquier salida registrada (despachada o no), o macroetapa ya en Preparación, Por despachar, En curso o Por cerrar. Un pedido anulado antes de confirmarse no cuenta |
 | Adelanto de Agencia | Pedidos Shopify creados en la ventana cuya cobertura actual es Agencia | Pagos actualmente validados que acumulan al menos S/ 20 para el pedido |
 | Entrega Aliclik | Salidas Aliclik despachadas dentro de la ventana | Salidas de esa cohorte cuyo resultado actual es Entregado |
-| Entrega Lima total | Pedidos Lima con al menos una salida despachada dentro de la ventana (ver «qué es despachada» abajo: para Lima, el escaneo «listo despacho») | Pedidos de esa cohorte con al menos una de esas salidas Entregada |
+| Entrega Lima total | Pedidos Lima con al menos una salida despachada dentro de la ventana (ver «qué es despachada» abajo: para Lima, el escaneo «listo despacho») | Pedidos de esa cohorte entregados: lo dice una de esas salidas, el reporte del motorizado o el Master (§17.1.1, desde el 04-12-2026; antes, solo la salida) |
 | Pago completo de Agencia | Pedidos con guía Shalom u Olva **creada** dentro de la ventana | Pedidos de esa cohorte cuyos pagos actualmente validados cubren el total Shopify, se hayan cobrado cuando se hayan cobrado |
 
 **Qué es «despachada» depende del courier.** `dispatched_at` en la salida solo
@@ -15958,6 +15969,104 @@ Alertas críticas iniciales:
 2. Liquidación vencida.
 3. Manifiesto incompleto.
 4. Pedido sin movimiento por 60 días, salvo reprogramación explícita.
+
+### 17.1.1 Entrega Lima: qué cuenta como entregado, el desglose y la «Operación completada» (owner, 04-12-2026)
+
+El owner, mirando noviembre en el Consolidado: «¿Entrega Lima total es realmente
+33,3 %? ¿o hay pedidos marcados como entregados que no se están contando?». Los
+había. El indicador contaba un pedido solo si su **salida** decía «entregado», y
+el reparto propio y GF Courier dejan la salida en «pendiente» hasta que la ruta
+se liquida. Medido el 04-12-2026 sobre los 4.322 pedidos de Lima que salieron en
+noviembre:
+
+| | Pedidos |
+| --- | --- |
+| Con la salida entregada (lo único que contaba) | 1.438 |
+| El motorizado reportó la entrega y falta validar el cierre | 805 |
+| Entregado en el Master, la salida sin actualizar | 91 |
+| **Entregados** | **2.334 (54,0 %)** |
+
+**Qué cuenta como entregado** (`limaDeliveredBy`, `lib/lima-delivery.ts`). Un
+pedido de la cohorte está entregado si lo dice cualquiera de estos tres
+registros, en este orden:
+
+1. **La salida:** alguna de sus salidas despachadas en la ventana figura
+   «entregado» (la regla de siempre).
+2. **El motorizado:** el pedido sigue «en proceso» y el Master lo tiene en Por
+   cerrar › «Validación de cierre pendiente», que es donde lo deja el reporte de
+   entrega del motorizado (§29.13) hasta que se liquida. Con el pedido ya
+   anulado, devuelto o entregado esa subetapa es otra cosa —una reapertura, un
+   terminal sin su cierre— y no cuenta como reporte.
+3. **El Master:** su estado general es «entregado» o tiene fecha de entrega
+   (el cuaderno, los lotes, el reporte de Urpi: §17.1, «Entregas registradas a
+   mano»).
+
+Solo cambia cómo se **lee**: nada se liquida, se cierra ni se corrige desde el
+indicador. Las entregas que reportó el motorizado siguen esperando su
+validación de cierre, y esa cola sigue siendo trabajo pendiente.
+
+**La cohorte no cambia.** Sigue siendo «pedidos de Lima con al menos una salida
+despachada en la ventana» (§17.1), deduplicada por pedido. Incluye los pedidos
+que se armaron («listo despacho») y se anularon antes de salir: en noviembre,
+unos 290 de los anulados estaban ya cerrados sin devolución pendiente. Sacarlos
+del denominador lo decide el owner; hoy se ven en el desglose.
+
+**El desglose: un pedido, un resultado** (`limaOrderOutcome`). Cada pedido de la
+cohorte cae en uno solo de cuatro, y los cuatro suman la cohorte:
+
+| Resultado | Regla |
+| --- | --- |
+| Entregados | Lo de arriba. Una entrega registrada manda sobre el estado de después: un entregado que luego se anuló o devolvió, se entregó |
+| Devueltos | Sin entrega, y el estado general del Master es «devuelto» |
+| Anulados sin entrega | Sin entrega, y el estado general es «anulado» |
+| En proceso | Todo lo demás: sigue abierto (en tránsito, en reparto, por reprogramar…) |
+
+Debajo de «Entregados» el panel dice qué registro lo afirma (los tres de
+arriba); debajo de los otros tres, en qué subetapa del Master están los pedidos,
+de más a menos (las cinco primeras y «Otras subetapas»).
+
+**Dos tasas.**
+
+- **Entrega** = entregados ÷ todo lo que salió. Es «Entrega Lima total».
+- **Operación completada** = entregados ÷ (entregados + anulados sin entrega).
+  La definió el owner. No cuenta lo que sigue en proceso ni los devueltos: por
+  eso sirve para leer un periodo con hoy dentro contra uno cerrado, donde la
+  entrega a secas todavía es baja porque parte de lo que salió sigue en
+  reparto. Noviembre: 2.334 ÷ 3.689 = 63,3 %.
+
+Un universo vacío es «Sin datos», nunca 0 %.
+
+**El panel «Entrega Lima»** (`components/lima-delivery.tsx`). Lo abren «Ver
+detalle» en la celda «Entrega Lima total» del Consolidado —que además dice la
+operación completada del periodo elegido— y el marcador de la cabecera de Repro
+Lima (§9.5), que muestra las dos tasas del mes con las del mes anterior al
+lado. Es de lectura. Sus ventanas, en días de Lima (`limaDeliveryPeriods`):
+
+- **Este mes** (del 1 a hoy) y **Mes anterior** (entero).
+- **Últimos 7 días** y **Últimos 15 días**, con hoy dentro, como «7 días» del
+  Consolidado.
+- **Semana pasada:** de lunes a domingo, la anterior a la de hoy.
+- **Los dos meses de antes**, por su nombre. Con ellos, «Mes a mes» enseña los
+  tres últimos meses cerrados y el mes en curso.
+
+Las mismas reglas de madurez de §17.1: una ventana con hoy dentro tiene pedidos
+todavía en reparto y su entrega sube con los días; el panel lo dice.
+
+**Quién lo ve.** Quien ve el Consolidado (ni solo vendedora ni solo motorizado)
+y quien trabaja Repro Lima (`repro_lima.manage`), siempre sobre sus tiendas. En
+«Reintentos Aliclik» solo (`repro_lima.retries`) el marcador no aparece.
+
+**La lectura** (`lima_delivery_facts`, migración 0364;
+`lib/lima-delivery-access.ts`; `GET /api/dashboard/entrega-lima`). Una sola
+consulta devuelve, por ventana, los pedidos de la cohorte agrupados por los
+hechos que la regla necesita (si alguna de sus salidas de la ventana figura
+entregada, estado general, si tiene fecha de entrega, macroetapa y subetapa). La
+regla vive en el código; la función solo cuenta. Es `security invoker`: las
+políticas de `shipments` y `order_master` deciden qué tiendas ve cada quien. El
+indicador del Consolidado no depende de ella: aplica la misma regla a los
+pedidos y salidas que ya leía. Si la lectura del panel falla, el panel lo dice
+y ofrece reintentar, y el marcador de Repro Lima no se muestra; ninguna de las
+dos pantallas deja de funcionar.
 
 ### 17.2 LTV : CPA (13-10-2026)
 

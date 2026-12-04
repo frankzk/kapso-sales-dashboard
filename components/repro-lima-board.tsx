@@ -31,6 +31,7 @@ import { programDayLabel } from "@/lib/dispatch-day";
 import { LimaPendingFilters, LimaPendingList, type LimaRowSelection } from "@/components/repro-lima-pending";
 import { ReproLimaBlocks, STEP_TONE, activeStep } from "@/components/repro-lima-blocks";
 import { LimaBlockDetails } from "@/components/lima-block-details";
+import { LimaDeliveryScore } from "@/components/lima-delivery";
 import { limaBlockDetails, limaDetailMatches } from "@/lib/lima-block-details";
 import { isLimaSituationKey, limaSituations } from "@/lib/lima-situations";
 import { NoEntregoButton } from "@/components/repro-lima-no-entrego";
@@ -569,13 +570,17 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   return (
     <div className="space-y-7">
       <header className="space-y-3">
-        <div className="min-w-0">
-          <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] text-ink-900">Repro Lima</h1>
-          <p className="mt-1 text-sm text-ink-500">
-            {retriesOnly
-              ? "Los no entregados de Lima que vuelven a salir por Aliclik, sin llamar. Abre el pedido y crea la guía con el transporte indicado."
-              : "El panel del equipo de Lima. Trabaja el flujo de izquierda a derecha; «Programar» pone el día y «Atender» abre la llamada."}
-          </p>
+        {/* El marcador de la entrega de Lima (owner, 04-12-2026), a la derecha del título; debajo en pantallas angostas. */}
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0 flex-1 basis-[420px]">
+            <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] text-ink-900">Repro Lima</h1>
+            <p className="mt-1 text-sm text-ink-500">
+              {retriesOnly
+                ? "Los no entregados de Lima que vuelven a salir por Aliclik, sin llamar. Abre el pedido y crea la guía con el transporte indicado."
+                : "El panel del equipo de Lima. Trabaja el flujo de izquierda a derecha; «Programar» pone el día y «Atender» abre la llamada."}
+            </p>
+          </div>
+          {!retriesOnly && <LimaDeliveryScore />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* El total, arriba y a la vista (owner, 15-11-2026: «el total desapareció»). Es también «Todos». */}

@@ -85,6 +85,31 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 04-12-2026 · Entrega Lima: el indicador cuenta las entregas de verdad, con su panel de detalle (0364, MOM §17.1.1)
+
+**Migración:** `0364_lima_delivery_facts.sql` — una función de solo lectura (`lima_delivery_facts`). No crea tablas
+ni columnas ni toca filas. Sin ella el Consolidado y Repro Lima funcionan igual; solo el panel de detalle dice que
+no pudo leerse y el marcador de Repro Lima no aparece. Se puede aplicar antes o después del código.
+
+- **«Entrega Lima total» del Consolidado** ya no cuenta solo la salida «entregado»: también la entrega que reportó
+  el motorizado y espera su validación de cierre, y la que el Master tiene como entregada con la salida sin
+  actualizar. Noviembre pasa de 33,3 % (1.438 de 4.322) a 54,0 % (2.334). La cohorte no cambia.
+- La celda dice además la **Operación completada** (entregados ÷ entregados más anulados sin entrega) y «Ver
+  detalle» abre el panel **«Entrega Lima»**: este mes, mes anterior, 7 y 15 días, semana pasada y los dos meses de
+  antes; el desglose en entregados, anulados sin entrega, devueltos y en proceso; y el mes a mes.
+- **Repro Lima** muestra en la cabecera la entrega y la operación completada del mes (con las del mes anterior al
+  lado) y abre el mismo panel. No aparece en «Reintentos Aliclik» solo.
+- Solo se lee: nada se liquida ni se cierra desde aquí.
+
+Verificar:
+1. Que la 0364 está: `select proname from pg_proc where proname = 'lima_delivery_facts';` → una fila.
+2. Consolidado › «Cierre y entregas» › «Mes anterior»: «Entrega Lima total» ronda 54 % (2.334 de 4.322 el 04-12;
+   se mueve con los cierres) y debajo dice «Operación completada 63.3 %».
+3. «Ver detalle» abre el panel en «Mes anterior» con las mismas cifras; los cuatro resultados suman lo que salió.
+   «Reportó el motorizado · falta validar el cierre» ronda 805 y su «Abrir la cola» lleva al Master.
+4. En Repro Lima, a la derecha del título, el marcador «Entrega · este mes» y «Operación completada»; al tocarlo
+   abre el panel.
+
 ### 03-12-2026 · Ninguna página se cuelga 5 minutos esperando a Supabase, y `gf-reconcile` termina a tiempo (sin migración, MOM §29.17)
 
 - **Tope de 30 s en las lecturas con la sesión** (`lib/fetch-timeout.ts`, `createServerSupabase`). El 30-11 a las

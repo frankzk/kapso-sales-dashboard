@@ -727,4 +727,6 @@
 \ir migrations/0362_leads_scan_relief.sql
 \echo 'Applying 0363_consolidado_meta_spend.sql'
 \ir migrations/0363_consolidado_meta_spend.sql
+\echo 'Applying 0364_lima_delivery_facts.sql'
+\ir migrations/0364_lima_delivery_facts.sql
 \echo 'Done.'

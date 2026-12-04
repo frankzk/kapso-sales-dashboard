@@ -1,0 +1,56 @@
+import "server-only";
+import { createServerSupabase } from "@/lib/db";
+import {
+  buildLimaDeliverySummary,
+  limaDeliveryPeriods,
+  type LimaDeliveryFactRow,
+  type LimaDeliverySummary,
+} from "@/lib/lima-delivery";
+import { macroSubstageLabel } from "@/lib/order-macro-stage";
+
+function limaTodayKey(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Lima",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+
+/**
+ * El panel «Entrega Lima» (MOM §17.1.1): las siete ventanas en una sola
+ * consulta (`lima_delivery_facts`, migración 0364). Con la sesión de quien
+ * mira: las políticas de `shipments` y `order_master` deciden qué tiendas ve.
+ * Un error se dice, no se convierte en ceros: una tasa sobre datos que faltan
+ * engaña.
+ */
+export async function getLimaDeliverySummary(storeIds: string[], now = new Date()): Promise<LimaDeliverySummary> {
+  const today = limaTodayKey(now);
+  const periods = limaDeliveryPeriods(today);
+  const sb = await createServerSupabase();
+  const { data, error } = await sb.rpc("lima_delivery_facts", {
+    p_store_ids: storeIds,
+    p_keys: periods.map((period) => period.key),
+    p_from: periods.map((period) => period.startIso),
+    p_to: periods.map((period) => period.endIso),
+  });
+  if (error) throw new Error(`No se pudo leer la entrega de Lima: ${error.message}`);
+  if (!Array.isArray(data)) throw new Error("No se pudo leer la entrega de Lima: respuesta inesperada.");
+  const rows: LimaDeliveryFactRow[] = (data as Array<Record<string, unknown>>).map((row) => ({
+    window: String(row.window ?? ""),
+    orders: Math.max(0, Math.trunc(Number(row.orders) || 0)),
+    shipmentDelivered: row.shipment_delivered === true,
+    generalStatus: text(row.general_status),
+    hasDeliveredAt: row.has_delivered_at === true,
+    stage: text(row.macro_stage),
+    substage: text(row.macro_substage),
+  }));
+  return buildLimaDeliverySummary({
+    today,
+    nowIso: now.toISOString(),
+    rows,
+    substageLabel: (substage) => (substage ? macroSubstageLabel(substage) : "Sin etapa"),
+  });
+}

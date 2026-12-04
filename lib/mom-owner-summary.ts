@@ -2,6 +2,12 @@ import { agencyPaymentBucket, type AgencyPaymentBucket } from "@/lib/agency-paym
 import { CONFIRMATION_SIGNAL_KINDS } from "@/lib/order-confirmation";
 import { ADELANTO_MINIMO } from "@/lib/adelanto-minimo";
 import { deliveryCourier } from "@/lib/delivery-courier";
+import {
+  limaDeliveryRates,
+  limaOrderOutcome,
+  type LimaDeliveryOutcome,
+  type LimaDeliveryRates,
+} from "@/lib/lima-delivery";
 import { monthLabel, parseMonthParam, shiftMonth } from "@/lib/productivity-month";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -121,6 +127,11 @@ export interface MomOwnerKpiValue {
 
 export interface MomOwnerPeriodSummary extends MomOwnerPeriod {
   agencyPayments?: Record<AgencyPaymentBucket, number>;
+  /**
+   * El desglose de «Entrega Lima total» (MOM §17.1.1): los pedidos de Lima que
+   * salieron en la ventana, por resultado, y la «Operación completada».
+   */
+  limaDelivery?: { outcomes: Record<LimaDeliveryOutcome, number> } & LimaDeliveryRates;
   kpis: Record<MomOwnerKpiKey, MomOwnerKpiValue>;
 }
 
@@ -437,12 +448,26 @@ export function buildMomOwnerSummary(input: BuildMomOwnerSummaryInput): MomOwner
       return order?.coverage === "lima";
     });
     const limaOrders = uniqueOrderIds(limaShipments);
-    const deliveredLimaOrders = new Set(
-      limaShipments
-        .filter((shipment) => shipment.deliveryStatus === "entregado")
-        .map((shipment) => shipment.orderId)
-        .filter((id): id is string => Boolean(id)),
+    const limaWithDeliveredShipment = uniqueOrderIds(
+      limaShipments.filter((shipment) => shipment.deliveryStatus === "entregado"),
     );
+    // Un pedido, un resultado (MOM §17.1.1, lib/lima-delivery.ts): entregado si
+    // lo dice la salida, el reporte del motorizado o el Master. Antes solo
+    // contaba la salida, que el reparto propio no actualiza hasta liquidar.
+    const limaOutcomes: Record<LimaDeliveryOutcome, number> = { entregado: 0, anulado: 0, devuelto: 0, en_proceso: 0 };
+    for (const orderId of limaOrders) {
+      const order = orderById.get(orderId);
+      if (!order) continue;
+      limaOutcomes[
+        limaOrderOutcome({
+          shipmentDelivered: limaWithDeliveredShipment.has(orderId),
+          generalStatus: order.generalStatus ?? null,
+          hasDeliveredAt: Boolean(order.deliveredAt),
+          stage: order.stage,
+          substage: order.substage,
+        })
+      ]++;
+    }
 
     const agencyShipments = periodShipments.filter((shipment) =>
       isCourier(shipment.courier, ["shalom", "olva"]),
@@ -459,11 +484,12 @@ export function buildMomOwnerSummary(input: BuildMomOwnerSummaryInput): MomOwner
     return {
       ...period,
       agencyPayments,
+      limaDelivery: { outcomes: limaOutcomes, ...limaDeliveryRates(limaOutcomes) },
       kpis: {
         province_confirmation: ratio(confirmedProvince, provinceOrders.length),
         agency_advance: ratio(agencyWithAdvance, agencyOrders.length),
         aliclik_delivery: ratio(deliveredAliclik, aliclikShipments.length),
-        lima_delivery: ratio(deliveredLimaOrders.size, limaOrders.size),
+        lima_delivery: ratio(limaOutcomes.entregado, limaOrders.size),
         agency_full_payment: ratio(agencyPayments.complete, eligibleAgencyOrders),
       },
     };
