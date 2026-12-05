@@ -688,9 +688,19 @@ describe("las piezas en pantalla", () => {
     expect(idle).toContain("Empieza aquí");
   });
 
-  it("el total va arriba y los trabados dentro de su paso, no como píldora aparte (owner, 15-11-2026)", () => {
+  it("el total va arriba y los trabados dentro de su paso, no como píldora aparte (owner, 15-11-2026)", async () => {
+    const { ReproLimaBlocks } = await import("@/components/repro-lima-blocks");
+    const rows = [row({ orderId: "a" }), row({ orderId: "b" })];
+    const counts = limaBoardCounts(rows, classifyLimaRows(rows, [], TODAY));
     const board = read("components/repro-lima-board.tsx");
-    expect(board).toContain("pedidos de Lima por entregar");
+    // Owner, 05-12-2026: el botón del total va a la derecha de la barra del flujo, no en una fila aparte.
+    expect(board).not.toContain("pedidos de Lima por entregar");
+    expect(board).toContain('all={{ active: key === "todos" && !stuck, onPick: () => chooseKey("todos") }}');
+    const withAll = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts, today: TODAY, active: "todos", onPick: () => {}, all: { active: true, onPick: () => {} } }));
+    expect(withAll).toMatch(/aria-pressed="true"[^>]*>.*pedidos de Lima por entregar/);
+    expect(withAll).not.toMatch(/<\/b> pedidos/);
+    const noAll = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts, today: TODAY, active: "todos", onPick: () => {} }));
+    expect(noAll).not.toContain("pedidos de Lima por entregar");
     expect(board).not.toContain('label="Trabados"');
     expect(board).not.toContain('aria-label="Trabados por motivo"');
     expect(board).toContain("stuck={{ byStep: stuckByStep, active: Boolean(stuck), onPick: chooseStepStuck }}");
