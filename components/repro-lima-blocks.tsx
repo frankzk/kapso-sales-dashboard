@@ -333,10 +333,16 @@ function Strip({ label, cols, children, footer, header }: { label: string; cols:
  * demás se aclaran. Es decorativa para el lector de pantalla: las cifras están
  * en las celdas.
  */
-function SumBar({ counts, total, active }: { counts: LimaBoardCounts; total: number; active: LimaStep | null }) {
+function SumBar({ counts, total, active, all }: {
+  counts: LimaBoardCounts;
+  total: number;
+  active: LimaStep | null;
+  /** El total como botón «Todos» (owner, 05-12-2026: va aquí, a la derecha de la barra, y no en una fila aparte). */
+  all?: { active: boolean; onPick: () => void };
+}) {
   return (
-    <div className="flex items-center gap-3">
-      <div aria-hidden className="flex h-2 min-w-0 flex-1 gap-0.5 overflow-hidden rounded-full bg-line">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div aria-hidden className="flex h-2 min-w-[160px] flex-1 gap-0.5 overflow-hidden rounded-full bg-line">
         {total > 0 ? LIMA_FLOW.map(({ key }) => {
           const value = counts.step[key];
           if (!value) return null;
@@ -351,15 +357,36 @@ function SumBar({ counts, total, active }: { counts: LimaBoardCounts; total: num
           );
         }) : null}
       </div>
-      <span className="shrink-0 text-[13px] tabular-nums text-ink-600">
-        = <b className="font-semibold text-ink-900">{fmt(total)}</b> pedidos
-      </span>
+      {all ? (
+        <span className="inline-flex shrink-0 items-center gap-2">
+          <span aria-hidden className="text-[13px] text-ink-500">=</span>
+          <button
+            type="button"
+            onClick={all.onPick}
+            aria-pressed={all.active}
+            title="Todos los pendientes de entrega de Lima, con los filtros de abajo."
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-[13px] font-medium shadow-control transition-shadow pointer-coarse:h-11",
+              all.active ? "text-brand-700 ring-2 ring-inset ring-brand-600" : "text-ink-700 ring-1 ring-inset ring-line-strong hover:ring-ink-300",
+            )}
+          >
+            <span className={cn("font-semibold tabular-nums", all.active ? "text-brand-700" : "text-ink-900")}>{fmt(total)}</span>
+            pedidos de Lima por entregar
+          </button>
+        </span>
+      ) : (
+        <span className="shrink-0 text-[13px] tabular-nums text-ink-600">
+          = <b className="font-semibold text-ink-900">{fmt(total)}</b> pedidos
+        </span>
+      )}
     </div>
   );
 }
 
-export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = true, stuck, callsDue = 0 }: {
+export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = true, stuck, callsDue = 0, all }: {
   counts: LimaBoardCounts;
+  /** Con él, el total de la barra es el botón «Todos»: «1,135 pedidos de Lima por entregar» (owner, 05-12-2026). */
+  all?: { active: boolean; onPick: () => void };
   today: string;
   /** El filtro elegido; «todos» sin ninguno. */
   active: LimaBoardKey;
@@ -402,7 +429,7 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
         />
         <Strip
           label="Flujo del día"
-          header={<SumBar counts={counts} total={flowTotal} active={step} />}
+          header={<SumBar counts={counts} total={flowTotal} active={step} all={all} />}
           cols="grid-cols-2 sm:grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,0.66fr)_minmax(0,0.66fr)]"
           footer={stepCard && (inside || stepStuck > 0 || stuckOn) ? (
             <>
