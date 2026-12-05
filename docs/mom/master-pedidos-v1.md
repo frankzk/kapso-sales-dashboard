@@ -22077,6 +22077,23 @@ guía automática— usa el **día del acuerdo** del caso abierto de Repro Lima 
 de reparto. Orden: el día pedido explícitamente; si no, la salida programada vigente; si no, el acuerdo abierto con
 GF Courier cuyo día no pasó; si no, el día que decida GF.
 
+**Hoy no se le pide a GF: decide su corte (owner, 05-12-2026, #KP211416: «entiendo que pasó la hora, pero igual se
+debería de crear para la siguiente fecha disponible. Ya, luego si lo quiero sacar hoy, dentro de GF lo jalo a hoy»).**
+Si el día que toca según ese orden es **hoy** (Lima), Kapta crea la guía **sin `scheduled_date`** (`gfRequestedDay`,
+`lib/gf-courier-order.ts`). GF la deja para hoy si llega antes de su corte; si llega después, para el siguiente día de
+reparto (de lunes a sábado; el domingo, el lunes). Antes Kapta pedía hoy y, pasado el corte, GF respondía
+`CUTOFF_EXCEEDED` («Pasó el corte de hoy; solicita otra fecha o coordina una excepción con Despacho.»): la Mesa de ruta,
+la guía automática y Repro Lima se quedaban sin guía. Reglas:
+- Un día que viene se sigue pidiendo tal cual; un día que ya pasó, tampoco se pide.
+- La guía nace «Confirmada» igual que antes: `gfGuideConfirmed` mira el día que tocaba, aunque sea hoy y no se pida.
+- Si GF la dejó para otro día, el aviso de la Mesa de ruta lo dice (`gfNextDayNote`): «Pasó el corte de hoy en GF: sale
+  el lun 07/12. Si tiene que salir hoy, pásala a hoy desde GF (Cambiar fecha).» El domingo: «GF no reparte los
+  domingos: sale el lun 07/12.»
+- Sacarla hoy es de GF: en su «Cambiar fecha», pasar un pedido a hoy fuera del corte lo hace un administrador
+  (`SAME_DAY_ADMIN_ONLY`). Kapta recibe el cambio de fecha como cualquier otro.
+- Sin `scheduled_date`, la Agenda de Repro Lima lee el día que GF devolvió (`estimated_delivery_date`, `gfGuideDay`).
+- La simulación de GF Courier arma el día igual.
+
 , `X-GF-Signature` sobre el cuerpo crudo, ±5 min,
 `X-GF-Event-Id` único en `gf_webhook_events`) solo dispara una relectura de `GET /v1/orders/{guía}`; se aplica el estado
 actual con las mismas guardas que Aliclik (precedencia, intento fallido, sello único de devolución, preparación y
@@ -22135,7 +22152,8 @@ guía GF que GF todavía no asignó.
   - el pedido está en Preparación · Por generar rótulo (`preparacion` / `por_generar_rotulo` en `order_master`);
   - la operación es Lima (`classifyOperation`);
   - `dispatch_scheduled_on` no tiene fecha, es hoy (Lima) o un día que viene: la guía va con ese día
-    (`scheduled_date`, como en Repro Lima);
+    (`scheduled_date`, como en Repro Lima). Hoy no se pide: decide el corte de GF y, pasado el corte, sale el siguiente
+    día de reparto (05-12-2026, #KP211416; «Hoy no se le pide a GF», arriba);
   - no tiene guía viva de ningún courier;
   - no es un acompañante vinculado a la caja de otro pedido (§32). Cuenta aunque la caja ya no preste su estado: para
     darle guía propia hay que desvincularlo antes (§32.1, reglas 8 y 9);
@@ -22280,7 +22298,8 @@ Courier:
 - **La hoja.** En una tienda con GF Courier por API, la hoja de Repro Lima ofrece GF Courier primero y por defecto, sin
   Grupo GF, igual que la Mesa de ruta. El acuerdo guarda `gf_courier` (0347).
 - **La guía del día acordado.** Al guardar el acuerdo, Kapta crea la guía con `createGfGuideFor`. Su `scheduledFor`
-  (el día acordado) se manda como `scheduled_date` y manda sobre `dispatch_scheduled_on`. El hecho `guide_registered`
+  (el día acordado) se manda como `scheduled_date` y manda sobre `dispatch_scheduled_on`. Un acuerdo para hoy va sin
+  `scheduled_date`: decide el corte de GF (05-12-2026, #KP211416). El hecho `guide_registered`
   lleva el actor real, el motivo «Repro Lima: acuerdo con la clienta para el lun 16/11» y el `scheduled_date`.
 - **La guía viva.** Sin asignar (`pendiente`), Kapta la anula primero con `cancelGfGuideFor` («Nuevo acuerdo en Repro
   Lima») y después crea la nueva. Asignada (`en_ruta`), no se crea otra y se dice. Mover el acuerdo de día hace lo
@@ -22306,7 +22325,8 @@ would_create, destination:{ubigeo, district, taken_from_address}}` o el mismo er
 - **El cuerpo.** El mismo de `createGfGuideFor`: las mismas lecturas, `buildGfOrderInput` y el mismo día programado
   (`lib/gf-courier-simulate-server.ts`; `test/gf-courier-simulation.test.ts` vigila que no se separen). Dos cambios:
   si el pedido ya tuvo guía en GF, el `external_id` lleva **«-SIM»** (para que GF no responda `DUPLICATE_ORDER`), y un
-  `scheduled_date` **pasado no se manda** (GF elige el próximo día de reparto). Lo que Kapta no llega a armar (falta
+  `scheduled_date` **pasado no se manda** (GF elige el próximo día de reparto). Hoy tampoco, igual que al crear
+  (`gfRequestedDay`, 05-12-2026). Lo que Kapta no llega a armar (falta
   el nombre, el teléfono, un SKU…) se cuenta como error «Kapta no arma el cuerpo», con el motivo.
 - **Ritmo.** 4 llamadas por segundo como máximo (GF permite 300 por minuto por clave), en pasadas de 120 pedidos.
 - **El resumen** (en la pantalla, con «Copiar resumen»): revisados, válidos y con error; por tienda; errores agrupados
