@@ -9,6 +9,7 @@ import {
   classifyLimaRows,
   courierRouteText,
   gfAssignedToday,
+  gfReportsAssigned,
   limaBoardCounts,
   limaNextStep,
   limaNextStepIsInfo,
@@ -85,10 +86,59 @@ describe("la primera salida con guía GF automática asignada para hoy", () => {
     ...over,
   });
   it("tampoco es Nuevo: va a Con el courier · Asignado hoy; para mañana, Programados", () => {
-    expect(classify(fresh()).step).toBe("nuevos");
+    expect(classify(fresh({ ops: { ...fresh().ops!, reportedStatus: "READY_FOR_PICKUP:AWAITING_ASSIGNMENT" } })).step).toBe("nuevos");
     expect(classify(fresh({ gfAssigned: { rider: "Alexis", day: "27/11", routeDate: TODAY } }))).toMatchObject({ step: "con_courier", courier: "asignado_hoy" });
     expect(classify(fresh({ courierPickup: { courier: "gf_courier", date: TOMORROW }, gfAssigned: { rider: "Alexis", day: "28/11", routeDate: TOMORROW } })))
       .toMatchObject({ step: "programados", agenda: "manana", courier: "guia_creada" });
+  });
+});
+
+// Owner, 05-12-2026: «estos dos que tienen 32 y 31 pedidos, ¿no deberían estar en Programados?… este también de 3
+// debería estar entre programado y con el courier, pero no en nuevos». GF llevaba dos días sin mandar avisos y Kapta no
+// sabía el motorizado: el estado que GF reporta («asignado · falta cotejo de oficina», «falta que el motorizado lo
+// reciba») ya basta para sacarla de Nuevos.
+describe("la guía que GF reporta asignada, sin que haya llegado el aviso con el motorizado", () => {
+  const fresh = (over: Partial<LimaPendingOrder> = {}) => base({
+    stage: "por_despachar", substage: "listo_para_recojo", courier: "gf_courier",
+    management: { hasCall: false, lastCallAt: null, lastCallResult: null, movedToLimaAt: null },
+    courierPickup: { courier: "gf_courier", date: TODAY },
+    ops: { autoGfGuide: true, liveCouriers: ["gf_courier"], custody: "empresa", reportedStatus: "READY_FOR_PICKUP:AWAITING_OFFICE_CHECK", courierDelivered: null, lastGfBox: null },
+    ...over,
+  });
+  const withStatus = (reportedStatus: string, over: Partial<LimaPendingOrder> = {}) => fresh({ ops: { ...fresh().ops!, reportedStatus }, ...over });
+
+  it("asignada o cotejada con día de hoy: Con el courier · Asignado hoy, sin nombre", () => {
+    for (const status of ["READY_FOR_PICKUP:AWAITING_OFFICE_CHECK", "READY_FOR_PICKUP:AWAITING_RIDER", " ready_for_pickup:awaiting_rider "]) {
+      const row = withStatus(status);
+      const cls = classify(row);
+      expect(cls).toMatchObject({ step: "con_courier", courier: "asignado_hoy" });
+      expect(courierRouteText(row, cls, TODAY)).toEqual({ day: "Hoy", detail: "Asignado", overdue: false });
+      expect(limaNextStep(row, undefined, cls, TODAY)).toBe("GF Courier ya lo asignó a un motorizado para la ruta de hoy: sale cuando lo reciba. Solo seguimiento.");
+    }
+  });
+
+  it("asignada para mañana: Programados, no Nuevos", () => {
+    expect(classify(fresh({ courierPickup: { courier: "gf_courier", date: TOMORROW } }))).toMatchObject({ step: "programados", agenda: "manana", courier: "guia_creada" });
+  });
+
+  it("por preparar, en preparación o por asignar siguen en Nuevos: la guía automática sola no lo saca (18-11-2026)", () => {
+    for (const status of ["CREATED:TO_PREPARE", "CREATED:PREPARING", "READY_FOR_PICKUP:LABELED", "READY_FOR_PICKUP:AWAITING_ASSIGNMENT"]) {
+      expect(classify(withStatus(status)).step).toBe("nuevos");
+    }
+    expect(gfReportsAssigned("CREATED:TO_PREPARE")).toBe(false);
+    expect(gfReportsAssigned(null)).toBe(false);
+  });
+
+  it("manda el aviso cuando trae una ruta de hoy en adelante; uno viejo no tapa lo que GF reporta hoy", () => {
+    // El aviso dice mañana y la guía dice hoy: manda el aviso.
+    expect(classify(fresh({ gfAssigned: { rider: "Alexis", day: "28/11", routeDate: TOMORROW } })).courier).toBe("guia_creada");
+    // El último aviso que llegó es de una ruta que ya pasó: vale lo que GF reporta hoy.
+    expect(classify(fresh({ gfAssigned: { rider: "Alexis", day: "25/11", routeDate: "2026-11-25" } }))).toMatchObject({ step: "con_courier", courier: "asignado_hoy" });
+  });
+
+  it("solo con la guía viva de GF Courier", () => {
+    const aliclik = fresh({ courier: "aliclik", courierPickup: { courier: "aliclik", date: TODAY }, ops: { ...fresh().ops!, autoGfGuide: false, liveCouriers: ["aliclik"] } });
+    expect(classify(aliclik).courier).not.toBe("asignado_hoy");
   });
 });
 

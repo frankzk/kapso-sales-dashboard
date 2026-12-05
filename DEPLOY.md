@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 05-12-2026 · Repro Lima: la guía que GF reporta asignada sale de Nuevos, y el total va en la barra (sin migración, MOM §9 «Asignado hoy»)
+
+- **Asignadas sin aviso.** GF Courier no manda avisos a Kapta desde el 03-12 a las 10:39 am (su proceso de avisos se
+  corta por tiempo; se arregla en GF Courier). Sin el aviso Kapta no sabía el motorizado y 39 guías ya asignadas seguían
+  en Nuevos. Ahora basta el estado que GF reporta («asignado · falta cotejo de oficina», «falta que el motorizado lo
+  reciba»): con día de hoy van a Con el courier · Asignado hoy (sin nombre); con otro día, a Programados. Lo que GF
+  todavía no asigna («por preparar», «por asignar») sigue en Nuevos.
+- **El total.** El botón «N pedidos de Lima por entregar» pasa a la derecha de la barra del flujo y el aviso del corte,
+  junto al título. Una fila menos.
+
 ### 04-12-2026 · Consolidado: «Productos» muestra en grande el total de unidades vendidas (sin migración, MOM §17.4.1)
 
 La cifra grande de la tarjeta era la cantidad del producto más vendido (115 u el 03-12) y confundía. Ahora es la

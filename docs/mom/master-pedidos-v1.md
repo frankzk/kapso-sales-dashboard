@@ -7887,6 +7887,38 @@ el courier» → «sí, hazlo así». Reemplaza, para la ruta de hoy, la regla d
   `test/lima-daysi.test.ts`, `test/lima-block-details.test.ts` y
   `test/lima-rider-suggest.test.ts`.
 
+**La guía que GF reporta asignada, aunque no llegue el aviso (owner, 05-12-2026).**
+«Estos dos que tienen 32 y 31 pedidos, ¿no deberían estar en Programados?… este
+también de 3 debería estar entre programado y con el courier, pero no en
+nuevos». Ese día 39 guías GF automáticas estaban en Nuevos con el reporte «En GF:
+asignado · falta cotejo de oficina» o «falta que el motorizado lo reciba». La
+regla del 19-11 y la del 27-11 ya las sacaban de Nuevos, pero dependían del aviso
+de GF con el nombre del motorizado, y GF Courier no publicaba avisos desde el
+03-12 a las 10:39 am (su proceso de avisos se cortaba por tiempo en cada pasada;
+el arreglo es de GF Courier). Kapta sí seguía leyendo el estado de cada guía en
+`gf-reconcile`.
+- **La regla.** Si GF reporta la guía viva asignada o cotejada
+  (`reported_status` = `READY_FOR_PICKUP:AWAITING_OFFICE_CHECK` o
+  `READY_FOR_PICKUP:AWAITING_RIDER`, `gfReportsAssigned`), cuenta como asignada
+  aunque Kapta no sepa el motorizado: con el día de la guía hoy va a **Con el
+  courier · Asignado hoy** (la fila dice «Hoy · Asignado», sin nombre); con otro
+  día, a **Programados**. Ya no queda en Nuevos.
+- **Manda el aviso** cuando trae una ruta de hoy en adelante (su motorizado y su
+  día). Un aviso de una ruta que ya pasó no tapa lo que GF reporta hoy.
+- **Lo que no cambia.** La guía automática que GF todavía no asigna («por
+  preparar», «en preparación», «guía impresa», «por asignar a motorizado») sigue
+  en Nuevos con su día: es la corrección del owner del 18-11-2026. Sin el aviso,
+  el filtro «Motorizado» no encuentra esas filas por nombre.
+- Prueba: `test/repro-lima-asignado-hoy.test.ts`.
+
+**El total, a la derecha de la barra del flujo (owner, 05-12-2026).** «Puedes
+poner el botón que dice pedidos de Lima por entregar ahí a la derecha, donde dice
+1135 pedidos… para ir reduciendo el espacio». El botón «N pedidos de Lima por
+entregar» (que también es «Todos») reemplaza al «= N pedidos» del final de la
+barra, dentro del bloque de los ocho pasos, y el aviso del corte pasa junto al
+título «Repro Lima». La fila que ocupaban los dos desaparece. No cambia ninguna
+cuenta. Prueba: `test/repro-lima-blocks.test.ts`.
+
 **Lo que no hace.** No crea la guía de otro courier (Aliclik, Swayp y Axel siguen
 por la Mesa de ruta). No anula una guía asignada a un motorizado. No pide el
 permiso `gf_courier.create_guide` ni `gf_courier.cancel_guide`: lo hace el
