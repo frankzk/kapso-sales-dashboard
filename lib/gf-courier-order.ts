@@ -129,6 +129,37 @@ export function gfGuideConfirmed(input: { actor: string | null; scheduledDate: s
   return Boolean(input.actor) || Boolean(input.scheduledDate);
 }
 
+/**
+ * El día que Kapta le pide a GF (`scheduled_date`): solo un día que viene. Hoy no se pide: lo decide el corte de GF (hoy si
+ * llega antes; después, el siguiente día de reparto, de lunes a sábado). Owner, 05-12-2026, #KP211416: «entiendo que pasó
+ * la hora, pero igual se debería de crear para la siguiente fecha disponible; si lo quiero sacar hoy, dentro de GF lo jalo
+ * a hoy». Antes Kapta pedía hoy y, pasado el corte, GF respondía CUTOFF_EXCEEDED y la guía no se creaba.
+ * `today` es YYYY-MM-DD de Lima. Un día que ya pasó tampoco se pide.
+ */
+export function gfRequestedDay(day: string | null | undefined, today: string): string | null {
+  const d = day?.slice(0, 10) ?? null;
+  return d && d > today ? d : null;
+}
+
+const WEEKDAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+const dayLabel = (day: string) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return `${WEEKDAYS[new Date(Date.UTC(y!, m! - 1, d!)).getUTCDay()]} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+};
+
+/**
+ * Lo que dice el aviso al crear la guía cuando GF la dejó para otro día porque hoy ya no sale (#KP211416). Nada si se le
+ * pidió un día que viene o si sale hoy.
+ */
+export function gfNextDayNote(input: { asked: string | null; estimated: string | null | undefined; today: string }): string | null {
+  const estimated = input.estimated?.slice(0, 10) ?? "";
+  if (input.asked || !/^\d{4}-\d{2}-\d{2}$/.test(estimated) || estimated <= input.today) return null;
+  const sunday = new Date(`${input.today}T12:00:00Z`).getUTCDay() === 0;
+  return sunday
+    ? `GF no reparte los domingos: sale el ${dayLabel(estimated)}.`
+    : `Pasó el corte de hoy en GF: sale el ${dayLabel(estimated)}. Si tiene que salir hoy, pásala a hoy desde GF (Cambiar fecha).`;
+}
+
 /** Lo que la guía GF viva no tiene igual que el pedido de hoy (owner, 03-12-2026, #KP210502). */
 export interface GfGuideMismatch {
   /** Lo que GF cobra (`payment.amount_to_collect` de la guía creada). */
