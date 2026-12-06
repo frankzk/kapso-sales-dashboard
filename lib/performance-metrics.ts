@@ -59,6 +59,9 @@ export type ClientPerformanceMetric = {
   maps?: string;
   /** `leads:delta`, sombra: ¿mismos conteos? */
   countsEqual?: boolean;
+  countFields?: string;
+  /** Misma firma del reparto y mismas versiones visibles en ambas lecturas. */
+  sameSnapshot?: boolean;
   /** `leads:delta`: ¿reparto por bloques activo para esta persona? */
   routed?: boolean;
   /** `leads:delta`, sombra: cuánto tardó la comparación en el navegador. */
@@ -67,6 +70,7 @@ export type ClientPerformanceMetric = {
 
 const DELTA_REASONS = new Set<string>(LEADS_DELTA_REASONS);
 const DELTA_MAP_NAMES = new Set<string>(LEADS_HASH_NAMES);
+const DELTA_COUNT_NAMES = new Set(["por_llamar", "sin_llamar", "handoff", "yape", "seguimientos", "ganados", "perdidos"]);
 
 /** Un booleano, `undefined` si no vino; `null` si vino mal. */
 function optionalBoolean(value: unknown): boolean | undefined | null {
@@ -198,11 +202,12 @@ export function parseClientPerformanceMetric(value: unknown): ClientPerformanceM
     compareMs: boundedCount(input.compareMs, 120_000),
   };
   if (Object.values(counts).some((v) => v === null)) return null;
-  const flags = { same: optionalBoolean(input.same), countsEqual: optionalBoolean(input.countsEqual), routed: optionalBoolean(input.routed) };
+  const flags = { same: optionalBoolean(input.same), countsEqual: optionalBoolean(input.countsEqual), sameSnapshot: optionalBoolean(input.sameSnapshot), routed: optionalBoolean(input.routed) };
   if (Object.values(flags).some((v) => v === null)) return null;
   const fields = nameList(input.fields, (name) => /^[a-z][a-z0-9_]{0,40}$/.test(name));
   const maps = nameList(input.maps, (name) => DELTA_MAP_NAMES.has(name));
-  if (fields === null || maps === null) return null;
+  const countFields = nameList(input.countFields, (name) => DELTA_COUNT_NAMES.has(name));
+  if (fields === null || maps === null || countFields === null) return null;
 
   return {
     name: input.name as ClientPerformanceMetricName,
@@ -223,5 +228,6 @@ export function parseClientPerformanceMetric(value: unknown): ClientPerformanceM
     ...Object.fromEntries(Object.entries(flags).filter(([, v]) => v !== undefined)),
     ...(fields !== undefined ? { fields } : {}),
     ...(maps !== undefined ? { maps } : {}),
+    ...(countFields !== undefined ? { countFields } : {}),
   };
 }

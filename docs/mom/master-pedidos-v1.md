@@ -10104,6 +10104,11 @@ la mitad de veces.
     Encendida, el aviso de «Pago diferencia» del menú se refresca en Leads cada
     30 minutos en vez de cada 5, como en las demás pantallas. La línea
     `leads:delta` sigue: dice si cada recarga salió parcial o entera, y por qué.
+  - Si la cola parcial difiere de la huella del servidor, el navegador pide una
+    sola reconciliación de las altas y bajas por reparto o borrado. El servidor
+    relee los grupos de ids visibles que cambiaron. Si persiste la diferencia,
+    si la versión cambia durante la lectura o si difieren los conteos visibles,
+    el tablero vuelve a pedir la cola entera.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y

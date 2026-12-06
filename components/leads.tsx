@@ -620,6 +620,7 @@ export function LeadsBoard({
   // La cola que se da por buena: la del servidor, sin escrituras locales. La
   // pone cada cola entera y la avanza cada recarga parcial que cuadra.
   const deltaBaseRef = useRef<LeadsDeltaBase | null>(null);
+  useEffect(() => () => { deltaBaseRef.current = null; }, []);
   const shadowBusyRef = useRef(false);
   const serverCountsRef = useRef(serverCounts);
   serverCountsRef.current = serverCounts;
@@ -631,7 +632,7 @@ export function LeadsBoard({
     // desde la anterior y se compara. Una a la vez; la pantalla no cambia.
     if (LEADS_DELTA_MODE !== "sombra" || view !== "por_llamar" || !prev || !fresh || shadowBusyRef.current) return;
     shadowBusyRef.current = true;
-    void runLeadsShadow(scope, prev, fresh, { ...serverCountsRef.current })
+    void runLeadsShadow(scope, prev, fresh, { ...serverCountsRef.current }, queueSignature)
       .catch(() => undefined)
       .finally(() => { shadowBusyRef.current = false; });
     // `scope` y `view` no cambian sin remontar el tablero (key de la página).
@@ -892,7 +893,7 @@ export function LeadsBoard({
   // y una cola entera de hace menos de 30 minutos, se piden solo los cambios;
   // si no cuadran con la huella del servidor, o algo falla, la cola entera como
   // siempre. En «sombra» y «apagado», siempre la entera.
-  const refreshQueueRef = useRef<() => void>(() => router.refresh());
+  const refreshQueueRef = useRef<() => void | Promise<void>>(() => router.refresh());
   refreshQueueRef.current = () => {
     const base = deltaBaseRef.current;
     if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base || Date.now() - base.fullAt >= LEADS_FULL_REFRESH_MS) {
@@ -900,7 +901,7 @@ export function LeadsBoard({
       return;
     }
     const source = serverLeads;
-    void fetchLeadsDelta(scope, base).then((outcome) => {
+    return fetchLeadsDelta(scope, base).then((outcome) => {
       // Llegó otra cola (entera o parcial) mientras tanto: esta ya no vale.
       if (deltaBaseRef.current !== base) return;
       reportLeadsDelta("activo", outcome);
@@ -909,6 +910,7 @@ export function LeadsBoard({
         return;
       }
       const { changes } = outcome;
+      countRequestRef.current += 1;
       deltaBaseRef.current = outcome.base;
       // Como una recarga entera: la cola del servidor reemplaza las escrituras locales.
       setBoard((b) => ({ ...b, leads: outcome.base.rows, counts: changes.snapshot.counts as LeadCounts }));
@@ -920,6 +922,8 @@ export function LeadsBoard({
       }));
       signatureRef.current = changes.snapshot.signature;
       countsRef.current = changes.snapshot.counts as LeadCounts;
+    }).catch(() => {
+      if (deltaBaseRef.current === base) router.refresh();
     });
   };
   useEffect(() => {
@@ -933,7 +937,7 @@ export function LeadsBoard({
         const now = Date.now();
         if (now - lastRefreshAt >= FORCED_REFRESH_MS) {
           lastRefreshAt = now;
-          refreshQueueRef.current();
+          await refreshQueueRef.current();
           return;
         }
         const next = await pollLeadsQueue(scope).catch(() => null);
@@ -953,7 +957,7 @@ export function LeadsBoard({
         signatureRef.current = next.signature;
         countsRef.current = next.counts;
         lastRefreshAt = Date.now();
-        refreshQueueRef.current();
+        await refreshQueueRef.current();
       } finally {
         inFlight = false;
       }
@@ -1098,6 +1102,8 @@ export function LeadsBoard({
       // Identify the saved row even if the user opened another drawer meanwhile.
       leadId = update.savedCall?.lead_id ?? leadId;
       if (update.savedCall && update.leadPatch) {
+        // Una lectura iniciada antes de guardar no puede reponer la fila anterior.
+        deltaBaseRef.current = null;
         const patch = update.leadPatch;
         const before = leads.find((row) => row.id === leadId)
           ?? results?.find((row) => row.id === leadId)

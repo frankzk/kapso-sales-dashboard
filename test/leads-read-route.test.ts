@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   advisors: vi.fn(),
   voicePanel: vi.fn(),
   voiceTest: vi.fn(),
+  delta: vi.fn(),
 }));
 vi.mock("@/lib/access", () => ({ getCurrentUser: mocks.user, getAccessibleStores: mocks.stores }));
 vi.mock("@/app/dashboard/leads/actions", () => ({
@@ -20,6 +21,7 @@ vi.mock("@/app/dashboard/leads/actions", () => ({
   listYapeAlerts: mocks.alerts,
   listStoreVendedoras: mocks.advisors,
   loadLeadVoicePanel: mocks.voicePanel,
+  loadLeadsQueueDelta: mocks.delta,
   // Exportada de verdad por las acciones de leads: si la lista blanca de la
   // ruta la dejara pasar, este mock la registraría.
   probarAgenteLeadEnMiTelefono: mocks.voiceTest,
@@ -43,6 +45,18 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("independent leads endpoint", () => {
+  it("valida las huellas de pertenencia y admite también una pestaña anterior", async () => {
+    const input = {
+      since: "2026-12-02T10:00:00Z", catalogs: {},
+      hashes: { adNames: "", waNumbers: "", adDeclarations: "", agentNames: "", priorCoverage: "", shopifyLocations: "", coverageRules: "", listaNegra: "" },
+    };
+    mocks.delta.mockResolvedValue({ ok: false, reason: "vieja" });
+    for (const valid of [input, { ...input, membership: "0".repeat(8192) }]) {
+      expect((await POST(request("loadLeadsQueueDelta", [[id], valid]))).status).toBe(200);
+    }
+    expect((await POST(request("loadLeadsQueueDelta", [[id], { ...input, membership: "x".repeat(8192) }]))).status).toBe(400);
+    expect(mocks.delta).toHaveBeenCalledTimes(2);
+  });
   it("does not perform privileged advisor lookup for another store", async () => {
     mocks.stores.mockResolvedValue([]);
     expect((await POST(request("listStoreVendedoras", [id]))).status).toBe(403);
