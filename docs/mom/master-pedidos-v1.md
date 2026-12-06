@@ -16860,6 +16860,34 @@ escalón de respaldo como las demás.
 
 Prueba: `test/consolidado-chatbot-dia-local.test.ts`.
 
+**Ventas web que llegaron por un correo (owner, 05-12-2026).** Mirando
+«Fuente de las ventas del bot»: «aquí faltaría añadir email marketing… pero ya
+aparece en el drawer del master de pedidos». La ficha dice «Llegó por: Correo ·
+campaña» cuando el enlace del pedido traía la marca de un correo (`orderArrival`,
+`lib/order-origin.ts`; §3, «Llegó por»). Esos pedidos entran por el formulario
+de la web, no por el bot, y el panel no los veía: del 20-11 al 05-12 fueron 8 de
+Kenku (S/ 1.576), de las campañas black_friday_2026 y cyber_monday_2026.
+- **Dónde.** Una sección aparte debajo de la tabla «Por fuente», con sus pedidos
+  por campaña (se abre cada una para ver sus pedidos) y su total. **No se suma**
+  a las ventas del bot (decisión del owner): la tabla y sus totales no cambian y
+  siguen cuadrando con «Canal de cierre». Sin pedidos en el periodo lo dice; si
+  la lectura falla, la sección no aparece y el resto del panel sí.
+- **Qué cuenta.** Pedidos activos del periodo (en el día local de la tienda) cuyo
+  `raw.note_attributes` trae `utm_source` de un remitente de correo (resend,
+  klaviyo, mailchimp, brevo, sendinblue, email, newsletter) o `utm_medium`
+  e-mail/newsletter: la misma regla de la ficha. Neto de reembolsos. Sin los
+  anulados ni los del bot (etiqueta `kapso`), que ya cuenta la tabla.
+- **Cómo se lee.** `pedidos_llegados_por_correo` (migración 0367, con RLS) y su
+  índice parcial `orders_email_arrival_idx`: 4 ms por carga. Leer `raw` del
+  periodo costaba 420 ms y 90.000 bloques. `orders.utm_meta` (0156) no sirve: solo
+  se llena con `utm_id`, que el enlace de un correo no trae.
+- **Lo que no ve.** La venta del bot que empezó en un correo: la clienta abre el
+  producto desde el correo y escribe por el botón de WhatsApp, que manda el
+  enlace sin la marca, así que el bot la cuenta como «Web de la tienda». Para
+  verla, el botón tendría que conservar la marca del correo (cambio en la tienda,
+  pendiente de decisión del owner).
+- Prueba: `test/email-arrival.test.ts`.
+
 ### 17.4.3 «Anuncios de Meta»: los pedidos web, en el día de la tienda (31-10-2026)
 
 «Anuncios de Meta» suma a cada anuncio dos clases de pedidos: los de los leads

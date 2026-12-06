@@ -5,6 +5,7 @@ import {
   getCampaignDeliveryOutcomes,
   getCampaignLeadsForDashboard,
   getAttributionInputs,
+  getEmailArrivalOrders,
   getClosingChannels,
   getConversations,
   getOriginSales,
@@ -25,6 +26,7 @@ import {
   previousRange,
 } from "@/lib/access";
 import { salesAttribution } from "@/lib/metrics";
+import { emailArrivalSummary } from "@/lib/email-arrival";
 import { ExecutiveDashboard } from "@/components/executive-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -72,7 +74,7 @@ export default async function StorePage({
   // Resolve Meta ad names + WhatsApp-number labels for the breakdowns, the
   // per-phone attribution signals (source / advisor touches / winback sends,
   // keyed off the period's orders), and Meta ad spend for ROAS. All best-effort.
-  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog] = await Promise.all([
+  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows] = await Promise.all([
     getMetaAdPerformance(storeId, range),
     getWaNumbers(leads.map((l) => l.wa_phone_number_id)),
     getAttributionInputs([storeId], orders),
@@ -84,6 +86,8 @@ export default async function StorePage({
       ...webAdOrders.map((w) => w.order.id),
     ]),
     getMetaAdCatalog(webAdOrders),
+    // Las ventas web que llegaron por un correo: la línea aparte del panel de fuentes (owner, 05-12-2026).
+    getEmailArrivalOrders([storeId], range, timeZones),
   ]);
   const campaignOrders = await campaignOrdersPromise;
   const adNames = await getAdNames([
@@ -112,6 +116,7 @@ export default async function StorePage({
       adNames={adNames}
       waNumbers={waNumbers}
       attribution={attribution}
+      emailArrivals={emailArrivalRows ? emailArrivalSummary(emailArrivalRows) : null}
       closing={closing}
       origin={origin}
       sourceConversion={sourceConversion}
