@@ -123,6 +123,31 @@ export function aliclikOutputPolicy(input: {
 }
 
 /**
+ * La salida que impide VINCULAR una guía de Aliclik ya creada en su portal, o null (owner, 02-12-2026, #KP208679).
+ *
+ * #KP208679: GF Courier reportó la visita fallida (`INCIDENT:ORDER_DROPPED`) el 26-11 y su guía seguía `pendiente` en
+ * Kapta; no se podía anular («ya está en reparto con un motorizado») y la asesora creó la de Aliclik en su portal para el
+ * día siguiente. «Vincular una guía ya creada en Aliclik» respondía «Este pedido ya tiene una guía activa
+ * (KENKU-KP208679)», porque contaba como activa cualquier guía no anulada. Crear la guía desde Kapta sí la dejaba
+ * pasar: la regla es la salida activa del 23-11-2026 (`salidaActiva`), que vale para todos los couriers y decide si otro
+ * courier puede salir. Vincular usa la misma.
+ *
+ * Frena: una entrega (no se vincula otra guía sobre un pedido entregado) o una salida todavía activa (por preparar,
+ * pendiente o en ruta sin reporte de no entrega, o reprogramada). No frena: la anulada o transferida, la Swayp que
+ * vuelve (§11.11), ni la que su courier ya reportó como no entregada. Quien llama descarta la misma guía que se vincula.
+ */
+export function salidaQueFrenaVincular<T extends SalidaExistente & { swayp_state?: number | null; returned_at?: string | null }>(
+  outputs: readonly T[],
+  today?: string,
+): T | null {
+  return outputs.find((output) =>
+    !["anulado", "transferido"].includes(output.delivery_status) &&
+    !swaypGuiaDeVuelta(output) &&
+    (output.delivery_status === "entregado" || salidaActiva(output, today)),
+  ) ?? null;
+}
+
+/**
  * La puerta de salidas, más las guías GF que Kapta anula antes de crear la de Aliclik (`gfToCancel`: si GF no la anula,
  * no se crea) y las que intenta anular después, sin frenar (`gfToTry`: ya no están activas).
  */

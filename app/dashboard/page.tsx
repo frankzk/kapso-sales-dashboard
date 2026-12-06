@@ -102,6 +102,11 @@ async function ConsolidatedContent({
   const prev = previousRange(range);
   // Los módulos del chatbot, en el día local de cada tienda (MOM §17.4.2).
   const timeZones = Object.fromEntries(stores.map((s) => [s.id, s.timezone]));
+  const ordersPromise = t("pedidos", getOrders(storeIds, range, timeZones));
+  // La atribución usa los pedidos del periodo. Puede avanzar mientras se leen las campañas.
+  const attributionPromise = ordersPromise.then((orders) =>
+    t("atribucion", getAttributionInputs(storeIds, orders).then((inputs) => salesAttribution(orders, inputs))),
+  );
   const leadsPromise = getLeadsForDashboard(storeIds, range, timeZones);
   const campaignLeadsPromise = Promise.all(
     stores.map((store) => getCampaignLeadsForDashboard(store.id, range, store.timezone)),
@@ -157,11 +162,12 @@ async function ConsolidatedContent({
     origin,
     sourceConversion,
     productOrders,
+    attribution,
   ] =
     await Promise.all([
       t("rollups", getRollups(storeIds, range)),
       t("rollupsPrevios", getRollups(storeIds, prev)),
-      t("pedidos", getOrders(storeIds, range, timeZones)),
+      ordersPromise,
       t("conversaciones", getConversations(storeIds, range, timeZones)),
       t("leads", leadsPromise),
       t("ops", getLatestOps(storeIds)),
@@ -180,16 +186,8 @@ async function ConsolidatedContent({
       t("conversionFuente", getSourceConversion(storeIds, range)),
       // «Productos»: las líneas de todas las ventas, no solo las del bot (26-10-2026).
       t("productos", getSalesProductOrders(storeIds, range)),
+      attributionPromise,
     ]);
-
-  // Atribución de fuente y canal de cierre, igual que en la página de tienda.
-  // Va después del bloque paralelo porque necesita los pedidos ya resueltos: sus
-  // señales se buscan por el teléfono de cada pedido. Faltaba acá, y esa
-  // ausencia era el bug — el Consolidado repartía las ventas entre BOT y asesor
-  // por la etiqueta del pedido, así que las 12.667 gestiones que las asesoras
-  // registran cada 30 días no contaban salvo que además hubieran creado el
-  // pedido desde el dashboard.
-  const attribution = await t("atribucion", getAttributionInputs(storeIds, orders).then((inputs) => salesAttribution(orders, inputs)));
   timer.done({ tiendas: storeIds.length, dias: Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) || null });
 
   const first = stores[0]!;

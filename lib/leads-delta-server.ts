@@ -100,7 +100,7 @@ export async function readLeadsQueueDelta(
     catalogsRead.catch(() => undefined);
     const [versions, changedAny, routing] = await Promise.all([
       load.timed("versiones", getPorLlamarVersions(scope)),
-      // Las pestañas anteriores al despliegue todavía identifican las bajas por fecha.
+      // Solo durante la reconciliación las bajas se identifican por grupo de ids.
       input.membership ? { versions: new Map<string, string | null>(), over: false }
         : load.timed("cambios", getLeadIdsChangedSince(scope, fromIso, LEADS_DELTA_MAX_ROWS)),
       load.timed("reparto", routingRead),
@@ -116,7 +116,7 @@ export async function readLeadsQueueDelta(
     const changedIds = new Set<string>();
     const replaced = new Set(input.membership ? changedMembershipBuckets(input.membership, queueMembership(visible)) : []);
     for (const r of visible) {
-      if (Date.parse(r.updated_at!) >= fromMs || replaced.has(membershipBucket(r.id))) changedIds.add(r.id);
+      if (Date.parse(r.updated_at!) >= fromMs || (replaced.size > 0 && replaced.has(membershipBucket(r.id)))) changedIds.add(r.id);
     }
     const visibleIds = new Set(visible.map((r) => r.id));
     for (const id of changedAny.versions.keys()) if (visibleIds.has(id)) changedIds.add(id);

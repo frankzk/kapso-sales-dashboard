@@ -15,6 +15,7 @@
 import { ATTEMPTS_OR_MORE, DISPATCH_DATE_FILTERS, emptyFilters, PAYMENT_STATUS_OPTIONS, type MasterFilters, type MasterSortKey } from "@/lib/order-master-filters";
 import { MASTER_PATH } from "@/lib/order-drawer-href";
 import { agencyPaymentWindow } from "@/lib/agency-payment-cohort";
+import { limaDeliveryListFilter } from "@/lib/lima-delivery";
 import { decodeProductParam, encodeProductParam } from "@/lib/order-product-titles";
 
 /**
@@ -97,6 +98,8 @@ export function parseMasterQuery(params: URLSearchParams | Record<string, string
   const agencyView = get("apv");
   f.agencyPaymentView = ["all", "complete", "collect", "validate", "review"].includes(agencyView ?? "") ? agencyView as NonNullable<MasterFilters["agencyPaymentView"]> : "collect";
   if (get("agency_unpaid") === "1") f.agencyUnpaid = agencyPaymentWindow(get("apf"), get("apt"));
+  // «Entrega Lima» (MOM §17.1.1): el resultado y sus días. Mal escrito, se ignora.
+  f.limaDelivery = limaDeliveryListFilter(get("lima_entrega"), get("lef"), get("let"));
 
   for (const { param, field } of SET_KEYS) {
     const raw = get(param);
@@ -170,6 +173,11 @@ export function buildMasterQuery(q: MasterQuery): URLSearchParams {
   }
 
   if (f.historicalPaid) out.set("historical_paid", "1");
+  if (f.limaDelivery) {
+    out.set("lima_entrega", f.limaDelivery.outcome);
+    out.set("lef", f.limaDelivery.from);
+    out.set("let", f.limaDelivery.to);
+  }
   for (const { param, field } of SET_KEYS) {
     const set = f[field] as Set<string>;
     if (set?.size) out.set(param, [...set].join(","));
@@ -198,7 +206,7 @@ export function buildMasterQuery(q: MasterQuery): URLSearchParams {
 /** ¿Hay algo puesto? Sirve para ofrecer "limpiar filtros" solo cuando toca. */
 export function hasQueryFilters(f: MasterFilters): boolean {
   return (
-    Boolean(f.agencyUnpaid) || !!f.historicalPaid ||
+    Boolean(f.agencyUnpaid) || !!f.historicalPaid || Boolean(f.limaDelivery) ||
     SET_KEYS.some(({ field }) => (f[field] as Set<string>)?.size > 0) ||
     (f.products?.size ?? 0) > 0 ||
     DATE_KEYS.some(({ field }) => Boolean(f[field] as string)) ||

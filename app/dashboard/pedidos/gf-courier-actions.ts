@@ -31,7 +31,7 @@ export async function createGfCourierGuide(orderId: string): Promise<GfActionRes
   const result = await createGfGuideFor(orderId, { userId: ctx.userId });
   revalidatePath(MASTER_PATH);
   if (!result.ok) return { error: result.error, ...(result.allowed ? { allowed: result.allowed } : {}), ...(result.pending ? { pending: true } : {}) };
-  return { notice: `${result.adopted ? "Guía existente vinculada" : "Guía creada"} en GF Courier: ${result.trackingId} · envío S/ ${result.shippingCost.toFixed(2)} · entrega estimada ${result.estimatedDeliveryDate}.` };
+  return { notice: `${result.adopted ? "Guía existente vinculada" : "Guía creada"} en GF Courier: ${result.trackingId} · envío S/ ${result.shippingCost.toFixed(2)} · entrega estimada ${result.estimatedDeliveryDate}.${result.nextDayNote ? ` ${result.nextDayNote}` : ""}` };
 }
 
 /** Anula la guía GF viva (GF solo lo permite antes de la preparación, sin costo) y aplica el estado devuelto. */

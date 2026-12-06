@@ -85,6 +85,222 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 05-12-2026 · Repro Lima: «listo para armar» en GF es Programados; «por llamar» es Nuevos (sin migración, MOM §9)
+
+Regla del owner con la pantalla de Preparación de GF Courier. Una primera salida con guía GF automática y día de salida
+pasa a **Programados** cuando GF la reporta lista para armar («por preparar»), en preparación o armada; queda en **Nuevos**
+solo mientras GF la tenga «por llamar» (`CREATED:TO_CALL`, «En GF: por llamar») o no reporte su etapa. Sustituye la regla
+del 18-11 («la guía automática no lo saca de Nuevos»).
+
+**Necesita GF Courier con «por llamar» en el estado (gf-courier, PR #270), publicado antes.** Sin él, GF dice «por
+preparar» para las dos listas y todo iría a Programados. Kapta toma el estado nuevo en la pasada de `gf-reconcile` (cada
+20 minutos) y en los avisos.
+
+### 05-12-2026 · Repro Lima: la guía que GF reporta asignada sale de Nuevos, y el total va en la barra (sin migración, MOM §9 «Asignado hoy»)
+
+- **Asignadas sin aviso.** GF Courier no manda avisos a Kapta desde el 03-12 a las 10:39 am (su proceso de avisos se
+  corta por tiempo; se arregla en GF Courier). Sin el aviso Kapta no sabía el motorizado y 39 guías ya asignadas seguían
+  en Nuevos. Ahora basta el estado que GF reporta («asignado · falta cotejo de oficina», «falta que el motorizado lo
+  reciba»): con día de hoy van a Con el courier · Asignado hoy (sin nombre); con otro día, a Programados. Lo que GF
+  todavía no asigna («por preparar», «por asignar») sigue en Nuevos.
+- **El total.** El botón «N pedidos de Lima por entregar» pasa a la derecha de la barra del flujo y el aviso del corte,
+  junto al título. Una fila menos.
+
+### 04-12-2026 · Consolidado: «Productos» muestra en grande el total de unidades vendidas (sin migración, MOM §17.4.1)
+
+La cifra grande de la tarjeta era la cantidad del producto más vendido (115 u el 03-12) y confundía. Ahora es la
+suma de las unidades de todos los productos del periodo, con «unidades vendidas, de N productos» debajo. El más
+vendido sigue en la primera barra. El panel no cambia.
+
+### 04-12-2026 · Shalom: las declaraciones juradas nuevas del proveedor (sin migración)
+
+El 04-12 Shalom cambió sin aviso sus opciones de declaración jurada y la conexión rechazó toda guía con «Seleccione
+una opción válida de declaración jurada» hasta que el proveedor (Shalom API Perú) la corrigió. Shalom eliminó
+«Artículos de uso personal» (`art`) y agregó cinco. La lista de «Crear guía Shalom» queda con las 8 que acepta hoy:
+Ropa (la de siempre), Cosméticos / Bisutería, Calzado, Documentos, Electrodomésticos, Juguetes, Herramientas /
+Ferretería y Repuestos. Una guía vieja hecha con «Artículos de uso personal» se renueva con «Ropa». El mensaje del
+rechazo ya no dice que ninguna opción pasa: pide elegir otra y, si ninguna pasa, crearla en pro.shalom.pe y
+vincularla. Las guías que fallaron no se crearon en Shalom: se pueden volver a crear desde Kapta sin duplicar.
+
+### 04-12-2026 · Entrega Lima: octubre lleva «Entrega en ruta» con lo comprobable (sin migración, MOM §17.1.1)
+
+Decisión del owner («pon octubre con 63,3 %»). Octubre de 2026 tiene cuatro días anteriores al registro de salidas
+y antes decía «Sin datos». Ahora descuenta solo los anulados que nunca salieron despachados desde el 5 (216 de 252)
+y deja los otros 36 en el denominador: 63,3 % (1.973 de 3.119). El panel pide una ventana más en la misma consulta
+de la 0365; septiembre sigue en «Sin datos».
+
+Verificar: Consolidado › «Ver detalle» › «Octubre»: «Entrega en ruta 63.3 %» y debajo «…sin 216 anulados que nunca
+salieron, contados desde el 5 de octubre». En «Mes a mes», octubre con 63.3 % y septiembre con «—».
+
+### 04-12-2026 · Entrega Lima: «Entrega en ruta» y el listado de En proceso y Devueltos (0365, MOM §17.1.1)
+
+**Migración:** `0365_lima_delivery_lists.sql` — cinco funciones de solo lectura. No crea tablas ni columnas ni toca
+filas. **Aplicarla antes de publicar el código.** Sin ella el panel sigue como estaba (sin la cifra nueva ni los
+enlaces), pero un enlace `?lima_entrega=` guardado diría «No se pudo leer el listado de Entrega Lima».
+
+- **Entrega en ruta** (panel «Entrega Lima»): la entrega sin los anulados que nunca salieron del almacén (sin «Salió
+  con», sin despacho, custodia ni retorno, y sin reporte de un motorizado). Noviembre: 57,3 % (2.334 de 4.071; 251
+  nunca salieron). Los periodos que empiezan antes del 05-10-2026 dicen «Sin datos»: antes Kapta no registraba con
+  quién salía cada caja. «Entrega Lima total» del Consolidado no cambia.
+- **Listados:** «Ver listado» junto a En proceso y Devueltos, y sus cifras de «Mes a mes», abren el Master con esos
+  mismos pedidos y un aviso que dice la cohorte. Contadores, paginación y Excel leen la misma fuente.
+- En pantalla la cohorte se llama ahora «despachados» (antes «salieron»), para no chocar con «nunca salieron».
+
+Verificar:
+1. Que la 0365 está: `select count(*) from pg_proc where proname in ('lima_delivery_outcome',
+   'lima_order_never_left', 'order_master_lima_delivery', 'shipment_dispatch_signal');` → 4.
+2. Consolidado › «Ver detalle» › «Mes anterior»: cuatro cifras; «Entrega en ruta» ronda 57 % y, bajo «Anulados sin
+   entrega», «251 nunca salieron del almacén · …». En «Octubre» y «Septiembre», «Sin datos» con su motivo.
+3. «Mes a mes» › la cifra de «En proceso» de noviembre (566 el 04-12) abre el Master con el aviso «Entrega Lima · en
+   proceso · 1 – 30 nov» y ese mismo total de pedidos. «Quitar este filtro» vuelve al Master entero.
+
+### 04-12-2026 · Entrega Lima: el indicador cuenta las entregas de verdad, con su panel de detalle (0364, MOM §17.1.1)
+
+**Migración:** `0364_lima_delivery_facts.sql` — una función de solo lectura (`lima_delivery_facts`). No crea tablas
+ni columnas ni toca filas. Sin ella el Consolidado y Repro Lima funcionan igual; solo el panel de detalle dice que
+no pudo leerse y el marcador de Repro Lima no aparece. Se puede aplicar antes o después del código.
+
+- **«Entrega Lima total» del Consolidado** ya no cuenta solo la salida «entregado»: también la entrega que reportó
+  el motorizado y espera su validación de cierre, y la que el Master tiene como entregada con la salida sin
+  actualizar. Noviembre pasa de 33,3 % (1.438 de 4.322) a 54,0 % (2.334). La cohorte no cambia.
+- La celda dice además la **Operación completada** (entregados ÷ entregados más anulados sin entrega) y «Ver
+  detalle» abre el panel **«Entrega Lima»**: este mes, mes anterior, 7 y 15 días, semana pasada y los dos meses de
+  antes; el desglose en entregados, anulados sin entrega, devueltos y en proceso; y el mes a mes.
+- **Repro Lima** muestra en la cabecera la entrega y la operación completada del mes (con las del mes anterior al
+  lado) y abre el mismo panel. No aparece en «Reintentos Aliclik» solo.
+- Solo se lee: nada se liquida ni se cierra desde aquí.
+
+Verificar:
+1. Que la 0364 está: `select proname from pg_proc where proname = 'lima_delivery_facts';` → una fila.
+2. Consolidado › «Cierre y entregas» › «Mes anterior»: «Entrega Lima total» ronda 54 % (2.334 de 4.322 el 04-12;
+   se mueve con los cierres) y debajo dice «Operación completada 63.3 %».
+3. «Ver detalle» abre el panel en «Mes anterior» con las mismas cifras; los cuatro resultados suman lo que salió.
+   «Reportó el motorizado · falta validar el cierre» ronda 805 y su «Abrir la cola» lleva al Master.
+4. En Repro Lima, a la derecha del título, el marcador «Entrega · este mes» y «Operación completada»; al tocarlo
+   abre el panel.
+
+### 04-12-2026 · Shalom: el rechazo de la declaración jurada dice qué hacer (sin migración)
+
+Desde el 03-12 a las 7:20 pm de Lima, Shalom Pro rechaza toda guía creada por la conexión con «Seleccione una opción
+válida de declaración jurada», con cualquier opción, ruta o vía (probado en #AUR902170). La última guía por la conexión
+es de las 7:19 pm; después el equipo las creó a mano. El mensaje decía «regla de negocio de Shalom (cuenta sin servicio
+de cobranza…)» y mandaba a probar cosas que no sirven. Ahora dice que no es el pedido y que la guía se crea en
+pro.shalom.pe y se vincula con «Ya la creé en Shalom Pro». El arreglo de fondo es del proveedor de la conexión.
+
+### 03-12-2026 · Ninguna página se cuelga 5 minutos esperando a Supabase, y `gf-reconcile` termina a tiempo (sin migración, MOM §29.17)
+
+- **Tope de 30 s en las lecturas con la sesión** (`lib/fetch-timeout.ts`, `createServerSupabase`). El 30-11 a las
+  3:23 pm ocho aperturas de Productividad esperaron una respuesta que no llegó (la base cortó 22 peticiones por
+  tiempo) hasta que Vercel las mató a los 5 minutos. Con la sesión la base ya corta toda consulta a los 8 s, así que
+  30 s sin respuesta es una respuesta perdida: la lectura falla y la pantalla sigue como con cualquier error.
+- **`gf-reconcile`** fallaba en todas sus pasadas desde el 03-12 a las 9:45 am (666 guías GF vivas leídas de a una).
+  Ahora lee de a 4, las que llevan más tiempo sin cambiar primero, y deja de empezar lecturas a los 200 s. No crea
+  guías (eso es `gf-auto-guide`): ningún pedido dejó de enviarse por estos cortes.
+
+Verificar: en los logs de Vercel no vuelve a aparecer «Task timed out» en `/api/cron/gf-reconcile`.
+
+### 03-12-2026 · Leads: la recarga parcial de «Por llamar», encendida (sin migración, MOM §«Recargas que solo traen lo que cambió»)
+
+Decisión del owner («Encenderla»). `LEADS_DELTA_MODE = "activo"` (`lib/leads-delta.ts`): las recargas automáticas
+de «Por llamar» traen solo lo que cambió (~300 leads, ~0,3 MB) en vez de la cola entera (15.100 leads, 15 MB).
+Entrar a Leads, cambiar de vista o de tienda y la recarga de cada 30 minutos siguen trayendo la cola entera; si
+la huella no cuadra o falla una lectura, también. Deja de correr la comparación en sombra, que se sumaba a cada
+recarga entera (~1.100 veces al día).
+
+Verificar en los logs de Vercel: las líneas `leads:delta` llegan con `"deltaMode":"activo"` y
+`"deltaResult":"parcial"` en la gran mayoría; las líneas `[leads] carga` con ~15.000 filas bajan a las entradas a
+Leads y a una cada 30 minutos por pestaña.
+
+### 03-12-2026 · Los dos avisos flotantes en una sola lectura y el Consolidado sin leer la tabla de Meta (0363, solo rendimiento)
+
+**Migración `0363_consolidado_meta_spend.sql`: ya aplicada en producción (03-12-2026), antes del código.** Solo
+rendimiento; se puede correr otra vez.
+
+- **Avisos flotantes.** El de Yapes y el de «Tu cliente respondió» leían cada uno por su lado cada 15 s en cada
+  pestaña visible: el 55 % de las lecturas de Leads (42.000 al día) y, cada una, una pregunta al servidor de Auth.
+  Ahora una vuelta por pestaña trae los dos (`listAdvisorAlerts`, `lib/advisor-alerts-feed.ts`), con la sesión
+  validada por la firma del token. Lo que muestra cada aviso y su ritmo no cambian. Las lecturas sueltas siguen
+  para las pestañas abiertas con el código anterior.
+- **Consolidado.** `meta_spend_by_month` (LTV : CPA) sumaba el gasto recorriendo los 158 MB de
+  `meta_ad_insights_daily`; ahora sale del índice `meta_ad_insights_store_date_spend_idx` (20.300 → 7.250 bloques
+  medidos). `meta_ad_performance` ordena en memoria (`work_mem = 16MB`).
+
+- **Medición del Consolidado, otra semana.** `[consolidado-timing]` vuelve a dejar una línea por carga con los
+  milisegundos de cada consulta del bloque principal, hasta el 09-12-2026 (`lib/consolidado-timing.ts`).
+
+Verificar: en los logs de Vercel, `leads.read` con `operation: listAdvisorAlerts` reemplaza a la pareja
+`listYapeAlerts` + `listCallbackReturns` a medida que las pestañas se recargan, y aparecen líneas
+`[consolidado-timing]` al abrir el Consolidado.
+
+### 02-12-2026 · Leads deja de recorrer la tabla entera en cada refresco (0362, solo rendimiento)
+
+**Migración `0362_leads_scan_relief.sql`: ya aplicada en producción (02-12-2026, 10 pm de Lima), antes del código.**
+Solo rendimiento: ninguna regla cambia y ninguna función devuelve algo distinto. Se puede correr otra vez.
+
+El 02-12-2026 la base volvió a «Unhealthy» y Leads tardaba. En los logs de ese día hubo tres episodios (2:01, 3:31 y
+3:48 pm de Lima) en que todas las lecturas de Leads subieron de ~0,2 s a 2–5 s a la vez: la base sin CPU.
+
+Qué hace, con lo medido en producción antes y después:
+
+| Qué | Antes | Después |
+|---|---|---|
+| `lead_insights_rollup` (tablero de gráficos) | 741 ms | 60 ms |
+| `lead_queue_counts` por tienda (conteos de las pestañas) | 585 ms | 87 ms |
+| Reservas vigentes de una asesora (`claimed_by`) | 71 ms, 12.668 bloques | menos de 1 ms |
+| `lead_routing_scope` con la cola entera | 426 ms y 8 MB a disco | 299 ms, sin disco |
+
+- `leads_claimed_by_idx`: índice parcial de las reservas (638 filas).
+- `lead_in_call_queue` pierde su `set search_path`: una función SQL con cláusula SET no se incrusta en la consulta y
+  se ejecutaba fila por fila sobre los 108.900 leads. El cuerpo es el de la 0289.
+- `lead_routing_scope` lleva `set work_mem = '32MB'`: sus tres copias de la cola caben en memoria.
+
+**Si otra migración vuelve a crear `lead_routing_scope`, tiene que repetir el `alter function … set work_mem`**
+(lo vigila `test/leads-scan-relief.test.ts`).
+
+Verificar: en Supabase → Query Performance, `lead_insights_rollup` y `lead_queue_counts` bajan de ~800 y ~530 ms de
+media a menos de 150 ms; `lead_routing_scope` deja de escribir archivos temporales.
+
+### 02-12-2026 · Anura: la llamada perdida de una clienta sube su lead a «Atender ahora» (sin migración, MOM §8.7)
+
+Sin migración. Cuando una llamada que entra por Anura termina, Kapta busca el lead por
+el número que llamó (en las tiendas de la organización), deja el hecho en su historial
+y, si nadie contestó, lo sube a «Atender ahora» con la chapa «Te devolvió la llamada»
+(`recordInboundOnLead`, lib/anura/webhook.ts). No cambia el estado del lead. El número
+entero no se guarda: la entrante y la bitácora siguen enmascaradas.
+
+Comprobar después del despliegue: con la próxima entrante perdida, Ajustes → Anura →
+bitácora dice «1 lead a «Atender ahora»» (o «sin lead con ese número»), y el lead
+aparece en «Atender ahora» después de los comprobantes por validar.
+
+### 02-12-2026 · Lima: «no contestó» de Aliclik que vuelve pasa a Por reprogramar Lima, y vincular guía Aliclik con la salida activa (sin migración, MOM §11 y §4)
+
+Sin migración. Dos reglas del owner:
+
+- **Solo Lima** (`aliclikNoEntregaVuelveLima`, lib/reproprovincia.ts): una guía de
+  Aliclik con `NOT_RESPOND`, `CANCEL` o `ANNULLED` y el paquete de vuelta
+  (`TO_RETURN`) o en su almacén central (`STORE_CENTRAL`) abre la recuperación sin
+  esperar a que Aliclik la anule. El pedido pasa a «Por reprogramar Lima» y Repro
+  Lima deja acordar otro courier (#KP143496). Provincia no cambia.
+- **Vincular una guía ya creada en Aliclik** frena solo con una entrega o una salida
+  activa (`salidaQueFrenaVincular`), como al crearla desde Kapta (#KP208679).
+
+No sube la versión del MOM. Después del despliegue, marcar como desfasadas las filas
+del Master de los pedidos de Lima afectados para que el barrido las recalcule
+(eran 11 el 02-12-2026):
+
+```sql
+update order_master om set macro_version = 'mom-v1.41-recalc'
+  from shipments s
+ where s.order_id = om.order_id and s.courier = 'aliclik' and om.coverage = 'lima'
+   and om.macro_stage = 'en_curso' and om.macro_substage <> 'por_reprogramar_lima'
+   and s.delivery_status in ('pendiente','en_ruta') and s.returned_at is null
+   and split_part(s.reported_status,' · ',1) in ('NOT_RESPOND','CANCEL','ANNULLED')
+   and split_part(s.reported_status,' · ',2) in ('TO_RETURN','STORE_CENTRAL');
+```
+
+Comprobar: #KP143496 en «Por reprogramar Lima» y, en Repro Lima, que acepta otro
+courier; en #KP208679, «Vincular una guía ya creada en Aliclik» con AUR5X1672113.
+
 ### 01-12-2026 · Leads: resultado sugerido tras la llamada con Anura y buzón de voz (sin migración, MOM §8.7)
 
 Cuando la llamada con Anura no contestó, dio buzón o se cortó al instante, «Resultado de la llamada» queda con el

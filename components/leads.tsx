@@ -133,6 +133,7 @@ import { VentaTelefonica } from "@/components/venta-telefonica";
 import type { LeadDrawerProps, LeadDrawerUpdate } from "@/components/leads-drawer";
 import { reportClientPerformanceMetric, reportLeadsBoardData } from "@/lib/client-performance";
 import { unpackRows, type PackedRows } from "@/lib/packed-rows";
+import { ANURA_MISSED_CALL_BADGE, showsMissedCallBadge } from "@/lib/anura/inbound-lead";
 
 const LeadsInsightsPanel = dynamic(
   () => import("@/components/leads-insights").then((module) => module.LeadsInsightsPanel),
@@ -2505,6 +2506,12 @@ export function LeadsBoard({
                     </Badge>
                   )}
                   {mine && <Badge tone="brand">Tu siguiente</Badge>}
+                  {/* Llamó a la central y nadie contestó (owner, 02-12-2026, lib/anura/inbound-lead.ts). */}
+                  {showsMissedCallBadge(lead, now) && (
+                    <Badge tone="crit" title={lead.handoff_context ?? "Llamó a la central de Anura y nadie contestó"}>
+                      {ANURA_MISSED_CALL_BADGE}
+                    </Badge>
+                  )}
                   {locked && (
                     <Badge tone="info" title={lockedBy ? `${lockedBy} está atendiendo este lead` : "Tomado por otra vendedora"}>
                       <IconLock className="mr-1 size-3" aria-hidden />

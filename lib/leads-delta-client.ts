@@ -47,13 +47,13 @@ function sizeKb(value: unknown): number {
  * tiene la misma huella que la del servidor; si no, `{ ok: false }` y quien
  * llama recarga la cola entera.
  */
-export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase): Promise<LeadsDeltaOutcome> {
+export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase, membership?: string): Promise<LeadsDeltaOutcome> {
   const startedAt = performance.now();
   let response: Awaited<ReturnType<typeof loadLeadsQueueDelta>>;
   try {
     response = await loadLeadsQueueDelta(scope, {
       since: base.state.since,
-      membership: queueMembership(base.rows),
+      ...(membership ? { membership } : {}),
       hashes: base.state.hashes,
       catalogs: base.state.catalogs,
     });
@@ -79,6 +79,12 @@ export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase): Pr
     return { ok: false, reason: "muchos", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
   }
   if (!deltaMatches(rows, changes.digest)) {
+    // La petición habitual solo trae los cambios por fecha. Un reparto sin
+    // fecha nueva o un borrado merece un único intento desde la misma base.
+    if (!membership) {
+      const repair = await fetchLeadsDelta(scope, base, queueMembership(base.rows));
+      return { ...repair, ms: performance.now() - startedAt, kb: kb + repair.kb };
+    }
     return { ok: false, reason: "huella", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
   }
   if (!queueCountsMatch(rows, changes.snapshot.counts)) {

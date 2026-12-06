@@ -12,6 +12,9 @@
 //   · El rango solo sube; un aviso repetido no cambia nada (idempotente).
 //   · Entrante sin fila: se registra como hecho informativo (`entrante`),
 //     con el número enmascarado.
+//   · Al terminar una entrante, va a la ficha del lead con ese número (owner,
+//     02-12-2026, lib/anura/inbound-lead.ts): el hecho en su historial y, si
+//     nadie contestó, el lead sube a «Atender ahora» («Te devolvió la llamada»).
 //     Saliente que no se pidió desde Kapta: se ignora (como Rentabilify).
 //   · Al terminar una llamada de pedido, el hecho va al historial del pedido;
 //     si trae grabación de un host de Anura, se copia a Storage después de
@@ -34,6 +37,13 @@ import { anuraWebhookTokenValid } from "@/lib/anura/token";
 import { env } from "@/lib/env";
 import { ANURA_CALL_COLUMNS, recordAnuraLeadFact, recordAnuraOrderFact, type AnuraCallRow } from "@/lib/anura/calls";
 import { RECORDING_CALL_COLUMNS, recordingExpiresAt, saveAnuraRecording, type RecordingCallRow } from "@/lib/anura/recording";
+import {
+  ANURA_MISSED_CALL_HANDOFF,
+  inboundLeadNote,
+  inboundLeadPhone,
+  missedCallHandoffContext,
+  pickInboundLeads,
+} from "@/lib/anura/inbound-lead";
 
 /** El cuerpo de un aviso es pequeño; más que esto no es de Anura. */
 export const ANURA_WEBHOOK_MAX_BYTES = 32 * 1024;
@@ -167,7 +177,9 @@ async function applyToRow(
     if (!t) return { outcome: "repetido", detail: "Sin cambio: aviso repetido o fuera de orden.", callId: row.id };
     let detail = `${row.status} → ${t.status}`;
     if (t.final) {
-      if (updated.mode === "lead") {
+      if (updated.direction === "in") {
+        detail += await recordInboundOnLead(admin, updated, ev, now);
+      } else if (updated.mode === "lead") {
         const factError = await recordAnuraLeadFact(admin, updated, now);
         if (factError) detail += ` (historial del lead: ${factError.slice(0, 120)})`;
       } else {
@@ -183,6 +195,72 @@ async function applyToRow(
     };
   }
   return { outcome: "error", detail: "La llamada cambió tres veces mientras se aplicaba el aviso.", callId: row.id };
+}
+
+/**
+ * Una entrante que terminó, en la ficha del lead con ese número (owner, 02-12-2026, lib/anura/inbound-lead.ts).
+ *
+ * Busca el lead por el número que llamó (`ev.calling`, que solo se lee aquí: la fila lo guarda enmascarado) en las
+ * tiendas de la organización. Deja el hecho en su historial y, si nadie contestó, lo sube a «Atender ahora» sin
+ * cambiarle el estado. El final llega una sola vez por llamada (el rango solo sube), así que el hecho no se repite.
+ * Nunca lanza: devuelve lo que pasó para la bitácora del aviso.
+ */
+export async function recordInboundOnLead(admin: SupabaseClient, row: AnuraCallRow, ev: AnuraEvent, now: Date): Promise<string> {
+  if (row.direction !== "in" || (row.status !== "perdida" && row.status !== "contestada")) return "";
+  try {
+    const phone = inboundLeadPhone(ev.calling);
+    if (!phone) return " · sin número para buscar el lead";
+    const { data: stores, error: storesError } = await admin.from("stores").select("id,timezone").eq("org_id", row.org_id);
+    if (storesError) return ` · lead: ${storesError.message.slice(0, 100)}`;
+    const tzByStore = new Map(((stores ?? []) as { id: string; timezone: string | null }[]).map((s) => [s.id, s.timezone || "America/Lima"]));
+    if (!tzByStore.size) return " · sin tiendas en la organización";
+    const { data: leads, error: leadsError } = await admin
+      .from("leads")
+      .select("id,store_id,status,last_interaction_at")
+      .in("store_id", [...tzByStore.keys()])
+      .eq("phone", phone);
+    if (leadsError) return ` · lead: ${leadsError.message.slice(0, 100)}`;
+    const picks = pickInboundLeads((leads ?? []) as { id: string; store_id: string; status: string | null; last_interaction_at: string | null }[], now.getTime());
+    if (!picks.length) return " · sin lead con ese número";
+
+    const nowIso = now.toISOString();
+    const at = row.ended_at ?? nowIso;
+    const note = inboundLeadNote({ status: row.status, maskedPhone: row.phone, extension: row.extension, billSeconds: row.bill_seconds });
+    const { error: factError } = await admin.from("lead_calls").insert(
+      picks.map((l) => ({
+        lead_id: l.id,
+        store_id: l.store_id,
+        // Contestada: la asesora del anexo que la tomó. Perdida: nadie.
+        vendedora: row.status === "contestada" ? row.user_id : null,
+        kind: "system",
+        occurred_at: at,
+        note,
+      })),
+    );
+    if (factError) return ` · historial del lead: ${factError.message.slice(0, 100)}`;
+    if (row.status !== "perdida") return ` · en el historial de ${picks.length} lead${picks.length === 1 ? "" : "s"}`;
+
+    // «Atender ahora», por el mismo camino que el bot cuando deriva. Sin tocar el estado. El lead que espera la
+    // validación de su Yape conserva su motivo (la pestaña Yape lo lee de ahí): solo se le deja la nota.
+    let raised = 0;
+    for (const l of picks) {
+      if (l.status === "yape_por_verificar") continue;
+      const { error } = await admin
+        .from("leads")
+        .update({
+          handoff_reason: ANURA_MISSED_CALL_HANDOFF,
+          handoff_context: missedCallHandoffContext({ extension: row.extension, at, tz: tzByStore.get(l.store_id) }),
+          handoff_at: nowIso,
+          needs_attention: true,
+          last_interaction_at: nowIso,
+        })
+        .eq("id", l.id);
+      if (!error) raised += 1;
+    }
+    return ` · ${raised} lead${raised === 1 ? "" : "s"} a «Atender ahora»`;
+  } catch (err) {
+    return ` · lead: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`;
+  }
 }
 
 /** Una entrante que Kapta no conoce: se registra como hecho informativo. */
@@ -235,9 +313,11 @@ async function createInbound(admin: SupabaseClient, orgId: string, ev: AnuraEven
     return { outcome: "error", detail: `No se pudo registrar la entrante: ${error.message}`.slice(0, 200), callId: null };
   }
   const row = ((data ?? []) as unknown as AnuraCallRow[])[0];
+  // Llegó directo el final (sin START ni TALK): también va a la ficha del lead.
+  const leadDetail = t.final && row ? await recordInboundOnLead(admin, row, ev, now) : "";
   return {
     outcome: "aplicado",
-    detail: `Entrante: ${t.status}`,
+    detail: `Entrante: ${t.status}${leadDetail}`,
     callId: row?.id ?? null,
     ...(withRecording && row ? { recording: { callId: row.id, url: ev.recordingUrl! } } : {}),
   };

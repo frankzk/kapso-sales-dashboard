@@ -33,7 +33,7 @@ import {
   shalomRetryDelay,
   ShalomClient,
 } from "@/lib/shalom/client";
-import { ShalomApiError, ShalomTimeoutError, type ShalomAgency } from "@/lib/shalom/types";
+import { DECLARACIONES_JURADAS, isDeclaracionJurada, ShalomApiError, ShalomTimeoutError, type ShalomAgency } from "@/lib/shalom/types";
 import { configurationBlocker, isConfigured } from "@/lib/shalom/session";
 import { buildStoreUpdate } from "@/lib/store-settings";
 import { PERMISSIONS, permissionsFor } from "@/lib/permissions";
@@ -416,6 +416,15 @@ describe("describeShalomProbeFailure", () => {
 });
 
 describe("describeShalomError", () => {
+  it("la declaración jurada rechazada apunta a la opción, no a la cobranza ni a la ruta (04-12-2026)", () => {
+    const msg = describeShalomError(
+      new ShalomApiError("Shalom Pro: Seleccione una opción válida de declaración jurada", 422, "upstream_rejected"),
+    );
+    expect(msg).toContain("Shalom no acepta esa declaración jurada: elige otra opción de la lista.");
+    expect(msg).toContain("«Ya la creé en Shalom Pro»");
+    expect(msg).not.toContain("cuenta sin servicio de cobranza");
+  });
+
   it("traduce cada código a algo que el operador pueda hacer", () => {
     expect(describeShalomError(new ShalomApiError("token vencido", 401, "shalom_auth_failed"))).toMatch(
       /volver a conectar|Vuelve a conectar/i,
@@ -1070,5 +1079,21 @@ describe("las lecturas con sesión reintentan el 5xx de paso (19-11-2026, #KP201
     const client = new ShalomClient({ apiKey: "sk_test", sessionToken: "ssk_abc", fetchImpl });
     await expect(client.createOrder({} as never)).rejects.toBeInstanceOf(ShalomApiError);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("declaraciones juradas de Shalom (aviso del proveedor, 04-12-2026)", () => {
+  it("ofrece las 8 opciones que Shalom acepta hoy y ya no «Artículos de uso personal»", () => {
+    expect(DECLARACIONES_JURADAS.map((d) => d.value).sort()).toEqual(
+      ["calzado", "cosmeticos", "docs", "electro", "herramientas", "juguetes", "repuestos", "ropa"],
+    );
+    expect(isDeclaracionJurada("art")).toBe(false);
+    expect(isDeclaracionJurada("merc")).toBe(false);
+    expect(isDeclaracionJurada("ropa")).toBe(true);
+    expect(isDeclaracionJurada(null)).toBe(false);
+  });
+
+  it("«Ropa» va primero: es la que se manda si nadie elige", () => {
+    expect(DECLARACIONES_JURADAS[0].value).toBe("ropa");
   });
 });

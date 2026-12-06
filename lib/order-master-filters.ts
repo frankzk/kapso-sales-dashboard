@@ -9,6 +9,7 @@
 import type { OrderMasterRow } from "@/lib/types";
 import { confirmationQueueBucket, limaDayKey } from "@/lib/order-confirmation";
 import type { AgencyPaymentWindow } from "@/lib/agency-payment-cohort";
+import type { LimaDeliveryListFilter } from "@/lib/lima-delivery";
 import { scheduledWithoutLocation } from "@/lib/dispatch-date";
 
 export interface MasterFilters {
@@ -16,6 +17,13 @@ export interface MasterFilters {
   agencyUnpaid?: AgencyPaymentWindow | null;
   agencyPaymentView?: "all" | "complete" | "collect" | "validate" | "review";
   historicalPaid?: boolean;
+  /**
+   * Los pedidos de un resultado de «Entrega Lima» (MOM §17.1.1): los de Lima
+   * despachados en esos días que hoy están entregados, anulados, devueltos o
+   * en proceso. Lo ponen los enlaces del panel; la lista sale de
+   * `order_master_lima_delivery` (0365).
+   */
+  limaDelivery?: LimaDeliveryListFilter | null;
   stores: Set<string>;
   generalStatuses: Set<string>;
   operationalStatuses: Set<string>;
@@ -197,6 +205,7 @@ export function emptyFilters(): MasterFilters {
     agencyUnpaid: null,
     agencyPaymentView: "collect",
     historicalPaid: false,
+    limaDelivery: null,
     search: "",
     confirmationDue: "",
     managementDays: new Set(),
@@ -229,7 +238,7 @@ export function matchesAttempts(count: number, filter: number | null): boolean {
 /** ¿Hay algún filtro activo? Para poder ofrecer "limpiar filtros". */
 export function hasActiveFilters(f: MasterFilters): boolean {
   return (
-    Boolean(f.agencyUnpaid) || !!f.historicalPaid ||
+    Boolean(f.agencyUnpaid) || !!f.historicalPaid || Boolean(f.limaDelivery) ||
     f.stores.size > 0 ||
     f.generalStatuses.size > 0 ||
     f.operationalStatuses.size > 0 ||

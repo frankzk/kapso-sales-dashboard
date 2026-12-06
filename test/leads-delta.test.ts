@@ -10,8 +10,10 @@ import {
   differingFields,
   hashValue,
   mergeLeadsDelta,
+  membershipBucket,
   queueDigest,
   queueCountsMatch,
+  queueMembership,
   sideHashes,
 } from "@/lib/leads-delta";
 import { fetchLeadsDelta, fieldList } from "@/lib/leads-delta-client";
@@ -64,7 +66,34 @@ describe("la mezcla", () => {
     try {
       const result = await fetchLeadsDelta(["tienda"], { rows, state, fullAt: 0 });
       expect(result).toMatchObject({ ok: false, reason: "conteos" });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(read.mock.calls[0]![1]).not.toHaveProperty("membership");
       expect(rows[0]!.status).toBe("nuevo");
+    } finally {
+      read.mockRestore();
+    }
+  });
+  it.each([true, false])("ante una baja sin fecha reconcilia solo una vez (reparada: %s)", async (repaired) => {
+    const rows = [row("a", "v1"), row("b", "v1")];
+    const state = buildLeadsDeltaState({
+      rows, since: "2026-12-05T12:00:00Z", catalogs: {}, listaNegra: {},
+      maps: { adNames: {}, waNumbers: {}, adDeclarations: {}, agentNames: {}, priorCoverage: {}, shopifyLocations: {}, coverageRules: [] },
+    })!;
+    const response = {
+      ...state, ok: true as const, digest: queueDigest([rows[0]!]), rows: [], removed: [], maps: {},
+      socialPending: 0, routingLabel: null, routed: true,
+      snapshot: { counts: { por_llamar: 1, sin_llamar: 0 }, signature: "nueva" },
+    };
+    const read = vi.spyOn(reads, "loadLeadsQueueDelta").mockResolvedValueOnce(response)
+      .mockResolvedValueOnce({ ...response, replacedBuckets: repaired ? [membershipBucket("b")] : [] });
+    try {
+      const result = await fetchLeadsDelta(["tienda"], { rows, state, fullAt: 17 });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read.mock.calls[0]![1]).not.toHaveProperty("membership");
+      expect(read.mock.calls[1]![1]).toMatchObject({ membership: queueMembership(rows), since: state.since });
+      if (repaired) expect(result).toMatchObject({ ok: true, base: { rows: [rows[0]], fullAt: 17 } });
+      else expect(result).toMatchObject({ ok: false, reason: "huella" });
+      expect(rows).toHaveLength(2);
     } finally {
       read.mockRestore();
     }
@@ -149,8 +178,8 @@ describe("la medición `leads:delta`", () => {
 });
 
 describe("lo que no puede cambiar sin querer", () => {
-  it("sale en modo sombra: la pantalla sigue con la recarga entera", () => {
-    expect(LEADS_DELTA_MODE).toBe("sombra");
+  it("encendida (owner, 03-12-2026): las recargas automáticas de «Por llamar» son parciales", () => {
+    expect(LEADS_DELTA_MODE).toBe("activo");
     expect(LEADS_FULL_REFRESH_MS).toBe(30 * 60_000);
   });
 

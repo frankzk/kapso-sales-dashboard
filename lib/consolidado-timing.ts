@@ -1,5 +1,10 @@
 // Los bloques que llegan después del resumen se relacionan por el id de la
 // petición en Vercel. Solo se anotan nombres de etapas, tiempos y cantidades.
+// Segunda semana (03-12-2026): el owner volvió a ver lento el Consolidado
+// («me ha demorado en cargar leads y consolidado») y la primera medición había
+// vencido el 23-11. Mide hasta el miércoles 9 de diciembre, fin del día en Lima.
+
+export const CONSOLIDADO_TIMING_UNTIL = "2026-12-10T05:00:00Z";
 
 /** La primera página que sirve esta instancia del servidor es «en frío». */
 let warm = false;
@@ -7,10 +12,10 @@ let warm = false;
 export interface ConsolidadoTimer {
   /** Mide una consulta: anota cuánto tardó, resuelva o falle, y la devuelve igual. */
   time<T>(label: string, promise: Promise<T>): Promise<T>;
-  done(extra?: Record<string, number | null>): Record<string, unknown>;
+  done(extra?: Record<string, number | null>): Record<string, unknown> | null;
 }
 
-export function consolidadoTimer(opts: { now?: () => number; log?: (line: string) => void } = {}): ConsolidadoTimer {
+export function consolidadoTimer(opts: { now?: () => number; log?: (line: string) => void; until?: string } = {}): ConsolidadoTimer {
   const now = opts.now ?? (() => performance.now());
   const start = now();
   const cold = !warm;
@@ -24,6 +29,7 @@ export function consolidadoTimer(opts: { now?: () => number; log?: (line: string
       });
     },
     done(extra = {}) {
+      if (Date.now() >= Date.parse(opts.until ?? CONSOLIDADO_TIMING_UNTIL)) return null;
       const entries = Object.entries(marks);
       const slowest = entries.reduce<[string, number] | null>((a, e) => (!a || e[1] > a[1] ? e : a), null);
       const line = { bloque: "principal", totalMs: Math.round(now() - start), cold, slowest: slowest?.[0] ?? null, ...extra, ms: marks };
@@ -34,6 +40,7 @@ export function consolidadoTimer(opts: { now?: () => number; log?: (line: string
 }
 
 export async function measureConsolidadoBlock<T>(bloque: "pulso" | "operacion" | "ltv", read: () => Promise<T>): Promise<T> {
+  if (Date.now() >= Date.parse(CONSOLIDADO_TIMING_UNTIL)) return read();
   const start = performance.now();
   let ok = false;
   try {

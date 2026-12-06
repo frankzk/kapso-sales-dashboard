@@ -1,6 +1,7 @@
 "use client";
 
 import { agencyPaymentWindowLabel } from "@/lib/agency-payment-cohort";
+import { LIMA_DELIVERY_OUTCOME_LABEL, limaDeliveryListRange } from "@/lib/lima-delivery";
 
 // Master de Pedidos — la vista central de control de la operación logística.
 //
@@ -676,7 +677,23 @@ export function OrdersMasterBoard({
         </div>
       </header>
 
-      {!searchActive && (filters.agencyUnpaid || filters.historicalPaid) && (
+      {/* El listado de un resultado de «Entrega Lima» (MOM §17.1.1): dice qué cohorte es y deja quitarla. */}
+      {!searchActive && filters.limaDelivery && (
+        <section aria-label="Listado de Entrega Lima" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-info-wash px-4 py-3 ring-1 ring-line">
+          <div className="text-sm text-ink-700">
+            <p className="font-semibold text-ink-900">Entrega Lima · {LIMA_DELIVERY_OUTCOME_LABEL[filters.limaDelivery.outcome].toLocaleLowerCase("es-PE")}</p>
+            <p>
+              Pedidos de Lima despachados del {limaDeliveryListRange(filters.limaDelivery)} con ese resultado hoy. Es la misma cuenta del panel
+              «Entrega Lima»; los demás filtros se aplican encima.
+            </p>
+          </div>
+          <OpsButton variant="ghost" size="sm" onClick={() => navigate({ filters: { limaDelivery: null } })}>
+            Quitar este filtro
+          </OpsButton>
+        </section>
+      )}
+
+      {!searchActive && !filters.limaDelivery && (filters.agencyUnpaid || filters.historicalPaid) && (
         <section aria-label={filters.historicalPaid ? "Históricos pagados por conciliar" : "Estado de pago de Agencia"} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-info-wash px-4 py-3 ring-1 ring-line">
           <div className="text-sm text-ink-700">
             <p className="font-semibold text-ink-900">{filters.historicalPaid ? "Históricos pagados · por conciliar" : filters.agencyPaymentView === "validate" ? "Agencia · pago pendiente de validar" : filters.agencyPaymentView === "all" ? "Agencia · Estado de pago" : filters.agencyPaymentView === "complete" ? "Agencia · pago completo" : filters.agencyPaymentView === "review" ? "Agencia · revisar registro" : "Agencia · por cobrar"}</p>

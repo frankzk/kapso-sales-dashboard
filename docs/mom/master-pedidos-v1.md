@@ -344,6 +344,13 @@ Reglas:
     activa sin motorizado, y la salida adicional pide motivo solo con otra activa (`puertaDeSalidaAdicional`). Repetir
     el **mismo** courier sigue con su regla de antes: no se crea otra guía de Aliclik sobre una que espera su
     reprogramación.
+  - **Vincular una guía ya creada en Aliclik usa la misma regla (owner, 02-12-2026, #KP208679).** GF Courier reportó
+    la visita fallida (`INCIDENT:ORDER_DROPPED`) el 26-11; su guía seguía `pendiente`, GF no la dejaba anular («ya está
+    en reparto con un motorizado») y la asesora creó la de Aliclik en su portal. «Vincular una guía ya creada en
+    Aliclik» respondía «Este pedido ya tiene una guía activa (KENKU-KP208679)», porque contaba cualquier guía no
+    anulada; crearla desde Kapta sí pasaba. Ahora frena solo una entrega o una salida activa con esta definición
+    (`salidaQueFrenaVincular`, lib/aliclik-output-policy.ts, con `withLastCourierChange`); la Swayp que vuelve sigue sin
+    frenar (§11.11). La guía GF no se anula al vincular: si GF todavía la tiene abierta, se coordina con GF.
   - Regla pura `salidaActiva` (lib/shipment-output.ts) y `withLastCourierChange` (lib/salida-activa-server.ts);
     pruebas en `test/salida-activa.test.ts`. Antes, la guía de Aliclik con «no contesta» y la que seguía en ruta sin
     reporte seguían contando como activas (#KP207468 salió con Aliclik y con GF el mismo día).
@@ -2902,6 +2909,42 @@ nada instalado, y Kapta solo hace salidas.
   si no, «Perdida» (Anura marca ANSWER también cuando contesta su mensaje
   automático). En la fase 1 no entran al historial de ningún pedido ni se ven
   en ninguna pantalla.
+
+  **Las llamadas que entran, en la ficha del lead (owner, 02-12-2026).** Una
+  clienta de Aurela escribió por la web a las 2:17 am; la llamaron con Anura a
+  las 12:06 y 12:07 pm (1 y 5 s, no llegaron a hablar) y quedó en «No
+  responde». A las 5:12 pm devolvió la llamada al anexo 101 y nadie contestó:
+  Anura avisó y la entrante quedó «Perdida», pero no se ligaba a nadie y el
+  lead seguía en «No responde» (owner: «¿Logras ubicar esta llamada perdida?»;
+  a la propuesta de registrarlas, «siiiii»). Ahora, cuando una entrante
+  termina (`recordInboundOnLead`, lib/anura/webhook.ts; la regla en
+  lib/anura/inbound-lead.ts):
+  - Kapta busca el lead por el número que llamó (`51` + 9 dígitos, el
+    `phone` del lead) en las tiendas de la organización: Kenku y Aurela
+    comparten la central. Cuentan los leads con interacción en los últimos 30
+    días; si ninguno, el más reciente. El número entero solo se lee en ese
+    momento: la entrante y la bitácora lo siguen guardando enmascarado.
+  - Deja el hecho en el historial del lead (`lead_calls`, sistema): «Llamada
+    perdida: el 98••••996 llamó a la central (anexo 101) y nadie contestó.
+    Devuélvele la llamada.», o «Llamada entrante del 98••••996 (anexo 101):
+    contestó, 1 min 20 s.» a nombre de la asesora que la tomó. Una vez por
+    llamada.
+  - **Si nadie contestó, el lead sube a «Atender ahora»** por el mismo camino
+    que el bot cuando deriva: `needs_attention`, `handoff_reason =
+    llamada_perdida`, `handoff_context` («Llamó a la central (anexo 101) el
+    mié 2/12 a las 5:12 p. m. y nadie contestó. Devuélvele la llamada.»),
+    `handoff_at` y `last_interaction_at`. **No cambia su estado**: lo que la
+    asesora registró se conserva y su próxima gestión apaga la atención como
+    siempre. El lead que espera la validación de su Yape conserva su motivo
+    (solo se le deja la nota).
+  - En «Atender ahora» va después de los comprobantes por validar y antes de
+    los demás handoffs (`sortHandoffWithPendingVouchers`); la fila lleva la
+    chapa **«Te devolvió la llamada»** mientras sigue ahí (24 horas, como todo
+    handoff) y la ficha muestra el recuadro «Llamada perdida». En «Por llamar»
+    sube arriba por `needs_attention`.
+  - Si el número no es de ningún lead, no se escribe nada en Leads y la
+    bitácora del aviso dice «sin lead con ese número». La entrante sigue sin
+    ligarse a la fila de `anura_calls` (sin migración).
 
   Cada aviso queda en una bitácora (`anura_webhook_events`): aplicado,
   repetido, ignorado o error, con los teléfonos enmascarados. Guarda 30 días y
@@ -6896,7 +6939,10 @@ ubicación sigue en el detalle.
   motorizado asignado y una fecha pendiente de salida, pertenece a
   **Programados**, aunque no haya llamadas y aún esté en la empresa esperando
   cotejo de oficina. Sin esa combinación, la guía automática por sí sola sigue
-  admitiéndose en Nuevos. Una sugerencia de motorizado no es una asignación,
+  admitiéndose en Nuevos. **Regla vigente (owner, 05-12-2026, ver «Listo para
+  armar es Programados; por llamar es Nuevos»):** ya no hace falta el
+  motorizado. Con día de salida, la guía automática queda en Nuevos solo
+  mientras GF la tenga «por llamar» o no reporte su etapa. Una sugerencia de motorizado no es una asignación,
   y una asignación sin día no inventa una programación.
   Esta asignación no prueba recojo ni salida física y no cambia la custodia.
   Se comprueba el origen
@@ -7844,6 +7890,61 @@ el courier» → «sí, hazlo así». Reemplaza, para la ruta de hoy, la regla d
   `test/lima-daysi.test.ts`, `test/lima-block-details.test.ts` y
   `test/lima-rider-suggest.test.ts`.
 
+**La guía que GF reporta asignada, aunque no llegue el aviso (owner, 05-12-2026).**
+«Estos dos que tienen 32 y 31 pedidos, ¿no deberían estar en Programados?… este
+también de 3 debería estar entre programado y con el courier, pero no en
+nuevos». Ese día 39 guías GF automáticas estaban en Nuevos con el reporte «En GF:
+asignado · falta cotejo de oficina» o «falta que el motorizado lo reciba». La
+regla del 19-11 y la del 27-11 ya las sacaban de Nuevos, pero dependían del aviso
+de GF con el nombre del motorizado, y GF Courier no publicaba avisos desde el
+03-12 a las 10:39 am (su proceso de avisos se cortaba por tiempo en cada pasada;
+el arreglo es de GF Courier). Kapta sí seguía leyendo el estado de cada guía en
+`gf-reconcile`.
+- **La regla.** Si GF reporta la guía viva asignada o cotejada
+  (`reported_status` = `READY_FOR_PICKUP:AWAITING_OFFICE_CHECK` o
+  `READY_FOR_PICKUP:AWAITING_RIDER`, `gfReportsAssigned`), cuenta como asignada
+  aunque Kapta no sepa el motorizado: con el día de la guía hoy va a **Con el
+  courier · Asignado hoy** (la fila dice «Hoy · Asignado», sin nombre); con otro
+  día, a **Programados**. Ya no queda en Nuevos.
+- **Manda el aviso** cuando trae una ruta de hoy en adelante (su motorizado y su
+  día). Un aviso de una ruta que ya pasó no tapa lo que GF reporta hoy.
+- Sin el aviso, el filtro «Motorizado» no encuentra esas filas por nombre.
+- Prueba: `test/repro-lima-asignado-hoy.test.ts`.
+
+**Listo para armar es Programados; por llamar es Nuevos (owner, 05-12-2026).**
+Con la pantalla «Preparación de pedidos» de GF Courier a la vista: «ya cuando
+pasan a "En preparación" en GF pasan a programados. Pero dentro de "por
+preparar", en la subsección de "listos para armar" ya sería en programados,
+pero en "por llamar" sería en "nuevos"». Sustituye la corrección del 18-11-2026
+(«la guía GF creada automáticamente no lo saca de Nuevos»).
+- **La regla.** Una primera salida con guía GF automática y día de salida:
+  - **Programados** si GF la reporta lista para armar (`CREATED:TO_PREPARE`), en
+    preparación (`CREATED:PREPARING`) o armada sin salir (`READY_FOR_PICKUP` y
+    sus etapas: guía impresa, por asignar). Asignada para otro día, también;
+    asignada para la ruta de hoy, Con el courier · Asignado hoy, como antes.
+  - **Nuevos** si GF la tiene «por llamar» (`CREATED:TO_CALL`) o todavía no
+    reporta su etapa: no se supone.
+  `gfReportsScheduled` en `lib/repro-lima-blocks.ts`.
+- **Qué es «por llamar» en GF.** La lista «Por llamar» de su Preparación: el
+  pedido sin confirmar en la zona de un motorizado que sale solo con
+  confirmados. GF no lo arma hasta que la clienta confirme. Desde el 05-12-2026
+  GF lo dice en el estado de la guía (`CREATED:TO_CALL`, «En GF: por llamar»);
+  al confirmar vuelve a «por preparar» y avisa a Kapta.
+- **Lo que no cambia.** Sin día de salida no hay programación: sigue en Nuevos ·
+  Sin día. Con llamadas de gestión, acuerdo, guía manual o guía de otro courier
+  ya salía de Nuevos. La novedad, «Llamar después» y «Por cerrar» siguen
+  mandando. Es una etiqueta de pantalla: no cambia la macroetapa ni
+  `MOM_RESOLUTION_VERSION`.
+- Pruebas: `test/repro-lima-asignado-hoy.test.ts` y `test/lima-daysi.test.ts`.
+
+**El total, a la derecha de la barra del flujo (owner, 05-12-2026).** «Puedes
+poner el botón que dice pedidos de Lima por entregar ahí a la derecha, donde dice
+1135 pedidos… para ir reduciendo el espacio». El botón «N pedidos de Lima por
+entregar» (que también es «Todos») reemplaza al «= N pedidos» del final de la
+barra, dentro del bloque de los ocho pasos, y el aviso del corte pasa junto al
+título «Repro Lima». La fila que ocupaban los dos desaparece. No cambia ninguna
+cuenta. Prueba: `test/repro-lima-blocks.test.ts`.
+
 **Lo que no hace.** No crea la guía de otro courier (Aliclik, Swayp y Axel siguen
 por la Mesa de ruta). No anula una guía asignada a un motorizado. No pide el
 permiso `gf_courier.create_guide` ni `gf_courier.cancel_guide`: lo hace el
@@ -7855,6 +7956,17 @@ Implementación: `lib/repro-lima.ts` (`reproCourierChoices`,
 `gfGuideForAgreement` en `app/dashboard/pedidos/repro-lima/actions.ts` y
 `createGfGuideFor` con `scheduledFor` en `lib/gf-courier-guide.ts`. Pruebas:
 `test/repro-lima-gf-courier.test.ts` y `test/repro-lima-actions.test.ts`.
+
+#### El marcador de la entrega de Lima en Repro Lima (owner, 04-12-2026)
+
+«El equipo de Lima usa básicamente Repro Lima: sería bueno comunicar la métrica
+también en esa pantalla». A la derecha del título (debajo en pantallas
+angostas) va un marcador con la **Entrega** y la **Operación completada** del
+mes, cada una con la del mes anterior al lado, y todo el marcador abre el panel
+«Entrega Lima» con los periodos, el desglose y el mes a mes. Las reglas son las
+de §17.1.1; aquí solo se muestran. Se pide después de cargar la página, para no
+frenarla, y si la lectura falla no se muestra nada: el resto de Repro Lima
+sigue igual. En «Reintentos Aliclik» solo (`repro_lima.retries`) no aparece.
 
 #### Almacén: «Reintentos por salir» (fase 1, entrega 1c, 13-10-2026)
 
@@ -9074,12 +9186,42 @@ La regla vive en `lib/reproprovincia.ts` y la leen igual el estado del pedido
     entregar, entonces debe quedar liberado para que lo tome otro motorizado o
     courier»). Ese día eran 6 pedidos (1 de Lima, 5 de Provincia); se
     recalcularon tocando su guía, sin subir la versión del MOM.
-  - **Solo el rechazo.** La recuperación por WhatsApp, el agente de voz y el
-    reintento automático de Lima ya excluyen el rechazo en la puerta, así que
-    abrir la ventana antes no hace que nadie llame ni cree una guía sola. «No
-    contestó» y «cancelado» que vuelven siguen esperando la anulación: abrirlos
-    antes haría que el agente de voz los llamara antes, y eso lo decide el
-    owner (pendiente).
+  - **Solo el rechazo, salvo en Lima.** La recuperación por WhatsApp, el agente
+    de voz y el reintento automático de Lima ya excluyen el rechazo en la
+    puerta, así que abrir la ventana antes no hace que nadie llame ni cree una
+    guía sola. En Provincia, «no contestó» y «cancelado» que vuelven siguen
+    esperando la anulación.
+  - **En Lima, «no contestó» y «cancelado» que vuelven también entran sin
+    esperar la anulación (owner, 02-12-2026: «Aplícalo solo a Lima»).**
+    #KP143496: Aliclik reportó `NOT_RESPOND · STORE_CENTRAL` el 01-12, la guía
+    seguía `pendiente` y el pedido «En tránsito», y Repro Lima respondía «La guía
+    de Aliclik sigue viva: la trabaja ese courier» al elegir otro courier
+    (owner: «¿por qué no me deja reprogramar con otro courier? si ya Aliclik lo
+    marcó como no responde»). Chocaba con la salida activa del 23-11-2026 (§4):
+    «si ya reportaron que el cliente no contesta… ya no es activa». Ahora un
+    fallo definitivo de Aliclik (`NOT_RESPOND`, `CANCEL`, `ANNULLED`) con el
+    paquete de vuelta (`TO_RETURN`) o en su almacén central (`STORE_CENTRAL`)
+    cuenta como el rechazo que vuelve **solo si el pedido es de Lima**
+    (`aliclikNoEntregaVuelveLima`, lib/reproprovincia.ts): pasa a **«Por
+    reprogramar Lima»**, Repro Lima deja acordar otro courier y Grupo GF lo
+    puede tomar. «No contestó» con el paquete todavía en el motorizado
+    (`NOT_RESPOND · PICKED`) no entra: puede volver a intentarlo.
+    - **La operación la decide el Master** (`classifyOperation`) y la reciben
+      el estado y la macroetapa por igual (`recoveryOperation`); Envíos usa la
+      operación de la fila del Master. Repro Lima, la cola de Grupo GF y sus
+      reintentos solo trabajan Lima y leen la regla con
+      `guideFailedAfterDispatchLima`. El agente de voz no pasa operación: sigue
+      como antes.
+    - **Lo que se enciende antes**, de forma deliberada: la cadena «Reintentos
+      Aliclik» (AUTOECOM → ALIDRIVER, §9.5) ve el «no contesta» de AUTOECOM
+      sin esperar la anulación, dentro de sus 10 días, y la ventana de 21 días
+      no vence mientras Aliclik no cierre la guía (AUTOECOM reprograma la misma
+      caja durante semanas: #KP143496 salió el 01-11). No es un rechazo en la
+      puerta (`doorRejection` sigue en falso).
+    - Medido el 02-12-2026: 11 pedidos de Lima así (todos `NOT_RESPOND ·
+      STORE_CENTRAL`); en Provincia quedan esperando 109. Los 11 se
+      recalcularon marcando su fila del Master como desfasada, sin subir la
+      versión del MOM.
   - **La ventana no vence mientras Aliclik no cierre la guía.** Se ancla en la
     salida, como Tanders, para que los días en la etapa no vuelvan a cero en
     cada pasada del barrido; pero en Provincia son 7 días que una salida de hace
@@ -9733,8 +9875,9 @@ la respuesta del cliente. Y le debe avisar a quien lo agendó en un popup».
   es lo mismo de la 0322: solo `last_inbound_at`.
 - **El aviso.** A quien agendó le sale un aviso flotante en cualquier pantalla
   de Kapta, «Tu cliente respondió», con la hora agendada, la cuenta atrás de sus
-  10 minutos y «Abrir lead» (`components/callback-return-alerts.tsx`, lee
-  `listCallbackReturns` cada 15 s con la pestaña visible). No sale si ya abrió
+  10 minutos y «Abrir lead» (`components/callback-return-alerts.tsx`, lee cada
+  15 s con la pestaña visible; desde el 02-12-2026 en la misma lectura que el
+  aviso de Yapes, `listAdvisorAlerts`, una vuelta por pestaña para los dos). No sale si ya abrió
   el lead después del mensaje. «Más tarde» lo oculta hasta el siguiente mensaje.
   Con el reparto por bloques apagado no hay apartado: el aviso lo dice.
 - Una llamada guardada después de agendar **no borra la cita**: la fecha queda en
@@ -9884,20 +10027,27 @@ la mitad de veces.
     propia, siguen trayendo la cola entera; y aunque todo cuadre, se recarga
     entera cada 30 minutos (`LEADS_FULL_REFRESH_MS`). Más de 2.500 cambios o una
     base de más de dos horas: la entera.
-  - Desde el 2-12-2026, la prueba también reconstruye las altas y bajas por
-    reparto y por borrado. El navegador manda huellas de los ids visibles y el
-    servidor devuelve las filas actuales de los grupos que cambiaron. Si la
-    versión de una ficha cambia durante la lectura, o el total visible o el
-    subtotal de «Por llamar» difieren de sus contadores, se pide la cola entera.
-    La medición indica si ambas lecturas tuvieron la misma firma y las mismas
-    versiones visibles (`sameSnapshot`).
-  - **Sale en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
-    sigue recargando entera, como antes, y después de cada recarga el navegador
-    arma la parcial por detrás, la compara con la entera y deja `leads:delta`
-    (solo cuentas, códigos y nombres de columnas). Se enciende («activo») en un
-    cambio aparte, después de un día en sombra sin diferencias. Encendida, el
-    aviso de «Pago diferencia» del menú se refrescaría en Leads cada 30 minutos
-    en vez de cada 5, como en las demás pantallas.
+  - **Salió en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
+    siguió recargando entera y, después de cada recarga, el navegador armaba la
+    parcial por detrás, la comparaba con la entera y dejaba `leads:delta`
+    (solo cuentas, códigos y nombres de columnas). La regla era encenderla
+    después de un día en sombra sin diferencias.
+  - **Encendida el 03-12-2026 (owner: «Encenderla»)**, ante la base saturada del
+    02-12. En cinco días de sombra, de 4.296 parciales el 99,65 % salió idéntica a
+    la entera, sin leads con versión vieja, de más ni en otro orden. De las 15
+    diferencias, 9 fueron por el catálogo de productos (encendida, un catálogo
+    distinto fuerza la entera) y 3 por leads que el reparto ocultó entre las dos
+    lecturas (encendida, los atrapa la huella). Las otras 3, un campo distinto en
+    la misma versión, quedan sin explicar; la recarga entera de cada 30 minutos
+    las corrige. Ningún día salió limpio: se encendió por decisión del owner.
+    Encendida, el aviso de «Pago diferencia» del menú se refresca en Leads cada
+    30 minutos en vez de cada 5, como en las demás pantallas. La línea
+    `leads:delta` sigue: dice si cada recarga salió parcial o entera, y por qué.
+  - Si la cola parcial difiere de la huella del servidor, el navegador pide una
+    sola reconciliación de las altas y bajas por reparto o borrado. El servidor
+    relee los grupos de ids visibles que cambiaron. Si persiste la diferencia,
+    si la versión cambia durante la lectura o si difieren los conteos visibles,
+    el tablero vuelve a pedir la cola entera.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y
@@ -15259,9 +15409,9 @@ registra en cada evento.
 
   | Rol | Qué trae |
   | --- | --- |
-  | Asesora | Gestionar pedidos, subir comprobantes, ver la clave de recojo (con el cobro completo, o con la excepción por descuento, §12), crear guías de Aliclik, Tanders y Shalom, crear pedidos en la tienda (Shopify o WooCommerce según `stores.platform`, §38.12), responder novedades de Swayp, escribir a clientas con devolución, reprogramar entregas en Lima (§9.5), recibir devoluciones |
+  | Asesora | Gestionar pedidos, subir comprobantes, ver la clave de recojo (con el cobro completo, o con la excepción por descuento, §12), crear guías de Aliclik, Tanders y Shalom, crear y anular guías de GF Courier, crear pedidos en la tienda (Shopify o WooCommerce según `stores.platform`, §38.12), responder novedades de Swayp, escribir a clientas con devolución, reprogramar entregas en Lima (§9.5), recibir devoluciones |
   | Almacén | Gestionar pedidos, preparar paquetes, recibir devoluciones, reingresar al inventario |
-  | Despacho y Grupo GF | Gestionar pedidos, despachar, entregar la caja al motorizado, armar rutas, reportar entregas por un motorizado, subir reportes de couriers, manejar stock de Swayp y Fénix, preparar paquetes, crear guías, recibir devoluciones |
+  | Despacho y Grupo GF | Gestionar pedidos, despachar, entregar la caja al motorizado, armar rutas, reportar entregas por un motorizado, subir reportes de couriers, manejar stock de Swayp y Fénix, preparar paquetes, crear guías (y anular las de GF Courier), recibir devoluciones |
   | Liquidaciones | Gestionar pedidos, subir y cerrar liquidaciones de motorizados, cuadrar hojas de couriers, conciliar el dinero del pedido |
   | Cobranza | Gestionar pedidos, subir comprobantes, ver y registrar claves de recojo, aprobar cobros de Tanders rechazados |
   | Supervisión | Gestionar pedidos, registrar la devolución de pedidos cerrados, cerrar o reabrir el expediente de cierre, anular guías de Aliclik, recibir devoluciones, reingresar al inventario, ver reportes del negocio (el estado a mano, no: es de admin) |
@@ -15718,7 +15868,7 @@ punto y medio de diferencia en Provincia).
 | Confirmación Provincia COD | Pedidos Shopify creados en la ventana cuya cobertura actual es Provincia COD | Pedido que actualmente conserva evidencia de confirmación: evento `confirmed`, `guide_registered` o `label_generated`, cualquier salida registrada (despachada o no), o macroetapa ya en Preparación, Por despachar, En curso o Por cerrar. Un pedido anulado antes de confirmarse no cuenta |
 | Adelanto de Agencia | Pedidos Shopify creados en la ventana cuya cobertura actual es Agencia | Pagos actualmente validados que acumulan al menos S/ 20 para el pedido |
 | Entrega Aliclik | Salidas Aliclik despachadas dentro de la ventana | Salidas de esa cohorte cuyo resultado actual es Entregado |
-| Entrega Lima total | Pedidos Lima con al menos una salida despachada dentro de la ventana (ver «qué es despachada» abajo: para Lima, el escaneo «listo despacho») | Pedidos de esa cohorte con al menos una de esas salidas Entregada |
+| Entrega Lima total | Pedidos Lima con al menos una salida despachada dentro de la ventana (ver «qué es despachada» abajo: para Lima, el escaneo «listo despacho») | Pedidos de esa cohorte entregados: lo dice una de esas salidas, el reporte del motorizado o el Master (§17.1.1, desde el 04-12-2026; antes, solo la salida) |
 | Pago completo de Agencia | Pedidos con guía Shalom u Olva **creada** dentro de la ventana | Pedidos de esa cohorte cuyos pagos actualmente validados cubren el total Shopify, se hayan cobrado cuando se hayan cobrado |
 
 **Qué es «despachada» depende del courier.** `dispatched_at` en la salida solo
@@ -15882,6 +16032,184 @@ Alertas críticas iniciales:
 2. Liquidación vencida.
 3. Manifiesto incompleto.
 4. Pedido sin movimiento por 60 días, salvo reprogramación explícita.
+
+### 17.1.1 Entrega Lima: qué cuenta como entregado, el desglose y la «Operación completada» (owner, 04-12-2026)
+
+El owner, mirando noviembre en el Consolidado: «¿Entrega Lima total es realmente
+33,3 %? ¿o hay pedidos marcados como entregados que no se están contando?». Los
+había. El indicador contaba un pedido solo si su **salida** decía «entregado», y
+el reparto propio y GF Courier dejan la salida en «pendiente» hasta que la ruta
+se liquida. Medido el 04-12-2026 sobre los 4.322 pedidos de Lima que salieron en
+noviembre:
+
+| | Pedidos |
+| --- | --- |
+| Con la salida entregada (lo único que contaba) | 1.438 |
+| El motorizado reportó la entrega y falta validar el cierre | 805 |
+| Entregado en el Master, la salida sin actualizar | 91 |
+| **Entregados** | **2.334 (54,0 %)** |
+
+**Qué cuenta como entregado** (`limaDeliveredBy`, `lib/lima-delivery.ts`). Un
+pedido de la cohorte está entregado si lo dice cualquiera de estos tres
+registros, en este orden:
+
+1. **La salida:** alguna de sus salidas despachadas en la ventana figura
+   «entregado» (la regla de siempre).
+2. **El motorizado:** el pedido sigue «en proceso» y el Master lo tiene en Por
+   cerrar › «Validación de cierre pendiente», que es donde lo deja el reporte de
+   entrega del motorizado (§29.13) hasta que se liquida. Con el pedido ya
+   anulado, devuelto o entregado esa subetapa es otra cosa —una reapertura, un
+   terminal sin su cierre— y no cuenta como reporte.
+3. **El Master:** su estado general es «entregado» o tiene fecha de entrega
+   (el cuaderno, los lotes, el reporte de Urpi: §17.1, «Entregas registradas a
+   mano»).
+
+Solo cambia cómo se **lee**: nada se liquida, se cierra ni se corrige desde el
+indicador. Las entregas que reportó el motorizado siguen esperando su
+validación de cierre, y esa cola sigue siendo trabajo pendiente.
+
+**La cohorte no cambia.** Sigue siendo «pedidos de Lima con al menos una salida
+despachada en la ventana» (§17.1), deduplicada por pedido: en pantalla, los
+**despachados**. Incluye los pedidos que se armaron («listo despacho») y se
+anularon antes de salir del almacén. El owner pidió sacarlos del denominador
+«como métrica adicional»: es la **Entrega en ruta**, más abajo. «Entrega Lima
+total» sigue contando sobre todo lo despachado.
+
+**El desglose: un pedido, un resultado** (`limaOrderOutcome`). Cada pedido de la
+cohorte cae en uno solo de cuatro, y los cuatro suman la cohorte:
+
+| Resultado | Regla |
+| --- | --- |
+| Entregados | Lo de arriba. Una entrega registrada manda sobre el estado de después: un entregado que luego se anuló o devolvió, se entregó |
+| Devueltos | Sin entrega, y el estado general del Master es «devuelto» |
+| Anulados sin entrega | Sin entrega, y el estado general es «anulado» |
+| En proceso | Todo lo demás: sigue abierto (en tránsito, en reparto, por reprogramar…) |
+
+Debajo de «Entregados» el panel dice qué registro lo afirma (los tres de
+arriba); debajo de los otros tres, en qué subetapa del Master están los pedidos,
+de más a menos (las cinco primeras y «Otras subetapas»).
+
+**Tres tasas.**
+
+- **Entrega** = entregados ÷ todo lo despachado. Es «Entrega Lima total».
+- **Entrega en ruta** = entregados ÷ (despachados − anulados que nunca
+  salieron). Métrica adicional (owner, 04-12-2026: «saca del denominador los
+  anulados que nunca salieron»). Noviembre: 2.334 ÷ (4.322 − 251) = 57,3 %.
+  Solo va en el panel; ver «Los anulados que nunca salieron».
+- **Operación completada** = entregados ÷ (entregados + anulados sin entrega).
+  La definió el owner. No cuenta lo que sigue en proceso ni los devueltos: por
+  eso sirve para leer un periodo con hoy dentro contra uno cerrado, donde la
+  entrega a secas todavía es baja porque parte de lo que salió sigue en
+  reparto. Noviembre: 2.334 ÷ 3.689 = 63,3 %.
+
+Un universo vacío es «Sin datos», nunca 0 %.
+
+**Los anulados que nunca salieron** (`lima_order_never_left`, migración 0365).
+Un anulado sin entrega «nunca salió» si no tiene NINGUNA señal de haber salido
+del almacén:
+
+- sin «Salió con» en el Master (`dispatched_with`, §9.3);
+- ninguna de sus salidas con despacho, custodia entregada ni retorno
+  (`dispatched_at`, `custody_transferred_at`, `returned_at`);
+- y ningún motorizado dijo «Lo llevo», reportó su parada ni devolvió la caja
+  (`pickup_checked`, `stop_reported`, `returned_to_office`).
+
+Es por pedido, no por ventana: uno que salió en octubre, volvió, se armó otra
+vez en noviembre y se anuló sin salir cuenta como «salió». Medido el 04-12-2026
+sobre los 1.355 anulados de noviembre: 251 nunca salieron (todos «Anulado y
+cerrado»); otros 40 tampoco tenían «Salió con» ni señal en la salida, pero sí
+el reporte «no entregado» del motorizado, y cuentan como que salieron. El panel
+lo dice bajo «Anulados sin entrega»: «251 nunca salieron del almacén · 1.104
+salieron a ruta y no se entregaron».
+
+**Desde cuándo se puede saber** (`LIMA_ROUTE_SIGNAL_SINCE`, 05-10-2026). «Salió
+con», la custodia y el reporte del motorizado empezaron a registrarse de verdad
+la semana del 5 de octubre de 2026. Medido sobre los pedidos de Lima
+ENTREGADOS —que salieron seguro—, por semana de despacho:
+
+| Semana del | Entregados | Sin ninguna señal de haber salido |
+| --- | --- | --- |
+| 31-08 | 356 | 70 |
+| 07-09 | 611 | 39 |
+| 14-09 | 421 | 146 |
+| 21-09 | 382 | 214 |
+| 28-09 | 244 | 67 |
+| 05-10 | 105 | 1 |
+| 12-10 | 169 | 1 |
+| 19-10 | 176 | 10 |
+| 26-10 en adelante | 122 a 519 | 0 o 1 |
+
+Antes del 5 de octubre «sin señal» no quiere decir «no salió»: septiembre daría
+693 anulados «que nunca salieron» de 991 y una entrega en ruta de 81,6 % que no
+existió. Por eso **una ventana entera anterior al 05-10-2026 no lleva «Entrega
+en ruta»** (se muestra «Sin datos» con el motivo).
+
+**Una ventana que cruza ese día descuenta solo lo comprobable** (owner,
+04-12-2026: «pon octubre con 63,3 %»). Octubre de 2026 tiene cuatro días
+anteriores al registro. De sus 252 anulados sin señal de haber salido, 36
+tuvieron un despacho del 1 al 4: de esos no se puede saber. El dato firme
+descuenta solo los otros 216 y deja los 36 en el denominador, como hace la
+entrega a secas: 1.973 ÷ (3.335 − 216) = **63,3 %**. Contarlos todos daría
+64,0 %, que no se puede probar; el valor real está entre los dos, y se muestra
+el piso. Para saber cuáles son, la lectura pide además el tramo de antes del
+corte (`limaRouteProbeWindows`: `month_2:antes`, del 1 al 4 de octubre) y resta
+sus «nunca salieron» (`routePartial`). La pantalla lo dice: «sin 216 anulados
+que nunca salieron, contados desde el 5 de octubre». No hizo falta otra
+migración: es una ventana más en la misma consulta. Desde febrero de 2027
+ninguna fila de «Mes a mes» cruza el corte.
+
+**El listado de un resultado en el Master** (owner, 04-12-2026: «a los en
+proceso y a los devueltos, un botón que me lleve a ese listado»). En el panel,
+«Ver listado» junto a En proceso y Devueltos, y sus cifras de «Mes a mes», abren
+el Master en Todas las etapas con esos mismos pedidos
+(`?lima_entrega=en_proceso&lef=2026-11-01&let=2026-12-01`: el resultado y los
+días de Lima, el último excluido, 31 como mucho). Un aviso dice qué cohorte es
+y permite quitarla. Como la lista de Agencia (§17.1), la lista, los contadores
+de etapas, la paginación y el Excel leen la misma fuente
+(`order_master_lima_delivery`, 0365, bajo RLS) y los demás filtros del Master se
+aplican encima. Es el complemento exacto de la cifra: no se excluye nada por
+fuera de la regla. Un fallo de lectura se muestra como error, nunca como lista
+vacía ni como el Master entero. Abrirla no modifica nada. La función acepta los
+cuatro resultados; el panel enlaza los dos que el owner pidió.
+
+**El panel «Entrega Lima»** (`components/lima-delivery.tsx`). Lo abren «Ver
+detalle» en la celda «Entrega Lima total» del Consolidado —que además dice la
+operación completada del periodo elegido— y el marcador de la cabecera de Repro
+Lima (§9.5), que muestra la entrega y la operación completada del mes con las
+del mes anterior al lado. Es de lectura. Sus ventanas, en días de Lima
+(`limaDeliveryPeriods`):
+
+- **Este mes** (del 1 a hoy) y **Mes anterior** (entero).
+- **Últimos 7 días** y **Últimos 15 días**, con hoy dentro, como «7 días» del
+  Consolidado.
+- **Semana pasada:** de lunes a domingo, la anterior a la de hoy.
+- **Los dos meses de antes**, por su nombre. Con ellos, «Mes a mes» enseña los
+  tres últimos meses cerrados y el mes en curso.
+
+Las mismas reglas de madurez de §17.1: una ventana con hoy dentro tiene pedidos
+todavía en reparto y su entrega sube con los días; el panel lo dice.
+
+**Quién lo ve.** Quien ve el Consolidado (ni solo vendedora ni solo motorizado)
+y quien trabaja Repro Lima (`repro_lima.manage`), siempre sobre sus tiendas. En
+«Reintentos Aliclik» solo (`repro_lima.retries`) el marcador no aparece.
+
+**La lectura** (`lima_delivery_facts`, migraciones 0364 y 0365;
+`lib/lima-delivery-access.ts`; `GET /api/dashboard/entrega-lima`). Una sola
+consulta devuelve, por ventana, los pedidos de la cohorte agrupados por los
+hechos que la regla necesita (si alguna de sus salidas de la ventana figura
+entregada, estado general, si tiene fecha de entrega, macroetapa y subetapa) y,
+desde la 0365, si un anulado sin entrega nunca salió. Para el panel la regla
+vive en el código y la función solo cuenta. El listado del Master se pagina en
+la base y por eso la repite ahí (`lima_delivery_outcome`, 0365): es la misma, en
+el mismo orden, y `test/lima-delivery.test.ts` las compara caso por caso. Todo
+es `security invoker`: las políticas de `shipments`, `order_master` y
+`order_events` deciden qué tiendas ve cada quien. Sin la 0365 la lectura no trae
+esa marca: el panel no muestra «Entrega en ruta» ni los enlaces a listados, y
+lo demás sigue igual. El
+indicador del Consolidado no depende de ella: aplica la misma regla a los
+pedidos y salidas que ya leía. Si la lectura del panel falla, el panel lo dice
+y ofrece reintentar, y el marcador de Repro Lima no se muestra; ninguna de las
+dos pantallas deja de funcionar.
 
 ### 17.2 LTV : CPA (13-10-2026)
 
@@ -16255,6 +16583,15 @@ cualquier canal y tienda, sin las anuladas (`getSalesProductOrders` en
 completa**, de más a menos unidades, por SKU o por título sin SKU. El panel
 dice «Todas las ventas». Prueba: `test/executive-products-all.test.ts`.
 
+**La cifra grande es el total de unidades (04-12-2026).** El owner: «me
+confunde que diga en grande la cantidad de unidades vendidas el primer
+producto». La tarjeta mostraba en grande las unidades del más vendido (115 u
+de Nattokinase el 03-12) y su nombre debajo. Ahora la cifra grande es la suma
+de las unidades de todos los productos del periodo (`soldUnits` en
+`lib/metrics.ts`), con «unidades vendidas, de N productos» debajo. El más
+vendido sigue en la primera de las tres barras, con sus unidades. Si la tarjeta
+vuelve a los pedidos del bot (§17.4.2), dice «unidades vendidas por el bot».
+
 **Las variantes debajo de cada producto (31-10-2026).** El owner: «Quiero
 saber qué variantes se venden en Productos. Muestras el nombre del producto,
 pero no muestras la variante». Al agrupar por SKU, las tallas de un mismo
@@ -16340,7 +16677,7 @@ cruzar el borde de una página. Ahora lee cada tienda por cursor
 (`created_at DESC, id DESC`, como los leads y las conversaciones) y, si una
 página falla o una tienda llega al tope de 50.000 pedidos, «Productos» y
 «Patrón de horas» vuelven a los pedidos del bot y lo dicen («Pedidos del bot»,
-«el más vendido por el bot»): nunca una cifra a medias con el nombre de todas.
+«unidades vendidas por el bot»): nunca una cifra a medias con el nombre de todas.
 
 Prueba: `test/consolidado-toda-la-tienda.test.ts` y
 `test/sales-product-orders.test.ts`.
@@ -21583,6 +21920,12 @@ interruptor «Agotado» de los productos sin conteo) y los montos.
   `gf_order_requests_key_uniq` y lo decía como «en curso». Si GF vuelve a rechazarla, se ve su motivo.
 - `external_id` es el nombre del pedido; una salida posterior lleva `-S2`, `-S3`…
 - Anular (`gf_courier.cancel_guide`): GF solo anula antes de preparar, sin costo; después responde con el estado.
+- **Quién anula (owner, 04-12-2026, #KP211071 y #KP211068: «¿por qué a Diana no le deja?»).** Anular va con crear:
+  `gf_courier.cancel_guide` lo traen los mismos que `gf_courier.create_guide` —Asesora, Despacho y Grupo GF y la
+  vendedora sin roles—, además de owner y admin. Antes solo owner y admin lo tenían: la nota de despliegue de GF por
+  API ya decía que iba «con los roles que ya crean guías de Aliclik», pero el código solo agregó crear. Sin el
+  permiso no se veía «Anular guía GF» en «Salidas y guías» y la Mesa de ruta solo decía «Ya tiene salida activa».
+  Lo fija `test/permissions.test.ts`.
 
 **En la Mesa de ruta (owner, 15-11-2026: «debería estar ahí, junto a todas las opciones logísticas»).** GF Courier
 es una opción más del plan de rutas (`lib/order-route-plan.ts`, `RouteKey = "gf_courier"`), no un panel aparte: el
@@ -21797,10 +22140,30 @@ guía automática— usa el **día del acuerdo** del caso abierto de Repro Lima 
 de reparto. Orden: el día pedido explícitamente; si no, la salida programada vigente; si no, el acuerdo abierto con
 GF Courier cuyo día no pasó; si no, el día que decida GF.
 
+**Hoy no se le pide a GF: decide su corte (owner, 05-12-2026, #KP211416: «entiendo que pasó la hora, pero igual se
+debería de crear para la siguiente fecha disponible. Ya, luego si lo quiero sacar hoy, dentro de GF lo jalo a hoy»).**
+Si el día que toca según ese orden es **hoy** (Lima), Kapta crea la guía **sin `scheduled_date`** (`gfRequestedDay`,
+`lib/gf-courier-order.ts`). GF la deja para hoy si llega antes de su corte; si llega después, para el siguiente día de
+reparto (de lunes a sábado; el domingo, el lunes). Antes Kapta pedía hoy y, pasado el corte, GF respondía
+`CUTOFF_EXCEEDED` («Pasó el corte de hoy; solicita otra fecha o coordina una excepción con Despacho.»): la Mesa de ruta,
+la guía automática y Repro Lima se quedaban sin guía. Reglas:
+- Un día que viene se sigue pidiendo tal cual; un día que ya pasó, tampoco se pide.
+- La guía nace «Confirmada» igual que antes: `gfGuideConfirmed` mira el día que tocaba, aunque sea hoy y no se pida.
+- Si GF la dejó para otro día, el aviso de la Mesa de ruta lo dice (`gfNextDayNote`): «Pasó el corte de hoy en GF: sale
+  el lun 07/12. Si tiene que salir hoy, pásala a hoy desde GF (Cambiar fecha).» El domingo: «GF no reparte los
+  domingos: sale el lun 07/12.»
+- Sacarla hoy es de GF: en su «Cambiar fecha», pasar un pedido a hoy fuera del corte lo hace un administrador
+  (`SAME_DAY_ADMIN_ONLY`). Kapta recibe el cambio de fecha como cualquier otro.
+- Sin `scheduled_date`, la Agenda de Repro Lima lee el día que GF devolvió (`estimated_delivery_date`, `gfGuideDay`).
+- La simulación de GF Courier arma el día igual.
+
 , `X-GF-Signature` sobre el cuerpo crudo, ±5 min,
 `X-GF-Event-Id` único en `gf_webhook_events`) solo dispara una relectura de `GET /v1/orders/{guía}`; se aplica el estado
 actual con las mismas guardas que Aliclik (precedencia, intento fallido, sello único de devolución, preparación y
 custodia monotónicas). El cron `gf-reconcile` (cada 20 min) relee las guías vivas y resuelve las intenciones huérfanas.
+Desde el 03-12-2026 las relee de a 4, empezando por las que llevan más tiempo sin cambiar, y deja de empezar lecturas
+nuevas a los 200 s: con 666 guías vivas, leerlas de a una pasaba sus 5 minutos y Vercel la cortaba en cada vuelta
+(lo que no alcanza va primero en la siguiente). No crea guías: eso es `gf-auto-guide`.
 
 | GF | Salida en Kapta |
 | --- | --- |
@@ -21852,11 +22215,18 @@ guía GF que GF todavía no asignó.
   - el pedido está en Preparación · Por generar rótulo (`preparacion` / `por_generar_rotulo` en `order_master`);
   - la operación es Lima (`classifyOperation`);
   - `dispatch_scheduled_on` no tiene fecha, es hoy (Lima) o un día que viene: la guía va con ese día
-    (`scheduled_date`, como en Repro Lima);
+    (`scheduled_date`, como en Repro Lima). Hoy no se pide: decide el corte de GF y, pasado el corte, sale el siguiente
+    día de reparto (05-12-2026, #KP211416; «Hoy no se le pide a GF», arriba);
   - no tiene guía viva de ningún courier;
   - no es un acompañante vinculado a la caja de otro pedido (§32). Cuenta aunque la caja ya no preste su estado: para
     darle guía propia hay que desvincularlo antes (§32.1, reglas 8 y 9);
-  - no tiene un acuerdo de Repro Lima con la clienta (abajo, «GF Courier en los acuerdos de Repro Lima»).
+  - no tiene un acuerdo de Repro Lima con la clienta (abajo, «GF Courier en los acuerdos de Repro Lima»);
+  - la tienda no lo cambió en los últimos 15 minutos (`GF_AUTO_QUIET_MINUTES`; owner, 03-12-2026, #KP210502). Cuenta
+    el último cambio de la tienda (`orders.updated_at`, o su creación). Mientras tanto la pasada lo deja
+    (`esperando_cambios`: «La tienda lo cambió hace 7 min: la guía sale cuando lleve 15 min sin cambios.»). No es un
+    fallo ni un intento, y la pasada siguiente lo vuelve a mirar. Por qué: la pasada lo tomaba a los 2 o 3 minutos de
+    entrar, mientras la asesora todavía le agregaba productos, y Kapta no corrige después una guía ya creada. A
+    #KP210502 la guía le llegó con S/ 149 y el pedido terminó en S/ 350.
 - **Qué no entra.** No entran:
   - Agencia ni Provincia;
   - lo programado para un día que ya pasó (la chapa roja «no salió» es para una persona; `gfAutoSkip` →
@@ -21911,6 +22281,23 @@ guía GF que GF todavía no asignó.
     tienda con GF Courier por API y su token. Si eso falta después, el panel dice «Está en Activo, pero no corre».
 - **`?dry=1`.** El cron dice qué haría cada organización con GF Courier, esté como esté y a cualquier hora, sin crear,
   sin escribir y sin avisar.
+
+**Guía GF distinta del pedido (owner, 03-12-2026, #KP210502).** «¿Por qué sale cobrar 149 soles si es 350 soles?». Kapta
+manda el monto y los productos al crear la guía y no los vuelve a mandar. Si la tienda cambia el pedido después, la guía
+de GF se queda con lo de antes. En las dos semanas anteriores pasó en 10 pedidos: en 4 entregados se cobró solo lo de la
+guía, y a algunas cajas les faltaba un producto.
+
+- **La ficha lo avisa**, arriba y sin «x», mientras la guía GF siga viva (`pendiente` o `en_ruta`, sin devolución):
+  «GF Courier cobrará S/ 149.00, pero hoy hay que cobrar S/ 350.00.», y «Además, la guía no lleva: …» con los
+  productos o unidades que faltan. Dice qué hacer: mientras la caja siga en el almacén de GF, administración de GF puede
+  editarla (monto y productos); si ya salió, avisarle al motorizado.
+- **Cómo se compara** (`gfGuideMismatch`, lib/gf-courier-order.ts): lo que GF cobra es `payment.amount_to_collect` de
+  la guía creada (`gf_order_requests`, `sent`). Lo que hay que cobrar hoy es el total menos los adelantos validados, o 0
+  si se pagó en la web, la misma cuenta que al crear la guía. Los productos se comparan por SKU y unidades (la guía puede
+  llevar un SKU en dos líneas). Un adelanto validado después de la guía también cuenta: GF cobraría de más.
+- **No avisa** sin guía GF viva, ni si no puede leer la guía, el pedido o sus pagos: mejor no avisar que avisar mal.
+- **Qué no hace.** No cambia la guía en GF: GF deja editar el monto y los productos de un pedido solo mientras la caja
+  está en su almacén, y con la guía ya impresa lo hace su administración.
 
 Migración `0345_gf_auto_guide.sql` (`gf_auto_guide_settings`, `gf_auto_guide_log`). Código: `lib/gf-auto-guide.ts`
 (regla pura), `lib/gf-auto-guide-server.ts` (la pasada y la vista del panel) y `app/api/cron/gf-auto-guide/route.ts`.
@@ -21974,7 +22361,8 @@ Courier:
 - **La hoja.** En una tienda con GF Courier por API, la hoja de Repro Lima ofrece GF Courier primero y por defecto, sin
   Grupo GF, igual que la Mesa de ruta. El acuerdo guarda `gf_courier` (0347).
 - **La guía del día acordado.** Al guardar el acuerdo, Kapta crea la guía con `createGfGuideFor`. Su `scheduledFor`
-  (el día acordado) se manda como `scheduled_date` y manda sobre `dispatch_scheduled_on`. El hecho `guide_registered`
+  (el día acordado) se manda como `scheduled_date` y manda sobre `dispatch_scheduled_on`. Un acuerdo para hoy va sin
+  `scheduled_date`: decide el corte de GF (05-12-2026, #KP211416). El hecho `guide_registered`
   lleva el actor real, el motivo «Repro Lima: acuerdo con la clienta para el lun 16/11» y el `scheduled_date`.
 - **La guía viva.** Sin asignar (`pendiente`), Kapta la anula primero con `cancelGfGuideFor` («Nuevo acuerdo en Repro
   Lima») y después crea la nueva. Asignada (`en_ruta`), no se crea otra y se dice. Mover el acuerdo de día hace lo
@@ -22000,7 +22388,8 @@ would_create, destination:{ubigeo, district, taken_from_address}}` o el mismo er
 - **El cuerpo.** El mismo de `createGfGuideFor`: las mismas lecturas, `buildGfOrderInput` y el mismo día programado
   (`lib/gf-courier-simulate-server.ts`; `test/gf-courier-simulation.test.ts` vigila que no se separen). Dos cambios:
   si el pedido ya tuvo guía en GF, el `external_id` lleva **«-SIM»** (para que GF no responda `DUPLICATE_ORDER`), y un
-  `scheduled_date` **pasado no se manda** (GF elige el próximo día de reparto). Lo que Kapta no llega a armar (falta
+  `scheduled_date` **pasado no se manda** (GF elige el próximo día de reparto). Hoy tampoco, igual que al crear
+  (`gfRequestedDay`, 05-12-2026). Lo que Kapta no llega a armar (falta
   el nombre, el teléfono, un SKU…) se cuenta como error «Kapta no arma el cuerpo», con el motivo.
 - **Ritmo.** 4 llamadas por segundo como máximo (GF permite 300 por minuto por clave), en pasadas de 120 pedidos.
 - **El resumen** (en la pantalla, con «Copiar resumen»): revisados, válidos y con error; por tienda; errores agrupados

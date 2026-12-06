@@ -678,6 +678,10 @@ const ROLE_PERMISSIONS: Record<string, readonly Permission[]> = {
     "shalom.reveal_pickup_key",
     "aliclik.create_guide",
     "gf_courier.create_guide",
+    // Quien crea la guía de GF también la anula (owner, 04-12-2026, #KP211071 y
+    // #KP211068: Diana no podía). GF solo anula sin costo antes de preparar; si
+    // ya la preparó, la anulación queda pedida y GF la confirma. MOM §29.17.
+    "gf_courier.cancel_guide",
     "tanders.create_guide",
     "shalom.create_guide",
     // Gestionar la novedad es gestión de venta: la misma persona que llamaría a
@@ -735,6 +739,7 @@ export const FUNCTIONAL_ROLES = [
       "shalom.reveal_pickup_key",
       "aliclik.create_guide",
       "gf_courier.create_guide",
+      "gf_courier.cancel_guide",
       "tanders.create_guide",
       "shalom.create_guide",
       "swayp.solve_novelty",
@@ -777,6 +782,7 @@ export const FUNCTIONAL_ROLES = [
       "closure.return",
       "aliclik.create_guide",
       "gf_courier.create_guide",
+      "gf_courier.cancel_guide",
       "tanders.create_guide",
       "shalom.create_guide",
     ],

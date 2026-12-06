@@ -26,6 +26,7 @@ import {
   lossReasons,
   lostRevenueByReason,
   rollupSeries,
+  soldUnits,
   topProducts,
   tzParts,
   webNoAtribuido,
@@ -880,14 +881,16 @@ export function ExecutiveDashboard({
             : null,
         };
 
-  const topProduct = products[0];
+  // La cifra grande son TODAS las unidades vendidas (owner, 04-12-2026): las
+  // del más vendido ya salen en la primera barra, debajo (MOM §17.4.1).
+  const units = soldUnits(products);
   const productos: ModuleCell = {
     id: "productos",
     title: "Productos",
-    figure: topProduct ? `${nf.format(topProduct.quantity)} u` : "—",
-    tone: topProduct ? undefined : "muted",
-    sub: topProduct
-      ? `${topProduct.title}, el más vendido${productsOfAll ? "" : " por el bot"}`
+    figure: products.length ? `${nf.format(units)} u` : "—",
+    tone: products.length ? undefined : "muted",
+    sub: products.length
+      ? `unidades vendidas${productsOfAll ? "" : " por el bot"}, de ${nf.format(products.length)} ${products.length === 1 ? "producto" : "productos"}`
       : productsOfAll ? "Sin líneas de producto en el periodo" : "Sin líneas de producto del bot en el periodo",
     glyph: products.length ? (
       <BarsGlyph rows={products.slice(0, 3).map((p) => ({ label: p.title, value: p.quantity, display: `${nf.format(p.quantity)} u` }))} />
