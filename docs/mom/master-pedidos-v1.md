@@ -10129,9 +10129,12 @@ la mitad de veces.
     `leads:delta` sigue: dice si cada recarga salió parcial o entera, y por qué.
   - Si la cola parcial difiere de la huella del servidor, el navegador pide una
     sola reconciliación de las altas y bajas por reparto o borrado. El servidor
-    relee los grupos de ids visibles que cambiaron. Si persiste la diferencia,
-    si la versión cambia durante la lectura o si difieren los conteos visibles,
-    el tablero vuelve a pedir la cola entera.
+    relee los grupos de ids visibles que cambiaron. Si una ficha cambia entre
+    la lectura de versiones y la de sus datos, el servidor repite la lectura
+    parcial una vez desde la base original con reparto y conteos actualizados.
+    Si las versiones vuelven a diferir, persiste la diferencia en la lista o
+    difieren los conteos visibles, el tablero pide la cola entera. La métrica
+    `leads:delta` marca ese reintento con `versionRetried` junto al resultado final.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y

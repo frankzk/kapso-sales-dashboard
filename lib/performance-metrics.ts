@@ -62,6 +62,8 @@ export type ClientPerformanceMetric = {
   countFields?: string;
   /** Misma firma del reparto y mismas versiones visibles en ambas lecturas. */
   sameSnapshot?: boolean;
+  /** El servidor hizo un segundo intento tras detectar versiones distintas. */
+  versionRetried?: boolean;
   /** `leads:delta`: ¿reparto por bloques activo para esta persona? */
   routed?: boolean;
   /** `leads:delta`, sombra: cuánto tardó la comparación en el navegador. */
@@ -202,7 +204,11 @@ export function parseClientPerformanceMetric(value: unknown): ClientPerformanceM
     compareMs: boundedCount(input.compareMs, 120_000),
   };
   if (Object.values(counts).some((v) => v === null)) return null;
-  const flags = { same: optionalBoolean(input.same), countsEqual: optionalBoolean(input.countsEqual), sameSnapshot: optionalBoolean(input.sameSnapshot), routed: optionalBoolean(input.routed) };
+  const flags = {
+    same: optionalBoolean(input.same), countsEqual: optionalBoolean(input.countsEqual),
+    sameSnapshot: optionalBoolean(input.sameSnapshot), routed: optionalBoolean(input.routed),
+    versionRetried: optionalBoolean(input.versionRetried),
+  };
   if (Object.values(flags).some((v) => v === null)) return null;
   const fields = nameList(input.fields, (name) => /^[a-z][a-z0-9_]{0,40}$/.test(name));
   const maps = nameList(input.maps, (name) => DELTA_MAP_NAMES.has(name));

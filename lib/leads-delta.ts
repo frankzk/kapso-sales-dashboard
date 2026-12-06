@@ -152,7 +152,10 @@ export interface LeadsDeltaChanges<Rows = LeadRow[]> {
   catalogs: Record<string, string>;
 }
 
-export type LeadsDeltaResult<Rows = LeadRow[]> = LeadsDeltaChanges<Rows> | { ok: false; reason: LeadsDeltaReason };
+export type LeadsDeltaResult<Rows = LeadRow[]> = (LeadsDeltaChanges<Rows> | { ok: false; reason: LeadsDeltaReason }) & {
+  /** El servidor repitió la lectura parcial porque cambió la versión de una ficha. */
+  versionRetried?: true;
+};
 
 /**
  * El estado con que arranca el navegador después de una carga entera de la
