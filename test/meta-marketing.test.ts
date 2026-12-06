@@ -3,8 +3,12 @@ import {
   fetchMetaAdMeta,
   fetchMetaSpend,
   listMetaAdAccounts,
+  metaAccountStatusView,
   normalizeMetaAdAccounts,
   probeMetaConnection,
+  storeMetaAccountStatuses,
+  summarizeAccountDelivery,
+  type MetaAdAccount,
 } from "@/lib/meta-marketing";
 
 function fakeFetch(status: number, json: unknown, capture?: (url: string) => void) {
@@ -261,5 +265,119 @@ describe("fetchMetaAdMeta", () => {
   it("returns [] for empty inputs", async () => {
     expect(await fetchMetaAdMeta("", ["1"])).toEqual([]);
     expect(await fetchMetaAdMeta("T", [])).toEqual([]);
+  });
+});
+
+// ── Estado de cada cuenta en Ajustes (owner, 06-12-2026) ────────────────────
+
+describe("listMetaAdAccounts › estado y páginas", () => {
+  it("pide disable_reason y lo devuelve con el estado", async () => {
+    let seen = "";
+    const res = await listMetaAdAccounts("TOK", {
+      baseUrl: "https://graph.test/v21.0",
+      fetchImpl: fakeFetch(
+        200,
+        { data: [{ id: "act_9", account_id: "9", name: "Per 3", currency: "USD", account_status: 2, disable_reason: 1 }] },
+        (u) => (seen = u),
+      ),
+    });
+    expect(new URL(seen).searchParams.get("fields")).toContain("disable_reason");
+    expect(res.ok && res.accounts[0]).toMatchObject({ id: "act_9", status: 2, disableReason: 1, currency: "USD" });
+  });
+
+  it("sigue paging.next: una cuenta de la página 2 no sale «sin acceso»", async () => {
+    const pages: Record<string, unknown> = {
+      first: { data: [{ id: "act_1", account_id: "1", name: "Uno", account_status: 1 }], paging: { next: "https://graph.test/v21.0/next-page" } },
+      "https://graph.test/v21.0/next-page": { data: [{ id: "act_2", account_id: "2", name: "Dos", account_status: 1 }] },
+    };
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      urls.push(url);
+      return { ok: true, status: 200, json: async () => pages[url] ?? pages.first };
+    }) as unknown as typeof fetch;
+    const res = await listMetaAdAccounts("TOK", { baseUrl: "https://graph.test/v21.0", fetchImpl });
+    expect(res.ok && res.accounts.map((a) => a.id)).toEqual(["act_1", "act_2"]);
+    expect(urls).toHaveLength(2);
+  });
+
+  it("no se queda en un bucle si Meta repite la misma página", async () => {
+    let calls = 0;
+    const fetchImpl = (async (url: string) => {
+      calls++;
+      return { ok: true, status: 200, json: async () => ({ data: [], paging: { next: url } }) };
+    }) as unknown as typeof fetch;
+    const res = await listMetaAdAccounts("TOK", { baseUrl: "https://graph.test/v21.0", fetchImpl });
+    expect(res.ok).toBe(true);
+    expect(calls).toBe(1);
+  });
+});
+
+describe("metaAccountStatusView", () => {
+  it("activa: ok y sin detalle", () => {
+    expect(metaAccountStatusView(1, 0)).toEqual({ label: "Activa", tone: "ok", detail: null });
+  });
+
+  it("deshabilitada: crit, con el motivo de Meta en castellano y su código", () => {
+    const v = metaAccountStatusView(2, 1);
+    expect(v.label).toBe("Deshabilitada");
+    expect(v.tone).toBe("crit");
+    expect(v.detail).toContain("Motivo de Meta:");
+    expect(v.detail).toMatch(/\(ADS_INTEGRITY_POLICY\)/);
+  });
+
+  it("periodo de gracia y saldo impago no se confunden", () => {
+    expect(metaAccountStatusView(9, null).tone).toBe("warn");
+    expect(metaAccountStatusView(3, null).tone).toBe("crit");
+  });
+
+  it("un estado o motivo desconocido se dice tal cual, sin inventar", () => {
+    expect(metaAccountStatusView(55, null)).toMatchObject({ label: "Estado 55", tone: "neutral" });
+    expect(metaAccountStatusView(2, 99).detail).toContain("código 99");
+    expect(metaAccountStatusView(null, null).label).toBe("Sin estado");
+  });
+});
+
+describe("storeMetaAccountStatuses", () => {
+  const listed: MetaAdAccount[] = [
+    { id: "act_1", accountId: "1", name: "Per 1", currency: "USD", status: 1, disableReason: 0 },
+    { id: "act_2", accountId: "2", name: "Per 2", currency: "PEN", status: 2, disableReason: 1 },
+  ];
+
+  it("cruza las cuentas guardadas con lo que Meta lista, en el orden guardado", () => {
+    const out = storeMetaAccountStatuses([{ id: "act_2", name: "x" }, { id: "1", name: null }], listed);
+    expect(out.map((a) => [a.id, a.accessible, a.status])).toEqual([
+      ["act_2", true, 2],
+      ["act_1", true, 1],
+    ]);
+    expect(out[0]!.name).toBe("Per 2");
+  });
+
+  it("una cuenta guardada que el token ya no ve sale sin acceso, con su nombre guardado", () => {
+    const [a] = storeMetaAccountStatuses([{ id: "act_3", name: "Per 3" }], listed);
+    expect(a).toEqual({ id: "act_3", name: "Per 3", currency: null, accessible: false, status: null, disableReason: null });
+  });
+});
+
+describe("summarizeAccountDelivery", () => {
+  it("suma el gasto por cuenta (sin act_) y guarda el último día con entrega", () => {
+    const out = summarizeAccountDelivery([
+      { account_id: "111", currency: "USD", spend: 10.5, last_date: "2026-12-03" },
+      { account_id: "act_111", currency: "usd", spend: "4.5", last_date: "2026-12-05" },
+      { account_id: "222", currency: "PEN", spend: 20, last_date: null },
+    ]);
+    expect(out.get("111")).toEqual({ spend: 15, currency: "USD", lastDate: "2026-12-05" });
+    expect(out.get("222")).toEqual({ spend: 20, currency: "PEN", lastDate: null });
+  });
+
+  it("no suma dos monedas en una misma cuenta: spend null", () => {
+    const out = summarizeAccountDelivery([
+      { account_id: "1", currency: "USD", spend: 1, last_date: "2026-12-01" },
+      { account_id: "1", currency: "PEN", spend: 1, last_date: "2026-12-01" },
+    ]);
+    expect(out.get("1")).toMatchObject({ spend: null, currency: null });
+  });
+
+  it("ignora filas sin cuenta", () => {
+    expect(summarizeAccountDelivery([{ spend: 5 }]).size).toBe(0);
   });
 });

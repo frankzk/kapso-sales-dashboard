@@ -22,9 +22,11 @@ import {
   getUserRoleSummary,
   getWaNumbers,
   getWebAdOrders,
+  getPeriodCpaInputs,
   parseRange,
   previousRange,
 } from "@/lib/access";
+import { periodCpaResult } from "@/lib/periodo-cpa";
 import { salesAttribution } from "@/lib/metrics";
 import { emailArrivalSummary } from "@/lib/email-arrival";
 import { ExecutiveDashboard } from "@/components/executive-dashboard";
@@ -50,7 +52,12 @@ export default async function StorePage({
   const prev = previousRange(range);
   // Los módulos del chatbot, en el día local de la tienda (MOM §17.4.2).
   const timeZones = { [storeId]: store.timezone };
-  const [rollups, prevRollups, orders, conversations, leads, ops, closing, origin, sourceConversion, productOrders] = await Promise.all([
+  // Todas las ventas por día y origen (MOM §17.4) y el gasto de Meta del
+  // periodo: con los dos, el CPA del periodo (MOM §17.7). Se piden ya.
+  const originPromise = getOriginSales([storeId], range);
+  const metaAdPerformancePromise = getMetaAdPerformance(storeId, range);
+  const cpaInputsPromise = getPeriodCpaInputs([store], range, metaAdPerformancePromise, originPromise);
+  const [rollups, prevRollups, orders, conversations, leads, ops, closing, origin, sourceConversion, productOrders, cpaInputs] = await Promise.all([
     getRollups([storeId], range),
     getRollups([storeId], prev),
     getOrders([storeId], range, timeZones),
@@ -60,10 +67,11 @@ export default async function StorePage({
     // Quién cerró TODAS las ventas de la tienda, no solo las del bot (MOM §17.3).
     getClosingChannels([storeId], range),
     // Todas las ventas por día y origen, y la conversión de cada fuente (MOM §17.4).
-    getOriginSales([storeId], range),
+    originPromise,
     getSourceConversion([storeId], range),
     // «Productos» y «Patrón de horas»: todas las ventas de la tienda, no solo las del bot (MOM §17.4.1).
     getSalesProductOrders([storeId], range),
+    cpaInputsPromise,
   ]);
   const campaignLeads = await getCampaignLeadsForDashboard(storeId, range, store.timezone);
   const campaignOrdersPromise = getOrdersByIds([storeId], campaignLeads.map((lead) => lead.order_id));
@@ -75,7 +83,7 @@ export default async function StorePage({
   // per-phone attribution signals (source / advisor touches / winback sends,
   // keyed off the period's orders), and Meta ad spend for ROAS. All best-effort.
   const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows] = await Promise.all([
-    getMetaAdPerformance(storeId, range),
+    metaAdPerformancePromise,
     getWaNumbers(leads.map((l) => l.wa_phone_number_id)),
     getAttributionInputs([storeId], orders),
     getMetaSpend(storeId, range),
@@ -127,6 +135,7 @@ export default async function StorePage({
       metaAdPerformance={metaAdPerformance}
       webAdOrders={webAdOrders}
       metaAdCatalog={metaAdCatalog}
+      periodCpa={periodCpaResult(cpaInputs, origin)}
     />
   );
 }

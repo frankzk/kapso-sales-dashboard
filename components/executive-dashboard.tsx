@@ -52,6 +52,7 @@ import { BotVsAdvisor, CHANNEL_COLS } from "@/components/bot-vs-advisor";
 import { ClosingChannels } from "@/components/closing-channels";
 import { CLOSING_GROUPS, GROUP_LABEL, type ClosingChannelResult, type ClosingGroupKey } from "@/lib/closing-channel";
 import { coverageCopy, noCoverageCopy, type WindowPlan } from "@/lib/sales-coverage";
+import { USD_TO_PEN, type PeriodCpaResult, type StoreCpa } from "@/lib/periodo-cpa";
 import {
   CONVERSION_DAYS,
   SOURCE_LABEL,
@@ -395,6 +396,7 @@ export function ExecutiveDashboard({
   metaAdPerformance,
   webAdOrders,
   metaAdCatalog,
+  periodCpa,
   today,
   operations,
   nowIso,
@@ -442,6 +444,10 @@ export function ExecutiveDashboard({
    *  Sin esto, el panel enseñaba en cero a 32 campañas que sí venden. */
   webAdOrders?: import("@/lib/cod-cart-attribution").WebAdOrder[];
   metaAdCatalog?: import("@/lib/cod-cart-attribution").AnuncioMeta[];
+  /** CPA del periodo (MOM §17.7): el gasto de todas las cuentas de Meta ÷ todos
+   *  los pedidos, en los días con el gasto completo. null: la cabecera no
+   *  cuenta todas las ventas, y el CPA no se muestra. */
+  periodCpa?: PeriodCpaResult | null;
   /** «Cómo van las ventas» (MOM §17.5): hoy, la semana o el mes contra el anterior, lo primero bajo la cabecera. */
   today?: ReactNode;
   /** La operación del MOM (excepciones e indicadores), entre la cabecera y el periodo. */
@@ -513,6 +519,73 @@ export function ExecutiveDashboard({
           : null,
       };
   const botDelta = bot.prev && bot.rate != null && bot.prev.rate != null ? (bot.rate - bot.prev.rate) * 100 : null;
+
+  // ── CPA del periodo (MOM §17.7) ────────────────────────────────────────────
+  // Solo con la cabecera de todas las ventas (`period`) y si alguna tienda tiene
+  // Meta: sin Meta no hay nada que dividir y las cifras no se enseñan.
+  const cpa = period && periodCpa?.status === "ok" ? periodCpa.cpa : null;
+  const cpaError = period && periodCpa?.status === "error" ? periodCpa.message : null;
+  const showCpa = cpaError != null || (cpa != null && cpa.stores.some((s) => s.state !== "sin_meta"));
+  const cpaOf = new Map<string, StoreCpa>((cpa?.stores ?? []).map((s) => [s.storeId, s]));
+  const storeCurrency = (id: string) => stores.find((s) => s.id === id)?.currency ?? currency;
+  const listNames = (ids: string[]) => ids.map(storeName).join(", ");
+  const cpaFigures = (() => {
+    if (!showCpa) return null;
+    if (cpaError || !cpa) {
+      return {
+        spend: "—",
+        spendSub: `No se pudo leer el gasto de Meta${cpaError ? ` (${cpaError})` : ""}.`,
+        value: "—",
+        sub: "sin gasto no hay CPA",
+      };
+    }
+    const okStores = cpa.stores.filter((s) => s.state === "ok");
+    if (!okStores.length) {
+      const why = cpa.noSync.length
+        ? `La última sincronización de Meta falló${singleStore ? "" : ` en ${listNames(cpa.noSync)}`}.`
+        : "Meta se sincroniza a las 5:15 am: el gasto de hoy entra mañana.";
+      return { spend: "—", spendSub: why, value: "—", sub: "aún sin un día con el gasto completo" };
+    }
+    if (cpa.spend == null || !cpa.currency) {
+      return {
+        spend: "—",
+        spendSub: "Las tiendas están en monedas distintas: el gasto de cada una, en «Por tienda».",
+        value: "—",
+        sub: "uno por tienda, en «Por tienda»",
+      };
+    }
+    const notes: string[] = [];
+    if (cpa.cut) notes.push(cpa.through ? `hasta el ${shortDay(cpa.through)}` : "hasta el último día completo de cada tienda");
+    if (cpa.converted) notes.push(cpa.currency === "PEN" ? `US$ a S/ ${USD_TO_PEN}` : `cambio fijo de ${USD_TO_PEN} entre US$ y S/`);
+    if (cpa.unknownCurrencies.length) notes.push(`sin el gasto en ${cpa.unknownCurrencies.join(", ")}`);
+    if (cpa.partial.length) notes.push(`a la última sincronización le faltó alguna cuenta${singleStore ? "" : ` (${listNames(cpa.partial)})`}`);
+    if (!singleStore && cpa.noMeta.length) notes.push(`${listNames(cpa.noMeta)} sin Meta: sus pedidos no cuentan`);
+    if (!singleStore && cpa.noSync.length) notes.push(`${listNames(cpa.noSync)} sin sincronizar: no cuenta`);
+    if (!singleStore && cpa.noDays.length) notes.push(`${listNames(cpa.noDays)} aún sin un día completo`);
+    const spendSub = notes.length ? notes.join(SEP) : "todas las cuentas de Meta, sin hoy";
+    return {
+      spend: money(cpa.spend, cpa.currency),
+      spendSub: spendSub.charAt(0).toUpperCase() + spendSub.slice(1),
+      value: cpa.cpa != null ? formatCurrency(cpa.cpa, cpa.currency) : "—",
+      sub: cpa.orders
+        ? `${money(cpa.spend, cpa.currency)} ÷ ${nf.format(cpa.orders)} ${cpa.orders === 1 ? "pedido" : "pedidos"}${cpa.cut ? " de esos días" : ""}`
+        : "sin pedidos en los días con gasto",
+    };
+  })();
+  /** La celda de una tienda en «Por tienda»: el CPA y el gasto, o por qué no hay. */
+  const storeCpaCell = (id: string): { spend: string; cpa: string; note?: string } => {
+    const s = cpaOf.get(id);
+    if (!s) return { spend: "—", cpa: "—" };
+    if (s.state === "sin_meta") return { spend: "—", cpa: "—", note: "sin Meta" };
+    if (s.state === "sin_sync") return { spend: "—", cpa: "—", note: "sin sincronizar" };
+    if (s.state === "sin_dias") return { spend: "—", cpa: "—", note: "sin un día completo" };
+    const cur = storeCurrency(id);
+    return {
+      spend: money(s.spend, cur),
+      cpa: s.cpa != null ? formatCurrency(s.cpa, cur) : "—",
+      note: s.cut && s.window ? `hasta el ${shortDay(s.window.to)}` : undefined,
+    };
+  };
   /** El rango que de verdad cuenta: en una sola tienda recortada, desde su primer día. */
   const countedMeta = (plan: WindowPlan | null) => {
     const w = plan && !plan.multiStore ? plan.windows[0] : undefined;
@@ -833,7 +906,7 @@ export function ExecutiveDashboard({
                       title="Resumen por tienda"
                       help={
                         period
-                          ? "Todas las ventas de cada tienda desde el día en que cuenta. «De asesora» es la parte de los ingresos que cerró una asesora; la conversión del bot, los pedidos del bot sobre las conversaciones."
+                          ? `Todas las ventas de cada tienda desde el día en que cuenta. «De asesora» es la parte de los ingresos que cerró una asesora; la conversión del bot, los pedidos del bot sobre las conversaciones.${showCpa && cpa ? " El CPA es el gasto de todas las cuentas de Meta de la tienda entre todos sus pedidos, solo en los días con el gasto completo (sin hoy)." : ""}`
                           : "De los cierres diarios del bot de cada tienda; la conversión es pedidos sobre conversaciones."
                       }
                       aside={
@@ -846,7 +919,7 @@ export function ExecutiveDashboard({
                       }
                     >
                       <div className="overflow-x-auto">
-                        <table className="w-full min-w-[600px] text-sm">
+                        <table className={cn("w-full text-sm", showCpa && cpa ? "min-w-[760px]" : "min-w-[600px]")}>
                           <thead>
                             <tr className="border-b border-line text-left">
                               <th scope="col" className={cn(TH, "pl-0")}>Tienda</th>
@@ -854,7 +927,13 @@ export function ExecutiveDashboard({
                               <th scope="col" className={cn(TH, "text-right")}>Ingresos</th>
                               <th scope="col" className={cn(TH, "text-right")}>Ticket</th>
                               {period && <th scope="col" className={cn(TH, "text-right")}>De asesora</th>}
-                              <th scope="col" className={cn(TH, "pr-0 text-right")}>{period ? "Conversión del bot" : "Conversión"}</th>
+                              <th scope="col" className={cn(TH, showCpa && cpa ? "text-right" : "pr-0 text-right")}>{period ? "Conversión del bot" : "Conversión"}</th>
+                              {showCpa && cpa && (
+                                <>
+                                  <th scope="col" className={cn(TH, "text-right")}>Gasto Meta</th>
+                                  <th scope="col" className={cn(TH, "pr-0 text-right")}>CPA</th>
+                                </>
+                              )}
                             </tr>
                           </thead>
                           <tbody>
@@ -872,7 +951,19 @@ export function ExecutiveDashboard({
                                 {period && (
                                   <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">{r.advisorShare != null ? pct(r.advisorShare, 0) : "—"}</td>
                                 )}
-                                <td className="py-2.5 pl-3 text-right tabular-nums text-ink-700">{r.conv != null ? pct(r.conv) : "—"}</td>
+                                <td className={cn("py-2.5 text-right tabular-nums text-ink-700", showCpa && cpa ? "px-3" : "pl-3")}>{r.conv != null ? pct(r.conv) : "—"}</td>
+                                {showCpa && cpa && (() => {
+                                  const c = storeCpaCell(r.id);
+                                  return (
+                                    <>
+                                      <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">{c.spend}</td>
+                                      <td className="py-2.5 pl-3 text-right tabular-nums">
+                                        <span className="block font-semibold text-ink-900">{c.cpa}</span>
+                                        {c.note && <span className="block text-xs text-ink-500">{c.note}</span>}
+                                      </td>
+                                    </>
+                                  );
+                                })()}
                               </tr>
                             ))}
                           </tbody>
@@ -1712,7 +1803,7 @@ export function ExecutiveDashboard({
               </Banner>
             )}
             {originBanner}
-            <dl className={cn(FIGURE_FRAME, "grid-cols-2 lg:grid-cols-3")}>
+            <dl className={cn(FIGURE_FRAME, cpaFigures ? "grid-cols-2 xl:grid-cols-5" : "grid-cols-2 lg:grid-cols-3")}>
               <Figure
                 label={`Ingresos${of}`}
                 value={money(head.revenue, currency)}
@@ -1735,8 +1826,14 @@ export function ExecutiveDashboard({
                 label={`Ticket promedio${of}`}
                 value={money(head.aov, currency)}
                 delta={headCmp ? <Change pct={headCmp.aovDeltaPct} /> : undefined}
-                className="col-span-2 lg:col-span-1"
+                className={cpaFigures ? "col-span-2 xl:col-span-1" : "col-span-2 lg:col-span-1"}
               />
+              {cpaFigures && (
+                <>
+                  <Figure label="Gasto en Meta" value={cpaFigures.spend} sub={cpaFigures.spendSub} />
+                  <Figure label="CPA del periodo" value={cpaFigures.value} sub={cpaFigures.sub} />
+                </>
+              )}
             </dl>
 
             <ModuleBoard groups={groups} />

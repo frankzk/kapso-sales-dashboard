@@ -36,6 +36,10 @@ import {
   type ShalomPayer,
   type ShalomProduct,
 } from "@/lib/shalom/types";
+import { Banner, CHECKBOX, FIELD, FIELD_BOX, OpsButton } from "@/components/ops-ui";
+import { TEXTAREA } from "@/components/settings-ui";
+import { IconX } from "@/components/icons";
+import { cn } from "@/components/ui";
 
 /**
  * Crear una preguía de Shalom desde el drawer del Master.
@@ -465,61 +469,77 @@ export function ShalomGuideModal({
     // fondo: sin frenar la propagación, cerrar el modal cerraría también el
     // pedido y el operador perdería el contexto.
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-ink-900/30 p-4"
       onClick={(e) => {
         e.stopPropagation();
         onClose();
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shalom-guia-titulo"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl"
+        className="max-h-full w-full max-w-lg overflow-y-auto overscroll-contain rounded-lg bg-white shadow-pop"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-          <div>
-            <p className="text-sm font-semibold text-slate-900">Guía Shalom</p>
-            <p className="text-xs text-slate-500">
+        {/* Mundo de operación (DESIGN.md › Ficha del pedido, 28-11-2026): velo de
+            tinta, hoja de 8 px con sombra de popover y cabecera fija. */}
+        <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-line bg-white px-5 pb-3 pt-4">
+          <div className="min-w-0">
+            <h2 id="shalom-guia-titulo" className="text-lg font-semibold leading-7 text-ink-900">
+              Guía Shalom
+            </h2>
+            <p className="text-[13px] leading-5 text-ink-500">
               {draft?.orderName ?? "Pedido"}
               {draft?.originTerminalName ? ` · desde ${draft.originTerminalName}` : ""}
             </p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700">
-            ✕
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="-mr-1.5 grid size-8 shrink-0 place-items-center rounded-md text-ink-500 transition-colors hover:bg-wash hover:text-ink-900 pointer-coarse:size-11"
+          >
+            <IconX aria-hidden className="size-4" />
           </button>
-        </div>
+        </header>
 
         {loadError && (
-          <p className="m-5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{loadError}</p>
+          <div className="px-5 py-4">
+            <Banner tone="crit" role="alert">
+              {loadError}
+            </Banner>
+          </div>
         )}
-        {!draft && !loadError && <p className="p-5 text-sm text-slate-400">Cargando…</p>}
+        {!draft && !loadError && <p className="px-5 py-4 text-sm text-ink-500">Cargando…</p>}
 
         {draft && (
-          <div className="space-y-4 p-5">
+          <div className="space-y-4 px-5 py-4">
             {mode === "api" &&
               draft.blockers.map((b) => (
-                <p key={b} className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                <Banner key={b} tone="crit">
                   {b}
-                </p>
+                </Banner>
               ))}
             {mode === "api" &&
               draft.warnings.map((w) => (
-                <p key={w} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                <Banner key={w} tone="warn">
                   {w}
-                </p>
+                </Banner>
               ))}
 
             {/* Freno blando: no es un aviso más ni un muro. Se explica, se pide
                 el motivo, y el motivo queda con nombre en la línea de tiempo.
                 El servidor exige lo mismo: el botón solo es la cortesía. */}
             {soft.length > 0 && !created && (
-              <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 px-3 py-3">
+              <div className="space-y-3 rounded-lg bg-crit-wash px-4 py-3">
                 {soft.map((b) => (
-                  <p key={b} className="text-sm text-red-800">
+                  <p key={b} className="text-sm font-medium leading-5 text-crit-fg">
                     {b}
                   </p>
                 ))}
                 <label className="block">
-                  <span className="text-xs font-medium text-red-800">
+                  <span className="text-[13px] font-medium leading-5 text-ink-700">
                     Motivo para crearla igual (queda registrado con tu nombre)
                   </span>
                   <textarea
@@ -527,10 +547,10 @@ export function ShalomGuideModal({
                     onChange={(e) => setOverrideReason(e.target.value)}
                     rows={2}
                     placeholder="Ej.: la clienta pagó completo por transferencia, comprobante en el grupo"
-                    className="mt-1 w-full rounded-lg border border-red-300 px-3 py-2 text-sm"
+                    className={cn(TEXTAREA, "mt-1.5")}
                   />
                   {softHeld && (
-                    <span className="mt-1 block text-xs text-red-700">
+                    <span className="mt-1.5 block text-[13px] leading-5 text-crit-fg">
                       Escribe al menos {MIN_OVERRIDE_REASON} caracteres para poder crear la guía.
                     </span>
                   )}
@@ -539,27 +559,34 @@ export function ShalomGuideModal({
             )}
 
             {created ? (
-              <div className="space-y-2 rounded-lg bg-emerald-50 px-3 py-3 text-sm text-emerald-800">
-                <p>
-                  Guía registrada: <span className="font-mono">{created.code}</span>
-                </p>
-                <p className="text-emerald-700">{created.notice}</p>
-                <button onClick={onClose} className="text-emerald-900 underline">
+              <Banner
+                tone="ok"
+                role="status"
+                title={
+                  <>
+                    Guía registrada: <span className="font-mono">{created.code}</span>
+                  </>
+                }
+              >
+                <p>{created.notice}</p>
+                <OpsButton size="sm" onClick={onClose} className="mt-3 pointer-coarse:h-11">
                   Cerrar
-                </button>
-              </div>
+                </OpsButton>
+              </Banner>
             ) : (
               <>
-                <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-1 text-xs font-medium">
+                <div className="grid grid-cols-2 gap-0.5 rounded-lg bg-wash p-0.5 ring-1 ring-inset ring-line">
                   <button
                     type="button"
                     onClick={() => {
                       setMode("api");
                       setError(null);
                     }}
-                    className={`rounded-md px-3 py-2 ${
-                      mode === "api" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
-                    }`}
+                    aria-pressed={mode === "api"}
+                    className={cn(
+                      "h-9 rounded-md px-3 text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-150 pointer-coarse:h-11",
+                      mode === "api" ? "bg-white text-ink-900 shadow-control ring-1 ring-line" : "text-ink-500 hover:text-ink-900",
+                    )}
                   >
                     Crear con API
                   </button>
@@ -569,9 +596,11 @@ export function ShalomGuideModal({
                       setMode("manual");
                       setError(null);
                     }}
-                    className={`rounded-md px-3 py-2 ${
-                      mode === "manual" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
-                    }`}
+                    aria-pressed={mode === "manual"}
+                    className={cn(
+                      "h-9 rounded-md px-3 text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-150 pointer-coarse:h-11",
+                      mode === "manual" ? "bg-white text-ink-900 shadow-control ring-1 ring-line" : "text-ink-500 hover:text-ink-900",
+                    )}
                   >
                     Ya la creé en Shalom Pro
                   </button>
@@ -579,14 +608,11 @@ export function ShalomGuideModal({
 
                 {mode === "manual" ? (
                   <div className="space-y-4">
-                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-3 text-xs text-sky-900">
-                      <p className="font-semibold">Modo contingencia</p>
-                      <p className="mt-1 text-sky-800">
-                        No crea ni reintenta una guía. Vincula la que ya existe en Shalom Pro,
-                        genera una salida y QR propios en Kapta y la sigue por su número cuando el
-                        tracking de Shalom responda.
-                      </p>
-                    </div>
+                    <Banner tone="info" title="Modo contingencia">
+                      No crea ni reintenta una guía. Vincula la que ya existe en Shalom Pro,
+                      genera una salida y QR propios en Kapta y la sigue por su número cuando el
+                      tracking de Shalom responda.
+                    </Banner>
 
                     {/* La contingencia se salta los frenos del API —para eso
                         existe— pero no el de una salida ya viva: ahí el problema
@@ -595,16 +621,16 @@ export function ShalomGuideModal({
                     {/* La guía muerta (MOM §12): no frena; se dice qué va a pasar. */}
                     {!contingencyBlocked &&
                       draft?.deadGuideNotices.map((n) => (
-                        <p key={n} className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        <Banner key={n} tone="warn">
                           {n}
-                        </p>
+                        </Banner>
                       ))}
                     {contingencyBlocked && (
-                      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                      <Banner tone="crit">
                         {draft?.contingencyBlockers.map((b) => (
                           <p key={b}>{b}</p>
                         ))}
-                      </div>
+                      </Banner>
                     )}
 
                     <Field
@@ -615,7 +641,7 @@ export function ShalomGuideModal({
                         value={manualGuideCode}
                         onChange={(e) => setManualGuideCode(e.target.value)}
                         autoComplete="off"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                        className={cn(FIELD, "font-mono")}
                         placeholder="Ej. 009989001"
                       />
                     </Field>
@@ -629,7 +655,7 @@ export function ShalomGuideModal({
                           value={manualCodigo}
                           onChange={(e) => setManualCodigo(e.target.value)}
                           autoComplete="off"
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                          className={cn(FIELD, "font-mono")}
                           placeholder="Opcional"
                         />
                       </Field>
@@ -642,7 +668,7 @@ export function ShalomGuideModal({
                           onChange={(e) => setManualPickupCode(e.target.value.replace(/\D+/g, "").slice(0, 4))}
                           inputMode="numeric"
                           autoComplete="off"
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                          className={cn(FIELD, "font-mono")}
                           placeholder="4 dígitos"
                         />
                       </Field>
@@ -655,13 +681,13 @@ export function ShalomGuideModal({
                       <input
                         value={manualAgency}
                         onChange={(e) => setManualAgency(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className={FIELD}
                         placeholder="Ej. REQUE · CHICLAYO"
                       />
                     </Field>
 
-                    <details className="rounded-lg border border-slate-200 px-3 py-2">
-                      <summary className="cursor-pointer text-xs font-medium text-slate-600">
+                    <details className="rounded-lg bg-wash px-3 py-2">
+                      <summary className="cursor-pointer text-[13px] font-medium leading-5 text-ink-700">
                         Identificadores adicionales (opcionales)
                       </summary>
                       <div className="mt-3 grid grid-cols-3 gap-2">
@@ -669,7 +695,7 @@ export function ShalomGuideModal({
                           <input
                             value={manualSerie}
                             onChange={(e) => setManualSerie(e.target.value)}
-                            className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+                            className={cn(FIELD_BOX, "h-9 w-full px-2 text-[13px]")}
                             placeholder="v872"
                           />
                         </Field>
@@ -678,7 +704,7 @@ export function ShalomGuideModal({
                             value={manualOseId}
                             onChange={(e) => setManualOseId(e.target.value.replace(/\D+/g, ""))}
                             inputMode="numeric"
-                            className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+                            className={cn(FIELD_BOX, "h-9 w-full px-2 text-[13px]")}
                           />
                         </Field>
                         <Field label="ID orden">
@@ -686,69 +712,72 @@ export function ShalomGuideModal({
                             value={manualOrderId}
                             onChange={(e) => setManualOrderId(e.target.value.replace(/\D+/g, ""))}
                             inputMode="numeric"
-                            className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+                            className={cn(FIELD_BOX, "h-9 w-full px-2 text-[13px]")}
                           />
                         </Field>
                       </div>
-                      <p className="mt-2 text-xs text-slate-400">
+                      <p className="mt-2 text-xs leading-4 text-ink-500">
                         OSE ID habilita el rótulo/comprobante; ID orden permite anular por API. No
                         son necesarios para el seguimiento por número de guía.
                       </p>
                     </details>
 
                     {!manualPickupCode && (
-                      <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      <Banner tone="warn">
                         Puedes vincular la guía sin clave, pero tendrás que registrarla después en
                         la credencial de esta salida, dentro de “Salidas y guías”.
-                      </p>
+                      </Banner>
                     )}
 
                     {error && (
-                      <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+                      <Banner tone="crit" role="alert">
+                        {error}
+                      </Banner>
                     )}
 
                     <div className="flex justify-end gap-2 pt-1">
-                      <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-slate-600">
+                      <OpsButton variant="ghost" onClick={onClose}>
                         Cancelar
-                      </button>
-                      <button
+                      </OpsButton>
+                      <OpsButton
+                        variant="primary"
                         onClick={submitManual}
                         disabled={!manualGuideCode.trim() || pending || contingencyBlocked}
-                        className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
                       >
                         {pending ? "Vinculando…" : "Vincular guía externa"}
-                      </button>
+                      </OpsButton>
                     </div>
                   </div>
                 ) : (
                   <>
                 {/* 1. Sesión */}
-                <div className="rounded-lg border border-slate-200 px-3 py-3">
+                <div className="rounded-lg px-3 py-3 ring-1 ring-inset ring-line">
                   {sessionReady ? (
-                    <p className="text-xs text-emerald-700">
+                    <p className="text-[13px] font-medium leading-5 text-ok-fg">
                       ✓ Conectado a Shalom Pro. La sesión dura 2 horas.
                     </p>
                   ) : (
                     <div className="space-y-2">
                       {sessionExpired && (
-                        <p className="text-xs font-medium text-amber-800">
+                        <p className="text-[13px] font-medium leading-5 text-warn-fg">
                           La sesión de Shalom venció: vuelve a conectar. Lo que ya llenaste se
                           conserva.
                         </p>
                       )}
-                      <p className="text-xs text-slate-600">
+                      <p className="text-[13px] leading-5 text-ink-700">
                         Hay que conectar la cuenta de Shalom Pro antes de crear la guía.{" "}
-                        <strong>La primera conexión tarda hasta 2 minutos</strong> porque Shalom hace
+                        <strong className="font-semibold text-ink-900">La primera conexión tarda hasta 2 minutos</strong> porque Shalom hace
                         un inicio de sesión real; después queda lista por 2 horas.
                       </p>
-                      <button
+                      <OpsButton
+                        variant="primary"
+                        size="sm"
                         onClick={connect}
                         disabled={connecting || !draft.configured}
-                        className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
                       >
                         {connecting ? "Conectando… (puede tardar 2 min)" : "Conectar con Shalom"}
-                      </button>
-                      {sessionError && <p className="text-xs text-red-600">{sessionError}</p>}
+                      </OpsButton>
+                      {sessionError && <p role="alert" className="text-[13px] leading-5 text-crit-fg">{sessionError}</p>}
                     </div>
                   )}
                 </div>
@@ -760,12 +789,12 @@ export function ShalomGuideModal({
                 >
                   {agency ? (
                     <>
-                    <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                    <div className="flex items-center justify-between gap-3 rounded-lg bg-wash px-3 py-2 text-sm">
                       <span>
-                        <span className="font-medium">{agency.nombre}</span>{" "}
-                        <span className="text-slate-500">#{agency.id}</span>
+                        <span className="font-medium text-ink-900">{agency.nombre}</span>{" "}
+                        <span className="tabular-nums text-ink-500">#{agency.id}</span>
                         {agency.departamento ? (
-                          <span className="block text-xs text-slate-500">
+                          <span className="block text-[13px] leading-5 text-ink-500">
                             {[agency.departamento, agency.provincia, agency.distrito]
                               .filter(Boolean)
                               .join(" · ")}
@@ -779,7 +808,7 @@ export function ShalomGuideModal({
                           setAereo(false);
                           airDefaultedFor.current = null;
                         }}
-                        className="text-xs text-slate-500 underline"
+                        className="shrink-0 text-[13px] font-medium text-brand-700 underline-offset-4 hover:underline"
                       >
                         cambiar
                       </button>
@@ -788,13 +817,13 @@ export function ShalomGuideModal({
                         el resto se está pidiendo al directorio. Un instante sin
                         casilla es mejor que una casilla que cambie sola. */}
                     {agencyDetailing && (
-                      <p className="mt-2 text-xs text-slate-400">Consultando la agencia…</p>
+                      <p className="mt-2 text-[13px] text-ink-500">Consultando la agencia…</p>
                     )}
                     {agency.reparto_habilitado === false && (
-                      <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                        Esta agencia es <strong>solo recojo</strong>: no hace entrega a domicilio.
+                      <Banner tone="warn" className="mt-2">
+                        Esta agencia es <strong className="font-semibold">solo recojo</strong>: no hace entrega a domicilio.
                         El cliente tiene que ir a recogerlo.
-                      </p>
+                      </Banner>
                     )}
                     {/* Vía aérea. Empieza marcada siempre que se pueda
                         (03-11-2026, defaultAirChoice); quien despacha la
@@ -802,38 +831,38 @@ export function ShalomGuideModal({
                         vuela, y se bloquea si no hay ruta desde nuestro origen
                         — marcarla ahí sería pedir algo que no existe. */}
                     {!agencyDetailing && air.offered && (
-                      <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2">
-                        <label className="flex items-start gap-2 text-sm text-sky-900">
+                      <div className="mt-2 rounded-lg bg-info-wash px-3 py-2">
+                        <label className="flex items-start gap-2 text-sm text-ink-900">
                           <input
                             type="checkbox"
                             checked={aereo}
                             disabled={air.fromOrigin === "no"}
                             onChange={(e) => setAereo(e.target.checked)}
-                            className="mt-0.5"
+                            className={cn(CHECKBOX, "mt-0.5")}
                           />
                           <span>
-                            Enviar por <strong>vía aérea</strong>
+                            Enviar por <strong className="font-semibold">vía aérea</strong>
                             {air.fromOrigin === "yes" && (
-                              <span className="block text-xs text-sky-700">
+                              <span className="block text-[13px] leading-5 text-info-fg">
                                 Hay ruta aérea desde tu agencia de origen.
                               </span>
                             )}
                             {air.fromOrigin === "no" && (
-                              <span className="block text-xs text-red-700">
+                              <span className="block text-[13px] leading-5 text-crit-fg">
                                 {airRejected.has(agency.id)
                                   ? "Shalom confirmó que no hay vuelo entre tu agencia de origen y esta. Va por tierra."
                                   : "Esta agencia vuela, pero no desde tu agencia de origen. No se puede pedir aéreo en esta ruta."}
                               </span>
                             )}
                             {air.fromOrigin === "unknown" && (
-                              <span className="block text-xs text-sky-700">
+                              <span className="block text-[13px] leading-5 text-ink-700">
                                 No consta la ruta aérea de esta agencia, así que no se pudo
                                 confirmar ni descartar. Si el destino no tiene acceso por carretera
                                 —Iquitos, por ejemplo—, marca.
                               </span>
                             )}
                             {aereo && (
-                              <span className="block text-xs text-amber-700">
+                              <span className="block text-[13px] leading-5 text-warn-fg">
                                 La cotización de abajo puede no incluir el recargo aéreo: Shalom no
                                 acepta la vía al cotizar, solo al crear.
                               </span>
@@ -848,21 +877,21 @@ export function ShalomGuideModal({
                       <input
                         value={agencyQuery}
                         onChange={(e) => setAgencyQuery(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className={FIELD}
                         placeholder="arequipa"
                       />
-                      {agencySearching && <p className="mt-1 text-xs text-slate-400">Buscando…</p>}
+                      {agencySearching && <p className="mt-1.5 text-[13px] text-ink-500">Buscando…</p>}
                       {agencies.length > 0 && (
-                        <ul className="mt-1 max-h-44 overflow-y-auto rounded-lg border border-slate-200">
+                        <ul className="mt-1.5 max-h-44 divide-y divide-line overflow-y-auto rounded-lg ring-1 ring-inset ring-line">
                           {agencies.map((a) => (
                             <li key={a.id}>
                               <button
                                 onClick={() => setAgency(a)}
-                                className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50"
+                                className="block w-full px-3 py-2 text-left text-sm hover:bg-wash"
                               >
-                                <span className="font-medium">{a.nombre}</span>{" "}
-                                <span className="text-xs text-slate-500">#{a.id}</span>
-                                <span className="block text-xs text-slate-500">
+                                <span className="font-medium text-ink-900">{a.nombre}</span>{" "}
+                                <span className="text-[13px] tabular-nums text-ink-500">#{a.id}</span>
+                                <span className="block text-[13px] leading-5 text-ink-500">
                                   {[a.departamento, a.provincia, a.distrito].filter(Boolean).join(" · ")}
                                 </span>
                               </button>
@@ -891,18 +920,18 @@ export function ShalomGuideModal({
                     bloqueo (DESIGN.md). En ámbar, «pedir el pago por adelantado»
                     se leyó como un pendiente con el adelanto ya validado. */}
                 {draft.shopifyNote && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-600">
+                  <div className="rounded-lg bg-wash p-3">
+                    <p className="text-[13px] font-semibold leading-5 text-ink-900">
                       Nota del pedido
                     </p>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800">
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-ink-900">
                       {draft.shopifyNote}
                     </p>
                     {/* La nota no se oculta —puede traer el DNI o la agencia—,
                         pero si pide cobrar por adelantado y eso ya se hizo, se
                         dice (#KP202968, shalomNotePaymentLine). */}
                     {draft.notePaymentLine && (
-                      <p className="mt-2 rounded-md bg-emerald-50 px-2 py-1.5 text-xs text-emerald-800">
+                      <p className="mt-2 rounded-md bg-ok-wash px-2 py-1.5 text-[13px] leading-5 text-ok-fg">
                         ✓ {draft.notePaymentLine}
                       </p>
                     )}
@@ -915,7 +944,7 @@ export function ShalomGuideModal({
                     <select
                       value={documentType}
                       onChange={(e) => setDocumentType(e.target.value as ShalomDocumentType)}
-                      className="w-full rounded-lg border border-slate-300 px-2 py-2 text-sm"
+                      className={FIELD}
                     >
                       <option value="DNI">DNI</option>
                       <option value="RUC">RUC</option>
@@ -928,19 +957,18 @@ export function ShalomGuideModal({
                         value={documentValue}
                         onChange={(e) => setDocumentValue(e.target.value)}
                         onBlur={lookupDocument}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className={FIELD}
                         placeholder="70123456"
                       />
-                      <button
+                      <OpsButton
                         onClick={lookupDocument}
                         disabled={!sessionReady || Boolean(docErr) || !documentValue.trim()}
-                        className="shrink-0 rounded-lg border border-slate-300 px-2.5 text-xs text-slate-700 disabled:opacity-40"
                       >
                         Buscar
-                      </button>
+                      </OpsButton>
                     </div>
-                    {docErr && <p className="mt-1 text-xs text-red-600">{docErr}</p>}
-                    {personNotice && <p className="mt-1 text-xs text-slate-500">{personNotice}</p>}
+                    {docErr && <p className="mt-1.5 text-[13px] leading-5 text-crit-fg">{docErr}</p>}
+                    {personNotice && <p className="mt-1.5 text-[13px] leading-5 text-ink-500">{personNotice}</p>}
                   </Field>
                 </div>
 
@@ -955,7 +983,7 @@ export function ShalomGuideModal({
                   <input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className={FIELD}
                   />
                 </Field>
 
@@ -965,14 +993,14 @@ export function ShalomGuideModal({
                       <input
                         value={lastName}
                         onChange={(e) => setLastName(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className={FIELD}
                       />
                     </Field>
                     <Field label="Segundo apellido">
                       <input
                         value={surName}
                         onChange={(e) => setSurName(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className={FIELD}
                       />
                     </Field>
                   </div>
@@ -982,7 +1010,7 @@ export function ShalomGuideModal({
                   <input
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className={FIELD}
                     placeholder="981535978"
                   />
                 </Field>
@@ -994,7 +1022,7 @@ export function ShalomGuideModal({
                       <select
                         value={productId ?? ""}
                         onChange={(e) => setProductId(Number(e.target.value) || null)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className={FIELD}
                       >
                         <option value="">— elegir —</option>
                         {/* El catálogo de la cuenta repite ids: Shalom devuelve
@@ -1013,7 +1041,7 @@ export function ShalomGuideModal({
                         onChange={(e) => setProductId(Number(e.target.value) || null)}
                         inputMode="numeric"
                         placeholder="id de producto"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className={FIELD}
                       />
                     )}
                   </Field>
@@ -1022,7 +1050,7 @@ export function ShalomGuideModal({
                       value={quantity}
                       onChange={(e) => setQuantity(e.target.value)}
                       inputMode="numeric"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className={FIELD}
                     />
                   </Field>
                 </div>
@@ -1040,7 +1068,7 @@ export function ShalomGuideModal({
                           onChange={(e) => setDims({ ...dims, [k]: e.target.value })}
                           inputMode="decimal"
                           placeholder={k.replace(/_/g, " ")}
-                          className="w-full rounded-lg border border-slate-300 px-2 py-2 text-xs"
+                          className={cn(FIELD_BOX, "h-9 w-full px-2 text-[13px]")}
                         />
                       ))}
                     </div>
@@ -1052,7 +1080,7 @@ export function ShalomGuideModal({
                     <select
                       value={payer}
                       onChange={(e) => setPayer(e.target.value as ShalomPayer)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className={FIELD}
                     >
                       <option value="sender">Remitente (al despachar)</option>
                       <option value="receiver">Destinatario (contra entrega)</option>
@@ -1062,7 +1090,7 @@ export function ShalomGuideModal({
                     <select
                       value={declaracion}
                       onChange={(e) => setDeclaracion(e.target.value as DeclaracionJurada)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className={FIELD}
                     >
                       {DECLARACIONES_JURADAS.map((d) => (
                         <option key={d.value} value={d.value}>
@@ -1083,34 +1111,32 @@ export function ShalomGuideModal({
                       onChange={(e) => setPickupCode(e.target.value)}
                       inputMode="numeric"
                       maxLength={4}
-                      className="w-32 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                      className={cn(FIELD_BOX, "h-9 w-32 px-3 font-mono")}
                     />
-                    {keyErr && <p className="mt-1 text-xs text-red-600">{keyErr}</p>}
+                    {keyErr && <p className="mt-1.5 text-[13px] leading-5 text-crit-fg">{keyErr}</p>}
                   </Field>
                 ) : (
-                  <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                  <p className="rounded-lg bg-wash px-3 py-2 text-[13px] leading-5 text-ink-500">
                     La clave de recojo se genera sola y queda cifrada. Se gestiona desde la salida
                     Shalom y solo se entrega cuando el cobro esté validado.
                   </p>
                 )}
 
                 <div className="flex items-center gap-3">
-                  <button
-                    onClick={fetchQuote}
-                    disabled={!sessionReady || !agency}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700 disabled:opacity-40"
-                  >
+                  <OpsButton size="sm" onClick={fetchQuote} disabled={!sessionReady || !agency}>
                     Cotizar
-                  </button>
-                  {quote && <p className="text-xs text-slate-600">{quote}</p>}
+                  </OpsButton>
+                  {quote && <p className="text-[13px] leading-5 text-ink-700">{quote}</p>}
                 </div>
 
                 {error && (
-                  <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+                  <Banner tone="crit" role="alert">
+                    {error}
+                  </Banner>
                 )}
 
-                <p className="text-xs text-slate-400">
-                  Esto crea una preguía <strong>real y cobrable</strong> en la cuenta de Shalom Pro.
+                <p className="text-[13px] leading-5 text-ink-500">
+                  Esto crea una preguía <strong className="font-semibold text-ink-700">real y cobrable</strong> en la cuenta de Shalom Pro.
                   No hay reintento automático: si la llamada se corta, el sistema va a buscar la guía
                   en Shalom antes de dar nada por perdido.
                 </p>
@@ -1122,12 +1148,12 @@ export function ShalomGuideModal({
                 {showMissing && (
                   <div
                     id="shalom-submit-missing"
-                    className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2"
+                    className="rounded-lg bg-warn-wash px-4 py-3"
                   >
-                    <p className="text-xs font-semibold text-amber-800">
+                    <p className="text-[13px] font-semibold leading-5 text-warn-fg">
                       Para poder crear la guía:
                     </p>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-slate-800">
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[13px] leading-5 text-ink-700">
                       {missing.map((m) => (
                         <li key={m}>{m}</li>
                       ))}
@@ -1136,17 +1162,17 @@ export function ShalomGuideModal({
                 )}
 
                 <div className="flex justify-end gap-2 pt-1">
-                  <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-slate-600">
+                  <OpsButton variant="ghost" onClick={onClose}>
                     Cancelar
-                  </button>
-                  <button
+                  </OpsButton>
+                  <OpsButton
+                    variant="primary"
                     onClick={submit}
                     disabled={!canSubmit}
                     aria-describedby={showMissing ? "shalom-submit-missing" : undefined}
-                    className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
                   >
                     {pending ? "Creando…" : "Crear guía"}
-                  </button>
+                  </OpsButton>
                 </div>
                   </>
                 )}
@@ -1170,11 +1196,11 @@ function Field({
 }) {
   return (
     <div>
-      <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <label className="mb-1.5 block text-[13px] font-medium leading-5 text-ink-700">
         {label}
       </label>
       {children}
-      {hint && <p className="mt-1 text-xs text-slate-400">{hint}</p>}
+      {hint && <p className="mt-1.5 text-[13px] leading-5 text-ink-500">{hint}</p>}
     </div>
   );
 }

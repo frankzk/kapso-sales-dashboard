@@ -7,6 +7,10 @@ import {
   type TandersDraftView,
 } from "@/app/dashboard/pedidos/tanders-actions";
 import { mapsUrlFor, parseGeoLink } from "@/lib/geo-link";
+import { Banner, FIELD, OpsButton } from "@/components/ops-ui";
+import { TEXTAREA } from "@/components/settings-ui";
+import { IconX } from "@/components/icons";
+import { cn } from "@/components/ui";
 
 /**
  * Crear una guía Tanders desde el drawer del Master.
@@ -109,43 +113,60 @@ export function TandersGuideModal({
     // fondo: sin frenar la propagación, cerrar el modal cerraría también el
     // pedido y el operador perdería el contexto.
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-ink-900/30 p-4"
       onClick={(e) => {
         e.stopPropagation();
         onClose();
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tanders-guia-titulo"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl"
+        className="max-h-full w-full max-w-lg overflow-y-auto overscroll-contain rounded-lg bg-white shadow-pop"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
-          <div>
-            <p className="text-sm font-semibold text-slate-900">Crear guía Tanders</p>
-            <p className="text-xs text-slate-500">
+        {/* Mundo de operación (DESIGN.md › Ficha del pedido, 28-11-2026). */}
+        <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-line bg-white px-5 pb-3 pt-4">
+          <div className="min-w-0">
+            <h2 id="tanders-guia-titulo" className="text-lg font-semibold leading-7 text-ink-900">
+              Crear guía Tanders
+            </h2>
+            <p className="text-[13px] leading-5 text-ink-500">
               {draft?.orderName ?? "Pedido"} · Caja XXS · 100 g
             </p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700">
-            ✕
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="-mr-1.5 grid size-8 shrink-0 place-items-center rounded-md text-ink-500 transition-colors hover:bg-wash hover:text-ink-900 pointer-coarse:size-11"
+          >
+            <IconX aria-hidden className="size-4" />
           </button>
-        </div>
+        </header>
 
-        {loadError && <p className="m-5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{loadError}</p>}
+        {loadError && (
+          <div className="px-5 py-4">
+            <Banner tone="crit" role="alert">
+              {loadError}
+            </Banner>
+          </div>
+        )}
 
-        {!draft && !loadError && <p className="p-5 text-sm text-slate-400">Cargando…</p>}
+        {!draft && !loadError && <p className="px-5 py-4 text-sm text-ink-500">Cargando…</p>}
 
         {draft && (
-          <div className="space-y-4 p-5">
+          <div className="space-y-4 px-5 py-4">
             {draft.blockers.map((b) => (
-              <p key={b} className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+              <Banner key={b} tone="crit">
                 {b}
-              </p>
+              </Banner>
             ))}
             {draft.warnings.map((w) => (
-              <p key={w} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <Banner key={w} tone="warn">
                 {w}
-              </p>
+              </Banner>
             ))}
 
             {/* OTRA SALIDA VIVA EN LIMA. No es un bloqueo: el MOM permite varias
@@ -153,16 +174,17 @@ export function TandersGuideModal({
                 Antes decía «anúlala antes de crear otra», y con la caja en la
                 calle no había cómo. */}
             {draft.salidaAdicional && !created && (
-              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-3 text-sm text-amber-900">
-                <p>{draft.salidaAdicional}</p>
+              <div className="rounded-lg bg-warn-wash px-4 py-3 text-sm text-ink-700">
+                <p className="font-medium leading-5 text-warn-fg">{draft.salidaAdicional}</p>
                 <textarea
                   value={motivo}
                   onChange={(e) => setMotivo(e.target.value)}
                   rows={2}
+                  aria-label="Motivo de la salida adicional"
                   placeholder="Ej. Grupo GF no lo entregó hoy; sale mañana por Tanders sin esperar su reporte."
-                  className="mt-2 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  className={cn(TEXTAREA, "mt-2")}
                 />
-                <p className="mt-1 text-xs text-amber-800">
+                <p className="mt-1.5 text-[13px] leading-5 text-ink-700">
                   Queda registrado en el pedido. Si la otra salida termina entregando, hay que
                   cancelar esta.
                 </p>
@@ -170,32 +192,35 @@ export function TandersGuideModal({
             )}
 
             {created ? (
-              <div className="space-y-2 rounded-lg bg-emerald-50 px-3 py-3 text-sm text-emerald-800">
-                <p>
-                  Guía creada: <span className="font-mono">{created.code}</span>
-                </p>
+              <Banner
+                tone="ok"
+                role="status"
+                title={
+                  <>
+                    Guía creada: <span className="font-mono">{created.code}</span>
+                  </>
+                }
+              >
                 {created.labelUrl ? (
                   <a
                     href={created.labelUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-block font-medium underline"
+                    className="inline-block font-medium text-brand-700 underline underline-offset-4"
                   >
                     Abrir etiqueta PDF ↗
                   </a>
                 ) : (
-                  <p className="text-emerald-700">
-                    La etiqueta todavía no está disponible; se puede descargar desde tanders.app.
-                  </p>
+                  <p>La etiqueta todavía no está disponible; se puede descargar desde tanders.app.</p>
                 )}
-                <button onClick={onClose} className="text-emerald-900 underline">
+                <OpsButton size="sm" onClick={onClose} className="mt-3 pointer-coarse:h-11">
                   Cerrar
-                </button>
-              </div>
+                </OpsButton>
+              </Banner>
             ) : (
               <>
                 <Field label="Origen">
-                  <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+                  <p className="rounded-lg bg-wash px-3 py-2 text-sm text-ink-700">
                     {draft.originAddress ?? "— sin configurar —"}
                   </p>
                 </Field>
@@ -204,7 +229,7 @@ export function TandersGuideModal({
                   <input
                     value={destination}
                     onChange={(e) => setDestination(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className={FIELD}
                     placeholder="Av. Ejemplo 123, Ate, Lima, Perú"
                   />
                 </Field>
@@ -216,18 +241,18 @@ export function TandersGuideModal({
                   <input
                     value={mapLink}
                     onChange={(e) => setMapLink(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className={FIELD}
                     placeholder="https://www.google.com/maps/… o -12.054714, -76.956875"
                   />
-                  {pointError && <p className="mt-1 text-xs text-red-600">{pointError}</p>}
+                  {pointError && <p className="mt-1.5 text-[13px] leading-5 text-crit-fg">{pointError}</p>}
                   {!pointError && point && (
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1.5 text-[13px] leading-5 tabular-nums text-ink-500">
                       {point.lat.toFixed(6)}, {point.lng.toFixed(6)} ·{" "}
                       <a
                         href={mapsUrlFor(point)}
                         target="_blank"
                         rel="noreferrer"
-                        className="text-brand-700 underline"
+                        className="font-medium text-brand-700 underline underline-offset-4"
                       >
                         verificar en el mapa ↗
                       </a>
@@ -235,7 +260,7 @@ export function TandersGuideModal({
                     </p>
                   )}
                   {!point && !pointError && (
-                    <p className="mt-1 text-xs text-red-600">
+                    <p className="mt-1.5 text-[13px] leading-5 text-crit-fg">
                       Sin punto no se puede crear la guía.
                     </p>
                   )}
@@ -246,14 +271,14 @@ export function TandersGuideModal({
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className={FIELD}
                     />
                   </Field>
                   <Field label="Teléfono">
                     <input
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className={FIELD}
                       placeholder="981535978"
                     />
                   </Field>
@@ -264,7 +289,7 @@ export function TandersGuideModal({
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     inputMode="decimal"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className={FIELD}
                   />
                 </Field>
 
@@ -276,24 +301,24 @@ export function TandersGuideModal({
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     rows={7}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className={TEXTAREA}
                     placeholder="Esquina con la av. Urubamba"
                   />
                 </Field>
 
-                {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+                {error && (
+                  <Banner tone="crit" role="alert">
+                    {error}
+                  </Banner>
+                )}
 
                 <div className="flex justify-end gap-2 pt-1">
-                  <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-slate-600">
+                  <OpsButton variant="ghost" onClick={onClose}>
                     Cancelar
-                  </button>
-                  <button
-                    onClick={submit}
-                    disabled={!canSubmit}
-                    className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
-                  >
+                  </OpsButton>
+                  <OpsButton variant="primary" onClick={submit} disabled={!canSubmit}>
                     {pending ? "Creando…" : "Crear guía"}
-                  </button>
+                  </OpsButton>
                 </div>
               </>
             )}
@@ -315,11 +340,11 @@ function Field({
 }) {
   return (
     <div>
-      <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+      <label className="mb-1.5 block text-[13px] font-medium leading-5 text-ink-700">
         {label}
       </label>
       {children}
-      {hint && <p className="mt-1 text-xs text-slate-400">{hint}</p>}
+      {hint && <p className="mt-1.5 text-[13px] leading-5 text-ink-500">{hint}</p>}
     </div>
   );
 }

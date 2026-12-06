@@ -17097,6 +17097,56 @@ asistidas; nunca cambia Cerrados. Sin migración. Pruebas:
 Al publicarlo (17-11-2026), noviembre llevaba 34 asistidas: Medaly 12, Jessica
 10, Albornoz 5, Antu 3, Grace 2, Yohalis 1 y Jazmín 1.
 
+### 17.7 CPA del periodo y estado de las cuentas de Meta (owner, 06-12-2026)
+
+El owner pidió «sumar las cuentas y dividirlo entre los pedidos de la tienda»:
+cuánto costó en Meta cada pedido del periodo elegido. Es otra cifra que el CPA
+de LTV : CPA (§17.2), que divide entre clientas nuevas con entrega, y que el
+CPA por anuncio de «Anuncios de Meta», que solo cuenta los pedidos atribuidos a
+cada anuncio.
+
+**Dónde se ve.** En la cabecera de «Ventas del periodo», junto a Ingresos,
+Pedidos y Ticket: «Gasto en Meta» y «CPA del periodo». En la página de una
+tienda (p. ej. Kenku Perú) son solo los de esa tienda; en el Consolidado, el
+total y, en «Por tienda», las columnas «Gasto Meta» y «CPA» de cada una.
+
+**Cómo se calcula** (`lib/periodo-cpa.ts`, `getPeriodCpaInputs` en
+`lib/access.ts`; sin migración):
+
+- **Gasto:** el de TODAS las cuentas de Meta guardadas de la tienda
+  (`meta_ad_insights_daily` por `meta_ad_performance`), estén activas o no. Las
+  cuentas en dólares pasan a soles a 3.75, el cambio de §17.2; otra moneda no
+  se suma y se avisa.
+- **Pedidos:** TODOS los de la tienda, los mismos de la cabecera (§17.4: todos
+  los canales, sin cancelados, por el día local de la tienda y desde el día en
+  que cuenta), no solo los del bot.
+- **Solo días con el gasto completo.** Meta se sincroniza una vez al día a las
+  05:15 de Lima y esa corrida trae entero el día anterior. El CPA cuenta hasta
+  el día anterior a la última sincronización, y los pedidos de esos mismos
+  días: dividir el gasto a medias de hoy entre los pedidos de todo el día lo
+  bajaría en falso. Cuando corta, lo dice («hasta el 5 dic»). «Hoy» no tiene
+  CPA hasta mañana.
+- **Lo que no entra.** Una tienda sin Meta, o cuya última sincronización falló
+  entera, no suma ni su gasto ni sus pedidos, y se nombra. Una sincronización
+  con alguna cuenta sin leer cuenta y se avisa. Tiendas en monedas distintas no
+  dan un total: cada una con el suyo en «Por tienda».
+- **Sin todas las ventas no hay CPA.** Si la cabecera vuelve a contar solo el
+  bot (sin la 0268, sin cobertura o con error), el CPA no se muestra: su
+  divisor serían los pedidos del bot y saldría inflado. Si el gasto no se pudo
+  leer, «—» y el motivo; nunca un CPA en cero.
+
+**Estado de las cuentas** (Ajustes › Meta Ads, «Estado de las cuentas»): al
+abrir Ajustes se le pregunta a Meta, con el token de la tienda, el estado de
+cada cuenta guardada (`account_status` y `disable_reason` de
+`/me/adaccounts`, todas las páginas) y se cruza con el gasto de los últimos 30
+días de `meta_ad_performance`. Cada cuenta dice Activa, Deshabilitada (con el
+motivo de Meta), Con saldo impago, En revisión, En periodo de gracia, Por
+cerrar, Cerrada o «Sin acceso» si el token ya no la ve, y cuánto gastó en 30
+días y su último día con entrega, o «Sin entrega en 30 días». Primero las que
+tienen un problema. Solo lectura; no se guarda.
+
+Pruebas: `test/periodo-cpa.test.ts` y `test/meta-marketing.test.ts`.
+
 ## 18. Implementación incremental
 
 ### Fase 1 — Fundaciones
