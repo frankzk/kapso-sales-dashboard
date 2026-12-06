@@ -48,8 +48,15 @@ import {
 } from "@/lib/lead-urgency";
 import type { LeadsInsights } from "@/lib/leads-insights";
 import { FORCED_REFRESH_MS, decideQueueRefresh } from "@/lib/leads-live-refresh";
-import { LEADS_DELTA_MODE, LEADS_FULL_REFRESH_MS, type LeadsDeltaState, type LeadsSideMaps } from "@/lib/leads-delta";
-import { fetchLeadsDelta, reportLeadsDelta, runLeadsShadow, type LeadsDeltaBase } from "@/lib/leads-delta-client";
+import { LEADS_DELTA_MODE, type LeadsDeltaState, type LeadsSideMaps } from "@/lib/leads-delta";
+import {
+  fetchLeadsDelta,
+  reportLeadsDelta,
+  reportLeadsPeriodicRefresh,
+  runLeadsShadow,
+  tabFullRefreshDue,
+  type LeadsDeltaBase,
+} from "@/lib/leads-delta-client";
 import { patchLeadRows, patchLeadCounts } from "@/lib/leads-local-update";
 import {
   buildMetaAudienceCsv,
@@ -893,17 +900,35 @@ export function LeadsBoard({
   // y una cola entera de hace menos de 30 minutos, se piden solo los cambios;
   // si no cuadran con la huella del servidor, o algo falla, la cola entera como
   // siempre. En «sombra» y «apagado», siempre la entera.
+  //
+  // La usan el sondeo Y, desde el 06-12-2026, lo que la gaveta guarda (un
+  // pedido, «ganado», un handoff resuelto, una reasignación, el fin de una
+  // llamada de Anura o del agente de voz): antes
+  // cada guardado recargaba la cola entera, y los que revalidaban en el
+  // servidor la recargaban DOS veces (la respuesta de la acción traía la
+  // pantalla y luego `router.refresh()` la volvía a pedir).
   const refreshQueueRef = useRef<() => void | Promise<void>>(() => router.refresh());
+  // Cada recarga parcial lleva su número: si sale otra antes de que vuelva,
+  // vale la última (la que salió después del guardado), no la primera que llegue.
+  const deltaSeqRef = useRef(0);
   refreshQueueRef.current = () => {
+    const seq = ++deltaSeqRef.current;
     const base = deltaBaseRef.current;
-    if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base || Date.now() - base.fullAt >= LEADS_FULL_REFRESH_MS) {
+    if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base) {
+      router.refresh();
+      return;
+    }
+    // La entera de cada 30 minutos, con el desfase de esta pestaña.
+    if (tabFullRefreshDue(base)) {
+      reportLeadsPeriodicRefresh();
       router.refresh();
       return;
     }
     const source = serverLeads;
     return fetchLeadsDelta(scope, base).then((outcome) => {
-      // Llegó otra cola (entera o parcial) mientras tanto: esta ya no vale.
-      if (deltaBaseRef.current !== base) return;
+      // Llegó otra cola (entera o parcial), o salió otra recarga después de
+      // esta: esta ya no vale.
+      if (deltaBaseRef.current !== base || seq !== deltaSeqRef.current) return;
       reportLeadsDelta("activo", outcome);
       if (!outcome.ok) {
         router.refresh();
@@ -923,7 +948,7 @@ export function LeadsBoard({
       signatureRef.current = changes.snapshot.signature;
       countsRef.current = changes.snapshot.counts as LeadCounts;
     }).catch(() => {
-      if (deltaBaseRef.current === base) router.refresh();
+      if (deltaBaseRef.current === base && seq === deltaSeqRef.current) router.refresh();
     });
   };
   useEffect(() => {
@@ -1132,9 +1157,10 @@ export function LeadsBoard({
           setCalls((current) => [update.savedCall!, ...(current ?? []).filter((call) => call.id !== update.savedCall!.id)]);
         }
       }
-      // Other mutations can still request a full background refresh. Calls
-      // above update their row, facets and counts without requesting one.
-      if (update.refreshList) router.refresh();
+      // Other mutations can still request a background refresh of the queue
+      // (partial when it can be, see refreshQueueRef). Calls above update their
+      // row, facets and counts without requesting one.
+      if (update.refreshList) refreshQueueRef.current();
       return;
     }
 
@@ -1157,7 +1183,7 @@ export function LeadsBoard({
           );
         }
       });
-      router.refresh(); // reflect status/queue changes in the list + counts
+      refreshQueueRef.current(); // reflect status/queue changes in the list + counts
     })().catch(() => setBanner("No se pudo actualizar el lead. Intenta nuevamente."));
   }
 
@@ -2283,7 +2309,7 @@ export function LeadsBoard({
                       setBanner(null);
                       setReassignOffer(null);
                       setReassignDone(message);
-                      router.refresh();
+                      refreshQueueRef.current();
                     }}
                   />
                 </div>
@@ -2613,7 +2639,7 @@ export function LeadsBoard({
                           e.stopPropagation();
                           startRouteTransition(async () => {
                             await resolveHandoff(lead.id);
-                            router.refresh();
+                            refreshQueueRef.current();
                           });
                         }}
                       >

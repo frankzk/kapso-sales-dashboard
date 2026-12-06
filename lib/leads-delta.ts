@@ -66,6 +66,25 @@ export const LEADS_DELTA_MAX_AGE_MS = 2 * 60 * 60_000;
 /** Aunque todo cuadre, la cola entera cada 30 minutos. */
 export const LEADS_FULL_REFRESH_MS = 30 * 60_000;
 
+/**
+ * Lo que cada pestaña suma, al azar y de una vez, a esos 30 minutos (06-12-2026).
+ * El 05-12 a las 10:35, doce cargas enteras de la cola arrancaron en doce
+ * segundos y tardaron de 3 a 11,5 s cada una, peleándose la base. Ninguna fue
+ * una parcial que no cuadró: eran recargas enteras pedidas a la vez. Dos
+ * pestañas que recargaron juntas, con 30 minutos fijos, vuelven a recargar
+ * juntas; con el desfase se separan.
+ */
+export const LEADS_FULL_REFRESH_SPREAD_MS = 10 * 60_000;
+
+/**
+ * ¿Toca la recarga entera periódica? `spread` es el desfase de la pestaña,
+ * entre 0 y 1, fijo mientras la pestaña viva.
+ */
+export function leadsFullRefreshDue(fullAt: number, spread: number, now: number): boolean {
+  const share = Number.isFinite(spread) ? Math.min(1, Math.max(0, spread)) : 0;
+  return now - fullAt >= LEADS_FULL_REFRESH_MS + share * LEADS_FULL_REFRESH_SPREAD_MS;
+}
+
 /** Tolerancia del modo sombra para decidir si una diferencia es solo de tiempo. */
 export const LEADS_SHADOW_TIMING_TOLERANCE_MS = 5_000;
 
@@ -125,6 +144,7 @@ export const LEADS_DELTA_REASONS = [
   "huella", // la lista mezclada no es la del servidor
   "conteos", // filas y contadores corresponden a lecturas incompatibles
   "red", // no se pudo pedir la recarga parcial
+  "periodica", // la entera de cada 30 minutos (más el desfase de la pestaña); la decide el navegador
 ] as const;
 export type LeadsDeltaReason = (typeof LEADS_DELTA_REASONS)[number];
 

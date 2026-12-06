@@ -10107,10 +10107,28 @@ la mitad de veces.
     recarga y viaja solo si cambió (huella por mapa). Si cambió el catálogo con
     que se reconoce el producto de cada lead, o falla cualquier lectura, la cola
     entera.
-  - Entrar a Leads, cambiar de vista o de tienda, y lo que recarga una acción
-    propia, siguen trayendo la cola entera; y aunque todo cuadre, se recarga
-    entera cada 30 minutos (`LEADS_FULL_REFRESH_MS`). Más de 2.500 cambios o una
-    base de más de dos horas: la entera.
+  - Entrar a Leads y cambiar de vista o de tienda siguen trayendo la cola
+    entera; y aunque todo cuadre, se recarga entera cada 30 minutos
+    (`LEADS_FULL_REFRESH_MS`) más un desfase al azar de 0 a 10 minutos por
+    pestaña (`LEADS_FULL_REFRESH_SPREAD_MS`, desde el 06-12-2026: el 05-12 a las
+    10:35 doce cargas enteras arrancaron en doce segundos y tardaron de 3 a
+    11,5 s peleándose la base; con 30 minutos fijos, las pestañas que recargaron
+    juntas vuelven a recargar juntas). `leads:delta` la anota como
+    `periodica`. Más de 2.500 cambios o una base de más de dos horas: la entera.
+  - **Lo que recarga un guardado (06-12-2026, owner: «sigo con el punto 2» →
+    «si»).** Lo que la gaveta guarda —un pedido generado, «Marcar como
+    ganado», un handoff resuelto, una reasignación, el fin de una llamada de
+    Anura o del agente de voz— recarga la cola igual que el sondeo (la llamada
+    que se registra a mano sigue pintando su fila sin recargar): parcial en «Por llamar»
+    cuando se puede, entera en las otras vistas. Antes recargaba la entera, y
+    las acciones que revalidaban en el servidor la traían dos veces: en Next 16,
+    cualquier `revalidatePath` dentro de una acción hace que su respuesta traiga
+    la página entera, y después el tablero la volvía a pedir. Ahora
+    «resolver handoff», «Marcar como ganado», «Generar pedido» y «enviar archivo
+    por WhatsApp» revalidan después de responder, como ya lo hacían los mensajes
+    y las plantillas. Un archivo enviado, como un mensaje, se ve en la fila con
+    el siguiente sondeo del tablero. Si salen dos recargas parciales seguidas,
+    vale la última.
   - **Salió en modo sombra** (`LEADS_DELTA_MODE`, lib/leads-delta.ts): la pantalla
     siguió recargando entera y, después de cada recarga, el navegador armaba la
     parcial por detrás, la comparaba con la entera y dejaba `leads:delta`

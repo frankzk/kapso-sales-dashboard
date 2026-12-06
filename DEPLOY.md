@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · Leads: los guardados recargan solo lo que cambió, y la recarga de 30 minutos se escalona (sin migración, MOM §«Recargas que solo traen lo que cambió»)
+
+Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.
+
+- **Después de un guardado** (pedido generado, «Marcar como ganado», handoff resuelto, reasignación, fin de una llamada
+  de Anura o del agente de voz) el tablero recarga la cola como el sondeo: parcial en «Por llamar» cuando cuadra,
+  entera si no, o en las otras vistas. Antes, la entera.
+- **Una sola carga por acción.** En Next 16, cualquier `revalidatePath` dentro de una acción hace que su respuesta
+  traiga la página entera; el tablero, además, la volvía a pedir. «Resolver handoff», «Marcar como ganado», «Generar
+  pedido» y «enviar archivo por WhatsApp» revalidan ahora después de responder (`revalidateAfterResponse`), como ya lo
+  hacían mensajes y plantillas. Un archivo enviado se ve en la fila con el siguiente sondeo, igual que un mensaje.
+- **La entera de cada 30 minutos** suma un desfase al azar de 0 a 10 minutos por pestaña
+  (`LEADS_FULL_REFRESH_SPREAD_MS`), y `leads:delta` la anota con `"deltaReason":"periodica"`.
+
+Verificar en los logs de Vercel: menos líneas `POST /dashboard/leads` con `[leads] carga` (las acciones ya no traen la
+pantalla); más `leads:delta` parciales; las de `"deltaReason":"periodica"` repartidas en el tiempo, sin ráfagas.
+
 ### 06-12-2026 · Reintentos Aliclik: con la guía que falló abierta en Aliclik, el reintento espera (sin migración, MOM §9.5)
 
 Antes de encender «AUTOECOM → ALIDRIVER · no contesta» apareció un choque de dos reglas: desde el 02-12 un «no

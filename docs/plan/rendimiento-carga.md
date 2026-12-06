@@ -451,6 +451,20 @@ automáticas, y en 5 minutos cambian ~290 de ~13.600 leads (2 %).
   diferencias. Sigue sin resolver el tope de 20.000 (la cola crecía ~350 por
   día el 27-11): subirlo o una regla para los leads quietos es decisión del
   owner.
+- **Encendida el 03-12-2026.** Del 03 al 06-12, el 97 % de las recargas
+  automáticas salió parcial (~0,3–0,5 MB y ~1,1 s contra ~15 MB y ~2 s).
+
+**C. Las recargas enteras que quedaban (06-12-2026, owner: «si» a seguir con
+el punto 2).** Lo que seguía bajando la cola entera:
+- Cada guardado de la gaveta (pedido, «ganado», handoff, reasignación, fin de
+  llamada de Anura o de voz) recargaba la entera; los que revalidaban en el
+  servidor, dos veces: en Next 16 cualquier `revalidatePath` dentro de una
+  acción hace que la respuesta traiga la página entera. Ahora recargan la cola
+  como el sondeo (parcial cuando se puede) y revalidan después de responder.
+- El 05-12 a las 10:35, doce cargas enteras arrancaron en doce segundos (3 a
+  11,5 s cada una). No eran parciales que no cuadraron. La entera de cada 30
+  minutos ahora suma de 0 a 10 minutos al azar por pestaña y se anota en
+  `leads:delta` como `periodica`, para distinguirla de las entradas a Leads.
 
 ### Siguiente paso propuesto
 

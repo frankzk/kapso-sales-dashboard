@@ -10,6 +10,7 @@ import {
   LEADS_DELTA_MAX_ROWS,
   deltaMatches,
   differingHashes,
+  leadsFullRefreshDue,
   mergeLeadsDelta,
   membershipBucket,
   queueCountsMatch,
@@ -101,6 +102,22 @@ export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase, mem
     ms,
     kb,
   };
+}
+
+/**
+ * El desfase de esta pestaña para la recarga entera periódica (0 a 1, al azar,
+ * fijo mientras la pestaña viva). Ver `LEADS_FULL_REFRESH_SPREAD_MS`.
+ */
+const TAB_FULL_REFRESH_SPREAD = typeof window === "undefined" ? 0 : Math.random();
+
+/** ¿Le toca a esta pestaña la recarga entera periódica? */
+export function tabFullRefreshDue(base: LeadsDeltaBase, now = Date.now()): boolean {
+  return leadsFullRefreshDue(base.fullAt, TAB_FULL_REFRESH_SPREAD, now);
+}
+
+/** Anota la recarga entera periódica: sin esto no se distinguía de una navegación. */
+export function reportLeadsPeriodicRefresh() {
+  reportClientPerformanceMetric("leads:delta", 0, { deltaMode: "activo", deltaResult: "completa", deltaReason: "periodica" });
 }
 
 /** Los nombres de columnas que caben en la medición (hasta 400 caracteres, enteros). */
