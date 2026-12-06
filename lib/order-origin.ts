@@ -157,10 +157,10 @@ export function orderOriginRawFacts(raw: unknown): OrderOriginRawFacts {
 }
 
 /** Quien envía correos de marketing: su nombre en `utm_source` basta. */
-const EMAIL_SOURCES = new Set(["resend", "klaviyo", "mailchimp", "brevo", "sendinblue", "email", "newsletter"]);
+export const EMAIL_SOURCES: ReadonlySet<string> = new Set(["resend", "klaviyo", "mailchimp", "brevo", "sendinblue", "email", "newsletter"]);
 
 /** «CBO+Cayenne+Pepper+|+0608» → «CBO Cayenne Pepper | 0608». */
-function utmText(v: string | null): string | null {
+export function utmText(v: string | null): string | null {
   if (!v) return null;
   let out = v.replace(/\+/g, " ");
   try {

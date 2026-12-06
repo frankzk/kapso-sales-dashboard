@@ -876,6 +876,8 @@ export function sourceBreakdown(leads: LeadRow[], orders: OrderRow[]): SourceSta
           ? "fb_web"
           : l.source === "web"
             ? "web"
+          : l.source === "email"
+            ? "email"
           : l.source === "cod_cart"
             ? "cod_cart"
             : l.source === "abandoned_browse"
@@ -893,6 +895,7 @@ export function sourceBreakdown(leads: LeadRow[], orders: OrderRow[]): SourceSta
     meta_ad: "Meta Ads (campañas)",
     fb_web: "🌐 Meta / Web (FB·IG)",
     web: "🛍️ Web de la tienda",
+    email: "✉️ Email marketing",
     cod_cart: "🛒 Carrito abandonado",
     abandoned_browse: "🔎 Búsqueda abandonada",
     organic: "Orgánico",
@@ -1758,6 +1761,7 @@ export type AttributionSource =
   | "meta_ad"
   | "fb_web"
   | "web"
+  | "email"
   | "cod_cart"
   | "abandoned_browse"
   | "organic"
@@ -1829,6 +1833,7 @@ const SOURCE_LABELS: Record<AttributionSource, string> = {
   meta_ad: "Meta Ads (campañas)",
   fb_web: "Meta / Web (FB·IG)",
   web: "Web de la tienda",
+  email: "Email marketing",
   cod_cart: "Carrito abandonado",
   abandoned_browse: "Búsqueda abandonada",
   organic: "Orgánico (WhatsApp)",
@@ -1841,6 +1846,7 @@ export const ATTRIBUTION_SOURCE_ORDER: AttributionSource[] = [
   "meta_ad",
   "fb_web",
   "web",
+  "email",
   "cod_cart",
   "abandoned_browse",
   "winback",

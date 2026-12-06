@@ -19,6 +19,7 @@ import type {
 import type { AdMeta } from "@/lib/meta-ads";
 import { idsEnUtm, type AnuncioMeta, type WebAdOrder } from "@/lib/cod-cart-attribution";
 import type { AttributionInputs, AttributionSource } from "@/lib/metrics";
+import type { EmailArrivalRow } from "@/lib/email-arrival";
 import {
   isMissingFunctionError,
   parseClosingChannels,
@@ -296,6 +297,39 @@ async function getOrdersInZone(
     if (data.length < PAGE_SIZE) break;
   }
   return out;
+}
+
+/**
+ * Las ventas web que llegaron por un correo (owner, 05-12-2026; MOM §17.4): la línea aparte de «Fuente de las ventas
+ * del bot». Lee `pedidos_llegados_por_correo` (0367, con RLS y su índice parcial), en el día LOCAL de cada tienda como
+ * `getOrders`. Null si la lectura falla o la función todavía no existe: la línea no se muestra, el resto del panel sí.
+ */
+export async function getEmailArrivalOrders(
+  storeIds: string[],
+  range: DateRange,
+  timeZones: Record<string, string | null | undefined>,
+): Promise<EmailArrivalRow[] | null> {
+  if (!storeIds.length) return [];
+  const sb = await createServerSupabase();
+  const byZone = new Map<string, string[]>();
+  for (const id of new Set(storeIds)) {
+    const tz = timeZones[id] || "UTC";
+    byZone.set(tz, [...(byZone.get(tz) ?? []), id]);
+  }
+  try {
+    const parts = await Promise.all(
+      [...byZone.entries()].map(async ([tz, ids]) => {
+        const { startIso, endExclusiveIso } = storeDayBounds(range, tz);
+        const { data, error } = await sb.rpc("pedidos_llegados_por_correo", { p_tiendas: ids, p_desde: startIso, p_hasta: endExclusiveIso });
+        if (error) throw new Error(error.message);
+        return (data ?? []) as EmailArrivalRow[];
+      }),
+    );
+    return parts.flat();
+  } catch (error) {
+    console.error("[consolidado] No se pudieron leer las ventas que llegaron por un correo:", error instanceof Error ? error.message : error);
+    return null;
+  }
 }
 
 /**
@@ -652,7 +686,7 @@ export async function getOrdersByIds(
  *  browse pass through; everything else (incl. null) is organic WhatsApp. Winback
  *  is never a lead source — it's derived from coupon + template send. */
 function normAttributionSource(s: string | null | undefined): AttributionSource {
-  return s === "meta_ad" || s === "fb_web" || s === "web" || s === "cod_cart" || s === "abandoned_browse" ? s : "organic";
+  return s === "meta_ad" || s === "fb_web" || s === "web" || s === "email" || s === "cod_cart" || s === "abandoned_browse" ? s : "organic";
 }
 
 /** Split `arr` into consecutive slices of ≤`size` — the standard cure for

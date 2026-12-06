@@ -1,3 +1,4 @@
+import type { EmailArrivalSummary } from "@/lib/email-arrival";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type {
@@ -388,6 +389,7 @@ export function ExecutiveDashboard({
   origin,
   sourceConversion,
   metaSpend,
+  emailArrivals,
   campaignDeliveries,
   campaignLeads,
   campaignOrders,
@@ -432,6 +434,8 @@ export function ExecutiveDashboard({
   /** Conversión de cada fuente de leads, cohorte de 7 días (MOM §17.4). */
   sourceConversion: SourceConversionResult;
   metaSpend?: number | null;
+  /** Las ventas web que llegaron por un correo, para la línea aparte de «Fuente de las ventas del bot» (MOM §17.4). */
+  emailArrivals?: EmailArrivalSummary | null;
   campaignDeliveries?: import("@/lib/types").CampaignDeliveryOutcome[];
   campaignLeads?: LeadRow[];
   campaignOrders?: OrderRow[];
@@ -1020,7 +1024,7 @@ export function ExecutiveDashboard({
       ? {
           meta: `Pedidos del bot por fuente y cierre${SEP}${periodMeta}`,
           width: "max-w-[880px]",
-          body: <SalesAttributionModule attribution={attribution} metaSpend={metaSpend ?? null} currency={currency} timezone={timezone} />,
+          body: <SalesAttributionModule attribution={attribution} metaSpend={metaSpend ?? null} currency={currency} timezone={timezone} emailArrivals={emailArrivals ?? null} />,
         }
       : null,
   };

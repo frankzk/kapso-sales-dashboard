@@ -10092,6 +10092,20 @@ la mitad de veces.
   se guarda. Un producto recién publicado en WooCommerce puede tardar unos
   minutos más en reconocerse en la lista. Pruebas:
   `test/lead-products-server.test.ts`.
+- **La copia del catálogo es la misma para todos los servidores (06-12-2026,
+  owner: «si» al punto 3; migración 0366).** «Solo la primera carga de cada
+  servidor la espera» seguía costando: cada servidor recién encendido esperaba a
+  WooCommerce 3 a 4,5 s (picos de 5 a 6 s en la carga entera y 1 de cada 4
+  recargas parciales al empezar). Ahora cada lectura completa del catálogo se
+  guarda en `lead_catalog_snapshots` (una fila por tienda, solo si es más
+  nueva). El tablero usa la copia más nueva que conozca —la del servidor o la
+  de la base, que mira como mucho una vez por minuto—, con el mismo límite de
+  30 minutos, y si pasó de 5 la renueva por detrás y la guarda para todos. Lo
+  que guarda el producto de un lead sigue leyendo el catálogo vigente y no usa
+  la copia compartida; solo la renueva. Sin la 0366 todo sigue como antes. No
+  se usó la caché de datos de Next: cualquier `revalidatePath` de
+  /dashboard/leads (cada mensaje enviado, cada guía de Aliclik) la vacía para
+  esa página.
 - **El tope de la cola se avisa (27-11-2026).** «Por llamar» se lee entera
   hasta 20.000 leads por vista. Al pasar el tope, los que sobran quedan fuera
   de la lista y de los conteos, y no son los más viejos: los ids son al azar.
@@ -16193,6 +16207,20 @@ Solo cambia cómo se **lee**: nada se liquida, se cierra ni se corrige desde el
 indicador. Las entregas que reportó el motorizado siguen esperando su
 validación de cierre, y esa cola sigue siendo trabajo pendiente.
 
+**En la ficha: «Entregado · por validar» (owner, 05-12-2026).** Daysi reportó
+#KP139357: Yhoni lo entregó el 07/10 con Yape, foto y comprobante, y la ficha
+seguía «En proceso». Los estaba pasando a «Entregado» a mano, uno por uno. Ese
+día había 2.248 pedidos de Lima así (septiembre 105, octubre 1.228, noviembre
+915; unos S/ 397 mil): con el reporte del motorizado y el cierre de la ruta sin
+validar. El owner eligió cambiar solo cómo se ve: con esa misma regla
+(`limaRiderDelivered`: estado general abierto y Por cerrar › «Validación de
+cierre pendiente») la chapa del estado en la ficha del pedido dice **«Entregado
+· por validar»** en verde, y al pasar el cursor explica que falta validar el
+cierre (el cobro). No cambia el estado general (sigue `en_proceso`), ni el
+filtro «Estado» del Master, ni el Excel, ni la cola de validación. No hace falta
+fijar el estado a mano para que se lea como entregado. Prueba:
+`test/rider-delivered-badge.test.ts`.
+
 **La cohorte no cambia.** Sigue siendo «pedidos de Lima con al menos una salida
 despachada en la ventana» (§17.1), deduplicada por pedido: en pantalla, los
 **despachados**. Incluye los pedidos que se armaron («listo despacho») y se
@@ -16831,6 +16859,54 @@ tres columnas van en el juego más completo de `getLeadsForDashboard`, con su
 escalón de respaldo como las demás.
 
 Prueba: `test/consolidado-chatbot-dia-local.test.ts`.
+
+**Ventas web que llegaron por un correo (owner, 05-12-2026).** Mirando
+«Fuente de las ventas del bot»: «aquí faltaría añadir email marketing… pero ya
+aparece en el drawer del master de pedidos». La ficha dice «Llegó por: Correo ·
+campaña» cuando el enlace del pedido traía la marca de un correo (`orderArrival`,
+`lib/order-origin.ts`; §3, «Llegó por»). Esos pedidos entran por el formulario
+de la web, no por el bot, y el panel no los veía: del 20-11 al 05-12 fueron 8 de
+Kenku (S/ 1.576), de las campañas black_friday_2026 y cyber_monday_2026.
+- **Dónde.** Una sección aparte debajo de la tabla «Por fuente», con sus pedidos
+  por campaña (se abre cada una para ver sus pedidos) y su total. **No se suma**
+  a las ventas del bot (decisión del owner): la tabla y sus totales no cambian y
+  siguen cuadrando con «Canal de cierre». Sin pedidos en el periodo lo dice; si
+  la lectura falla, la sección no aparece y el resto del panel sí.
+- **Qué cuenta.** Pedidos activos del periodo (en el día local de la tienda) cuyo
+  `raw.note_attributes` trae `utm_source` de un remitente de correo (resend,
+  klaviyo, mailchimp, brevo, sendinblue, email, newsletter) o `utm_medium`
+  e-mail/newsletter: la misma regla de la ficha. Neto de reembolsos. Sin los
+  anulados ni los del bot (etiqueta `kapso`), que ya cuenta la tabla.
+- **Cómo se lee.** `pedidos_llegados_por_correo` (migración 0367, con RLS) y su
+  índice parcial `orders_email_arrival_idx`: 4 ms por carga. Leer `raw` del
+  periodo costaba 420 ms y 90.000 bloques. `orders.utm_meta` (0156) no sirve: solo
+  se llena con `utm_id`, que el enlace de un correo no trae.
+- **La venta del bot que empezó en un correo** tiene su propia fuente desde el
+  06-12-2026: ver «Email marketing como fuente del lead».
+- Prueba: `test/email-arrival.test.ts`.
+
+**Email marketing como fuente del lead (owner, 05-12-2026: «ok» a cambiar el
+botón de la tienda).** La clienta abre un producto desde un correo y escribe por
+el botón de WhatsApp de la web. Antes el mensaje llevaba la URL limpia del
+producto y el lead quedaba `web` («Web de la tienda»).
+- **En la tienda (cod-core 0.10.75, Kenku y Aurela).** Si la visita llegó por un
+  correo, la URL del producto del mensaje lleva su marca
+  (`?utm_source=resend&utm_medium=email&utm_campaign=…`). Se lee de la ficha desde
+  la que se tocó o de la visita que recuerda WooCommerce (cookie `sbjs_current`).
+  Solo marcas de correo: las de Meta y las demás no se agregan.
+- **En Kapta.** `extractReferral` (`lib/kapso.ts`) marca el lead `source =
+  'email'` si un mensaje de la clienta trae un enlace con la marca de un correo
+  (`hasEmailMark`: la regla de «Llegó por: Correo»). Orden: el clic real en un
+  anuncio (`meta_ad`), el enlace de Meta (`fb_web`), el correo (`email`) y el
+  botón de la web (`web`). Como toda fuente, se fija una vez (la primera).
+- **Dónde se ve: «Email marketing».** En «Fuente de las ventas del bot» (fila
+  propia, color de las fuentes web), «Conversión por fuente» (migración 0368:
+  `email` entra en la lista de fuentes con tasa), Leads (filtro «Email»),
+  Productividad (columna «Email») y el resumen diario.
+- **Desde cuándo.** Solo los leads nuevos desde que se publicó cod-core 0.10.75:
+  los anteriores siguen `web`, no se recalculan.
+- Pruebas: `test/email-lead-source.test.ts` y, en la tienda,
+  `scripts/pruebas/whatsapp-marca-correo.php`.
 
 ### 17.4.3 «Anuncios de Meta»: los pedidos web, en el día de la tienda (31-10-2026)
 

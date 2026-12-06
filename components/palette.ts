@@ -74,9 +74,11 @@ export const CLOSING_GROUP_SHADE = {
 export const SOURCE_SERIES: Record<string, string> = {
   meta_ad: SERIES[0],
   fb_web: SERIES[1],
-  // Las dos llegan desde la web: comparten color y las separa su etiqueta (la
-  // paleta validada tiene seis y no hay séptimo).
+  // Las tres llegan desde la web (Email marketing también: la clienta escribe
+  // por el botón de WhatsApp de la web después de abrir el correo): comparten
+  // color y las separa su etiqueta (la paleta validada tiene seis y no hay séptimo).
   web: SERIES[1],
+  email: SERIES[1],
   cod_cart: SERIES[2],
   abandoned_browse: SERIES[3],
   winback: SERIES[4],

@@ -15,11 +15,20 @@ export const LEAD_CATALOG_TTL_MS = 300_000;
  */
 export const LEAD_CATALOG_MAX_STALE_MS = 30 * 60_000;
 
+/**
+ * Cada cuánto un servidor vuelve a mirar la copia compartida (0366) en vez de
+ * usar la que ya trajo. Una copia nueva llega a todos en menos de un minuto.
+ */
+export const LEAD_CATALOG_SHARED_RECHECK_MS = 60_000;
+
 type CatalogRead = { at: number; promise: Promise<LeadCatalogProduct[]>; done: boolean };
+type CatalogCopy = { at: number; value: LeadCatalogProduct[] };
 /** La lectura vigente (o en curso) de cada tienda. */
 const cache = new Map<string, CatalogRead>();
 /** La última lectura que terminó bien, por tienda, con la hora en que empezó. */
-const lastGood = new Map<string, { at: number; value: LeadCatalogProduct[] }>();
+const lastGood = new Map<string, CatalogCopy>();
+/** La copia compartida que este servidor trajo de la base, y cuándo la miró. */
+const sharedCopies = new Map<string, CatalogCopy & { checkedAt: number }>();
 
 const MANUAL_AD_IMPORT = "Importación de producto asignado manualmente en Consolidado; SKU exacto; vigente desde su guardado.";
 
@@ -238,6 +247,23 @@ export async function loadLeadProductCatalog(admin: SupabaseClient, storeId: str
   const now = opts.now ?? Date.now;
   const at = now();
   let read = cache.get(storeId);
+  // COPIA COMPARTIDA (0366, 06-12-2026). El tablero usa la copia más nueva que
+  // conozca, la de este servidor o la de la base, si no pasa de 30 minutos. Un
+  // servidor recién encendido ya no espera a WooCommerce (3 a 4,5 s): la trae de
+  // la base. Pasados 5 minutos, este servidor la renueva por detrás y la guarda
+  // para todos.
+  if (opts.allowStale) {
+    const shared = await sharedCatalogCopy(admin, storeId, at);
+    const good = lastGood.get(storeId);
+    // A igual hora gana la propia: es la misma lectura y ya tiene su huella calculada.
+    const newest = shared && (!good || shared.at > good.at) ? shared : good;
+    if (newest && at - newest.at < LEAD_CATALOG_MAX_STALE_MS) {
+      if (at - newest.at >= LEAD_CATALOG_TTL_MS && (!read || at - read.at >= LEAD_CATALOG_TTL_MS)) {
+        keepAlive(startCatalogRead(admin, storeId, at).promise);
+      }
+      return newest.value;
+    }
+  }
   if (!read || at - read.at >= LEAD_CATALOG_TTL_MS) read = startCatalogRead(admin, storeId, at);
   if (opts.allowStale && !read.done) {
     const good = lastGood.get(storeId);
@@ -254,11 +280,68 @@ function startCatalogRead(admin: SupabaseClient, storeId: string, at: number): C
       read.done = true;
       const previous = lastGood.get(storeId);
       if (!previous || previous.at <= read.at) lastGood.set(storeId, { at: read.at, value });
+      // La copia completa queda para los demás servidores (solo si es más nueva).
+      keepAlive(saveCatalogSnapshot(admin, storeId, read.at, value));
     },
     // Una lectura que falló no se guarda; la última buena se queda para el tablero.
     () => { if (cache.get(storeId) === read) cache.delete(storeId); },
   );
   return read;
+}
+
+/**
+ * Lo que sigue por detrás sin que nadie lo espere, como la lectura que renueva
+ * el catálogo desde el 27-11. No usa `after()`: este archivo llega también a
+ * componentes del navegador (por leads-ingest) y Next no lo permite ahí.
+ */
+function keepAlive(work: Promise<unknown>) {
+  void work.then(() => undefined, () => undefined);
+}
+
+function isCatalogue(value: unknown): value is LeadCatalogProduct[] {
+  return Array.isArray(value) && value.every((p) =>
+    !!p && typeof p === "object" && typeof (p as LeadCatalogProduct).handle === "string" && typeof (p as LeadCatalogProduct).title === "string");
+}
+
+/**
+ * La copia compartida de la tienda: la que este servidor ya trajo si la miró
+ * hace menos de un minuto; si no, la de la base. `null` si no hay (o la 0366
+ * no está aplicada, o la lectura falla): entonces todo sigue como antes.
+ */
+async function sharedCatalogCopy(admin: SupabaseClient, storeId: string, at: number): Promise<CatalogCopy | null> {
+  const mine = sharedCopies.get(storeId);
+  if (mine && at - mine.checkedAt < LEAD_CATALOG_SHARED_RECHECK_MS) return mine;
+  try {
+    const { data, error } = await admin.from("lead_catalog_snapshots")
+      .select("read_started_at,catalogue").eq("store_id", storeId).maybeSingle();
+    const row = data as { read_started_at?: unknown; catalogue?: unknown } | null;
+    const readAt = typeof row?.read_started_at === "string" ? Date.parse(row.read_started_at) : Number.NaN;
+    if (error || !row || !Number.isFinite(readAt) || !isCatalogue(row.catalogue)) throw new Error("sin copia");
+    // La misma copia de antes conserva su lista (y su huella ya calculada).
+    const value = mine && mine.at === readAt ? mine.value : row.catalogue;
+    const copy = { at: readAt, value, checkedAt: at };
+    sharedCopies.set(storeId, copy);
+    return copy;
+  } catch {
+    if (mine) {
+      sharedCopies.set(storeId, { ...mine, checkedAt: at });
+      return mine;
+    }
+    sharedCopies.delete(storeId);
+    return null;
+  }
+}
+
+async function saveCatalogSnapshot(admin: SupabaseClient, storeId: string, readAt: number, catalogue: LeadCatalogProduct[]) {
+  try {
+    await admin.rpc("save_lead_catalog_snapshot", {
+      p_store_id: storeId,
+      p_read_started_at: new Date(readAt).toISOString(),
+      p_catalogue: catalogue,
+    });
+  } catch {
+    // Sin la 0366, o con la base ocupada: este servidor sigue con su copia.
+  }
 }
 
 async function readLeadProductCatalog(admin: SupabaseClient, storeId: string): Promise<LeadCatalogProduct[]> {

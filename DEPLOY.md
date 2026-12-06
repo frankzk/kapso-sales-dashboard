@@ -85,6 +85,55 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · «Email marketing» como fuente del lead (0368, MOM §17.4.2)
+
+**Migración `0368_conversion_fuente_email.sql`: ya aplicada en producción (06-12-2026), antes del código.** Solo
+`conversion_por_fuente`: el cuerpo de la 0294 (verificado igual en producción por su md5) con `email` en la lista de
+fuentes con tasa. No toca datos. Sin ella, un lead `email` caería en «sin tasa».
+
+El lead que escribe por el botón de WhatsApp de la web después de abrir un correo queda `email` («Email marketing») en
+vez de `web`. Necesita cod-core 0.10.75 en Kenku y Aurela (el mensaje lleva la marca del correo), que se publica después
+de este cambio. Solo leads nuevos: los anteriores siguen `web`.
+
+### 05-12-2026 · Consolidado: las ventas web que llegaron por un correo, aparte en «Fuente de las ventas del bot» (0367, MOM §17.4.2)
+
+**Migración `0367_email_arrival_orders.sql`: ya aplicada en producción (05-12-2026), antes del código.** Crea
+`order_arrival_is_email(raw)` (inmutable), el índice parcial `orders_email_arrival_idx` y la lectura
+`pedidos_llegados_por_correo(tiendas, desde, hasta)` con RLS. No escribe ni cambia pedidos; se puede correr otra vez. Sin
+ella, la sección no aparece y el resto del panel sigue igual.
+
+Los pedidos que la ficha muestra como «Llegó por: Correo» van en una sección aparte debajo de «Por fuente», por campaña y
+con su lista. No se suman a las ventas del bot. Del 20-11 al 05-12: 8 pedidos de Kenku, S/ 1.576.
+
+### 05-12-2026 · La ficha dice «Entregado · por validar» cuando el motorizado ya reportó la entrega (sin migración, MOM §17.1.1)
+
+Daysi pasaba a «Entregado» a mano, uno por uno, los pedidos que el motorizado ya había reportado entregados (con foto y
+cobro) y cuya ruta nadie validó: la ficha decía «En proceso». Eran 2.248 pedidos de Lima de septiembre a noviembre. Ahora
+la chapa del estado en la ficha dice «Entregado · por validar» con la misma regla del indicador «Entrega Lima»
+(`limaRiderDelivered`). Solo cambia la etiqueta: el estado general, el filtro «Estado», el Excel y la cola de validación
+del cierre siguen igual.
+
+### 06-12-2026 · Leads: la copia del catálogo de productos, compartida entre servidores (0366, MOM «La copia del catálogo es la misma para todos los servidores»)
+
+**Migración `0366_lead_catalog_snapshots.sql`: aplicar a mano en Supabase.** Da igual antes o después del código: sin
+ella, el código sigue como hoy (cada servidor con su copia). Solo rendimiento; se puede correr dos veces. Crea
+`lead_catalog_snapshots` (una fila por tienda, solo `service_role`) y `save_lead_catalog_snapshot`, que guarda una copia
+solo si es más nueva que la guardada.
+
+- Cada lectura completa del catálogo de una tienda (archivo de productos + publicados en WooCommerce) queda en la base.
+- El tablero de Leads usa la copia más nueva que conozca —la de su servidor o la de la base, que mira como mucho una vez
+  por minuto—, hasta 30 minutos. Pasados 5, la renueva por detrás y la guarda para todos. Un servidor recién encendido
+  ya no espera a WooCommerce (3 a 4,5 s).
+- Lo que guarda el producto de un lead (entrada de mensajes, revisión de productos, anuncios a mano) no usa la copia
+  compartida.
+
+Verificar después de aplicar la 0366:
+
+1. `select store_id, read_started_at, products from lead_catalog_snapshots;` da una fila por tienda con productos, y
+   `read_started_at` avanza cada ~5 minutos en horario de atención.
+2. En los logs de Vercel, `productos` en `[leads] carga` y `catalogos` en `[leads-parcial] carga` bajan de 3–4 s a
+   decenas de ms también en las primeras cargas de cada servidor; menos `leads:delta` con `"deltaReason":"catalogo"`.
+
 ### 06-12-2026 · La ubicación que propone el agente de IA: `proponer_ubicacion` y «Usar esta ubicación» (sin migración, MOM §42.11 y §9.5)
 
 La rutina de Grok ya dejaba una nota de ubicación por pedido (3.589 al 06-12) y nadie la usaba sin copiarla a mano.

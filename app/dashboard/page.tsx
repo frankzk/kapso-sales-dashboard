@@ -1,3 +1,4 @@
+import { emailArrivalSummary } from "@/lib/email-arrival";
 import Link from "next/link";
 import { Suspense } from "react";
 import { cookies } from "next/headers";
@@ -6,6 +7,7 @@ import {
   getAccessibleStores,
   getAdNames,
   getAttributionInputs,
+  getEmailArrivalOrders,
   getCampaignDeliveryOutcomes,
   getClosingChannels,
   getCampaignLeadsForDashboard,
@@ -170,6 +172,7 @@ async function ConsolidatedContent({
     productOrders,
     cpaInputs,
     attribution,
+    emailArrivalRows,
   ] =
     await Promise.all([
       t("rollups", getRollups(storeIds, range)),
@@ -195,6 +198,8 @@ async function ConsolidatedContent({
       t("productos", getSalesProductOrders(storeIds, range)),
       t("cpaPeriodo", cpaInputsPromise),
       attributionPromise,
+      // Las ventas web que llegaron por un correo: la línea aparte del panel de fuentes (owner, 05-12-2026).
+      t("correo", getEmailArrivalOrders(storeIds, range, timeZones)),
     ]);
   timer.done({ tiendas: storeIds.length, dias: Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) || null });
 
@@ -240,6 +245,7 @@ async function ConsolidatedContent({
       adNames={adNames}
       waNumbers={waNumbers}
       attribution={attribution}
+      emailArrivals={emailArrivalRows ? emailArrivalSummary(emailArrivalRows) : null}
       closing={closing}
       origin={origin}
       sourceConversion={sourceConversion}

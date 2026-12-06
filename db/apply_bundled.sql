@@ -36725,3 +36725,410 @@ revoke all on function public.order_master_lima_delivery(uuid[], date, date, tex
 grant execute on function public.order_master_lima_delivery(uuid[], date, date, text) to authenticated, service_role;
 
 notify pgrst, 'reload schema';
+
+-- ---- 0366 ----
+-- ============================================================================
+-- 0366_lead_catalog_snapshots.sql — la copia del catálogo de productos de Leads,
+-- compartida entre servidores. SOLO RENDIMIENTO: no cambia qué producto se le
+-- reconoce a ningún lead.
+--
+-- POR QUÉ. El owner, 25-11-2026: «es clave el tiempo de carga del sistema».
+-- Para marcar el producto de cada lead, la cola de Leads necesita el catálogo
+-- de cada tienda: el archivo de productos y los publicados en WooCommerce, que
+-- se piden página por página (3 a 4,5 s). Cada servidor guardaba su copia en
+-- memoria; uno recién encendido no tenía ninguna y la carga lo esperaba entero
+-- (`productos` en `[leads] carga`, `catalogos` en `[leads-parcial] carga`):
+-- picos de 5 a 6 s en la carga entera y 1 de cada 4 parciales al empezar.
+--
+-- QUÉ HACE. Cada lectura completa del catálogo se guarda aquí (una fila por
+-- tienda, solo si es más nueva que la guardada). El tablero usa la copia más
+-- nueva que conozca —la suya o esta— y, si pasó de 5 minutos, la renueva por
+-- detrás. Así un servidor nuevo pinta en milisegundos y todos usan la misma
+-- copia (menos recargas enteras por «catálogo distinto»).
+--
+-- La caché de datos de Next no sirve para esto: cualquier `revalidatePath` de
+-- /dashboard/leads (cada mensaje enviado, cada guía de Aliclik) la vacía para
+-- las lecturas de esa página, que volverían a esperar a WooCommerce.
+--
+-- Sin esta migración el código sigue como antes (cada servidor con su copia).
+-- Se puede correr dos veces. No borra ni cambia datos de nadie.
+-- ============================================================================
+
+create table if not exists public.lead_catalog_snapshots (
+  store_id        uuid primary key references public.stores(id) on delete cascade,
+  -- Cuándo EMPEZÓ la lectura que dio esta copia (la edad se cuenta desde ahí).
+  read_started_at timestamptz not null,
+  catalogue       jsonb not null check (jsonb_typeof(catalogue) = 'array'),
+  products        integer not null default 0,
+  updated_at      timestamptz not null default now()
+);
+
+alter table public.lead_catalog_snapshots enable row level security;
+revoke all on public.lead_catalog_snapshots from public, anon, authenticated;
+grant select, insert, update on public.lead_catalog_snapshots to service_role;
+
+-- Guarda la copia solo si es más nueva que la que hay. Devuelve si la guardó.
+create or replace function public.save_lead_catalog_snapshot(
+  p_store_id uuid,
+  p_read_started_at timestamptz,
+  p_catalogue jsonb
+) returns boolean
+language sql
+security invoker
+set search_path = public
+as $$
+  with saved as (
+    insert into public.lead_catalog_snapshots as s (store_id, read_started_at, catalogue, products, updated_at)
+    values (p_store_id, p_read_started_at, p_catalogue, jsonb_array_length(p_catalogue), now())
+    on conflict (store_id) do update
+      set read_started_at = excluded.read_started_at,
+          catalogue = excluded.catalogue,
+          products = excluded.products,
+          updated_at = now()
+      where s.read_started_at < excluded.read_started_at
+    returning 1
+  )
+  select exists (select 1 from saved);
+$$;
+
+revoke all on function public.save_lead_catalog_snapshot(uuid, timestamptz, jsonb) from public, anon, authenticated;
+grant execute on function public.save_lead_catalog_snapshot(uuid, timestamptz, jsonb) to service_role;
+
+-- ---- 0367 ----
+-- ============================================================================
+-- 0367_email_arrival_orders.sql — Los pedidos que llegaron por un correo, para
+-- el Consolidado (MOM §17.4, «Ventas web que llegaron por un correo»).
+--
+-- POR QUÉ. El owner, mirando «Fuente de las ventas del bot» (05-12-2026): «aquí
+-- faltaría añadir email marketing… ya aparece en el drawer del master de
+-- pedidos». La ficha dice «Llegó por: Correo · black_friday_2026» leyendo las
+-- marcas del enlace (`utm_*`) que el pedido trae en `raw.note_attributes`
+-- (`orderArrival`, lib/order-origin.ts). Esos pedidos entraron por el
+-- formulario de la web, no por el bot: el panel no los ve. El owner eligió una
+-- línea aparte debajo de la tabla, sin sumarlos a las ventas del bot.
+--
+-- POR QUÉ NO `orders.utm_meta` (0156). Esa columna solo se llena si el pedido
+-- trae `utm_id`, y el enlace de un correo no lo trae.
+--
+-- POR QUÉ UN ÍNDICE. Leer `raw` de los pedidos del periodo para buscar la marca
+-- costó 420 ms y 90.000 bloques por carga (30 días, dos tiendas, 8.904
+-- pedidos para devolver 8). El Consolidado ya se saturó por lecturas así. El
+-- índice parcial solo guarda los pedidos con marca de correo: unos KB.
+--
+-- 1. `order_arrival_is_email(raw)`: la regla de `orderArrival` para «Correo»,
+--    sobre `raw.note_attributes` ({name|key, value}, con o sin «_» delante):
+--    `utm_source` es un remitente de correo (resend, klaviyo, mailchimp, brevo,
+--    sendinblue, email, newsletter) o `utm_medium` dice e-mail/newsletter. Lo
+--    vigila test/email-arrival.test.ts contra `EMAIL_SOURCES`. No lee
+--    `landing_site` (Shopify): 8 pedidos de 45.509 lo traen con `utm_` y
+--    ninguna tienda activa es Shopify. plpgsql: no se incrusta en la consulta,
+--    así la condición es idéntica a la del índice.
+-- 2. El índice parcial.
+-- 3. `pedidos_llegados_por_correo(tiendas, desde, hasta)`: lo que necesita la
+--    línea, con RLS (invoker): pedido, fecha, monto, reembolso, anulación,
+--    etiquetas y campaña. Tope de 2.000 filas por llamada.
+--
+-- Solo lectura sobre los pedidos: no escribe ni cambia ninguno. Se puede correr
+-- dos veces.
+-- ============================================================================
+
+create or replace function public.order_arrival_is_email(p_raw jsonb)
+returns boolean
+language plpgsql
+immutable
+parallel safe
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  v_attrs jsonb := case when jsonb_typeof(p_raw -> 'note_attributes') = 'array' then p_raw -> 'note_attributes' else '[]'::jsonb end;
+begin
+  return exists (
+    select 1
+    from jsonb_array_elements(v_attrs) a,
+      lateral (select lower(regexp_replace(coalesce(a ->> 'name', a ->> 'key', ''), '^_', '')) as k,
+                      lower(btrim(coalesce(a ->> 'value', ''))) as v) x
+    where (x.k = 'utm_source' and x.v in ('resend', 'klaviyo', 'mailchimp', 'brevo', 'sendinblue', 'email', 'newsletter'))
+       or (x.k = 'utm_medium' and (x.v ~ '(^|[^a-z])e-?mail([^a-z]|$)' or x.v ~ 'newsletter'))
+  );
+end;
+$$;
+
+revoke all on function public.order_arrival_is_email(jsonb) from public, anon;
+grant execute on function public.order_arrival_is_email(jsonb) to authenticated, service_role;
+
+create index if not exists orders_email_arrival_idx
+  on public.orders (store_id, created_at)
+  where public.order_arrival_is_email(raw);
+
+create or replace function public.pedidos_llegados_por_correo(p_tiendas uuid[], p_desde timestamptz, p_hasta timestamptz)
+returns table (
+  id uuid,
+  store_id uuid,
+  name text,
+  created_at timestamptz,
+  total_amount numeric,
+  total_refunded numeric,
+  cancelled_at timestamptz,
+  tags text[],
+  campaign text
+)
+language sql
+stable
+security invoker
+set search_path = public, pg_temp
+as $$
+  select o.id, o.store_id, o.name, o.created_at, o.total_amount, o.total_refunded, o.cancelled_at, o.tags,
+    (select nullif(btrim(a ->> 'value'), '')
+       from jsonb_array_elements(case when jsonb_typeof(o.raw -> 'note_attributes') = 'array' then o.raw -> 'note_attributes' else '[]'::jsonb end) a
+      where lower(regexp_replace(coalesce(a ->> 'name', a ->> 'key', ''), '^_', '')) = 'utm_campaign'
+      limit 1) as campaign
+  from public.orders o
+  where o.store_id = any(p_tiendas)
+    and o.created_at >= p_desde
+    and o.created_at < p_hasta
+    and public.order_arrival_is_email(o.raw)
+  order by o.created_at desc
+  limit 2000
+$$;
+
+revoke all on function public.pedidos_llegados_por_correo(uuid[], timestamptz, timestamptz) from public, anon;
+grant execute on function public.pedidos_llegados_por_correo(uuid[], timestamptz, timestamptz) to authenticated, service_role;
+
+comment on function public.pedidos_llegados_por_correo(uuid[], timestamptz, timestamptz) is
+  'Pedidos cuyo enlace traía la marca de un correo (utm_source remitente de correo o utm_medium e-mail), para la línea «Ventas web que llegaron por un correo» del Consolidado (MOM §17.4). Con RLS. Usa orders_email_arrival_idx.';
+
+-- ---- 0368 ----
+-- ============================================================================
+-- 0368_conversion_fuente_email.sql — «Conversión por fuente»: la fuente `email`
+-- (MOM §17.4.2, owner 05-12-2026).
+--
+-- QUÉ PASABA. La clienta que abre un producto desde un correo de marketing y
+-- escribe por el botón de WhatsApp de la web llegaba como `web`: el mensaje del
+-- botón llevaba la URL limpia del producto. Desde cod-core 0.10.75 esa URL
+-- lleva la marca del correo (utm_source=resend…&utm_medium=email) y la
+-- sincronización marca el lead `source = 'email'` (lib/kapso.ts,
+-- `extractReferral`, `hasEmailMark`).
+--
+-- QUÉ CAMBIA. `email` entra en la lista de fuentes con tasa. Solo
+-- `conversion_por_fuente`, con `create or replace`, la misma firma y el mismo
+-- cuerpo de la 0294 salvo esa lista. Sin ella, un lead `email` caería en
+-- `sin_tasa` y desaparecería de la tabla.
+--
+-- No toca datos, ni triggers, ni otra función. Permisos como la 0294. Es
+-- idempotente. Se aplica a mano ANTES del código (DEPLOY.md).
+-- ============================================================================
+
+create or replace function public.conversion_por_fuente(
+  p_store_ids uuid[],
+  p_from      date,
+  p_to        date
+)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with tiendas as materialized (
+    -- materialized: así t_from/t_to llegan como valores y no como expresiones
+    -- con coalesce, y bajo RLS el rango va por el índice (ver arriba).
+    select s.id as store_id,
+           p_from::timestamp at time zone coalesce(nullif(s.timezone, ''), 'UTC')       as t_from,
+           (p_to + 1)::timestamp at time zone coalesce(nullif(s.timezone, ''), 'UTC')   as t_to
+      from public.stores s
+     where s.id = any(p_store_ids)
+  ),
+  nacidos as materialized (
+    select b.id,
+           b.store_id,
+           b.phone,
+           b.order_id,
+           b.nace,
+           b.nace <= now() - interval '7 days' as maduro,
+           case
+             -- web = el botón de WhatsApp de la web de la tienda (0294, 01-11-2026).
+             -- email = ese botón después de abrir un correo de marketing (0368, 05-12-2026).
+             when b.source in ('meta_ad', 'fb_web', 'web', 'email', 'cod_cart', 'abandoned_browse') then b.source
+             -- whatsapp-bot = un lead orgánico que ganó (lib/leads-ingest.ts).
+             when b.source is null or b.source = 'whatsapp-bot' then 'organico'
+             -- manual (venta telefónica) y cualquier otra: sin tasa.
+             else 'sin_tasa'
+           end as fuente
+      from (
+        -- Nacer = coalesce(first_seen_at, created_at), en dos ramas de columnas
+        -- simples para que bajo RLS cada rango vaya por su índice.
+        select l.id, l.store_id, l.phone, l.order_id, l.source, l.first_seen_at as nace
+          from tiendas t
+          join public.leads l
+            on l.store_id = t.store_id
+           and l.first_seen_at >= t.t_from
+           and l.first_seen_at <  t.t_to
+        union all
+        select l.id, l.store_id, l.phone, l.order_id, l.source, l.created_at as nace
+          from tiendas t
+          join public.leads l
+            on l.store_id = t.store_id
+           and l.first_seen_at is null
+           and l.created_at >= t.t_from
+           and l.created_at <  t.t_to
+         -- Una fila que Kapta creó desde su propio pedido (llega sin
+         -- first_seen_at y después del pedido) no es alguien que escribió: no
+         -- nace en la cohorte. Medido: 120 de ~21.800 leads en 30 días.
+         where not exists (select 1 from public.orders o
+                            where o.id = l.order_id
+                              and o.store_id = l.store_id
+                              and o.created_at <= l.created_at)
+      ) b
+  ),
+  marcados as materialized (
+    -- «Ya era clienta»: un pedido activo de la misma tienda ANTES de nacer el
+    -- lead. Solo importa para los maduros, que son los que entran a la tasa.
+    -- Antes de ORDERS_SYNC_FROM `orders` solo tiene los pedidos del bot, así
+    -- que una compra anterior por la web de esa época no se ve (MOM §17.4).
+    select n.*,
+           case when n.maduro then (
+             exists (select 1 from public.orders o
+                      where n.phone is not null
+                        and o.store_id = n.store_id
+                        and o.customer_phone = n.phone
+                        and o.cancelled_at is null
+                        and o.created_at < n.nace)
+             or exists (select 1 from public.orders o
+                         where n.order_id is not null
+                           and o.id = n.order_id
+                           and o.store_id = n.store_id
+                           and o.cancelled_at is null
+                           and o.created_at < n.nace)
+           ) else false end as ya_clienta
+      from nacidos n
+  ),
+  convertidos as (
+    -- La compra que convierte: el primer pedido activo, misma tienda, mismo
+    -- teléfono (o el del propio lead si no tiene teléfono), después de nacer
+    -- el lead y antes de 7 días. Solo para los maduros que no eran clientas.
+    -- Se lee de la vista: el canal se calcula solo para el pedido que
+    -- convierte, nunca para todos los pedidos de la tienda.
+    select m.store_id,
+           m.fuente,
+           m.maduro,
+           m.ya_clienta,
+           c.order_id as pedido_id,
+           c.canal
+      from marcados m
+      left join lateral (
+        select x.id as order_id, x.canal
+          from (
+            select o.id, o.created_at, o.canal
+              from public.pedidos_canal o
+             where m.maduro and not m.ya_clienta and m.phone is not null
+               and o.store_id = m.store_id
+               and o.customer_phone = m.phone
+               and o.cancelled_at is null
+               and o.created_at >  m.nace
+               and o.created_at <  m.nace + interval '7 days'
+            union all
+            select o.id, o.created_at, o.canal
+              from public.pedidos_canal o
+             where m.maduro and not m.ya_clienta and m.order_id is not null
+               and o.id = m.order_id
+               and o.store_id = m.store_id
+               and o.cancelled_at is null
+               and o.created_at >  m.nace
+               and o.created_at <  m.nace + interval '7 days'
+          ) x
+         order by x.created_at, x.id
+         limit 1
+      ) c on true
+  ),
+  por_fuente as (
+    select c.store_id,
+           c.fuente,
+           count(*)                                                     as nacidos,
+           count(*) filter (where not c.maduro)                         as por_madurar,
+           count(*) filter (where c.maduro and c.ya_clienta)            as ya_clientas,
+           count(*) filter (where c.maduro and not c.ya_clienta)        as prospectos,
+           count(*) filter (where c.pedido_id is not null)              as convertidos
+      from convertidos c
+     group by c.store_id, c.fuente
+  ),
+  cierres as (
+    select c.store_id, c.fuente, c.canal, count(*) as convertidos
+      from convertidos c
+     where c.pedido_id is not null
+     group by c.store_id, c.fuente, c.canal
+  ),
+  trabajados as (
+    -- Como Productividad: gestión firmada que no es del sistema ni del agente
+    -- de voz. Leads DISTINTOS de la tienda (Productividad suma por asesora).
+    select t.store_id, count(distinct c.lead_id) as leads
+      from tiendas t
+      join public.lead_calls c
+        on c.store_id = t.store_id
+       and c.occurred_at >= t.t_from
+       and c.occurred_at <  t.t_to
+     where c.vendedora is not null
+       and btrim(c.kind) not in ('system', 'voice_agent')
+     group by t.store_id
+  ),
+  ventas as (
+    -- Como Productividad: la venta registrada por la hora del botón, también
+    -- la que después se anuló (contada aparte).
+    select t.store_id,
+           count(*)                                            as ventas,
+           count(*) filter (where o.cancelled_at is not null)  as canceladas
+      from tiendas t
+      join public.order_sales v
+        on v.store_id = t.store_id
+       and v.occurred_at >= t.t_from
+       and v.occurred_at <  t.t_to
+      left join public.orders o on o.id = v.order_id
+     group by t.store_id
+  )
+  select jsonb_build_object(
+           'version', 1,
+           'fuentes', coalesce((
+             select jsonb_agg(
+                      jsonb_build_object(
+                        'store_id',    f.store_id,
+                        'fuente',      f.fuente,
+                        'nacidos',     f.nacidos,
+                        'por_madurar', f.por_madurar,
+                        'ya_clientas', f.ya_clientas,
+                        'prospectos',  f.prospectos,
+                        'convertidos', f.convertidos
+                      )
+                      order by f.store_id, f.fuente)
+               from por_fuente f
+           ), '[]'::jsonb),
+           'cierres', coalesce((
+             select jsonb_agg(
+                      jsonb_build_object(
+                        'store_id',    x.store_id,
+                        'fuente',      x.fuente,
+                        'canal',       x.canal,
+                        'convertidos', x.convertidos
+                      )
+                      order by x.store_id, x.fuente, x.canal)
+               from cierres x
+           ), '[]'::jsonb),
+           'asesoras', coalesce((
+             select jsonb_agg(
+                      jsonb_build_object(
+                        'store_id',         t.store_id,
+                        'leads_trabajados', coalesce(w.leads, 0),
+                        'ventas',           coalesce(s.ventas, 0),
+                        'canceladas',       coalesce(s.canceladas, 0)
+                      )
+                      order by t.store_id)
+               from tiendas t
+               left join trabajados w on w.store_id = t.store_id
+               left join ventas s on s.store_id = t.store_id
+           ), '[]'::jsonb)
+         );
+$$;
+
+revoke all on function public.conversion_por_fuente(uuid[], date, date) from public, anon;
+grant execute on function public.conversion_por_fuente(uuid[], date, date) to authenticated, service_role;
+
+comment on function public.conversion_por_fuente(uuid[], date, date) is
+  'Conversión de cada fuente de leads por cohorte de nacimiento (MOM §17.4): compra en 7 días por cualquier canal, con quién la cerró; y el % de cierre de las asesoras como en Productividad.';

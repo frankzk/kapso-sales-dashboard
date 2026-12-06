@@ -731,4 +731,10 @@
 \ir migrations/0364_lima_delivery_facts.sql
 \echo 'Applying 0365_lima_delivery_lists.sql'
 \ir migrations/0365_lima_delivery_lists.sql
+\echo 'Applying 0366_lead_catalog_snapshots.sql'
+\ir migrations/0366_lead_catalog_snapshots.sql
+\echo 'Applying 0367_email_arrival_orders.sql'
+\ir migrations/0367_email_arrival_orders.sql
+\echo 'Applying 0368_conversion_fuente_email.sql'
+\ir migrations/0368_conversion_fuente_email.sql
 \echo 'Done.'
