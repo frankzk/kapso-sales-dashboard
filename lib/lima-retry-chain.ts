@@ -232,6 +232,36 @@ export function chainReadyOn(failed: Pick<ChainAttempt, "at">, today: string): b
   return day !== null && day < today;
 }
 
+/**
+ * ¿La guía de Aliclik del intento que falló sigue ABIERTA en Aliclik? (owner,
+ * 06-12-2026)
+ *
+ * Desde el 02-12-2026 un «no contestó» de Aliclik que vuelve
+ * (`NOT_RESPOND · STORE_CENTRAL`) cuenta en Lima como intento fallido aunque
+ * Aliclik todavía no anule la guía (`aliclikNoEntregaVuelveLima`): así Repro
+ * Lima puede reprogramarlo con otro courier sin esperar unos nueve días. Pero
+ * el siguiente paso de la cadena es OTRA guía de Aliclik, y sobre una de
+ * Aliclik abierta no se crea una segunda (`aliclikOutputPolicy`). El pedido
+ * entraba igual a la bandeja: «Aprobar» respondía «ya tiene una guía activa» y
+ * la simulación del 05-12 dio 15 de 36 «Activo no la crearía… y lo pasaría a
+ * Repro Lima». En Activo la pasada los habría sacado de la cadena, uno por uno
+ * y con aviso, justo a los «no contestó» que se quieren reintentar.
+ *
+ * Con la guía abierta el reintento ESPERA: sigue en la bandeja, no se puede
+ * aprobar y la pasada no lo toma ni lo saca. Cuando Aliclik la cierra, toca.
+ * `output` es la salida del intento que falló (`ReproFacts.failedOutput`). Pura.
+ */
+export function aliclikAttemptStillOpen(
+  failed: Pick<ChainAttempt, "carrier" | "at">,
+  output: { courier?: string | null; delivery_status?: string | null; dispatched_at?: string | null } | null | undefined,
+): boolean {
+  if (failed.carrier !== "autoecom" && failed.carrier !== "alidriver") return false;
+  if (!output || (output.courier ?? "").trim().toLowerCase() !== "aliclik") return false;
+  // Otra guía de Aliclik del mismo pedido no es la del intento que falló.
+  if (output.dispatched_at && output.dispatched_at !== failed.at) return false;
+  return output.delivery_status === "pendiente" || output.delivery_status === "en_ruta";
+}
+
 /** «Reintento 2 de 3 · AUTOECOM» para la chapa. Pura. */
 export function chainChipText(chain: Extract<LimaRetryChain, { state: "siguiente" }>): string {
   return `Reintento Aliclik ${chain.attempt} de ${chain.of} · ${chain.next === "autoecom" ? "AUTOECOM" : "ALIDRIVER"}`;

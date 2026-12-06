@@ -6214,6 +6214,29 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     al fallo, como siempre, y también en sábado: puede saber algo que la regla
     no (habló con la clienta).
 
+- **Con la guía que falló todavía abierta en Aliclik, el reintento espera
+  (owner, 06-12-2026).** `aliclikAttemptStillOpen` (`lib/lima-retry-chain.ts`).
+  - **Qué pasaba.** Desde el 02-12-2026 un «no contestó» de Aliclik que vuelve
+    cuenta en Lima como intento fallido aunque Aliclik todavía no anule la guía
+    (`aliclikNoEntregaVuelveLima`, §9.5): así Repro Lima lo reprograma con otro
+    courier sin esperar los ~9 días que tarda Aliclik en cerrarla. Pero el
+    paso siguiente de la cadena es otra guía de Aliclik, y sobre una de Aliclik
+    abierta no se crea una segunda (`aliclikOutputPolicy`). El pedido entraba
+    igual a la bandeja: «Aprobar» respondía «ya tiene una guía activa», y la
+    simulación del 05-12-2026 dio 15 de 36 «Activo no la crearía… y lo pasaría
+    a Repro Lima». En Activo la pasada los habría sacado de la cadena, con un
+    aviso por pedido, justo a los «no contestó» que se quieren reintentar.
+  - **La regla.** Si la salida del intento que falló es de Aliclik y sigue
+    `pendiente` o `en_ruta`, el reintento **espera**: la fila sigue en
+    «Reintentos Aliclik» con «Aliclik aún no cierra la guía que falló: se
+    aprueba cuando la cierre», «Aprobar» queda apagado (y la acción lo dice), y
+    la pasada automática no lo cotiza, no deja renglón, no lo saca de la cadena
+    ni avisa. «Simular ahora» lo lista entre los que esperan. Cuando Aliclik
+    cierra la guía, toca como cualquier otro. Repro Lima puede seguir
+    reprogramándolo con otro courier: eso no cambia.
+  - **No cambia** la regla de no duplicar Aliclik ni la del 02-12: solo deja de
+    ofrecer un reintento que no se puede crear.
+
 Pruebas: `test/lima-retry-chain.test.ts`, `test/lima-retry-auto.test.ts`,
 `test/lima-retry-approve.test.ts`, `test/lima-retry-geocode-actions.test.ts`,
 `test/lima-retry-location.test.ts`, `test/lima-retry-chatby-ask.test.ts`,

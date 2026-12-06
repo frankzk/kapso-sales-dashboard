@@ -85,6 +85,30 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · Reintentos Aliclik: con la guía que falló abierta en Aliclik, el reintento espera (sin migración, MOM §9.5)
+
+Antes de encender «AUTOECOM → ALIDRIVER · no contesta» apareció un choque de dos reglas: desde el 02-12 un «no
+contestó» de Aliclik que vuelve cuenta como intento fallido aunque la guía siga abierta, pero sobre una guía de
+Aliclik abierta no se crea otra. En la simulación del 05-12, 15 de 36 candidatos salieron «Activo no la crearía:
+ya tiene una guía activa… y lo pasaría a Repro Lima». En Activo la pasada los habría sacado de la cadena con un
+aviso por pedido.
+
+Ahora ese reintento espera: sigue en la bandeja con «Aliclik aún no cierra la guía que falló», «Aprobar» queda
+apagado y la pasada no lo cotiza ni lo saca. «Simular ahora» lo lista entre los que esperan.
+
+**Verificación:**
+
+1. Repro Lima › Reintentos Aliclik: los pedidos cuya guía de AUTOECOM figura `NOT_RESPOND · STORE_CENTRAL` y
+   `pendiente` muestran la nota y «Aprobar · ALIDRIVER» apagado.
+2. Automatizaciones › «Simular ahora»: ya no aparecen filas «Activo no la crearía: Este pedido ya tiene una guía
+   activa»; esos pedidos salen en «esperan su día» con «Aliclik aún no cierra la guía que falló».
+3. Al día siguiente, `select count(*) from lima_retry_auto_log where lima_day = '<día>' and detail like '%guía activa%';` da 0.
+
+**En producción, por pedido del owner (06-12-2026):** la 0324 quedó aplicada y «Pedir la ubicación por WhatsApp»
+en Simulación; «Urpi → AUTOECOM · otro» pasó de Activo a Apagado (2 de 14 entregados). Los dos cambios están en
+`automation_switch_events`. «AUTOECOM → ALIDRIVER (cadena de dos) · no contesta» se pasa a Activo DESPUÉS de este
+despliegue, no antes.
+
 ### 06-12-2026 · Reintentos Aliclik: el historial de cada variante y cuándo sale el automático (sin migración, MOM §9.5 y §40)
 
 El owner pidió clasificar los 86 reintentos de la bandeja «en base a la data y los éxitos en las entregas» y
@@ -113,9 +137,8 @@ tercer día. Ninguna variante cambia de posición con este despliegue.
 4. El sábado, `lima_retry_auto_log` no recibe renglones nuevos (ni `activo` ni `simulacion`):
    `select count(*) from lima_retry_auto_log where lima_day = '<sábado>';` da 0.
 
-**Pendiente del owner (no va en este despliegue):** la 0324 («Pedir la ubicación por WhatsApp», del 08-11-2026)
-no está aplicada en producción: `lima_retry_auto_settings` no tiene `chatby_ask_mode` y la fila del panel sale
-bloqueada.
+**La 0324** («Pedir la ubicación por WhatsApp», del 08-11-2026) no estaba aplicada en producción y la fila del
+panel salía bloqueada. Se aplicó el 06-12-2026 (ver la entrada de arriba).
 ### 05-12-2026 · Repro Lima: «listo para armar» en GF es Programados; «por llamar» es Nuevos (sin migración, MOM §9)
 
 Regla del owner con la pantalla de Preparación de GF Courier. Una primera salida con guía GF automática y día de salida

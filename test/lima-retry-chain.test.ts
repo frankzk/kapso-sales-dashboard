@@ -14,6 +14,7 @@ import {
   aliclikChainReason,
   chainChipText,
   chainFailureText,
+  aliclikAttemptStillOpen,
   chainReadyOn,
   isChainRider,
   limaRetryChain,
@@ -143,12 +144,40 @@ describe("la fila de Repro Lima", () => {
   const base = { retryChain: chain, cancelled: false, inStage: true, otherLiveCourier: null, box: { kind: "en_oficina" as const, since: "2026-11-02T22:00:00Z" } };
 
   it("propone el reintento y se aprueba desde el día siguiente, sin esperar la devolución", () => {
-    expect(retryChainOf(base, null, "2026-11-03")).toEqual({ attempt: 2, of: 3, next: "autoecom", failedText: "Falló con Alexis (Grupo GF) el 02/11: otro motivo", variant: "alexis_autoecom:otro", inOffice: true, ready: true });
+    expect(retryChainOf(base, null, "2026-11-03")).toEqual({ attempt: 2, of: 3, next: "autoecom", failedText: "Falló con Alexis (Grupo GF) el 02/11: otro motivo", variant: "alexis_autoecom:otro", inOffice: true, ready: true, aliclikOpen: false });
     // Con el paquete todavía con Alexis también se aprueba (owner, 03-11-2026).
     const withRider = retryChainOf({ ...base, box: { kind: "con_motorizado", riderName: "Alexis", since: null } }, null, "2026-11-03");
     expect(withRider).toMatchObject({ inOffice: false, ready: true });
     // El mismo día que falló, no: sale otro día.
     expect(retryChainOf(base, null, "2026-11-02")?.ready).toBe(false);
+  });
+
+  it("con la guía de Aliclik que falló todavía abierta, el reintento espera en la bandeja (06-12-2026)", () => {
+    const at = "2026-11-02T17:00:00Z";
+    const failed = { carrier: "autoecom" as const, at };
+    const guide = (delivery_status: string, extra: Record<string, unknown> = {}) => ({ courier: "aliclik", delivery_status, dispatched_at: at, ...extra });
+    // Abierta en Aliclik («no contestó» que vuelve, sin anular todavía): espera.
+    expect(aliclikAttemptStillOpen(failed, guide("pendiente"))).toBe(true);
+    expect(aliclikAttemptStillOpen(failed, guide("en_ruta"))).toBe(true);
+    expect(aliclikAttemptStillOpen({ carrier: "alidriver", at }, guide("pendiente"))).toBe(true);
+    // Cerrada, de otro courier, otra guía del pedido, o un fallo de Alexis o Urpi: no espera.
+    expect(aliclikAttemptStillOpen(failed, guide("anulado"))).toBe(false);
+    expect(aliclikAttemptStillOpen(failed, guide("pendiente", { courier: "tanders" }))).toBe(false);
+    expect(aliclikAttemptStillOpen(failed, guide("pendiente", { dispatched_at: "2026-10-20T17:00:00Z" }))).toBe(false);
+    expect(aliclikAttemptStillOpen({ carrier: "alexis", at }, guide("pendiente"))).toBe(false);
+    expect(aliclikAttemptStillOpen({ carrier: "urpi", at }, guide("pendiente"))).toBe(false);
+    expect(aliclikAttemptStillOpen(failed, null)).toBe(false);
+
+    const autoecom = { ...base, retryChain: limaRetryChain([a("autoecom", "no_contesta", at)], NOW) };
+    const open = retryChainOf({ ...autoecom, failedOutput: guide("pendiente") as never }, null, "2026-11-05");
+    expect(open).toMatchObject({ next: "alidriver", ready: false, aliclikOpen: true, variant: "autoecom_alidriver_2:no_contesta" });
+    // Aliclik la cerró: ya se puede aprobar.
+    expect(retryChainOf({ ...autoecom, failedOutput: guide("anulado") as never }, null, "2026-11-05")).toMatchObject({ ready: true, aliclikOpen: false });
+
+    const row = readFileSync(resolve(process.cwd(), "components/repro-lima-pending.tsx"), "utf8");
+    expect(row).toContain("Aliclik aún no cierra la guía que falló: se aprueba cuando la cierre.");
+    const pass = readFileSync(resolve(process.cwd(), "lib/lima-retry-auto-server.ts"), "utf8");
+    expect(pass).toContain('why: "guia_abierta", from: null,');
   });
 
   it("chainReadyOn compara el día de Lima, no el de UTC", () => {

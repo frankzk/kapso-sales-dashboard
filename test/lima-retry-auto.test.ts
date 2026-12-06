@@ -82,7 +82,7 @@ vi.mock("@/lib/repro-lima-access", () => ({
     return new Map(ids.filter((id) => read(id)).map((id) => [id, read(id)]));
   },
   retryChainOf: (f: Row) => (f.retryChain.state === "siguiente" && !f.open?.agreed_on
-    ? { attempt: f.retryChain.attempt, of: f.retryChain.of, next: f.retryChain.next, failedText: "falló", inOffice: false, ready: f.ready !== false }
+    ? { attempt: f.retryChain.attempt, of: f.retryChain.of, next: f.retryChain.next, failedText: "falló", inOffice: false, ready: f.ready !== false && !f.aliclikOpen, aliclikOpen: Boolean(f.aliclikOpen) }
     : null),
 }));
 vi.mock("@/lib/lima-retry-chatby-ask-server", () => ({
@@ -531,6 +531,22 @@ describe("cuándo sale el automático: desde el tercer día y nunca en sábado (
     expect(report.orgs[0]!.items).toEqual([]);
     expect(report.orgs[0]!.waiting).toEqual([expect.objectContaining({ orderId: "pronto", mode: "apagado", why: "pronto" })]);
     expect(writes).toEqual([]);
+  });
+
+  it("con la guía que falló abierta en Aliclik, Activo no la toma ni la saca de la cadena (06-12-2026)", async () => {
+    // La creación diría «ya tiene una guía activa» (regla de Kapta) y la pasada lo mandaba a Repro Lima con aviso.
+    h.coreResult = () => ({ outcome: "fallo", stage: "creacion", transport: "ALIDRIVER", kaptaBlock: true, error: "Este pedido ya tiene una guía activa (AUR1)." });
+    for (const mode of ["activo", "simulacion"] as const) {
+      const { admin, db } = seed(mode, [order("abierta", "2026-10-30T17:00:00Z")]);
+      h.facts.get("abierta")!.aliclikOpen = true;
+      const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
+      expect(h.core).toEqual([]);
+      expect(report.orgs[0]!.items).toEqual([]);
+      expect(report.orgs[0]!.waiting).toEqual([expect.objectContaining({ orderId: "abierta", mode, why: "guia_abierta", from: null })]);
+      expect(db.lima_retry_auto_log).toEqual([]);
+      expect(db.order_events).toEqual([]);
+      expect(h.telegrams).toEqual([]);
+    }
   });
 
   it("el panel lo explica y «Simular ahora» lista los que esperan", () => {
