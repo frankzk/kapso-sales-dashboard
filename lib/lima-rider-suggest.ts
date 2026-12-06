@@ -83,7 +83,7 @@ export function riderSuggestionText(names: readonly string[]): string {
 export function gfAwaitingRider(reportedStatus: string | null | undefined): boolean {
   const s = (reportedStatus ?? "").trim().toUpperCase();
   if (!s) return true;
-  return ["CREATED", "CREATED:TO_PREPARE", "CREATED:PREPARING", "READY_FOR_PICKUP", "READY_FOR_PICKUP:LABELED", "READY_FOR_PICKUP:AWAITING_ASSIGNMENT"].includes(s);
+  return ["CREATED", "CREATED:TO_PREPARE", "CREATED:TO_CALL", "CREATED:PREPARING", "READY_FOR_PICKUP", "READY_FOR_PICKUP:LABELED", "READY_FOR_PICKUP:AWAITING_ASSIGNMENT"].includes(s);
 }
 
 /**

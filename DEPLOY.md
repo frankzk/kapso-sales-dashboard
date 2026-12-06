@@ -85,6 +85,17 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 05-12-2026 · Repro Lima: «listo para armar» en GF es Programados; «por llamar» es Nuevos (sin migración, MOM §9)
+
+Regla del owner con la pantalla de Preparación de GF Courier. Una primera salida con guía GF automática y día de salida
+pasa a **Programados** cuando GF la reporta lista para armar («por preparar»), en preparación o armada; queda en **Nuevos**
+solo mientras GF la tenga «por llamar» (`CREATED:TO_CALL`, «En GF: por llamar») o no reporte su etapa. Sustituye la regla
+del 18-11 («la guía automática no lo saca de Nuevos»).
+
+**Necesita GF Courier con «por llamar» en el estado (gf-courier, PR #270), publicado antes.** Sin él, GF dice «por
+preparar» para las dos listas y todo iría a Programados. Kapta toma el estado nuevo en la pasada de `gf-reconcile` (cada
+20 minutos) y en los avisos.
+
 ### 05-12-2026 · Repro Lima: la guía que GF reporta asignada sale de Nuevos, y el total va en la barra (sin migración, MOM §9 «Asignado hoy»)
 
 - **Asignadas sin aviso.** GF Courier no manda avisos a Kapta desde el 03-12 a las 10:39 am (su proceso de avisos se

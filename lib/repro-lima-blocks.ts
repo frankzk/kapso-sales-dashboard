@@ -156,7 +156,7 @@ export const LIMA_STEP_CARDS: readonly LimaCard<LimaStep>[] = [
     key: "nuevos",
     label: "Nuevos",
     // Owner, 17-11-2026: «queremos un apartado que incluya esos nuevos aquí en el flujo del día».
-    hint: "Primera salida pendiente, sin llamadas de gestión de entrega ni acuerdo de reprogramación. Puede tener rótulo interno o guía GF automática pendiente de recojo. Con motorizado GF asignado y día de salida pasa a Programados; asignado para la ruta de hoy, a Con el courier · Asignado hoy. Las llamadas anteriores a crear el pedido no cuentan como gestión de entrega. Una guía externa manual, de Aliclik o Swayp lo saca de Nuevos. Lo corregido de provincia a Lima sin día se gestiona en Hoy.",
+    hint: "Primera salida pendiente, sin llamadas de gestión de entrega ni acuerdo de reprogramación. Puede tener rótulo interno o una guía GF automática que GF todavía tiene «por llamar». Lo que GF ya tiene listo para armar, en preparación o asignado, con día de salida, pasa a Programados; asignado para la ruta de hoy, a Con el courier · Asignado hoy. Las llamadas anteriores a crear el pedido no cuentan como gestión de entrega. Una guía externa manual, de Aliclik o Swayp lo saca de Nuevos. Lo corregido de provincia a Lima sin día se gestiona en Hoy.",
     empty: "No hay pedidos nuevos por salir con estos filtros.",
   },
   {
@@ -535,6 +535,18 @@ export function gfReportsAssigned(reportedStatus: string | null | undefined): bo
 }
 
 /**
+ * ¿GF Courier ya tiene la guía camino a salir? Lista para armar («por preparar»), en preparación, armada, por asignar o
+ * asignada. Owner, 05-12-2026, con la pantalla de Preparación de GF: «cuando pasan a "En preparación" en GF pasan a
+ * programados… dentro de "por preparar", "listos para armar" ya sería en programados, pero "por llamar" sería en nuevos».
+ * «Por llamar» (`CREATED:TO_CALL`) es lo que GF no arma hasta que la clienta confirme; sin etapa reportada tampoco cuenta:
+ * no se supone. Puro.
+ */
+export function gfReportsScheduled(reportedStatus: string | null | undefined): boolean {
+  const s = (reportedStatus ?? "").trim().toUpperCase();
+  return s === "CREATED:TO_PREPARE" || s === "CREATED:PREPARING" || s === "READY_FOR_PICKUP" || s.startsWith("READY_FOR_PICKUP:");
+}
+
+/**
  * «Novedad del courier»: En curso, con la guía viva de un courier que reporta
  * un problema con la clienta (`isCustomerNovelty`, la regla de «Lima
  * trabados»), sin que el paquete esté volviendo. Al momento: es una llamada,
@@ -771,7 +783,10 @@ export function classifyLimaRow(row: LimaPendingOrder, c: PendingCase | undefine
   // Owner, 19-11-2026: la guía automática con motorizado asignado y día ya es
   // Programados. Sigue pendiente de recojo: asignación no es salida física.
   // Asignada para la ruta de hoy, Con el courier · Asignado hoy (owner, 27-11-2026), tampoco Nuevos.
-  const gfAssignedWithDay = automaticGfOnly && (Boolean(row.gfAssigned?.rider.trim()) || reportedAssigned) && (planned === "programados" || courier === "asignado_hoy");
+  // Owner, 05-12-2026: tampoco queda en Nuevos lo que GF ya tiene listo para armar, en preparación o armado. En Nuevos
+  // sigue lo que GF tiene «por llamar» (o todavía no reporta etapa), y lo que no tiene día.
+  const gfScheduled = liveGuideCourier(row) === "gf_courier" && gfReportsScheduled(row.ops?.reportedStatus);
+  const gfAssignedWithDay = automaticGfOnly && (Boolean(row.gfAssigned?.rider.trim()) || reportedAssigned || gfScheduled) && (planned === "programados" || courier === "asignado_hoy");
   const unworked = limaIsNew(row) && !contacted && !c?.agreement && c?.list !== "programados" && !gfAssignedWithDay && (!liveGuideCourier(row) || automaticGfOnly);
   const firstStep: LimaStep = unworked && (planned === "por_sacar" || planned === "programados" || planned === "con_courier") ? "nuevos" : planned;
   // Un reintento sin día se gestiona con los no entregados, aunque el Master haya vuelto a Preparación.
@@ -1188,6 +1203,8 @@ const GF_STATUS_TEXT: Record<string, string> = {
   READY_FOR_PICKUP: "Lista para recojo",
   // Etapa dentro de GF (owner, 17-11-2026).
   "CREATED:TO_PREPARE": "En GF: por preparar",
+  // GF no la arma hasta que la clienta confirme (su lista «Por llamar»; owner, 05-12-2026).
+  "CREATED:TO_CALL": "En GF: por llamar",
   "CREATED:PREPARING": "En GF: en preparación",
   "READY_FOR_PICKUP:LABELED": "En GF: guía impresa, falta escanear",
   "READY_FOR_PICKUP:AWAITING_ASSIGNMENT": "En GF: por asignar a motorizado",
