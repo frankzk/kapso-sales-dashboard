@@ -142,9 +142,11 @@ export interface LimaRetryAutoOrgReport {
   /**
    * Los que ya se pueden aprobar a mano y la pasada todavía no toma
    * (`retryAutoWait`, 06-12-2026): hoy es sábado o faltan días desde el fallo.
+   * Y los que NADIE puede aprobar todavía porque Aliclik no cierra la guía que
+   * falló (`guia_abierta`, `aliclikAttemptStillOpen`): sin día (`from: null`).
    * No se cotizan, no dejan renglón en el log y siguen en la bandeja.
    */
-  waiting: { orderId: string; orderName: string | null; variant: RetryVariant; mode: RetryMode; why: "sabado" | "pronto"; from: string; detail: string }[];
+  waiting: { orderId: string; orderName: string | null; variant: RetryVariant; mode: RetryMode; why: "sabado" | "pronto" | "guia_abierta"; from: string | null; detail: string }[];
 }
 
 export interface LimaRetryAutoReport {
@@ -528,12 +530,23 @@ async function candidatesOf(
     if (!f) continue;
     const open = f.open && f.open.episode_key === f.episode.key ? f.open : null;
     const chain = retryChainOf(f, open, today);
-    if (!chain || !chain.ready || f.retryChain.state !== "siguiente") continue;
+    if (!chain || f.retryChain.state !== "siguiente") continue;
     const raw = f.retryChain;
     const variant = retryVariantOf(raw);
     if (!variant) continue;
     const mode = modes[variant];
     if (mode === "apagado" && !preview) continue;
+    // Aliclik todavía no cierra la guía que falló (06-12-2026): ni se cotiza ni
+    // se saca de la cadena. La creación diría «ya tiene una guía activa», que
+    // es una regla de Kapta, y la pasada lo mandaba a Repro Lima con aviso.
+    if (chain.aliclikOpen) {
+      waiting.push({
+        orderId: row.order_id, orderName: row.order_name, variant, mode, why: "guia_abierta", from: null,
+        detail: "Aliclik aún no cierra la guía que falló: el reintento se crea cuando la cierre.",
+      });
+      continue;
+    }
+    if (!chain.ready) continue;
     // Sábado, o antes del tercer día desde el fallo (06-12-2026): la pasada
     // espera. No se cotiza ni se simula: «Habría creado la guía» solo sale de
     // un pedido que Activo sí crearía hoy.

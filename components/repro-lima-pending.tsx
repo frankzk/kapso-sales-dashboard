@@ -237,7 +237,9 @@ function RetryChainNote({ orderId, chain, history }: { orderId: string; chain: N
       </div>
       <p className="text-xs text-ink-500">{chain.failedText}</p>
       <p className={chain.ready ? "text-xs text-ink-500" : "text-xs text-warn-fg"}>
-        {!chain.ready ? "Falló hoy: el reintento se aprueba desde mañana." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
+        {chain.aliclikOpen
+          ? "Aliclik aún no cierra la guía que falló: se aprueba cuando la cierre."
+          : !chain.ready ? "Falló hoy: el reintento se aprueba desde mañana." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
       </p>
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         <OpsButton

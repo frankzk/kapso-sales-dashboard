@@ -92,7 +92,7 @@ const RAW = {
   failed: { carrier: "alexis", reason: "no_contesta", at: "2026-11-02T17:00:00Z" },
   startedAt: "2026-11-02T17:00:00Z",
 } as const;
-const CHAIN = { attempt: 2, of: 3, next: "autoecom" as const, failedText: "Falló con Alexis (Grupo GF) el 02/11: no contesta", variant: "alexis_autoecom:no_contesta" as const, inOffice: false, ready: true };
+const CHAIN = { attempt: 2, of: 3, next: "autoecom" as const, failedText: "Falló con Alexis (Grupo GF) el 02/11: no contesta", variant: "alexis_autoecom:no_contesta" as const, inOffice: false, ready: true, aliclikOpen: false };
 const AUTOECOM = { transportId: 7, transportName: "AUTOECOM", deliveryCost: 9, selectable: true };
 
 beforeEach(() => {
@@ -132,6 +132,14 @@ describe("«Aprobar» dice lo mismo que antes de la entrega 3", () => {
       payload: { attempt: 2, of: 3, transport: "AUTOECOM", guide: "AL-1", failed: CHAIN.failedText, variant: "alexis_autoecom:no_contesta" },
     })]);
     expect(h.revalidated).toEqual(["/dashboard/pedidos/repro-lima", "/dashboard/pedidos"]);
+  });
+
+  it("con la guía que falló todavía abierta en Aliclik no cotiza ni crea: dice que espera", async () => {
+    h.chain = { ...CHAIN, ready: false, aliclikOpen: true };
+    const result = await approveAliclikRetry("o1");
+    expect(result.error).toContain("Aliclik todavía no cierra la guía que falló");
+    expect(result.done).toBeUndefined();
+    expect(h.events).toEqual([]);
   });
 
   it("fuera de la cadena, o el mismo día del fallo", async () => {

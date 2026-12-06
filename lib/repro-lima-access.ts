@@ -25,7 +25,7 @@ import { allCourierRows, allCourierRowsCounted, COURIER_ROWS_WIDE_BATCH, courier
 import { limaClock, sameDayCutoffLabel } from "@/lib/grupo-gf-courier";
 import { limaDay } from "@/lib/dispatch-day";
 import { guideFailedAt } from "@/lib/reproprovincia";
-import { chainFailureText, chainReadyOn, type ChainNext } from "@/lib/lima-retry-chain";
+import { aliclikAttemptStillOpen, chainFailureText, chainReadyOn, type ChainNext } from "@/lib/lima-retry-chain";
 import { retryVariantOf, type RetryVariant } from "@/lib/lima-retry-auto";
 import type { RetryHistory } from "@/lib/lima-retry-history";
 import { loadRetryHistory } from "@/lib/lima-retry-history-access";
@@ -206,8 +206,15 @@ export interface ReproRow {
     /**
      * Se puede aprobar: el intento que falló fue un día anterior a hoy. El
      * reintento sale otro día; no espera la devolución (owner, 03-11-2026).
+     * Nunca con `aliclikOpen`.
      */
     ready: boolean;
+    /**
+     * La guía de Aliclik del intento que falló sigue abierta en Aliclik
+     * (`aliclikAttemptStillOpen`, 06-12-2026): no se crea otra de Aliclik
+     * encima. El reintento espera en la bandeja a que Aliclik la cierre.
+     */
+    aliclikOpen: boolean;
   } | null;
   /** `porDecidirRank` (solo cuenta en «Por decidir»). */
   rank: number;
@@ -489,12 +496,14 @@ function buildRow(input: {
  * segunda guía para el mismo paquete (#KP203491, 11-11-2026). Pura.
  */
 export function retryChainOf(
-  f: Pick<ReproFacts, "retryChain" | "cancelled" | "inStage" | "box" | "otherLiveCourier">,
+  f: Pick<ReproFacts, "retryChain" | "cancelled" | "inStage" | "box" | "otherLiveCourier"> & { failedOutput?: ReproFacts["failedOutput"] },
   open: { agreed_on: string | null } | null,
   today: string,
 ): ReproRow["retryChain"] {
   const chain = f.retryChain;
   if (chain.state !== "siguiente" || f.cancelled || !f.inStage || open?.agreed_on || f.otherLiveCourier) return null;
+  // Aliclik todavía no cierra la guía que falló: el reintento (otra guía de Aliclik) espera.
+  const aliclikOpen = aliclikAttemptStillOpen(chain.failed, f.failedOutput);
   return {
     attempt: chain.attempt,
     of: chain.of,
@@ -502,7 +511,8 @@ export function retryChainOf(
     failedText: chainFailureText(chain.failed),
     variant: retryVariantOf(chain),
     inOffice: f.box.kind === "en_oficina",
-    ready: chainReadyOn(chain.failed, today),
+    ready: chainReadyOn(chain.failed, today) && !aliclikOpen,
+    aliclikOpen,
   };
 }
 
