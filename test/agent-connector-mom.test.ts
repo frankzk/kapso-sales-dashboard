@@ -66,8 +66,8 @@ describe("§42 Conector para agentes de IA", () => {
     expect(s42).toContain("No cambia estados ni anula guías.");
     expect(s42).toContain("**Las partes 1 y 2 son de solo lectura para el agente.**");
     expect(s42).toContain("La parte 3 (08-11-2026, 0323) le da los tres cambios permitidos");
-    // Las de escritura son justo esas tres.
-    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => t.name)).toEqual(["agregar_nota", "enviar_whatsapp", "crear_guia_aliclik"]);
+    // Las de escritura son esos tres cambios; la ubicación propuesta (§42.11, 06-12-2026) es otra forma de nota.
+    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => t.name)).toEqual(["agregar_nota", "proponer_ubicacion", "enviar_whatsapp", "crear_guia_aliclik"]);
   });
 
   it("las herramientas y sus permisos son los del código", () => {
@@ -83,6 +83,7 @@ describe("§42 Conector para agentes de IA", () => {
       "leer_conversacion",
       "consultar_politicas",
       "agregar_nota",
+      "proponer_ubicacion",
       "enviar_whatsapp",
       "crear_guia_aliclik",
     ]);
