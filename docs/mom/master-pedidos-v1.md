@@ -16881,12 +16881,32 @@ Kenku (S/ 1.576), de las campañas black_friday_2026 y cyber_monday_2026.
   índice parcial `orders_email_arrival_idx`: 4 ms por carga. Leer `raw` del
   periodo costaba 420 ms y 90.000 bloques. `orders.utm_meta` (0156) no sirve: solo
   se llena con `utm_id`, que el enlace de un correo no trae.
-- **Lo que no ve.** La venta del bot que empezó en un correo: la clienta abre el
-  producto desde el correo y escribe por el botón de WhatsApp, que manda el
-  enlace sin la marca, así que el bot la cuenta como «Web de la tienda». Para
-  verla, el botón tendría que conservar la marca del correo (cambio en la tienda,
-  pendiente de decisión del owner).
+- **La venta del bot que empezó en un correo** tiene su propia fuente desde el
+  06-12-2026: ver «Email marketing como fuente del lead».
 - Prueba: `test/email-arrival.test.ts`.
+
+**Email marketing como fuente del lead (owner, 05-12-2026: «ok» a cambiar el
+botón de la tienda).** La clienta abre un producto desde un correo y escribe por
+el botón de WhatsApp de la web. Antes el mensaje llevaba la URL limpia del
+producto y el lead quedaba `web` («Web de la tienda»).
+- **En la tienda (cod-core 0.10.75, Kenku y Aurela).** Si la visita llegó por un
+  correo, la URL del producto del mensaje lleva su marca
+  (`?utm_source=resend&utm_medium=email&utm_campaign=…`). Se lee de la ficha desde
+  la que se tocó o de la visita que recuerda WooCommerce (cookie `sbjs_current`).
+  Solo marcas de correo: las de Meta y las demás no se agregan.
+- **En Kapta.** `extractReferral` (`lib/kapso.ts`) marca el lead `source =
+  'email'` si un mensaje de la clienta trae un enlace con la marca de un correo
+  (`hasEmailMark`: la regla de «Llegó por: Correo»). Orden: el clic real en un
+  anuncio (`meta_ad`), el enlace de Meta (`fb_web`), el correo (`email`) y el
+  botón de la web (`web`). Como toda fuente, se fija una vez (la primera).
+- **Dónde se ve: «Email marketing».** En «Fuente de las ventas del bot» (fila
+  propia, color de las fuentes web), «Conversión por fuente» (migración 0368:
+  `email` entra en la lista de fuentes con tasa), Leads (filtro «Email»),
+  Productividad (columna «Email») y el resumen diario.
+- **Desde cuándo.** Solo los leads nuevos desde que se publicó cod-core 0.10.75:
+  los anteriores siguen `web`, no se recalculan.
+- Pruebas: `test/email-lead-source.test.ts` y, en la tienda,
+  `scripts/pruebas/whatsapp-marca-correo.php`.
 
 ### 17.4.3 «Anuncios de Meta»: los pedidos web, en el día de la tienda (31-10-2026)
 

@@ -9,6 +9,7 @@ export const SOURCE_LABEL: Record<SourceBucket, string> = {
   meta_ad: "Campaña",
   fb_web: "Meta/Web",
   web: "Web",
+  email: "Email",
   cod_cart: "Carrito",
   abandoned_browse: "Búsqueda",
   organic: "Orgánico",

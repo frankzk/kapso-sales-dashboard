@@ -11,6 +11,7 @@
 // The "operativo" family (family 4) is best-effort: number health + api_logs
 // give errors/latency directly; 24h activity is derived from conversations.
 
+import { EMAIL_SOURCES } from "@/lib/order-origin";
 import { env } from "@/lib/env";
 import { type ConversationRow } from "@/lib/types";
 import { normalizePhone } from "@/lib/phone";
@@ -877,7 +878,12 @@ export interface LeadReferral {
   // "web" = the store's own WhatsApp button on a product page (WooCommerce,
   // 29-10-2026): «Hola, quiero pedir <producto>. Soy de … / … / …. <link>».
   // No Meta signal at all — before this they were null and counted as organic.
-  source: "meta_ad" | "fb_web" | "web";
+  //
+  // "email" = the same button, opened from a marketing email: the product URL in
+  // the message carries the email's mark (utm_source=resend…&utm_medium=email,
+  // cod-core 0.10.75; owner, 05-12-2026). Same rule as the order drawer's
+  // «Llegó por: Correo» (`orderArrival`).
+  source: "meta_ad" | "fb_web" | "web" | "email";
   ad_id: string | null; // referral.source_id (Meta ad id) — null for fb_web and web
   ad_headline: string | null; // referral.headline (ad creative headline)
   ctwa_clid: string | null; // referral.ctwa_clid (click id, for Meta CAPI matching)
@@ -917,7 +923,16 @@ export function extractReferral(rawMsgs: any[]): LeadReferral | null {
       return { source: "fb_web", ad_id: null, ad_headline: null, ctwa_clid: null };
     }
   }
-  // 3) The store's own web button (MOM §17.4): a customer message that is the
+  // 3) A marketing email: a customer message whose link carries an email's mark
+  //    (cod-core 0.10.75 adds it to the web button's product URL). After Meta, so
+  //    a real ad click wins; before the plain web button, which it refines.
+  for (const m of rawMsgs ?? []) {
+    if (msgDirection(m) !== "inbound") continue;
+    if (hasEmailMark(msgText(m))) {
+      return { source: "email", ad_id: null, ad_headline: null, ctwa_clid: null };
+    }
+  }
+  // 4) The store's own web button (MOM §17.4): a customer message that is the
   //    button's prefilled text. Last, so a Meta signal always wins.
   for (const m of rawMsgs ?? []) {
     if (msgDirection(m) !== "inbound") continue;
@@ -926,6 +941,27 @@ export function extractReferral(rawMsgs: any[]): LeadReferral | null {
     }
   }
   return null;
+}
+
+/**
+ * ¿Algún enlace del texto trae la marca de un correo? `utm_source` de un remitente
+ * de correo o `utm_medium` e-mail/newsletter: la regla de «Llegó por: Correo»
+ * (`orderArrival`, lib/order-origin.ts; MOM §17.4.2).
+ */
+export function hasEmailMark(text: string | null | undefined): boolean {
+  if (!text || !/utm_/i.test(text)) return false;
+  for (const raw of text.match(/https?:\/\/\S+/gi) ?? []) {
+    let url: URL;
+    try {
+      url = new URL(raw.replace(/[),.;:!?»"']+$/, ""));
+    } catch {
+      continue;
+    }
+    const source = (url.searchParams.get("utm_source") ?? "").trim().toLowerCase();
+    const medium = (url.searchParams.get("utm_medium") ?? "").trim().toLowerCase();
+    if (EMAIL_SOURCES.has(source) || /(^|[^a-z])e-?mail([^a-z]|$)|newsletter/.test(medium)) return true;
+  }
+  return false;
 }
 
 /** The product page's WhatsApp button: «quiero pedir … https://…/products/…»,

@@ -313,7 +313,9 @@ export interface LeadRow {
   cart_count_48h?: number | null;
   // Source / channel attribution (0008). 'meta_ad' = structured Click-to-WhatsApp
   // referral (real ad_id); 'fb_web' = reached WhatsApp via a Facebook/IG web link
-  // (utm_source=facebook/fbclid, no ad_id); 'cod_cart'/'abandoned_browse' = flows;
+  // (utm_source=facebook/fbclid, no ad_id); 'web' = the store's WhatsApp button;
+  // 'email' = that button after a marketing email (utm mark in the message, 05-12-2026);
+  // 'cod_cart'/'abandoned_browse' = flows;
   // null = organic. Captured from the first inbound message's `referral`.
   source?: string | null;
   ad_id?: string | null;

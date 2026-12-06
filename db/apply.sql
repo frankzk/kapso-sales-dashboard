@@ -735,4 +735,6 @@
 \ir migrations/0366_lead_catalog_snapshots.sql
 \echo 'Applying 0367_email_arrival_orders.sql'
 \ir migrations/0367_email_arrival_orders.sql
+\echo 'Applying 0368_conversion_fuente_email.sql'
+\ir migrations/0368_conversion_fuente_email.sql
 \echo 'Done.'

@@ -392,6 +392,7 @@ const SOURCE_WORD: Record<string, string> = {
   meta_ad: "una campaña",
   fb_web: "un enlace de Meta",
   web: "el botón de WhatsApp de la web",
+  email: "un correo de marketing",
   cod_cart: "el formulario de carrito",
   abandoned_browse: "una búsqueda en la web",
 };
@@ -401,6 +402,7 @@ const SOURCE_LABEL: Record<string, string> = {
   meta_ad: "Campaña",
   fb_web: "Enlace de Meta",
   web: "Web de la tienda",
+  email: "Email marketing",
   cod_cart: "Formulario de carrito",
   abandoned_browse: "Búsqueda en la web",
 };

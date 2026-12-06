@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · «Email marketing» como fuente del lead (0368, MOM §17.4.2)
+
+**Migración `0368_conversion_fuente_email.sql`: ya aplicada en producción (06-12-2026), antes del código.** Solo
+`conversion_por_fuente`: el cuerpo de la 0294 (verificado igual en producción por su md5) con `email` en la lista de
+fuentes con tasa. No toca datos. Sin ella, un lead `email` caería en «sin tasa».
+
+El lead que escribe por el botón de WhatsApp de la web después de abrir un correo queda `email` («Email marketing») en
+vez de `web`. Necesita cod-core 0.10.75 en Kenku y Aurela (el mensaje lleva la marca del correo), que se publica después
+de este cambio. Solo leads nuevos: los anteriores siguen `web`.
+
 ### 05-12-2026 · Consolidado: las ventas web que llegaron por un correo, aparte en «Fuente de las ventas del bot» (0367, MOM §17.4.2)
 
 **Migración `0367_email_arrival_orders.sql`: ya aplicada en producción (05-12-2026), antes del código.** Crea
