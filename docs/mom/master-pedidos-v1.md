@@ -6939,7 +6939,10 @@ ubicación sigue en el detalle.
   motorizado asignado y una fecha pendiente de salida, pertenece a
   **Programados**, aunque no haya llamadas y aún esté en la empresa esperando
   cotejo de oficina. Sin esa combinación, la guía automática por sí sola sigue
-  admitiéndose en Nuevos. Una sugerencia de motorizado no es una asignación,
+  admitiéndose en Nuevos. **Regla vigente (owner, 05-12-2026, ver «Listo para
+  armar es Programados; por llamar es Nuevos»):** ya no hace falta el
+  motorizado. Con día de salida, la guía automática queda en Nuevos solo
+  mientras GF la tenga «por llamar» o no reporte su etapa. Una sugerencia de motorizado no es una asignación,
   y una asignación sin día no inventa una programación.
   Esta asignación no prueba recojo ni salida física y no cambia la custodia.
   Se comprueba el origen
@@ -7905,11 +7908,34 @@ el arreglo es de GF Courier). Kapta sí seguía leyendo el estado de cada guía 
   día, a **Programados**. Ya no queda en Nuevos.
 - **Manda el aviso** cuando trae una ruta de hoy en adelante (su motorizado y su
   día). Un aviso de una ruta que ya pasó no tapa lo que GF reporta hoy.
-- **Lo que no cambia.** La guía automática que GF todavía no asigna («por
-  preparar», «en preparación», «guía impresa», «por asignar a motorizado») sigue
-  en Nuevos con su día: es la corrección del owner del 18-11-2026. Sin el aviso,
-  el filtro «Motorizado» no encuentra esas filas por nombre.
+- Sin el aviso, el filtro «Motorizado» no encuentra esas filas por nombre.
 - Prueba: `test/repro-lima-asignado-hoy.test.ts`.
+
+**Listo para armar es Programados; por llamar es Nuevos (owner, 05-12-2026).**
+Con la pantalla «Preparación de pedidos» de GF Courier a la vista: «ya cuando
+pasan a "En preparación" en GF pasan a programados. Pero dentro de "por
+preparar", en la subsección de "listos para armar" ya sería en programados,
+pero en "por llamar" sería en "nuevos"». Sustituye la corrección del 18-11-2026
+(«la guía GF creada automáticamente no lo saca de Nuevos»).
+- **La regla.** Una primera salida con guía GF automática y día de salida:
+  - **Programados** si GF la reporta lista para armar (`CREATED:TO_PREPARE`), en
+    preparación (`CREATED:PREPARING`) o armada sin salir (`READY_FOR_PICKUP` y
+    sus etapas: guía impresa, por asignar). Asignada para otro día, también;
+    asignada para la ruta de hoy, Con el courier · Asignado hoy, como antes.
+  - **Nuevos** si GF la tiene «por llamar» (`CREATED:TO_CALL`) o todavía no
+    reporta su etapa: no se supone.
+  `gfReportsScheduled` en `lib/repro-lima-blocks.ts`.
+- **Qué es «por llamar» en GF.** La lista «Por llamar» de su Preparación: el
+  pedido sin confirmar en la zona de un motorizado que sale solo con
+  confirmados. GF no lo arma hasta que la clienta confirme. Desde el 05-12-2026
+  GF lo dice en el estado de la guía (`CREATED:TO_CALL`, «En GF: por llamar»);
+  al confirmar vuelve a «por preparar» y avisa a Kapta.
+- **Lo que no cambia.** Sin día de salida no hay programación: sigue en Nuevos ·
+  Sin día. Con llamadas de gestión, acuerdo, guía manual o guía de otro courier
+  ya salía de Nuevos. La novedad, «Llamar después» y «Por cerrar» siguen
+  mandando. Es una etiqueta de pantalla: no cambia la macroetapa ni
+  `MOM_RESOLUTION_VERSION`.
+- Pruebas: `test/repro-lima-asignado-hoy.test.ts` y `test/lima-daysi.test.ts`.
 
 **El total, a la derecha de la barra del flujo (owner, 05-12-2026).** «Puedes
 poner el botón que dice pedidos de Lima por entregar ahí a la derecha, donde dice

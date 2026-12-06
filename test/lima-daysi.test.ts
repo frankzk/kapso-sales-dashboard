@@ -28,10 +28,14 @@ describe("clasificación acordada con Daysi", () => {
     expect(classify(r).step).toBe("con_courier");
     expect(classify({ ...r, scheduledOn: "2026-11-19" }).step).toBe("programados");
   });
-  it("la guía GF automática conserva Nuevo con su día y documento; gestión, acuerdo, otros couriers y salidas siguen excluyéndolo", () => {
+  // Owner, 05-12-2026: en Nuevos queda la guía GF automática que GF tiene «por llamar» (`CREATED:TO_CALL`). La que GF ya
+  // tiene lista para armar («por preparar») o más adelante pasa a Programados (`test/repro-lima-asignado-hoy.test.ts`).
+  it("la guía GF automática «por llamar» conserva Nuevo con su día y documento; gestión, acuerdo, otros couriers y salidas siguen excluyéndolo", () => {
     const r = row({ stage: "preparacion", substage: "por_armar", courier: "gf_courier", courierPickup: { courier: "gf_courier", date: "2026-11-19" },
-      ops: { autoGfGuide: true, liveCouriers: ["gf_courier"], custody: "empresa", reportedStatus: "CREATED:TO_PREPARE", courierDelivered: null, lastGfBox: null } });
+      ops: { autoGfGuide: true, liveCouriers: ["gf_courier"], custody: "empresa", reportedStatus: "CREATED:TO_CALL", courierDelivered: null, lastGfBox: null } });
     expect(classify(r)).toMatchObject({ step: "nuevos", agenda: "manana", agendaDay: "2026-11-19", guide: true });
+    // Lista para armar en GF: ya es un programado, con el mismo día.
+    expect(classify({ ...r, ops: { ...r.ops!, reportedStatus: "CREATED:TO_PREPARE" } })).toMatchObject({ step: "programados", agenda: "manana", agendaDay: "2026-11-19", guide: true });
     expect(limaDetailMatches(r, classify(r), "auto-gf-guide")).toBe(true);
     expect(classify({ ...r, courierPickup: null })).toMatchObject({ step: "nuevos", guide: true });
     expect(classify({ ...r, ops: { ...r.ops!, autoGfGuide: false } }).step).toBe("programados");
@@ -58,6 +62,7 @@ describe("clasificación acordada con Daysi", () => {
     const cls = classify(r);
     expect(cls).toMatchObject({ step: "programados", agenda: "manana", agendaDay: "2026-11-19", courier: "guia_creada", guide: true, noReport: false });
     expect(limaSituations([r], new Map([[r.orderId, cls]]), "programados", TODAY)[0]).toMatchObject({ title: expect.stringContaining("Nunca salió"), detail: expect.stringContaining(`Asignado para la siguiente ruta: ${rider}`) });
+    // Una sugerencia no es una asignación, y sin etapa reportada por GF no se supone nada: Nuevos.
     expect(classify({ ...r, gfAssigned: null, suggestedRiders: [rider] }).step).toBe("nuevos");
     const today: LimaPendingOrder = { ...r, courierPickup: { courier: "gf_courier", date: TODAY }, gfAssigned: { rider, day: "18/11", routeDate: TODAY } };
     expect(classify(today)).toMatchObject({ step: "con_courier", courier: "asignado_hoy", agendaDay: TODAY, guide: true, noReport: false });
