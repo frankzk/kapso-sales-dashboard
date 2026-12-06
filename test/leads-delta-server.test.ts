@@ -20,6 +20,7 @@ const db = vi.hoisted(() => ({
   capped: false,
   versionsFail: false,
   listaNegraFail: false,
+  beforeWide: null as (() => void) | null,
 }));
 
 const inQueue = (r: Record<string, unknown>) =>
@@ -72,7 +73,10 @@ vi.mock("@/lib/leads-access", () => ({
     versions: new Map([...db.rows.values()].filter((r) => Date.parse(r.updated_at as string) >= Date.parse(fromIso)).map((r) => [r.id as string, r.updated_at as string])),
     over: false,
   }),
-  getPorLlamarRowsByIds: async (_scope: string[], ids: string[]) => ids.map((id) => db.rows.get(id)).filter((r) => r && inQueue(r)).map((r) => ({ ...r })),
+  getPorLlamarRowsByIds: async (_scope: string[], ids: string[]) => {
+    db.beforeWide?.();
+    return ids.map((id) => db.rows.get(id)).filter((r) => r && inQueue(r)).map((r) => ({ ...r }));
+  },
   getLeadQueueSnapshot: async () => ({ counts: { por_llamar: [...db.rows.values()].filter(inQueue).length }, signature: "s" }),
   getLeadPriorCoverage: async () => ({}),
   getDistrictCoverageRules: async () => [],
@@ -80,7 +84,7 @@ vi.mock("@/lib/leads-access", () => ({
 }));
 
 import { readLeadsQueueDelta } from "@/lib/leads-delta-server";
-import { buildLeadsDeltaState, deltaMatches, listaNegraByLead, mergeLeadsDelta, type LeadsDeltaState } from "@/lib/leads-delta";
+import { buildLeadsDeltaState, deltaMatches, listaNegraByLead, mergeLeadsDelta, queueMembership, type LeadsDeltaState } from "@/lib/leads-delta";
 import { sortPorLlamar } from "@/lib/lead-queue-order";
 import { withListaNegra } from "@/lib/lista-negra";
 import { unpackRows } from "@/lib/packed-rows";
@@ -149,9 +153,29 @@ beforeEach(() => {
   db.capped = false;
   db.versionsFail = false;
   db.listaNegraFail = false;
+  db.beforeWide = null;
 });
 
 describe("la recarga parcial deja la misma cola que una entera", () => {
+  it("reconcilia una reasignación, una salida y un borrado aunque las fichas visibles conserven su versión", async () => {
+    db.routed = true;
+    db.blocked.add(id(20));
+    const base = page(T0);
+    db.blocked.delete(id(20));
+    db.blocked.add(id(21));
+    db.rows.delete(id(23));
+    touch(24, T0 + 60_000, { category: "won" });
+    const now = T0 + 5 * 60_000;
+    const result = await readLeadsQueueDelta([STORE], stores, {
+      ...base.state, membership: queueMembership(base.rows),
+    }, () => now);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const merged = mergeLeadsDelta<LeadRow>(base.rows, { ...result, rows: unpackRows<LeadRow>(result.rows) });
+    expect(merged).toEqual(page(now).rows);
+    expect(deltaMatches(merged, result.digest)).toBe(true);
+    expect(result.removed).toEqual([]);
+  });
   it("leads editados, uno nuevo y dos que salieron: misma lista, mismo orden, mismo contenido", async () => {
     const base = page(T0);
     const now = T0 + 5 * 60_000;
@@ -216,6 +240,12 @@ describe("la recarga parcial deja la misma cola que una entera", () => {
 });
 
 describe("cuando no puede asegurar la misma cola, pide la entera", () => {
+  it("una ficha cambia entre leer sus mapas y leer sus datos", async () => {
+    const base = page(T0);
+    touch(4, T0 + 500, { name: "primera versión" });
+    db.beforeWide = () => touch(4, T0 + 1200, { name: "segunda versión" });
+    expect(await delta(base, T0 + 60_000)).toEqual({ ok: false, reason: "huella" });
+  });
   it("el reparto oculta un lead que no cambió: la huella no coincide", async () => {
     db.routed = true;
     const base = page(T0);

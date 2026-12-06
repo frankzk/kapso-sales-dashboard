@@ -36223,3 +36223,505 @@ begin
 end $$;
 revoke all on function public.reassign_lead_appointment(uuid,uuid,uuid,text,text) from public,anon,authenticated;
 grant execute on function public.reassign_lead_appointment(uuid,uuid,uuid,text,text) to service_role;
+
+-- ---- 0360 ----
+-- ============================================================================
+-- 0360_order_master_web_advance.sql — el adelanto pagado en la web, en la fila
+-- del Master (MOM §38.19, pedido del owner 30-11-2026).
+--
+-- POR QUÉ. Desde el 28-11-2026 quien no tiene contra entrega puede pagar en la
+-- web S/ 30 con Flow y el resto antes de recoger en la agencia (cod-core 0.10.62).
+-- El primero llegó el 29-11 (#KP209902) y entró bien: comprobante `adelanto`
+-- validado por la pasarela, «Diferencia pendiente». Pero en la tabla del Master
+-- no se distinguía de un adelanto por Yape. El owner: «así como pones la
+-- etiqueta de pagado por web al costado del código del pedido, le pongas
+-- “brindó adelanto”… solo para cuando viene de la web con Flow».
+--
+-- QUÉ ES. `web_advance_amount`: el monto del adelanto que el pedido trae pagado
+-- desde la web (la meta `kapta_adelanto_web` de WooCommerce, que
+-- `wooWebAdvance` lee de `orders.raw.note_attributes`); null si no lo trae. Lo
+-- escribe el recálculo (lib/order-master.ts). La tabla lo lee junto a los hechos
+-- de cobro y pinta la chapa «Adelanto por web» al lado del código.
+--
+-- Nullable y sin valor por defecto: agregarla no reescribe la tabla.
+
+alter table order_master add column if not exists web_advance_amount numeric(10, 2);
+
+comment on column order_master.web_advance_amount is
+  'Adelanto pagado en la web con Flow (meta kapta_adelanto_web de WooCommerce, MOM §38.19). Null si el pedido no lo trae. Lo escribe el recálculo.';
+
+-- Relleno de lo existente: solo los pedidos desde el 28-11-2026 pueden traerlo.
+-- Re-aplicarla no cambia nada: solo escribe la fila cuyo monto es distinto.
+update order_master om
+   set web_advance_amount = a.amount
+  from (
+    select o.id,
+           round(replace(btrim(attr->>'value'), ',', '.')::numeric, 2) as amount
+      from orders o
+     cross join lateral jsonb_array_elements(
+             case when jsonb_typeof(o.raw->'note_attributes') = 'array' then o.raw->'note_attributes' else '[]'::jsonb end
+           ) attr
+     where o.created_at >= '2026-11-28'
+       and lower(btrim(attr->>'name')) = 'kapta_adelanto_web'
+       and btrim(attr->>'value') ~ '^[0-9]+([.,][0-9]+)?$'
+  ) a
+ where om.order_id = a.id
+   and a.amount > 0
+   and om.web_advance_amount is distinct from a.amount;
+
+-- ---- 0361 ----
+-- ============================================================================
+-- 0361_anura_lead_calls.sql — «Llamar con Anura» desde Leads (MOM §8.7,
+-- 01-12-2026).
+--
+-- QUÉ ES. Hasta ahora cada llamada de Anura salía de la ficha de un PEDIDO
+-- (`mode = 'pedido'`, con `order_id`). El owner pidió llamar también desde el
+-- cajón de Leads, con las mismas líneas compartidas: un lead todavía no tiene
+-- pedido, así que la llamada queda ligada al lead.
+--
+-- QUÉ AGREGA (aditiva: no reescribe ninguna fila).
+--   * `anura_calls.lead_id`: el lead de la llamada (borrar el lead borra sus
+--     llamadas, como con el pedido).
+--   * `mode = 'lead'`: saliente, con `lead_id` y `store_id`, sin `order_id`.
+--   * Los dos índices únicos de llamada viva (una por persona y una por línea)
+--     cuentan también las de leads: si no, una asesora podría tener una
+--     llamada de pedido y otra de lead a la vez, o dos personas la misma
+--     línea.
+--   * Índice para leer las llamadas de un lead.
+--
+-- Lectura por RLS: la misma de siempre (`store_id` en las tiendas de quien
+-- mira); un lead tiene tienda. Escribe solo el servidor. Correrla otra vez no
+-- cambia nada.
+-- ============================================================================
+
+alter table public.anura_calls
+  add column if not exists lead_id uuid references public.leads(id) on delete cascade;
+
+alter table public.anura_calls drop constraint if exists anura_calls_mode_check;
+alter table public.anura_calls
+  add constraint anura_calls_mode_check check (mode = any (array['pedido'::text, 'prueba'::text, 'lead'::text, 'entrante'::text]));
+
+alter table public.anura_calls drop constraint if exists anura_calls_mode_ck;
+alter table public.anura_calls
+  add constraint anura_calls_mode_ck check (
+    ((mode = 'pedido') and (order_id is not null) and (store_id is not null) and (lead_id is null) and (direction = 'out'))
+    or ((mode = 'lead') and (lead_id is not null) and (store_id is not null) and (order_id is null) and (direction = 'out'))
+    or ((mode = 'prueba') and (order_id is null) and (lead_id is null) and (direction = 'out'))
+    or ((mode = 'entrante') and (order_id is null) and (lead_id is null) and (direction = 'in'))
+  );
+
+drop index if exists public.anura_calls_one_active_per_user;
+create unique index anura_calls_one_active_per_user on public.anura_calls (user_id)
+  where status_rank < 100 and mode = any (array['pedido'::text, 'prueba'::text, 'lead'::text]) and user_id is not null;
+
+drop index if exists public.anura_calls_one_active_per_extension;
+create unique index anura_calls_one_active_per_extension on public.anura_calls (org_id, extension)
+  where status_rank < 100 and mode = any (array['pedido'::text, 'prueba'::text, 'lead'::text]) and extension is not null;
+
+create index if not exists anura_calls_lead_idx on public.anura_calls (lead_id, requested_at desc)
+  where lead_id is not null;
+
+-- ---- 0362 ----
+-- ============================================================================
+-- 0362_leads_scan_relief.sql — Leads deja de recorrer la tabla entera para tres
+-- preguntas que se hacen en cada refresco. SOLO RENDIMIENTO: ninguna regla de
+-- negocio cambia (MOM §16 y «Bloques por asesora» intactos) y ninguna función
+-- devuelve algo distinto.
+--
+-- POR QUÉ. El 02-12-2026 la base volvió a «Unhealthy» (owner: «se está
+-- saturando el sistema, me ha demorado en cargar leads y consolidado»). En los
+-- logs de ese día hubo tres episodios (19:01, 20:31 y 20:48 UTC) en que TODAS
+-- las lecturas de Leads, hasta las triviales, subieron de ~0,2 s a 2–5 s a la
+-- vez: la base (2 núcleos) sin CPU. Medido en producción ese día:
+--
+--   1. «¿Cuántos leads tiene tomados esta asesora?» (`claimed_by = … and
+--      claimed_at > …`) no tenía índice: recorría las 108.900 filas de `leads`
+--      (12.668 bloques, 71 ms) cada vez. La pregunta la hacen la pantalla
+--      (52.700 veces en 18 días), `claim_routed_lead` (50.500) y el CTE
+--      `available` de `lead_routing_scope`, una vez por asesora en línea.
+--      Solo 638 filas tienen reserva: el índice parcial pesa unos KB.
+--
+--   2. `lead_in_call_queue` es una expresión pura, pero se creó con
+--      `set search_path` y una función SQL con cláusula SET no se puede
+--      incrustar en la consulta que la usa: se ejecutaba como llamada aparte,
+--      fila por fila. `lead_insights_rollup` tardaba 741 ms (12.900 llamadas,
+--      10.800 s de base) y `lead_queue_counts` 585 ms por tienda (5.900
+--      llamadas), casi todo en esas 108.900 llamadas. Sin la cláusula SET el
+--      planificador la incrusta y, además, puede usar `leads_store_category_idx`
+--      porque ve `category in ('open','hot')`. El cuerpo es el de la 0289, letra
+--      a letra; no nombra tablas ni funciones propias, así que el `search_path`
+--      no le hacía falta.
+--
+--   3. `lead_routing_scope` con la cola entera guarda tres veces sus ~15.000
+--      filas (CTE `base`, `classified` y `permitted`) y con el `work_mem` de la
+--      base (7 MB) las vuelca a disco: 8 MB de archivos temporales por llamada,
+--      142 GB en 18 días. Con 32 MB para ESTA función caben en memoria. La
+--      memoria se usa solo mientras dura la llamada (~0,4 s) y solo lo que
+--      ocupan las filas (~20 MB).
+--
+-- QUIEN VUELVA A CREAR `lead_routing_scope` en otra migración tiene que
+-- repetir el `alter function … set work_mem` (un `create or replace` borra las
+-- cláusulas SET que no nombra). Lo vigila test/leads-scan-relief.test.ts.
+--
+-- Se puede correr dos veces.
+-- ============================================================================
+
+-- 1. Las reservas vigentes de una asesora, sin recorrer `leads`.
+create index if not exists leads_claimed_by_idx
+  on public.leads (claimed_by, claimed_at)
+  where claimed_by is not null;
+
+-- 2. La pertenencia a la cola de llamadas, incrustable. Mismo cuerpo que la
+--    0289 (lib/lead-call-queue.ts); lo único que cambia es que ya no lleva
+--    `set search_path`.
+create or replace function public.lead_in_call_queue(p_status text, p_category text, p_ready boolean, p_opt_out timestamptz, p_has_order boolean, p_order_id uuid, p_followup timestamptz)
+returns boolean language sql immutable security invoker as $$
+  select p_category in ('open','hot') and p_opt_out is null and (
+    (p_status = 'nuevo' and p_followup is null) or (p_ready and not p_has_order and p_order_id is null and p_status in (
+      'nuevo','no_responde','buzon','cuelga','casi_cierra','volver_a_llamar','contactado_dejo_wsp','otros_productos'
+    ))
+  )
+$$;
+-- Por si una base la conserva de antes: `create or replace` ya la quita, esto lo deja dicho.
+alter function public.lead_in_call_queue(text,text,boolean,timestamptz,boolean,uuid,timestamptz) reset all;
+revoke all on function public.lead_in_call_queue(text,text,boolean,timestamptz,boolean,uuid,timestamptz) from public, anon;
+grant execute on function public.lead_in_call_queue(text,text,boolean,timestamptz,boolean,uuid,timestamptz) to authenticated, service_role;
+
+-- 3. La cola entera del reparto, en memoria en vez de en disco.
+alter function public.lead_routing_scope(uuid, uuid[], uuid) set work_mem = '32MB';
+
+analyze public.leads;
+
+-- ---- 0363 ----
+-- ============================================================================
+-- 0363_consolidado_meta_spend.sql — el Consolidado deja de leer la tabla entera
+-- de Meta para sumar el gasto por mes. SOLO RENDIMIENTO: ninguna función
+-- devuelve algo distinto.
+--
+-- POR QUÉ. El owner, 02-12-2026: «me ha demorado en cargar leads y
+-- consolidado». `meta_spend_by_month` (LTV : CPA del Consolidado) sumaba
+-- `spend` por mes recorriendo `meta_ad_insights_daily` entera: 158 MB, porque
+-- cada fila guarda las acciones de Meta en jsonb. Era la consulta más lenta del
+-- Consolidado (2,8 s de media, 7,8 s de máximo) y la que más leía de disco
+-- (22 GB en 18 días), sacando de memoria lo que Leads y el Master necesitan.
+--
+--   1. `meta_ad_insights_store_date_spend_idx`: (tienda, fecha) con el gasto y
+--      la moneda dentro del índice. La suma sale del índice sin tocar la tabla
+--      (medido: 20.300 bloques → 7.250, y bajará cuando el vacuum marque las
+--      páginas como visibles).
+--   2. `meta_ad_performance` (la tabla de anuncios del Consolidado, una por
+--      tienda) ordenaba sus ~21.000 filas en disco: 4 GB de archivos temporales
+--      en 18 días. Con 16 MB solo para esa función cabe en memoria.
+--
+-- Se puede correr dos veces. No borra ni cambia datos.
+-- ============================================================================
+
+create index if not exists meta_ad_insights_store_date_spend_idx
+  on public.meta_ad_insights_daily (store_id, date) include (spend, currency);
+
+alter function public.meta_ad_performance(uuid, date, date) set work_mem = '16MB';
+
+analyze public.meta_ad_insights_daily;
+
+-- ---- 0364 ----
+-- ============================================================================
+-- 0364_lima_delivery_facts.sql — la lectura del panel «Entrega Lima»
+-- (MOM §17.1.1, 04-12-2026). SOLO LECTURA: una función; no crea tablas ni
+-- columnas, no toca una fila.
+--
+-- QUÉ ES. El owner pidió ver, en el Consolidado y en Repro Lima, qué pasó con
+-- los pedidos de Lima que salieron: este mes, el anterior, los últimos 7 y 15
+-- días, la semana pasada y los tres meses de antes. Son siete ventanas sobre
+-- cuatro meses de salidas (~28.000) y ~15.000 pedidos: leídos de a 1.000 filas
+-- desde el servidor serían más de cien viajes. Aquí es una sola consulta
+-- (~0,3 s) que devuelve unas 130 filas.
+--
+-- QUÉ DEVUELVE. Por ventana, los pedidos de cobertura Lima con al menos una
+-- salida despachada en ella, agrupados por lo que el código necesita para
+-- decidir su resultado (lib/lima-delivery.ts, `limaOrderOutcome`): si alguna de
+-- ESAS salidas figura entregada, el estado general del Master, si tiene fecha
+-- de entrega y su macroetapa y subetapa. La regla —qué es entregado, anulado,
+-- devuelto o en proceso— vive en el código y tiene sus pruebas; aquí solo se
+-- cuentan hechos.
+--
+-- «Despachada» es la misma fecha que usa el indicador del Consolidado
+-- (`dispatchSignalAt`, lib/mom-owner-summary.ts, MOM §17.1): Aliclik,
+-- `dispatched_at`; Shalom y Olva, la creación de la guía; el resto, la entrega
+-- de custodia o el escaneo «listo despacho».
+--
+-- SECURITY INVOKER a propósito: las políticas de `shipments` y `order_master`
+-- siguen mandando, así que cada persona ve solo sus tiendas. Devuelve jsonb (un
+-- solo valor) para no depender del tope de filas de la API.
+--
+-- Se puede correr dos veces.
+-- ============================================================================
+
+create or replace function public.lima_delivery_facts(
+  p_store_ids uuid[],
+  p_keys text[],
+  p_from timestamptz[],
+  p_to timestamptz[]
+)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with w as (
+    select u.key, u.from_at, u.to_at
+      from unnest(p_keys, p_from, p_to) as u(key, from_at, to_at)
+     where u.key is not null and u.from_at is not null and u.to_at is not null
+  ),
+  sig as (
+    select s.order_id,
+           s.delivery_status,
+           case
+             when lower(coalesce(s.courier, '')) like '%aliclik%' then s.dispatched_at
+             when lower(coalesce(s.courier, '')) like '%shalom%'
+               or lower(coalesce(s.courier, '')) like '%olva%' then coalesce(s.dispatched_at, s.created_at)
+             else coalesce(s.dispatched_at, s.custody_transferred_at, s.ready_at)
+           end as at
+      from public.shipments s
+     where s.store_id = any(p_store_ids)
+       and s.order_id is not null
+  ),
+  cohort as (
+    select w.key,
+           sig.order_id,
+           bool_or(sig.delivery_status = 'entregado') as shipment_delivered
+      from w
+      join sig on sig.at >= w.from_at and sig.at < w.to_at
+     group by w.key, sig.order_id
+  ),
+  facts as (
+    select c.key as "window",
+           om.general_status,
+           (om.delivered_at is not null) as has_delivered_at,
+           c.shipment_delivered,
+           om.macro_stage,
+           om.macro_substage,
+           count(*)::int as orders
+      from cohort c
+      join public.order_master om on om.order_id = c.order_id
+     where om.coverage = 'lima'
+       and om.store_id = any(p_store_ids)
+     group by 1, 2, 3, 4, 5, 6
+  )
+  select coalesce(jsonb_agg(to_jsonb(f)), '[]'::jsonb) from facts f;
+$$;
+
+revoke all on function public.lima_delivery_facts(uuid[], text[], timestamptz[], timestamptz[]) from public, anon;
+grant execute on function public.lima_delivery_facts(uuid[], text[], timestamptz[], timestamptz[]) to authenticated, service_role;
+
+-- ---- 0365 ----
+-- ============================================================================
+-- 0365_lima_delivery_lists.sql — «Entrega Lima»: los anulados que nunca
+-- salieron y el listado de cada resultado en el Master (MOM §17.1.1, owner,
+-- 04-12-2026). SOLO LECTURA: funciones; no crea tablas ni columnas, no toca
+-- una fila.
+--
+-- QUÉ PIDIÓ EL OWNER, mirando el panel:
+--   1. «Saca del denominador los anulados que nunca salieron, como métrica
+--      adicional». La cohorte de «Entrega Lima» son los pedidos con el escaneo
+--      «listo despacho» en la ventana, y una parte se anuló con la caja armada
+--      y sin salir del almacén (251 de 4.322 en noviembre de 2026).
+--   2. «A los en proceso y a los devueltos, un botón que me lleve a ese
+--      listado».
+--
+-- QUÉ AGREGA.
+--   * `shipment_dispatch_signal`: cuándo se despachó una salida, la misma
+--     fecha de `dispatchSignalAt` (lib/mom-owner-summary.ts, MOM §17.1). Antes
+--     estaba escrita dentro de la 0364; ahora la usan dos funciones.
+--   * `lima_delivery_outcome`: el resultado de un pedido que salió (entregado,
+--     devuelto, anulado, en_proceso). ES LA MISMA REGLA que `limaOrderOutcome`
+--     (lib/lima-delivery.ts): el listado se pagina en la base y necesita
+--     decidirlo ahí. test/lima-delivery.test.ts las mantiene juntas.
+--   * `lima_order_never_left`: un pedido sin ninguna señal de haber salido del
+--     almacén: sin «Salió con», sin ninguna salida con despacho, custodia o
+--     retorno, y sin que un motorizado dijera «Lo llevo», reportara su parada o
+--     devolviera la caja.
+--   * `lima_delivery_facts` (la de la 0364), con una columna más por grupo:
+--     `never_left`, que solo se calcula para los anulados sin entrega.
+--   * `order_master_lima_delivery`: los pedidos de un resultado, como filas de
+--     `order_master`, para que el Master los liste, cuente, pagine y exporte
+--     con la misma lectura que usa para todo lo demás (como
+--     `order_master_agency_payments`, 0336).
+--
+-- SECURITY INVOKER en todas: las políticas de `shipments`, `order_master` y
+-- `order_events` siguen mandando. Se puede correr dos veces.
+-- ============================================================================
+
+-- Sin `set search_path`: no toca tablas, y así el planificador la incrusta.
+create or replace function public.shipment_dispatch_signal(
+  p_courier text,
+  p_dispatched_at timestamptz,
+  p_created_at timestamptz,
+  p_custody_at timestamptz,
+  p_ready_at timestamptz
+)
+returns timestamptz
+language sql
+immutable
+security invoker
+as $$
+  select case
+    when lower(coalesce(p_courier, '')) like '%aliclik%' then p_dispatched_at
+    when lower(coalesce(p_courier, '')) like '%shalom%'
+      or lower(coalesce(p_courier, '')) like '%olva%' then coalesce(p_dispatched_at, p_created_at)
+    else coalesce(p_dispatched_at, p_custody_at, p_ready_at)
+  end
+$$;
+
+revoke all on function public.shipment_dispatch_signal(text, timestamptz, timestamptz, timestamptz, timestamptz) from public, anon;
+grant execute on function public.shipment_dispatch_signal(text, timestamptz, timestamptz, timestamptz, timestamptz) to authenticated, service_role;
+
+-- La misma regla que `limaOrderOutcome` (lib/lima-delivery.ts), en el mismo orden.
+create or replace function public.lima_delivery_outcome(
+  p_shipment_delivered boolean,
+  p_general_status text,
+  p_has_delivered_at boolean,
+  p_stage text,
+  p_substage text
+)
+returns text
+language sql
+immutable
+security invoker
+as $$
+  select case
+    when coalesce(p_shipment_delivered, false) then 'entregado'
+    when coalesce(p_general_status, 'en_proceso') in ('en_proceso', 'pendiente')
+      and p_stage = 'por_cerrar' and p_substage = 'validacion_cierre_pendiente' then 'entregado'
+    when p_general_status = 'entregado' or coalesce(p_has_delivered_at, false) then 'entregado'
+    when p_general_status = 'devuelto' then 'devuelto'
+    when p_general_status = 'anulado' then 'anulado'
+    else 'en_proceso'
+  end
+$$;
+
+revoke all on function public.lima_delivery_outcome(boolean, text, boolean, text, text) from public, anon;
+grant execute on function public.lima_delivery_outcome(boolean, text, boolean, text, text) to authenticated, service_role;
+
+create or replace function public.lima_order_never_left(p_order_id uuid, p_dispatched_with text[])
+returns boolean
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select coalesce(array_length(p_dispatched_with, 1), 0) = 0
+     and not exists (
+       select 1 from public.shipments s
+        where s.order_id = p_order_id
+          and (s.dispatched_at is not null or s.custody_transferred_at is not null or s.returned_at is not null)
+     )
+     and not exists (
+       select 1 from public.order_events e
+        where e.order_id = p_order_id
+          and e.kind in ('pickup_checked', 'stop_reported', 'returned_to_office')
+     )
+$$;
+
+revoke all on function public.lima_order_never_left(uuid, text[]) from public, anon;
+grant execute on function public.lima_order_never_left(uuid, text[]) to authenticated, service_role;
+
+create or replace function public.lima_delivery_facts(
+  p_store_ids uuid[],
+  p_keys text[],
+  p_from timestamptz[],
+  p_to timestamptz[]
+)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with w as (
+    select u.key, u.from_at, u.to_at
+      from unnest(p_keys, p_from, p_to) as u(key, from_at, to_at)
+     where u.key is not null and u.from_at is not null and u.to_at is not null
+  ),
+  sig as (
+    select s.order_id,
+           s.delivery_status,
+           public.shipment_dispatch_signal(s.courier, s.dispatched_at, s.created_at, s.custody_transferred_at, s.ready_at) as at
+      from public.shipments s
+     where s.store_id = any(p_store_ids)
+       and s.order_id is not null
+  ),
+  cohort as (
+    select w.key,
+           sig.order_id,
+           bool_or(sig.delivery_status = 'entregado') as shipment_delivered
+      from w
+      join sig on sig.at >= w.from_at and sig.at < w.to_at
+     group by w.key, sig.order_id
+  ),
+  facts as (
+    select c.key as "window",
+           om.general_status,
+           (om.delivered_at is not null) as has_delivered_at,
+           c.shipment_delivered,
+           om.macro_stage,
+           om.macro_substage,
+           -- Solo para los anulados sin entrega: es lo único que lo pregunta.
+           case
+             when public.lima_delivery_outcome(c.shipment_delivered, om.general_status, om.delivered_at is not null, om.macro_stage, om.macro_substage) = 'anulado'
+               then public.lima_order_never_left(om.order_id, om.dispatched_with)
+             else false
+           end as never_left,
+           count(*)::int as orders
+      from cohort c
+      join public.order_master om on om.order_id = c.order_id
+     where om.coverage = 'lima'
+       and om.store_id = any(p_store_ids)
+     group by 1, 2, 3, 4, 5, 6, 7
+  )
+  select coalesce(jsonb_agg(to_jsonb(f)), '[]'::jsonb) from facts f;
+$$;
+
+revoke all on function public.lima_delivery_facts(uuid[], text[], timestamptz[], timestamptz[]) from public, anon;
+grant execute on function public.lima_delivery_facts(uuid[], text[], timestamptz[], timestamptz[]) to authenticated, service_role;
+
+-- El listado de un resultado. Las fechas son días de Lima: desde `p_from`
+-- (incluido) hasta `p_to` (excluido), 31 días como mucho.
+create or replace function public.order_master_lima_delivery(
+  p_store_ids uuid[],
+  p_from date,
+  p_to date,
+  p_outcome text
+)
+returns setof public.order_master
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with cohort as (
+    select s.order_id,
+           bool_or(s.delivery_status = 'entregado') as shipment_delivered
+      from public.shipments s
+     where s.store_id = any(p_store_ids)
+       and s.order_id is not null
+       and p_to - p_from between 1 and 31
+       and public.shipment_dispatch_signal(s.courier, s.dispatched_at, s.created_at, s.custody_transferred_at, s.ready_at)
+             >= (p_from::timestamp at time zone 'America/Lima')
+       and public.shipment_dispatch_signal(s.courier, s.dispatched_at, s.created_at, s.custody_transferred_at, s.ready_at)
+             < (p_to::timestamp at time zone 'America/Lima')
+     group by s.order_id
+  )
+  select m.*
+    from public.order_master m
+    join cohort c on c.order_id = m.order_id
+   where m.store_id = any(p_store_ids)
+     and m.coverage = 'lima'
+     and p_outcome in ('entregado', 'anulado', 'devuelto', 'en_proceso')
+     and public.lima_delivery_outcome(c.shipment_delivered, m.general_status, m.delivered_at is not null, m.macro_stage, m.macro_substage) = p_outcome
+$$;
+
+revoke all on function public.order_master_lima_delivery(uuid[], date, date, text) from public, anon;
+grant execute on function public.order_master_lima_delivery(uuid[], date, date, text) to authenticated, service_role;
+
+notify pgrst, 'reload schema';

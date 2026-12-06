@@ -24,11 +24,13 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useTransition,
 } from "react";
-import { CallQr } from "@/components/call-qr";
+import { AnuraCallButton, AnuraCallHistoryDetail, useAnuraLeadPanel, useAnuraLiveLeadId } from "@/components/anura-call";
+import { anuraLeadResultSuggestion, applyResultSuggestion } from "@/lib/anura/lead-result";
 import { SEGMENT_TONE } from "@/components/lead-segment-tone";
 import { CoverageBadge } from "@/components/coverage-badge";
 import type { OrderCoverage } from "@/lib/order-coverage";
@@ -44,6 +46,7 @@ import {
 import { waKindLabel, type WaNumber } from "@/lib/wa-numbers";
 import type { CustomerHistory } from "@/lib/leads-access";
 import { LeadPostOrderChoices } from "@/components/lead-post-order-choices";
+import { ANURA_MISSED_CALL_HANDOFF, ANURA_MISSED_CALL_TITLE } from "@/lib/anura/inbound-lead";
 import {
   LEAD_VOICE_AGENT_HANDOFF,
   LEAD_VOICE_AGENT_KIND,
@@ -71,6 +74,7 @@ import {
 import {
   IconAlert,
   IconArrowRight,
+  IconPhone,
   IconArrowUpRight,
   IconCamera,
   IconChat,
@@ -189,6 +193,9 @@ const LABEL = "block text-[13px] font-medium leading-5 text-ink-700";
 /** La franja del agente de voz: lo mínimo, una línea con «Probar en mi
  *  teléfono» (Frankz, 14-10-2026); crece solo con sus llamadas o al probar. */
 const VOICE_STRIP = "rounded-lg bg-white px-4 py-3 shadow-control ring-1 ring-line sm:px-5";
+
+/** Dónde se registra el resultado de una llamada (lo busca «Llamar con Anura»). */
+const LEAD_RESULT_DESK = '[data-lead-section="resultado"]';
 
 /** Botón de solo icono: 32 px (44 con el dedo), en reposo sin fondo. El color
  *  lo pone quien lo usa: `cn` no resuelve dos `text-*` que choquen. */
@@ -661,6 +668,27 @@ export function LeadDrawer({
     onReady?.();
   }, [onReady]);
 
+  // «Llamar con Anura» (MOM §8.7, 01-12-2026): las mismas líneas compartidas
+  // que la ficha del pedido. Se pide con el cajón ya pintado; sin Anura para
+  // quien mira, no sale nada.
+  const anura = useAnuraLeadPanel(lead.id, true);
+  // CON LA LLAMADA EN CURSO LA FICHA NO SE VA SOLA (01-12-2026, Grace: «si
+  // estás hablando no debería cerrarse»). La asesora no ve el número —Anura lo
+  // marca— y, sin la ficha, no tenía cómo volver al lead: una llamada de 6 min
+  // 48 s quedó sin resultado y el lead volvió a la cola. Mientras dure: el
+  // fondo no cierra y «Siguiente lead» se apaga. «Cerrar» (la X) sigue, y la
+  // tarjeta de la llamada trae «Abrir el lead» para volver.
+  const callLive = useAnuraLiveLeadId() === lead.id;
+  // EL RESULTADO SUGERIDO (01-12-2026): si la última llamada con Anura no
+  // contestó, dio buzón o se cortó al instante, «Resultado de la llamada»
+  // queda con ese chip preseleccionado y la asesora solo guarda. Nunca se
+  // registra solo. Con otra llamada en curso no se sugiere nada.
+  const lastAnuraCall = anura.panel?.calls[0] ?? null;
+  const callFormSuggestion = useMemo(() => {
+    const s = callLive ? null : anuraLeadResultSuggestion(lastAnuraCall, calls, Date.now());
+    return s ? { token: s.callId, status: s.status, reason: s.reason } : null;
+  }, [callLive, lastAnuraCall, calls]);
+
   // La cobertura del Master para la dirección del lead (MOM §11): junto al
   // distrito, la misma chapa que lleva el pedido. Se vuelve a preguntar si la
   // dirección cambia; sin respuesta, el distrito se queda solo.
@@ -966,27 +994,43 @@ export function LeadDrawer({
         </span>
       }
       actions={
-        // QR tel: arriba a la derecha (Frankz, 14-10-2026): la asesora lo
-        // escanea con su celular y el marcador abre listo. Solo en escritorio;
-        // en el teléfono ya está «Llamar». A su derecha, antes de «Cerrar»,
-        // «Siguiente lead» (25-10-2026): pasar al de debajo en la lista sin
-        // cerrar la ficha y buscar otro.
-        canCall || next ? (
+        // Arriba a la derecha, «Llamar con Anura» (01-12-2026): reemplaza al
+        // QR `tel:` del 14-10-2026, que ya no se usa. A su derecha, antes de
+        // «Cerrar», «Siguiente lead» (25-10-2026): pasar al de debajo en la
+        // lista sin cerrar la ficha y buscar otro.
+        (canCall && anura.panel?.enabled) || next ? (
           <>
-            {canCall && (
-              <div className="hidden lg:block">
-                <CallQr phone={lead.phone as string} size={64} />
-              </div>
+            {canCall && anura.panel?.enabled && (
+              <AnuraCallButton
+                key={lead.id}
+                leadId={lead.id}
+                orderName={title}
+                extension={anura.panel.extension}
+                resume={anura.panel.activeCall}
+                kaptaPhone={anura.panel.kaptaPhone}
+                pool={anura.panel.pool}
+                deskSelector={LEAD_RESULT_DESK}
+                onEnded={() => {
+                  onRegistered();
+                  void anura.reload();
+                }}
+                onPhoneChanged={() => void anura.reload()}
+                onGoToDesk={() =>
+                  document.querySelector(LEAD_RESULT_DESK)?.scrollIntoView({ behavior: "smooth", block: "center" })
+                }
+              />
             )}
             {next && (
               <OpsButton
                 size="sm"
                 onClick={next.onOpen}
-                disabled={!next.lead || next.opening}
+                disabled={!next.lead || next.opening || callLive}
                 title={
-                  next.lead
-                    ? `Abrir ${next.lead.name?.trim() || leadPhoneLabel(next.lead)}, el que sigue en la lista`
-                    : "Es el último de la lista"
+                  callLive
+                    ? "Estás en una llamada con este lead: cuelga antes de pasar al siguiente"
+                    : next.lead
+                      ? `Abrir ${next.lead.name?.trim() || leadPhoneLabel(next.lead)}, el que sigue en la lista`
+                      : "Es el último de la lista"
                 }
                 className="pointer-coarse:h-11"
               >
@@ -1000,6 +1044,7 @@ export function LeadDrawer({
       }
       width="max-w-[1040px]"
       onClose={onClose}
+      lockBackdrop={callLive}
     >
       {/* Conversación (izq., fija) · trabajo (der.). Una sola columna bajo 1.024 px. */}
       <div
@@ -1257,7 +1302,13 @@ export function LeadDrawer({
             {lead.handoff_context && (
               <Banner
                 tone="info"
-                title={lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF ? "Resumen del agente de voz" : "Resumen del bot"}
+                title={
+                  lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF
+                    ? "Resumen del agente de voz"
+                    : lead.handoff_reason === ANURA_MISSED_CALL_HANDOFF
+                      ? ANURA_MISSED_CALL_TITLE
+                      : "Resumen del bot"
+                }
               >
                 <p className="mt-0.5 whitespace-pre-wrap">{lead.handoff_context}</p>
               </Banner>
@@ -1304,17 +1355,47 @@ export function LeadDrawer({
                 a quién llamar. Sin argumento en onRegistered a propósito: lo
                 que el agente escribe toca lead, historial y lista. */}
             {canCall && (
-              <div className={VOICE_STRIP}>
-                <LeadVoiceAgentPanel key={lead.id} leadId={lead.id} onChanged={() => onRegistered()} />
-              </div>
+              <LeadVoiceAgentPanel key={lead.id} leadId={lead.id} cardClassName={VOICE_STRIP} onChanged={() => onRegistered()} />
             )}
 
-            {/* Resultado de la llamada */}
-            <CallForm key={lead.id} leadId={lead.id} onRegistered={onRegistered} />
+            {/* Resultado de la llamada («Registrar el resultado» de Anura lleva aquí) */}
+            <div data-lead-section="resultado">
+              <CallForm key={lead.id} leadId={lead.id} onRegistered={onRegistered} suggestion={callFormSuggestion} />
+            </div>
 
             {/* Historial (timeline) */}
             <section aria-label="Historial" className={SECTION_CARD}>
               <h3 className="text-sm font-semibold text-ink-900">Historial</h3>
+              {/* Las grabaciones de Anura: la línea de cada llamada ya está en
+                  el historial de abajo; aquí, qué se habló. */}
+              {anura.panel && anura.panel.calls.some((c) => c.answered || c.recordingUrl) && (
+                <ul aria-label="Llamadas con Anura" className="mt-3 space-y-3 border-b border-line pb-3">
+                  {anura.panel.calls
+                    .filter((c) => c.answered || c.recordingUrl)
+                    .slice(0, 5)
+                    .map((c) => (
+                      <li key={c.id} className="text-[13px] leading-5">
+                        <p className="flex flex-wrap items-center gap-x-1.5 text-ink-900">
+                          <IconPhone aria-hidden className="size-3.5 text-ink-500" />
+                          <span className="font-medium">Llamada con Anura</span>
+                          {c.reading === "posible_buzon" ? (
+                            <span className="text-ink-600">· posible buzón de voz</span>
+                          ) : c.reading === "se_corto" ? (
+                            <span className="text-ink-600">· se cortó a los {c.billSeconds ?? 0} s</span>
+                          ) : (
+                            c.talkLabel && <span className="text-ink-600">· {c.talkLabel}</span>
+                          )}
+                        </p>
+                        <p className="text-xs tabular-nums text-ink-500">
+                          {fmtDate(c.endedAt ?? c.requestedAt)}
+                          {c.who ? ` · ${c.who}` : ""}
+                          {c.extension ? ` · anexo ${c.extension}` : ""}
+                        </p>
+                        <AnuraCallHistoryDetail call={c} onReload={() => void anura.reload()} />
+                      </li>
+                    ))}
+                </ul>
+              )}
               {calls === null ? (
                 <div role="status" className="mt-3 space-y-2">
                   <span className="sr-only">Cargando historial…</span>
@@ -3704,6 +3785,7 @@ export function CallForm({
   submitLabel = "Guardar resultado",
   variant = "panel",
   footer,
+  suggestion = null,
 }: {
   leadId: string;
   onRegistered: (update?: LeadDrawerUpdate) => void;
@@ -3711,10 +3793,35 @@ export function CallForm({
   variant?: "panel" | "card";
   /** Solo en la tarjeta: lo que va bajo el botón de guardar («Abrir ficha», «Saltar»). */
   footer?: ReactNode;
+  /**
+   * El resultado que sugiere la última llamada con Anura (no contestó, posible
+   * buzón): el chip queda preseleccionado y la asesora guarda. `token`
+   * identifica la llamada: cada una sugiere una sola vez.
+   */
+  suggestion?: { token: string; status: string; reason: string } | null;
 }) {
   const [state, action, pending] = useActionState<LeadActionState, FormData>(registerCall, {});
   const [status, setStatus] = useState("");
   const headingId = useId();
+  // Lo que Kapta preseleccionó por su cuenta. Una sugerencia nunca pisa lo que
+  // eligió la asesora, y si la llamada que la sugirió deja de valer (empezó
+  // otra, o esa sí contestó) el chip puesto por Kapta se quita solo.
+  const autoRef = useRef<{ token: string; status: string } | null>(null);
+  const seenTokens = useRef<Set<string>>(new Set());
+  const suggestionToken = suggestion?.token ?? null;
+  const suggestionStatus = suggestion?.status ?? null;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  useEffect(() => {
+    const next = applyResultSuggestion(
+      { current: statusRef.current, auto: autoRef.current, seen: seenTokens.current },
+      suggestionToken && suggestionStatus ? { token: suggestionToken, status: suggestionStatus } : null,
+    );
+    autoRef.current = next.auto;
+    if (next.markSeen) seenTokens.current.add(next.markSeen);
+    if (next.status !== null) setStatus(next.status);
+  }, [suggestionToken, suggestionStatus]);
+  const suggested = suggestion !== null && autoRef.current?.token === suggestion.token && status === suggestion.status;
   useEffect(() => {
     if (state.notice || state.error) finishUiMeasure("kapso:call-save");
     if (state.notice) {
@@ -3837,6 +3944,12 @@ export function CallForm({
       <form action={action} onSubmit={() => startUiMeasure("kapso:call-save")} className="mt-3 space-y-3">
         {fields}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{chips}</div>
+        {suggested && suggestion && (
+          <p role="status" className="text-xs leading-5 text-ink-600">
+            <span className="font-medium text-ink-900">Sugerido por la llamada con Anura:</span> {suggestion.reason} Si no fue
+            así, elige otro resultado.
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-x-2 gap-y-3 sm:grid-cols-2">
           <label className="block min-w-0">
             <span className={LABEL}>Otro estado</span>

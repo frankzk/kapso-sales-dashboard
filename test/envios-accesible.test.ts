@@ -110,7 +110,7 @@ describe("títulos de sección semánticos", () => {
       "Continúa en la guía Swayp activa",
       "Registrar resultado del courier",
       "Guía Swayp a mano",
-      "Historial desde el origen",
+      "Historial de gestión",
     ]) {
       // Escrito como <h3> o como título de `SectionHead`, que lo pinta en un <h3>.
       const t = title.replace(/[()]/g, "\\$&");

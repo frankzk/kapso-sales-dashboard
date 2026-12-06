@@ -88,3 +88,22 @@ export const SOURCE_SERIES: Record<string, string> = {
 export function trendColor(key: string, index: number): string {
   return key === "otros" ? SERIES_OTHER : (SERIES[index % SERIES.length] ?? SERIES_OTHER);
 }
+
+/**
+ * Los cuatro resultados de «Entrega Lima» (MOM §17.1.1, 04-12-2026), en el orden
+ * en que se apilan. Son estados dentro de un dato, pero aquí el verde toca al
+ * rojo en la misma barra y el par de siempre (`ok-fg` con `crit-fg`) no se
+ * distingue con daltonismo (ΔE 5,3). Por eso los entregados llevan un verde un
+ * paso más claro y los devueltos el ámbar de `SERIES`. Validada con el
+ * validador de dataviz en modo claro y TODOS los pares (cualquier resultado
+ * puede quedar en cero y juntar a dos): ΔE ≥ 8,7 con daltonismo y ≥ 18,5 con
+ * visión normal. «En proceso» es la tinta clara a propósito —todavía no es un
+ * resultado— y, como el ámbar, queda bajo 3:1 sobre blanco: la barra va siempre
+ * con su lista de nombres y cifras.
+ */
+export const LIMA_OUTCOME_SHADE = {
+  entregado: "#2e9d48",
+  anulado: "#b3063d",
+  devuelto: "#eda100",
+  en_proceso: "#a3acba",
+} as const;

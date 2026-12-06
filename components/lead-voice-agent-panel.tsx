@@ -65,7 +65,16 @@ const hora = new Intl.DateTimeFormat("es-PE", {
   minute: "2-digit",
 });
 
-export function LeadVoiceAgentPanel({ leadId, onChanged }: { leadId: string; onChanged: () => void }) {
+export function LeadVoiceAgentPanel({
+  leadId,
+  onChanged,
+  cardClassName,
+}: {
+  leadId: string;
+  onChanged: () => void;
+  /** La tarjeta, solo cuando hay algo que mostrar; sin uso es una línea suelta. */
+  cardClassName?: string;
+}) {
   const [data, setData] = useState<LeadVoicePanelData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [probando, setProbando] = useState(false);
@@ -131,17 +140,36 @@ export function LeadVoiceAgentPanel({ leadId, onChanged }: { leadId: string; onC
     });
   }
 
+  // Sin uso todavía (01-12-2026): una sola línea pequeña, sin tarjeta.
   if (!data) {
-    return <p className="text-[13px] text-ink-500">Agente de voz: {loadError ?? "cargando…"}</p>;
+    return <p className="px-1 text-xs leading-5 text-ink-500">Agente de voz: {loadError ?? "cargando…"}</p>;
   }
 
   const { puedeProbar, aviso } = leadVoicePanelView(data);
   const telOk = telefono.replace(/\D/g, "").length >= 9;
+  const enUso = data.calls.length > 0 || data.optOut || probando || Boolean(msg);
 
-  // Lo mínimo (Frankz, 14-10-2026): una línea con su estado y «Probar en mi
-  // teléfono». Crece solo con sus llamadas, un aviso o al probar.
+  if (!enUso) {
+    return (
+      <p className="flex items-center gap-1.5 px-1 text-xs leading-5 text-ink-500">
+        <span id={`voz-lead-${leadId}`}>Agente de voz · El agente no ha llamado a este lead.</span>
+        {aviso && <span className="text-ink-600">{aviso}</span>}
+        {puedeProbar && (
+          <button
+            type="button"
+            onClick={() => setProbando(true)}
+            className="rounded font-medium text-ink-600 underline-offset-2 hover:text-ink-900 hover:underline pointer-coarse:min-h-11"
+          >
+            Probar
+          </button>
+        )}
+      </p>
+    );
+  }
+
+  // En uso: su estado, «Probar en mi teléfono», sus llamadas o la prueba.
   return (
-    <section aria-labelledby={`voz-lead-${leadId}`} className="space-y-2">
+    <section aria-labelledby={`voz-lead-${leadId}`} className={cn("space-y-2", cardClassName)}>
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 text-[13px] leading-5 text-ink-500">
           <span id={`voz-lead-${leadId}`} className="font-semibold text-ink-900">

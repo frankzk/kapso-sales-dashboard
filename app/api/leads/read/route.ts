@@ -1,12 +1,15 @@
 import { z } from "zod";
 import * as actions from "@/app/dashboard/leads/actions";
 import { getAccessibleStores, getCurrentUser } from "@/lib/access";
+import { MEMBERSHIP_LENGTH } from "@/lib/leads-delta";
 
 export const dynamic = "force-dynamic";
 
 const uuid = z.string().uuid();
 const scope = z.array(uuid).max(100);
 const lead = z.tuple([uuid]);
+const READ_BODY_LIMIT = 16_384;
+const DELTA_BODY_LIMIT = READ_BODY_LIMIT + MEMBERSHIP_LENGTH + 32;
 const schemas = {
   loadLeadStoreDistribution: z.tuple([scope]),
   loadLeadCustomerHistory: lead,
@@ -22,6 +25,7 @@ const schemas = {
   // La recarga parcial de «Por llamar» (28-11-2026): la base y sus huellas, nada más.
   loadLeadsQueueDelta: z.tuple([scope, z.object({
     since: z.string().datetime({ offset: true }),
+    membership: z.string().length(MEMBERSHIP_LENGTH).regex(/^[0-9a-f]+$/).optional(),
     hashes: z.object({
       adNames: z.string().max(40),
       waNumbers: z.string().max(40),
@@ -45,6 +49,9 @@ const schemas = {
   listStoreVendedoras: lead,
   listYapeAlerts: z.tuple([]),
   listCallbackReturns: z.tuple([]),
+  // Los dos avisos flotantes en una sola vuelta (02-12-2026). Las dos de arriba
+  // siguen para las pestañas abiertas con el código anterior.
+  listAdvisorAlerts: z.tuple([]),
 } as const;
 
 const envelope = z.object({
@@ -68,18 +75,22 @@ export async function POST(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin || origin !== new URL(request.url).origin) return json({ error: "Origen inválido." }, 403);
   if (!request.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Formato inválido." }, 415);
-  if (Number(request.headers.get("content-length") ?? 0) > 16_384) return json({ error: "Solicitud demasiado grande." }, 413);
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > DELTA_BODY_LIMIT) return json({ error: "Solicitud demasiado grande." }, 413);
   const authStartedAt = performance.now();
   if (!await getCurrentUser()) return json({ error: "Sin sesión." }, 401);
   const authMs = Math.round(performance.now() - authStartedAt);
 
   const raw = await request.text();
-  if (raw.length > 16_384) return json({ error: "Solicitud demasiado grande." }, 413);
+  if (raw.length > DELTA_BODY_LIMIT) return json({ error: "Solicitud demasiado grande." }, 413);
   let input: unknown;
   try { input = JSON.parse(raw); } catch { return json({ error: "Solicitud inválida." }, 400); }
   const parsed = envelope.safeParse(input);
   if (!parsed.success) return json({ error: "Solicitud inválida." }, 400);
   const { operation } = parsed.data;
+  if (operation !== "loadLeadsQueueDelta" && Math.max(contentLength, raw.length) > READ_BODY_LIMIT) {
+    return json({ error: "Solicitud demasiado grande." }, 413);
+  }
   const params = schemas[operation].safeParse(parsed.data.args);
   if (!params.success) return json({ error: "Parámetros inválidos." }, 400);
   // This enrichment uses an admin client internally. Check the requested

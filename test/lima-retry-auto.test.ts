@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type Row = Record<string, any>;
 
 const h = vi.hoisted(() => ({
+  /** El día de Lima de la pasada (`limaTodayKey`). */
+  today: "2026-11-04",
   write: true,
   health: { quote: "ok", create: "ok" },
   facts: new Map<string, Row>(),
@@ -53,7 +55,7 @@ vi.mock("@/lib/geocode-google-server", () => ({
     return new Set(rows.filter((r) => r.latitude != null && h.googlePins.includes(r.order_id)).map((r) => r.order_id));
   },
 }));
-vi.mock("@/lib/shipments", () => ({ limaTodayKey: () => "2026-11-04" }));
+vi.mock("@/lib/shipments", () => ({ limaTodayKey: () => h.today }));
 vi.mock("@/lib/aliclik-guide", () => ({
   aliclikReadScopeFor: async (_admin: unknown, storeId: string) => ({ scope: { client: null, storeIds: [storeId] } }),
 }));
@@ -80,7 +82,7 @@ vi.mock("@/lib/repro-lima-access", () => ({
     return new Map(ids.filter((id) => read(id)).map((id) => [id, read(id)]));
   },
   retryChainOf: (f: Row) => (f.retryChain.state === "siguiente" && !f.open?.agreed_on
-    ? { attempt: f.retryChain.attempt, of: f.retryChain.of, next: f.retryChain.next, failedText: "falló", inOffice: false, ready: f.ready !== false }
+    ? { attempt: f.retryChain.attempt, of: f.retryChain.of, next: f.retryChain.next, failedText: "falló", inOffice: false, ready: f.ready !== false && !f.aliclikOpen, aliclikOpen: Boolean(f.aliclikOpen) }
     : null),
 }));
 vi.mock("@/lib/lima-retry-chatby-ask-server", () => ({
@@ -98,11 +100,14 @@ vi.mock("@/lib/lima-retry-approve", () => ({
 }));
 
 import {
+  RETRY_AUTO_MIN_DAYS,
+  RETRY_AUTO_SKIP_WEEKDAYS,
   RETRY_OUTCOME_LABEL,
   RETRY_OUTCOMES_COUNTED,
   RETRY_OUTCOMES_RETRYABLE,
   RETRY_VARIANTS,
   anyRetryVariantOn,
+  retryAutoWait,
   retryLocationMissing,
   retryNoLocationDetail,
   autoRetryMotive,
@@ -122,10 +127,10 @@ import { LIMA_RETRY_AUTO_FAILED, retryFailureKind, retryFailureTelegram, retryRe
 // Lo puro
 // ---------------------------------------------------------------------------
 
-const failed = (carrier: string, reason: string | null = "no_contesta", at = "2026-11-02T17:00:00Z") => ({ carrier, reason, at });
+const failed = (carrier: string, reason: string | null = "no_contesta", at = "2026-10-30T17:00:00Z") => ({ carrier, reason, at });
 const next = (carrier: string, nextHop: "autoecom" | "alidriver", of = 3, reason: string | null = "no_contesta", at?: string) => ({
   state: "siguiente" as const, attempt: of === 3 && nextHop === "alidriver" ? 3 : 2, of, next: nextHop,
-  failed: failed(carrier, reason, at) as never, startedAt: "2026-11-01T17:00:00Z",
+  failed: failed(carrier, reason, at) as never, startedAt: "2026-10-29T17:00:00Z",
 });
 
 describe("la variante es el paso de la cadena por el motivo del intento que falló", () => {
@@ -294,7 +299,7 @@ const ORG = "org-1";
 const OPEN_HOUR = new Date("2026-11-04T15:00:00Z"); // 10:00 en Lima
 const LATE = new Date("2026-11-04T22:00:00Z"); // 17:00 en Lima
 
-function order(id: string, at = "2026-11-02T17:00:00Z", carrier = "alexis", extra: Row = {}) {
+function order(id: string, at = "2026-10-30T17:00:00Z", carrier = "alexis", extra: Row = {}) {
   h.facts.set(id, {
     open: extra.open ?? null,
     episode: { key: "ep" },
@@ -322,6 +327,7 @@ function seed(mode: "apagado" | "simulacion" | "activo", orders: Row[], extra: R
 }
 
 beforeEach(() => {
+  h.today = "2026-11-04";
   h.write = true;
   h.health = { quote: "ok", create: "ok" };
   h.facts = new Map();
@@ -453,7 +459,7 @@ describe("la pasada", () => {
 
   it("el fallo más viejo primero; lo que no está listo o es de otro paso no entra", async () => {
     h.coreResult = () => ({ outcome: "simulada", transport: "AUTOECOM", detail: "x" });
-    const rows = [order("nuevo", "2026-11-03T17:00:00Z"), order("viejo", "2026-11-01T17:00:00Z"), order("otro", "2026-10-31T17:00:00Z", "urpi")];
+    const rows = [order("nuevo", "2026-10-31T17:00:00Z"), order("viejo", "2026-10-29T17:00:00Z"), order("otro", "2026-10-28T17:00:00Z", "urpi")];
     h.facts.get("otro")!.ready = true;
     const hoy = order("hoy");
     h.facts.get("hoy")!.ready = false;
@@ -461,6 +467,94 @@ describe("la pasada", () => {
     const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
     // «otro» es urpi_autoecom (apagada); «hoy» falló hoy.
     expect(report.orgs[0]!.items.map((i) => i.orderId)).toEqual(["viejo", "nuevo"]);
+  });
+});
+
+describe("cuándo sale el automático: desde el tercer día y nunca en sábado (owner, 06-12-2026)", () => {
+  it("lo puro: espera al tercer día desde el fallo y se salta el sábado", () => {
+    expect(RETRY_AUTO_MIN_DAYS).toBe(3);
+    expect(RETRY_AUTO_SKIP_WEEKDAYS).toEqual([6]);
+    // Falló el lunes 02/11: martes y miércoles espera; el jueves 05 ya lo toma.
+    const monday = "2026-11-02T17:00:00Z";
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-03" })).toMatchObject({ why: "pronto", from: "2026-11-05" });
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-04" })).toMatchObject({ why: "pronto", from: "2026-11-05" });
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-05" })).toBeNull();
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-06" })).toBeNull();
+    // El sábado 07 no crea aunque ya pasaron los días: lo toma el domingo (Aliclik lo fecha el lunes).
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-07" })).toMatchObject({ why: "sabado", from: "2026-11-08" });
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-08" })).toBeNull();
+    // Falló el miércoles 04: su tercer día es sábado, así que es el domingo.
+    expect(retryAutoWait({ failedAt: "2026-11-04T17:00:00Z", today: "2026-11-05" })).toMatchObject({ why: "pronto", from: "2026-11-08" });
+    expect(retryAutoWait({ failedAt: "2026-11-04T17:00:00Z", today: "2026-11-07" })).toMatchObject({ why: "sabado", from: "2026-11-08" });
+    // El día cuenta en Lima: las 23:30 del lunes en Lima son ya martes en UTC.
+    expect(retryAutoWait({ failedAt: "2026-11-03T04:30:00Z", today: "2026-11-05" })).toBeNull();
+    // Una fecha ilegible no espera aquí: eso lo frena `chainReadyOn`.
+    expect(retryAutoWait({ failedAt: "nunca", today: "2026-11-05" })).toBeNull();
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-04" })!.detail)
+      .toBe("Falló hace 2 días: el automático lo toma el jue 05/11 (desde el día 3, nunca en sábado).");
+    expect(retryAutoWait({ failedAt: monday, today: "2026-11-07" })!.detail)
+      .toBe("Hoy es sábado: el automático no crea reintentos y lo toma el dom 08/11.");
+  });
+
+  it("Activo: antes del tercer día no lo toma, no cotiza ni deja renglón; lo dice en `waiting`", async () => {
+    // «pronto» falló el lunes 02/11 (dos días antes de la pasada del miércoles 04); «listo», el sábado 31/10.
+    const { admin, db } = seed("activo", [order("pronto", "2026-11-02T17:00:00Z"), order("listo", "2026-10-31T17:00:00Z")]);
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
+    expect(h.core.map((c) => c.row.order_id)).toEqual(["listo"]);
+    expect(report.orgs[0]!.items.map((i) => i.orderId)).toEqual(["listo"]);
+    expect(report.orgs[0]!.waiting).toEqual([expect.objectContaining({ orderId: "pronto", variant: "alexis_autoecom:no_contesta", mode: "activo", why: "pronto", from: "2026-11-05" })]);
+    expect(db.lima_retry_auto_log!.map((r: Row) => r.order_id)).toEqual(["listo"]);
+  });
+
+  it("en sábado no crea ni simula nada, y el domingo sí", async () => {
+    h.today = "2026-11-07";
+    const saturday = new Date("2026-11-07T15:00:00Z");
+    for (const mode of ["activo", "simulacion"] as const) {
+      h.core = [];
+      const { admin, db } = seed(mode, [order("a", "2026-11-02T17:00:00Z")]);
+      const report = await runLimaRetryAuto(admin, { now: saturday });
+      expect(h.core).toEqual([]);
+      expect(db.lima_retry_auto_log).toEqual([]);
+      expect(report.orgs[0]!.waiting).toEqual([expect.objectContaining({ orderId: "a", mode, why: "sabado", from: "2026-11-08" })]);
+    }
+    h.today = "2026-11-08";
+    const { admin } = seed("activo", [order("a", "2026-11-02T17:00:00Z")]);
+    const report = await runLimaRetryAuto(admin, { now: new Date("2026-11-08T15:00:00Z") });
+    expect(h.core.map((c) => c.row.order_id)).toEqual(["a"]);
+    expect(report.orgs[0]!.waiting).toEqual([]);
+  });
+
+  it("«Simular ahora» tampoco cotiza los que esperan: los enseña aparte", async () => {
+    const { admin, writes } = seed("apagado", [order("pronto", "2026-11-03T17:00:00Z")]);
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR, orgId: ORG, preview: true });
+    expect(h.core).toEqual([]);
+    expect(report.orgs[0]!.items).toEqual([]);
+    expect(report.orgs[0]!.waiting).toEqual([expect.objectContaining({ orderId: "pronto", mode: "apagado", why: "pronto" })]);
+    expect(writes).toEqual([]);
+  });
+
+  it("con la guía que falló abierta en Aliclik, Activo no la toma ni la saca de la cadena (06-12-2026)", async () => {
+    // La creación diría «ya tiene una guía activa» (regla de Kapta) y la pasada lo mandaba a Repro Lima con aviso.
+    h.coreResult = () => ({ outcome: "fallo", stage: "creacion", transport: "ALIDRIVER", kaptaBlock: true, error: "Este pedido ya tiene una guía activa (AUR1)." });
+    for (const mode of ["activo", "simulacion"] as const) {
+      const { admin, db } = seed(mode, [order("abierta", "2026-10-30T17:00:00Z")]);
+      h.facts.get("abierta")!.aliclikOpen = true;
+      const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
+      expect(h.core).toEqual([]);
+      expect(report.orgs[0]!.items).toEqual([]);
+      expect(report.orgs[0]!.waiting).toEqual([expect.objectContaining({ orderId: "abierta", mode, why: "guia_abierta", from: null })]);
+      expect(db.lima_retry_auto_log).toEqual([]);
+      expect(db.order_events).toEqual([]);
+      expect(h.telegrams).toEqual([]);
+    }
+  });
+
+  it("el panel lo explica y «Simular ahora» lista los que esperan", () => {
+    const panel = readFileSync(resolve(process.cwd(), "components/automations-panel.tsx"), "utf8");
+    expect(panel).toContain("esperan al tercer día desde el intento que falló y no corren en sábado");
+    expect(panel).toContain("sim.waiting.map");
+    const actions = readFileSync(resolve(process.cwd(), "app/dashboard/automatizaciones/actions.ts"), "utf8");
+    expect(actions).toContain("waiting: (org?.waiting ?? []).map");
   });
 });
 
@@ -704,7 +798,7 @@ describe("«Simular ahora» se corta antes que la página", () => {
         clock += 90_000;
         return { outcome: "simulada", transport: "AUTOECOM", detail: "x" };
       };
-      const { admin, writes } = seed("simulacion", [order("a", "2026-11-01T17:00:00Z"), order("b", "2026-11-02T17:00:00Z"), order("c", "2026-11-03T17:00:00Z"), order("d", "2026-11-03T18:00:00Z")]);
+      const { admin, writes } = seed("simulacion", [order("a", "2026-10-29T17:00:00Z"), order("b", "2026-10-30T17:00:00Z"), order("c", "2026-10-31T17:00:00Z"), order("d", "2026-10-31T18:00:00Z")]);
       const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR, orgId: ORG, preview: true });
       expect(report.stopped).toBe("tiempo");
       expect(report.orgs[0]!.items.map((i) => i.orderId)).toEqual(["a", "b", "c"]);
@@ -791,7 +885,7 @@ describe("el candado de otra creación y la guía sin guardar", () => {
 
 describe("una excepción entre la toma y la creación", () => {
   it("suelta el candado y sigue con el siguiente pedido", async () => {
-    const { admin, db, ctl } = seed("activo", [order("a", "2026-11-01T17:00:00Z"), order("b", "2026-11-02T17:00:00Z")]);
+    const { admin, db, ctl } = seed("activo", [order("a", "2026-10-29T17:00:00Z"), order("b", "2026-10-30T17:00:00Z")]);
     let once = true;
     // El tope no se puede leer para el primero.
     ctl.fail = (table, op) => (table === "lima_retry_auto_log" && op === "select" && once ? ((once = false), "sin conexión") : null);
@@ -827,7 +921,7 @@ describe("una excepción entre la toma y la creación", () => {
       if (n === 1) throw new Error("socket hang up");
       return { outcome: "creada", transport: "AUTOECOM", guide: "AL-9" };
     };
-    const { admin, db } = seed("activo", [order("a", "2026-11-01T17:00:00Z"), order("b", "2026-11-02T17:00:00Z")]);
+    const { admin, db } = seed("activo", [order("a", "2026-10-29T17:00:00Z"), order("b", "2026-10-30T17:00:00Z")]);
     await runLimaRetryAuto(admin, { now: OPEN_HOUR });
     expect(db.lima_retry_auto_log).toEqual([
       expect.objectContaining({ order_id: "a", outcome: "incierto", detail: "Error inesperado al crear: socket hang up" }),
@@ -923,7 +1017,7 @@ describe("la pasada sin coordenada", () => {
     h.key = "k";
     h.latest = MEETS_B;
     h.coreResult = (input) => ({ outcome: "creada", transport: "AUTOECOM", guide: "AL-9", coordinateNote: input.coordinate ? "Con la ubicación por dirección (Google, edificio)." : null });
-    const { admin, db } = seed("activo", [noPin("a"), order("b", "2026-11-03T17:00:00Z")], {
+    const { admin, db } = seed("activo", [noPin("a"), order("b", "2026-10-31T17:00:00Z")], {
       lima_retry_auto_settings: [{ org_id: ORG, daily_cap: 5, geocode_enabled: true }],
     });
     const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
@@ -1013,7 +1107,7 @@ describe("«Pedir la ubicación por WhatsApp» en la pasada (0324, owner 08-11-2
     const { admin, db } = seed("activo", [noPin("a")], withAsk("activo"));
     const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
     expect(h.asks).toEqual([expect.objectContaining({
-      orgId: ORG, episodeAt: "2026-11-02T17:00:00Z", attempt: 2, of: 3, mode: "activo", dry: false,
+      orgId: ORG, episodeAt: "2026-10-30T17:00:00Z", attempt: 2, of: 3, mode: "activo", dry: false,
       row: expect.objectContaining({ order_id: "a" }),
     })]);
     expect(db.lima_retry_auto_log).toEqual([expect.objectContaining({

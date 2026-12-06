@@ -89,6 +89,10 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
   if (!chain || facts.retryChain.state !== "siguiente") {
     return { error: "Este pedido ya no está en la cadena (se entregó, se acordó otra cosa en Repro Lima o venció). Recarga la lista.", done: true };
   }
+  // Aliclik todavía tiene abierta la guía que falló: no se crea otra encima (06-12-2026).
+  if (chain.aliclikOpen) {
+    return { error: "Aliclik todavía no cierra la guía que falló y no deja crear otra encima. El reintento se aprueba cuando la cierre; si no puede esperar, pásalo «A Repro Lima» y reprográmalo con otro courier." };
+  }
   // Otro día que el intento que falló; no espera la devolución (owner, 03-11-2026).
   if (!chain.ready) {
     return { error: "El intento falló hoy: el reintento sale otro día. Apruébalo desde mañana." };

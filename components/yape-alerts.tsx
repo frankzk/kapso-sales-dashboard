@@ -1,7 +1,8 @@
 "use client";
 
-// Global advisor pop-up for Yape/Shalom leads awaiting verification. Polls the
-// RLS-scoped queue every 15s (visible tab only) and shows a prominent, non-
+// Global advisor pop-up for Yape/Shalom leads awaiting verification. Reads the
+// RLS-scoped queue every 15s (visible tab only), in the same round as «Tu
+// cliente respondió» (lib/advisor-alerts-feed.ts, 02-12-2026), and shows a prominent, non-
 // blocking card. "Tomar y atender" claims the lead (atomic — only one advisor
 // can win) and opens it; whoever loses the race gets dropped silently. Once a
 // lead is claimed (fresh), it leaves everyone's queue on the next poll, so two
@@ -15,12 +16,11 @@ import {
   passYape,
   type YapeAlert,
 } from "@/app/dashboard/leads/actions";
-import { listStoreVendedoras, listYapeAlerts } from "@/lib/leads-read-client";
+import { listAdvisorAlerts, listStoreVendedoras } from "@/lib/leads-read-client";
+import { advisorAlertsFeed } from "@/lib/advisor-alerts-feed";
 import { Badge, FIELD, FLOATING_ALERT, FLOATING_ALERT_ICON, OpsButton } from "@/components/ops-ui";
 import { IconMoney } from "@/components/icons";
 import { cn } from "@/components/ui";
-
-const POLL_MS = 15_000;
 
 /** Short attention beep via WebAudio (no asset). Best-effort: stays silent if the
  *  browser blocks audio before a user gesture. */
@@ -50,25 +50,11 @@ export function YapeAlerts({ enabled = true }: { enabled?: boolean }) {
   const [alerts, setAlerts] = useState<YapeAlert[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const knownRef = useRef<Set<string>>(new Set()); // ids already alerted (to beep only on new)
-  const pollingRef = useRef(false);
 
+  // Una vuelta pide otra ya (p. ej. tras perder el Yape contra otra asesora).
   const refresh = useCallback(async () => {
     if (!enabled) return;
-    if (typeof document !== "undefined" && document.hidden) return;
-    if (pollingRef.current) return;
-    pollingRef.current = true;
-    let next: YapeAlert[];
-    try {
-      next = await listYapeAlerts();
-    } catch {
-      return; // transient error — keep the current queue, retry next tick
-    } finally {
-      pollingRef.current = false;
-    }
-    setAlerts(next);
-    const hasNew = next.some((a) => !knownRef.current.has(a.id));
-    knownRef.current = new Set(next.map((a) => a.id)); // forget ones that left → a re-entry re-beeps
-    if (hasNew) beep();
+    await advisorAlertsFeed(listAdvisorAlerts).refresh();
   }, [enabled]);
 
   useEffect(() => {
@@ -77,17 +63,17 @@ export function YapeAlerts({ enabled = true }: { enabled?: boolean }) {
       knownRef.current = new Set();
       return;
     }
-    void refresh();
-    const id = setInterval(() => void refresh(), POLL_MS);
-    const onVis = () => {
-      if (!document.hidden) void refresh();
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVis);
-    };
-  }, [enabled, refresh]);
+    // La vuelta compartida con «Tu cliente respondió»: cada 15 s con la pestaña
+    // visible y en el acto al volver a ella. `null` = la lectura falló: se
+    // queda la cola que había y se reintenta en la siguiente.
+    return advisorAlertsFeed(listAdvisorAlerts).subscribe(({ yape: next }) => {
+      if (!next) return;
+      setAlerts(next);
+      const hasNew = next.some((a) => !knownRef.current.has(a.id));
+      knownRef.current = new Set(next.map((a) => a.id)); // forget ones that left → a re-entry re-beeps
+      if (hasNew) beep();
+    });
+  }, [enabled]);
 
   if (!enabled || !alerts.length) return null;
   const top = alerts[0]!;

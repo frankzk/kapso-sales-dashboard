@@ -7,7 +7,7 @@ import "server-only";
 // pedido ya tuvo guía en GF, y un `scheduled_date` pasado no se manda. Solo lee: ni guías, ni intenciones, ni hechos.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { gfCourier } from "@/lib/gf-courier";
-import { buildGfOrderInput, gfOrderNote } from "@/lib/gf-courier-order";
+import { buildGfOrderInput, gfOrderNote, gfRequestedDay } from "@/lib/gf-courier-order";
 import { isWebPrepaid } from "@/lib/order-paid";
 import { reproAgreedGfDay } from "@/lib/gf-courier-guide";
 import { GF_COURIER } from "@/lib/gf-courier-track";
@@ -89,11 +89,12 @@ export async function simulateGfOrder(
   const lines = ((order.data.line_items ?? []) as any[]).map((l) => ({ sku: l.sku ?? null, title: l.title ?? null, quantity: Number(l.quantity), price: Number(l.price) }));
   const built = buildGfOrderInput({
     externalId, customerName: row.customer_name, customerPhone: row.customer_phone, district: row.district,
-    ubigeo: courierUbigeo(order.data.raw, { region: row.region, district: row.district }), address: row.address, reference: row.reference,
+    ubigeo: courierUbigeo(order.data.raw, { region: row.region, province: row.province, district: row.district }), address: row.address, reference: row.reference,
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
-    scheduledFor: (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
-      ?? await reproAgreedGfDay(admin, orderId),
+    // Como al crear: hoy no se le pide a GF, decide su corte (#KP211416).
+    scheduledFor: gfRequestedDay((row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
+      ?? await reproAgreedGfDay(admin, orderId), ctx.today),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).
     observations: gfOrderNote(order.data.raw),
     lines,

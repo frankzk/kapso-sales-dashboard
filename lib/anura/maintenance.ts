@@ -29,7 +29,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { releaseStaleAnuraCallsReport } from "@/lib/anura/calls";
-import { ANURA_EVENT_RETENTION_DAYS, ANURA_RECORDING_TTL_MS, ANURA_STALE_REQUEST_MS, ANURA_STUCK_CALL_MS } from "@/lib/anura/events";
+import { ANURA_EVENT_RETENTION_DAYS, ANURA_OUTGOING_MODES, ANURA_RECORDING_TTL_MS, ANURA_STALE_REQUEST_MS, ANURA_STUCK_CALL_MS } from "@/lib/anura/events";
 import {
   ANURA_RECORDING_EXPIRED_ERROR,
   ANURA_RECORDING_FETCH_TIMEOUT_MS,
@@ -102,14 +102,14 @@ async function countStale(admin: SupabaseClient, now: Date): Promise<number> {
       .from("anura_calls")
       .select("id")
       .eq("status", "solicitada")
-      .in("mode", ["pedido", "prueba"])
+      .in("mode", [...ANURA_OUTGOING_MODES])
       .lt("requested_at", new Date(now.getTime() - ANURA_STALE_REQUEST_MS).toISOString())
       .limit(1000),
     admin
       .from("anura_calls")
       .select("id")
       .in("status", ["sonando", "en_curso"])
-      .in("mode", ["pedido", "prueba"])
+      .in("mode", [...ANURA_OUTGOING_MODES])
       .lt("last_event_at", new Date(now.getTime() - ANURA_STUCK_CALL_MS).toISOString())
       .limit(1000),
   ]);

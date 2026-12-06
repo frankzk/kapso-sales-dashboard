@@ -373,10 +373,10 @@ describe("leadVoicePanelView: la prueba, y qué falta si no se puede", () => {
     expect(leadVoicePanelView(panelData({ optOut: true, calls: [voiceCall()] }))).toEqual(base);
   });
 
-  it("el drawer lo monta en su franja, antes del resultado de la llamada y solo con teléfono", () => {
+  it("el drawer lo monta antes del resultado de la llamada y solo con teléfono; la tarjeta, solo en uso", () => {
     const drawer = read("components", "leads-drawer.tsx");
     expect(drawer).toMatch(
-      /\{canCall && \(\s*<div className=\{VOICE_STRIP\}>\s*<LeadVoiceAgentPanel key=\{lead\.id\} leadId=\{lead\.id\} onChanged=\{\(\) => onRegistered\(\)\} \/>/,
+      /\{canCall && \(\s*<LeadVoiceAgentPanel key=\{lead\.id\} leadId=\{lead\.id\} cardClassName=\{VOICE_STRIP\} onChanged=\{\(\) => onRegistered\(\)\} \/>/,
     );
     expect(drawer.indexOf("<LeadVoiceAgentPanel")).toBeLessThan(drawer.indexOf("<CallForm key={lead.id}"));
   });
@@ -495,7 +495,9 @@ describe("el historial y la ficha del lead", () => {
 
   it("«Resumen del agente de voz» cuando el handoff es suyo, y el chip «No contactar»", () => {
     const drawer = read("components", "leads-drawer.tsx");
-    expect(drawer).toContain('lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF ? "Resumen del agente de voz" : "Resumen del bot"');
+    // Con la llamada perdida de Anura en medio (02-12-2026): «Llamada perdida».
+    const flat = drawer.replace(/\s+/g, " ");
+    expect(flat).toContain('lead.handoff_reason === LEAD_VOICE_AGENT_HANDOFF ? "Resumen del agente de voz" : lead.handoff_reason === ANURA_MISSED_CALL_HANDOFF ? ANURA_MISSED_CALL_TITLE : "Resumen del bot"');
     expect(drawer).toContain("lead.contact_opt_out_at && (");
     // La chapa ya no lleva el emoji (mundo de operación, sin glifos): la
     // dicen la palabra, el tono crítico y el porqué en el título.

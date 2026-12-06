@@ -28,6 +28,7 @@
 // Ante cualquier lectura que falle, también la cola entera.
 
 import { sortPorLlamar } from "@/lib/lead-queue-order";
+import { isInCallQueue } from "@/lib/lead-call-queue";
 import type { LeadRow, ListaNegraRowMark } from "@/lib/types";
 
 /**
@@ -37,9 +38,16 @@ import type { LeadRow, ListaNegraRowMark } from "@/lib/types";
  *     (`leads:delta`). Nadie ve la parcial.
  *   - "activo": las recargas automáticas de «Por llamar» son parciales.
  *   - "apagado": como antes del 28-11-2026.
- * Se enciende ("activo") solo después de un día en sombra sin diferencias.
+ *
+ * ENCENDIDA el 03-12-2026 (owner, ante «se está saturando el sistema»: «Encenderla»).
+ * Cinco días en sombra: 4.296 recargas parciales, el 99,65 % idéntica a la
+ * entera, 0 leads con versión vieja, 0 de más, 0 en otro orden. Las 15
+ * diferencias: 9 por el catálogo de productos (en «activo» un catálogo
+ * distinto fuerza la entera), 3 leads que el reparto ocultó entre las dos
+ * lecturas (en «activo» los atrapa la huella) y 3 con un campo distinto en la
+ * misma versión, sin explicar, que corrige la recarga entera de cada 30 minutos.
  */
-export const LEADS_DELTA_MODE: "sombra" | "activo" | "apagado" = "sombra";
+export const LEADS_DELTA_MODE: "sombra" | "activo" | "apagado" = "activo";
 
 /**
  * Margen hacia atrás al pedir «lo que cambió desde la última vez». La versión
@@ -99,6 +107,7 @@ export interface LeadsDeltaState {
 /** Lo que el navegador manda para pedir los cambios. */
 export interface LeadsDeltaRequest {
   since: string;
+  membership?: string;
   hashes: Record<LeadsHashName, string>;
   catalogs: Record<string, string>;
 }
@@ -114,6 +123,7 @@ export const LEADS_DELTA_REASONS = [
   "lista_negra", // no se pudo leer la lista negra
   "columnas", // la cola no trae versiones (base sin migrar)
   "huella", // la lista mezclada no es la del servidor
+  "conteos", // filas y contadores corresponden a lecturas incompatibles
   "red", // no se pudo pedir la recarga parcial
 ] as const;
 export type LeadsDeltaReason = (typeof LEADS_DELTA_REASONS)[number];
@@ -128,6 +138,7 @@ export interface LeadsDeltaChanges<Rows = LeadRow[]> {
   rows: Rows;
   /** Leads que salieron de la cola visible: [id, versión si se sabe]. */
   removed: Array<[string, string | null]>;
+  replacedBuckets?: number[];
   snapshot: { counts: Record<string, number>; signature: string };
   routingLabel: string | null;
   socialPending: number;
@@ -254,10 +265,13 @@ export function sideHashes(maps: LeadsSideMaps, listaNegra: LeadsListaNegraByLea
  */
 export function mergeLeadsDelta<Row extends Pick<LeadRow, "id" | "needs_attention" | "last_interaction_at" | "lista_negra">>(
   base: readonly Row[],
-  changes: { rows: readonly Row[]; removed: ReadonlyArray<readonly [string, string | null]>; listaNegra?: Record<string, ListaNegraRowMark> },
+  changes: { rows: readonly Row[]; removed: ReadonlyArray<readonly [string, string | null]>; replacedBuckets?: readonly number[]; listaNegra?: Record<string, ListaNegraRowMark> },
 ): Row[] {
   const byId = new Map<string, Row>();
-  for (const row of base) byId.set(row.id, row);
+  const replaced = new Set(changes.replacedBuckets);
+  for (const row of base) {
+    if (!replaced.size || !replaced.has(membershipBucket(row.id))) byId.set(row.id, row);
+  }
   for (const [id] of changes.removed) byId.delete(id);
   for (const row of changes.rows) byId.set(row.id, row);
   let merged = [...byId.values()];
@@ -276,6 +290,44 @@ export function mergeLeadsDelta<Row extends Pick<LeadRow, "id" | "needs_attentio
 /** ¿La cola mezclada es la del servidor? Si no, se recarga entera. */
 export function deltaMatches(merged: ReadonlyArray<{ id: string; updated_at?: string | null }>, serverDigest: string): boolean {
   return queueDigest(merged) === serverDigest;
+}
+
+// El reparto y los borrados pueden mover un id sin actualizar su ficha. La
+// petición lleva 8 KiB de huellas, sin ids. Una colisión solo puede causar una
+// lectura entera: la huella independiente de ids Y versiones se comprueba al final.
+const MEMBERSHIP_BUCKETS = 2048;
+export const MEMBERSHIP_LENGTH = MEMBERSHIP_BUCKETS * 4;
+
+function membershipHash(id: string): number {
+  let value = 2166136261;
+  for (let i = 0; i < id.length; i++) value = Math.imul(value ^ id.charCodeAt(i), 16777619);
+  return value >>> 0;
+}
+
+export function membershipBucket(id: string): number {
+  return membershipHash(id) % MEMBERSHIP_BUCKETS;
+}
+
+export function queueMembership(rows: ReadonlyArray<{ id: string }>): string {
+  const buckets = new Uint16Array(MEMBERSHIP_BUCKETS);
+  for (const { id } of rows) {
+    const hash = membershipHash(id);
+    const bucket = hash % MEMBERSHIP_BUCKETS;
+    buckets[bucket] = buckets[bucket]! ^ ((hash >>> 16) || 1);
+  }
+  return Array.from(buckets, (v) => v.toString(16).padStart(4, "0")).join("");
+}
+
+export function changedMembershipBuckets(previous: string, current: string): number[] {
+  const changed: number[] = [];
+  for (let offset = 0; offset < MEMBERSHIP_LENGTH; offset += 4) {
+    if (previous.slice(offset, offset + 4) !== current.slice(offset, offset + 4)) changed.push(offset / 4);
+  }
+  return changed;
+}
+
+export function queueCountsMatch(rows: readonly LeadRow[], counts: Record<string, number>): boolean {
+  return counts.por_llamar === rows.length && counts.sin_llamar === rows.filter(isInCallQueue).length;
 }
 
 // ── El modo sombra ─────────────────────────────────────────────────────────

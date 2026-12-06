@@ -6,7 +6,7 @@
 // Lo prueba `test/anura-ui.test.ts`.
 
 import type { AnuraStartErrorCode } from "@/lib/anura/calls";
-import type { AnuraCallStatus, AnuraRecordingStatus } from "@/lib/anura/events";
+import type { AnuraCallReading, AnuraCallStatus, AnuraRecordingStatus } from "@/lib/anura/events";
 import { talkTimeWords } from "@/lib/browser-call";
 
 /**
@@ -34,9 +34,17 @@ export function anuraStartErrorTitle(code: AnuraStartErrorCode | undefined): str
 }
 
 /** Cómo terminó, en una línea, para el aviso de la ficha y la Llamada de prueba. */
-export function anuraEndedLine(call: { status: AnuraCallStatus; billSeconds: number | null; failureReason: string | null }): string {
+export function anuraEndedLine(call: {
+  status: AnuraCallStatus;
+  billSeconds: number | null;
+  failureReason: string | null;
+  ringSeconds?: number | null;
+  reading?: AnuraCallReading | null;
+}): string {
   switch (call.status) {
     case "contestada":
+      if (call.reading === "posible_buzon") return `Posible buzón de voz · contestó tras ${call.ringSeconds ?? 0} s y duró ${call.billSeconds ?? 0} s`;
+      if (call.reading === "se_corto") return `Contestó y se cortó a los ${call.billSeconds ?? 0} s`;
       return (call.billSeconds ?? 0) > 0 ? `Contestó · ${talkTimeWords(call.billSeconds ?? 0)} de conversación` : "Contestó";
     case "no_contestada":
       return "No contestó";
@@ -96,6 +104,8 @@ export function anuraEndedFollowUp(
   call: { mode: string; orderId: string | null; inHistory: boolean },
   orderId: string,
 ): { inHistory: boolean; otherOrderId: string | null } {
+  // Un lead: el hecho queda en el historial del lead que la pidió.
+  if (call.mode === "lead") return { inHistory: call.inHistory, otherOrderId: null };
   if (call.mode !== "pedido") return { inHistory: false, otherOrderId: null };
   if (call.orderId && call.orderId !== orderId) return { inHistory: false, otherOrderId: call.orderId };
   return { inHistory: call.inHistory, otherOrderId: null };

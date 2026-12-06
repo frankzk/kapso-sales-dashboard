@@ -20,6 +20,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransiti
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { cn } from "@/components/ui";
 import { AttentionPill, Badge, Banner, FIELD, FilterPill, OpsButton, StatusCard, ChoiceChip } from "@/components/ops-ui";
+import { RETRY_HISTORY_DAYS, RETRY_HISTORY_TIERS, RETRY_HISTORY_TIER_HINT, RETRY_HISTORY_TIER_LABEL, retryHistoryTier, type RetryHistoryTier } from "@/lib/lima-retry-history";
 import { Sheet } from "@/components/filter-sheet";
 import { DateRangePill, FacetPill } from "@/components/facet-pill";
 import { IconAlert, IconCheck, IconSearch, IconX } from "@/components/icons";
@@ -31,6 +32,7 @@ import { programDayLabel } from "@/lib/dispatch-day";
 import { LimaPendingFilters, LimaPendingList, type LimaRowSelection } from "@/components/repro-lima-pending";
 import { ReproLimaBlocks, STEP_TONE, activeStep } from "@/components/repro-lima-blocks";
 import { LimaBlockDetails } from "@/components/lima-block-details";
+import { LimaDeliveryScore } from "@/components/lima-delivery";
 import { limaBlockDetails, limaDetailMatches } from "@/lib/lima-block-details";
 import { isLimaSituationKey, limaSituations } from "@/lib/lima-situations";
 import { NoEntregoButton } from "@/components/repro-lima-no-entrego";
@@ -229,7 +231,33 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
     const ordered = limaBoardRows(scoped, classes, key, caseOrder);
     return detail ? ordered.filter((row) => { const cls = classes.get(row.orderId); return cls && limaDetailMatches(row, cls, detail); }) : ordered;
   }, [stuck, stuckItems, scoped, classes, key, caseOrder, detail]);
-  const inQueue = useMemo(() => sortLimaRows(listInFlow, classes, sort), [listInFlow, classes, sort]);
+  const sorted = useMemo(() => sortLimaRows(listInFlow, classes, sort), [listInFlow, classes, sort]);
+  // La clase del historial de cada reintento (MOM §9.5, owner 06-12-2026): la
+  // bandeja «Reintentos Aliclik» se puede filtrar por ella. Sin historial leído
+  // (`null`) no hay filtro ni chapa.
+  const retryHistory = data.retryHistory ?? null;
+  const [historyTier, setHistoryTier] = useState<RetryHistoryTier | null>(null);
+  const inRetries = key === "reintentos_aliclik" && !stuck;
+  const tierByOrder = useMemo(() => {
+    const out = new Map<string, RetryHistoryTier>();
+    if (!inRetries || !retryHistory) return out;
+    for (const row of sorted) {
+      const chain = caseById.get(row.orderId)?.retryChain;
+      if (chain) out.set(row.orderId, retryHistoryTier(chain.variant ? retryHistory[chain.variant] : undefined));
+    }
+    return out;
+  }, [inRetries, retryHistory, sorted, caseById]);
+  const tierCounts = useMemo(() => {
+    const out: Record<RetryHistoryTier, number> = { buena: 0, media: 0, baja: 0, sin_datos: 0 };
+    for (const tier of tierByOrder.values()) out[tier] += 1;
+    return out;
+  }, [tierByOrder]);
+  // Un filtro que se quedó sin filas (se aprobaron todas) no deja la lista vacía sin salida.
+  const activeTier = historyTier && tierCounts[historyTier] > 0 ? historyTier : null;
+  const inQueue = useMemo(
+    () => (activeTier ? sorted.filter((row) => tierByOrder.get(row.orderId) === activeTier) : sorted),
+    [sorted, activeTier, tierByOrder],
+  );
   const storeName = data.stores.find((s) => s.id === store)?.name ?? null;
 
   // La selección es de una lista: al cambiar de tarjeta se vacía.
@@ -413,7 +441,6 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   // (fallaron un día anterior; no esperan la devolución, owner 03-11-2026),
   // uno por uno por el mismo camino que «Aprobar»; al final, el resumen.
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
-  const inRetries = key === "reintentos_aliclik" && !stuck;
   const readyToApprove = inRetries
     ? inQueue.filter((row) => caseById.get(row.orderId)?.retryChain?.ready)
     : [];
@@ -569,33 +596,23 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   return (
     <div className="space-y-7">
       <header className="space-y-3">
-        <div className="min-w-0">
-          <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] text-ink-900">Repro Lima</h1>
-          <p className="mt-1 text-sm text-ink-500">
-            {retriesOnly
-              ? "Los no entregados de Lima que vuelven a salir por Aliclik, sin llamar. Abre el pedido y crea la guía con el transporte indicado."
-              : "El panel del equipo de Lima. Trabaja el flujo de izquierda a derecha; «Programar» pone el día y «Atender» abre la llamada."}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {/* El total, arriba y a la vista (owner, 15-11-2026: «el total desapareció»). Es también «Todos». */}
-          {!retriesOnly && (
-            <button
-              type="button"
-              onClick={() => chooseKey("todos")}
-              aria-pressed={key === "todos" && !stuck}
-              title="Todos los pendientes de entrega de Lima, con los filtros de abajo."
-              className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-[13px] font-medium shadow-control transition-shadow pointer-coarse:h-11",
-                key === "todos" && !stuck ? "text-brand-700 ring-2 ring-inset ring-brand-600" : "text-ink-700 ring-1 ring-inset ring-line-strong hover:ring-ink-300",
-              )}
-            >
-              <span className={cn("font-semibold tabular-nums", key === "todos" && !stuck ? "text-brand-700" : "text-ink-900")}>{pendingStore.length.toLocaleString("es-PE")}</span>
-              pedidos de Lima por entregar
-            </button>
-          )}
-          <Badge tone={cutoff.passed ? "warn" : "info"} wrap>{cutoff.text}</Badge>
-          <span className="text-[13px] text-ink-500" aria-live="polite">{refreshing ? "Actualizando…" : null}</span>
+        {/* El marcador de la entrega de Lima (owner, 04-12-2026), a la derecha del título; debajo en pantallas angostas. */}
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0 flex-1 basis-[420px]">
+            {/* El corte, junto al título; el total es el botón de la derecha de la barra del flujo (owner, 05-12-2026:
+                «para ir reduciendo el espacio»). */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] text-ink-900">Repro Lima</h1>
+              <Badge tone={cutoff.passed ? "warn" : "info"} wrap>{cutoff.text}</Badge>
+              <span className="text-[13px] text-ink-500" aria-live="polite">{refreshing ? "Actualizando…" : null}</span>
+            </div>
+            <p className="mt-1 text-sm text-ink-500">
+              {retriesOnly
+                ? "Los no entregados de Lima que vuelven a salir por Aliclik, sin llamar. Abre el pedido y crea la guía con el transporte indicado."
+                : "El panel del equipo de Lima. Trabaja el flujo de izquierda a derecha; «Programar» pone el día y «Atender» abre la llamada."}
+            </p>
+          </div>
+          {!retriesOnly && <LimaDeliveryScore />}
         </div>
       </header>
 
@@ -612,6 +629,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
           guideAlert={hoySinGuiaAlert(now)}
           stuck={{ byStep: stuckByStep, active: Boolean(stuck), onPick: chooseStepStuck }}
           callsDue={callsDue}
+          all={{ active: key === "todos" && !stuck, onPick: () => chooseKey("todos") }}
         />
       )}
       {!retriesOnly && !stuck && detailStep ? (
@@ -678,6 +696,30 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
             <OpsButton size="sm" variant="primary" disabled={Boolean(moving)} onClick={pickProposals} className="w-full shrink-0 sm:w-auto pointer-coarse:h-11">
               Elegirlos para el {programDayLabel(suggestedDay)}
             </OpsButton>
+          </div>
+        )}
+        {inRetries && retryHistory && sorted.length > 0 && (
+          // Qué tan seguido se entrega cada reintento (owner, 06-12-2026): la misma lista, por clase.
+          <div className="space-y-2 border-b border-line px-4 py-3">
+            <div role="group" aria-label="Historial de entrega" className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[13px] font-medium text-ink-700">Historial de entrega</span>
+              <ChoiceChip label="Todos" count={sorted.length} active={!activeTier} onClick={() => { setHistoryTier(null); setPicked(new Set()); }} />
+              {RETRY_HISTORY_TIERS.map((tier) => (
+                <ChoiceChip
+                  key={tier}
+                  label={RETRY_HISTORY_TIER_LABEL[tier]}
+                  count={tierCounts[tier]}
+                  active={activeTier === tier}
+                  title={RETRY_HISTORY_TIER_HINT[tier]}
+                  onClick={() => { setHistoryTier(activeTier === tier ? null : tier); setPicked(new Set()); }}
+                />
+              ))}
+            </div>
+            <p className="max-w-[80ch] text-[13px] leading-5 text-ink-500">
+              {activeTier
+                ? RETRY_HISTORY_TIER_HINT[activeTier]
+                : `Cuántos reintentos con el mismo paso y motivo se entregaron en los últimos ${RETRY_HISTORY_DAYS} días. Cada fila lo dice en su chapa.`}
+            </p>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2 px-4 pb-4 pt-3">
@@ -786,8 +828,9 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
           </Sheet>
         )}
         <LimaPendingList
-          key={`${key}:${stuck ?? ""}:${store}:${query}:${hiddenParam}:${rowFiltersKey}:${sort.key}:${sort.dir}`}
+          key={`${key}:${stuck ?? ""}:${store}:${query}:${hiddenParam}:${rowFiltersKey}:${sort.key}:${sort.dir}:${activeTier ?? ""}`}
           rows={inQueue}
+          retryHistory={retryHistory}
           reproRows={reproRows}
           today={today}
           now={now}

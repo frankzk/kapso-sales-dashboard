@@ -241,7 +241,7 @@ async function LeadsContent({
   const adDeclarations = Object.fromEntries(adProductMap);
   // Con qué arranca la recarga parcial: la huella de la cola y de cada mapa que
   // la acompaña. Solo «Por llamar», que es la que se manda entera.
-  const deltaState = inQueue && LEADS_DELTA_MODE !== "apagado"
+  const deltaState = inQueue && LEADS_DELTA_MODE !== "apagado" && !queueCapped
     ? buildLeadsDeltaState({
       since: deltaSince,
       rows: markedLeads,

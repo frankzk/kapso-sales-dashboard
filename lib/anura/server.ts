@@ -18,6 +18,7 @@ import { getCurrentUser } from "@/lib/access";
 import { env } from "@/lib/env";
 import { getMasterPermissions, hasOrgPermission } from "@/lib/permissions-access";
 import { resolveAgentNames } from "@/lib/agent-names";
+import { getLeadRoutingScope } from "@/lib/lead-routing-access";
 import {
   ANURA_EVENT_RETENTION_DAYS,
   ANURA_EVENT_TEMPLATE,
@@ -238,6 +239,170 @@ export async function startAnuraCallForOrder(
     },
     { fetchImpl: deps.fetchImpl },
   );
+}
+
+// ---------------------------------------------------------------------------
+// El cajón de Leads (01-12-2026, 0361)
+// ---------------------------------------------------------------------------
+//
+// Mismo teléfono, mismas líneas y mismas reglas que la ficha del pedido; la
+// llamada queda ligada al LEAD (`mode = 'lead'`) y su hecho va al historial
+// del lead (`recordAnuraLeadFact`). Quién: quien ve el lead (RLS y reparto de
+// leads) y tiene un anexo propio activo o «Puede llamar con Anura». No pide
+// `master.edit`: llamar leads es el trabajo de la asesora de Leads.
+
+interface LeadTarget {
+  userId: string;
+  leadId: string;
+  storeId: string;
+  orgId: string;
+  phone: string | null;
+}
+
+/** El lead por RLS y por el reparto de leads (si no se ve, no existe), y la org de su tienda. */
+async function leadTarget(leadId: string): Promise<LeadTarget | { error: string }> {
+  const user = await getCurrentUser();
+  if (!user) return { error: "Tu sesión venció. Vuelve a entrar." };
+  if (!isUuid(leadId)) return { error: "Sin acceso a este lead." };
+  const sb = await createServerSupabase();
+  const { data, error } = await sb.from("leads").select("id,store_id,phone").eq("id", leadId).maybeSingle();
+  if (error) return { error: `No se pudo leer el lead: ${error.message}` };
+  const row = data as { id: string; store_id: string; phone: string | null } | null;
+  if (!row) return { error: "Sin acceso a este lead." };
+  const routing = await getLeadRoutingScope([row.store_id], leadId);
+  if (!routing.allowed) return { error: "Sin acceso a este lead." };
+  const orgId = await orgOfStore(sb, row.store_id);
+  if (!orgId) return { error: "Sin acceso a la tienda de este lead." };
+  return { userId: user.id, leadId: row.id, storeId: row.store_id, orgId, phone: row.phone };
+}
+
+/** «Llamar con Anura» desde el lead: como `startAnuraCallForOrder`. */
+export async function startAnuraCallForLead(
+  leadId: string,
+  deps: { fetchImpl?: typeof fetch; reservationId?: string | null } = {},
+): Promise<AnuraStartResult> {
+  const target = await leadTarget(leadId);
+  if ("error" in target) return { ok: false, error: target.error };
+  const token = anuraTokenFor(target.orgId);
+  if (!token) return { ok: false, error: ANURA_NOT_CONFIGURED };
+  const admin = createAdminSupabase();
+  const extension = await anuraExtensionOf(admin, target.orgId, target.userId);
+  const reservationId = isUuid(deps.reservationId) ? deps.reservationId : null;
+  const phone = anuraPeruCalled(target.phone);
+  if (!extension) {
+    const release = async () => {
+      if (reservationId) await releaseAnuraReservation(admin, { reservationId, userId: target.userId }).catch(() => false);
+    };
+    if (!(await isAnuraCaller(admin, target.orgId, target.userId))) {
+      await release();
+      return { ok: false, error: ANURA_NO_EXTENSION };
+    }
+    if (!phone) {
+      await release();
+      return { ok: false, error: ANURA_BAD_PHONE };
+    }
+    if (!reservationId) return { ok: false, code: "reserva", error: ANURA_POOL_NEEDS_KAPTA_PHONE };
+    return dialAnuraReservation(
+      admin,
+      { reservationId, orgId: target.orgId, userId: target.userId, mode: "lead", orderId: null, leadId: target.leadId, phone, token },
+      { fetchImpl: deps.fetchImpl },
+    );
+  }
+  if (!phone) return { ok: false, error: ANURA_BAD_PHONE };
+  return placeAnuraCall(
+    admin,
+    { orgId: target.orgId, storeId: target.storeId, orderId: null, leadId: target.leadId, userId: target.userId, mode: "lead", extension, phone, token },
+    { fetchImpl: deps.fetchImpl },
+  );
+}
+
+/** Las credenciales del teléfono de Kapta para llamar desde el lead (como `anuraPhoneForOrder`). */
+export async function anuraPhoneForLead(leadId: string): Promise<AnuraPhoneCredentialsResult> {
+  const target = await leadTarget(leadId);
+  if ("error" in target) return { ok: false, code: target.error.startsWith("Tu sesión") ? "sesion" : "pedido", error: target.error };
+  const phone = anuraPeruCalled(target.phone);
+  if (!phone) return { ok: false, code: "pedido", error: ANURA_BAD_PHONE };
+  const admin = createAdminSupabase();
+  if (!anuraConfigured(target.orgId)) return { ok: false, code: "no_configurado", error: ANURA_NOT_CONFIGURED };
+  const own = await anuraExtensionRowOf(admin, target.orgId, target.userId);
+  if (own) return sipPhoneCredentials(admin, target.orgId, own);
+  if (!(await isAnuraCaller(admin, target.orgId, target.userId))) return { ok: false, code: "sin_anexo", error: ANURA_NO_EXTENSION };
+  return reserveAnuraLine(admin, {
+    orgId: target.orgId,
+    userId: target.userId,
+    mode: "lead",
+    storeId: target.storeId,
+    orderId: null,
+    leadId: target.leadId,
+    phone,
+  });
+}
+
+/**
+ * Lo que el cajón del lead necesita de Anura: si sale el botón y las llamadas
+ * del lead con su grabación. Misma forma que el panel del pedido. Sin la 0361
+ * (no hay `lead_id`), sin llamadas: el botón sale igual y la llamada fallará
+ * al reservar, con su motivo.
+ */
+export async function loadAnuraLeadPanel(
+  leadId: string,
+  deps: { defer?: (work: () => Promise<unknown>) => void } = {},
+): Promise<AnuraOrderPanel> {
+  const target = await leadTarget(leadId);
+  if ("error" in target) return { ...EMPTY_PANEL, disabledReason: target.error };
+  const admin = createAdminSupabase();
+  const sb = await createServerSupabase();
+  const [extRow, callsRes, caller] = await Promise.all([
+    anuraExtensionRowOf(admin, target.orgId, target.userId),
+    sb.from("anura_calls").select(ANURA_CALL_COLUMNS).eq("lead_id", target.leadId).order("requested_at", { ascending: false }).limit(30),
+    isAnuraCaller(admin, target.orgId, target.userId),
+  ]);
+  const extension = extRow?.extension ?? null;
+  const rows = ((callsRes.error ? [] : callsRes.data ?? []) as unknown as AnuraCallRow[]).filter((r) => r.mode === "lead" && !isUndialedReservation(r));
+  const pool = !extension && caller ? await poolAvailability(admin, target.orgId) : null;
+
+  let disabledReason: string | null = null;
+  if (!anuraConfigured(target.orgId)) disabledReason = ANURA_NOT_CONFIGURED;
+  else if (!extension && !pool) disabledReason = ANURA_NO_EXTENSION;
+  else if (pool && pool.total === 0) disabledReason = ANURA_NO_POOL_LINES;
+  else if (!anuraPeruCalled(target.phone)) disabledReason = ANURA_BAD_PHONE;
+
+  const [names, active, kaptaPhone] = await Promise.all([
+    resolveAgentNames(rows.map((r) => r.user_id ?? "").filter(Boolean), admin),
+    extension || pool ? activeAnuraCallOf(admin, target.userId) : Promise.resolve(null),
+    disabledReason !== null ? Promise.resolve(NO_KAPTA_PHONE) : pool ? Promise.resolve(POOL_PHONE_READY) : kaptaPhoneOf(admin, target.orgId, extRow),
+  ]);
+
+  const nowMs = Date.now();
+  const pending = rows.filter((r) => r.recording_status === "pendiente");
+  if (pending.length) {
+    const work = async () => {
+      for (const r of pending.slice(0, 3)) await retryAnuraRecording(admin, r);
+    };
+    if (deps.defer) deps.defer(work);
+    else await work().catch(() => {});
+  }
+
+  return {
+    enabled: disabledReason === null,
+    disabledReason,
+    extension,
+    activeCall: active && !isUndialedReservation(active) ? anuraCallLive(active) : null,
+    kaptaPhone,
+    pool,
+    calls: rows.map((r) => {
+      const live = { ...anuraCallLive(r), ...(recordingLinkExpired(r, nowMs) ? { recordingStatus: "vencida" as const } : {}) };
+      const answered = r.status === "contestada";
+      return {
+        ...live,
+        userId: r.user_id,
+        who: r.user_id ? names[r.user_id] ?? null : null,
+        answered,
+        talkLabel: answered && (r.bill_seconds ?? 0) > 0 ? talkTimeWords(r.bill_seconds ?? 0) : null,
+        recordingUrl: r.recording_status === "guardada" && r.recording_path ? anuraRecordingHref(r.id) : null,
+      };
+    }),
+  };
 }
 
 export type AnuraCallStatusResult = { ok: true; call: AnuraCallLive } | { ok: false; error: string };
@@ -559,7 +724,7 @@ export async function anuraTestPhoneFor(
   return reserve(null);
 }
 
-export type AnuraPhoneRejectScope = { orderId: string } | { storeId: string };
+export type AnuraPhoneRejectScope = { orderId: string } | { leadId: string } | { storeId: string };
 
 /**
  * El teléfono de la asesora no pudo registrarse porque Anura lo rechazó. Dos
@@ -600,6 +765,10 @@ export async function reportAnuraPhoneRejectedFor(
   let orgId: string | null = null;
   if ("orderId" in scope) {
     const target = await orderTarget(scope.orderId);
+    if ("error" in target) return { ok: false, error: target.error };
+    orgId = target.orgId;
+  } else if ("leadId" in scope) {
+    const target = await leadTarget(scope.leadId);
     if ("error" in target) return { ok: false, error: target.error };
     orgId = target.orgId;
   } else {

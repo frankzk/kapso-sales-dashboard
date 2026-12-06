@@ -384,6 +384,8 @@ export interface ShipmentRow {
    * y es la segunda mitad del badge «Anulado · …» en Envíos.
    */
   recovery?: RecoveryKind | null;
+  /** Hasta cuándo se puede recuperar el pedido (o cuándo venció); null si no aplica. */
+  recovery_deadline?: string | null;
   ready_at?: string | null;
   ready_by?: string | null;
   custody_transferred_at?: string | null;
@@ -638,6 +640,8 @@ export interface OrderMasterRow {
   total_refunded?: number | null;
   /** Por dónde entró el dinero (0153). Copiado de `orders` en cada recálculo. */
   payment_gateway?: PaymentGateway | null;
+  /** Adelanto pagado en la web con Flow (0360, MOM §38.19); null sin él. Lo escribe el recálculo. */
+  web_advance_amount?: number | null;
   status_locked: boolean;
   current_courier: string | null;
   last_courier: string | null;

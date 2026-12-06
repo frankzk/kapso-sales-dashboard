@@ -18,7 +18,7 @@
 import { limaClock, nextDay, sameDayCutoffLabel, sameDayCutoffMinute, scheduledDay } from "@/lib/grupo-gf-courier";
 import { rescheduleDateProblem, RESCHEDULE_MAX_DAYS } from "@/lib/gf-dispatch-program";
 import { programDayLabel } from "@/lib/dispatch-day";
-import { guideAnnulledBeforeDispatch, guideDoorRejection, guideFailedAfterDispatch, type RecoveryGuideLike } from "@/lib/reproprovincia";
+import { guideAnnulledBeforeDispatch, guideDoorRejection, guideFailedAfterDispatchLima, type RecoveryGuideLike } from "@/lib/reproprovincia";
 import { limaBoxNeverLeft } from "@/lib/repro-lima-pending";
 import { outputsBlockingRetry, ownRetryDecision, type OwnRetryBlock } from "@/lib/gf-retry";
 import { courierDetail, motivoDelCourier } from "@/lib/aliclik-status";
@@ -660,7 +660,7 @@ export function reproEpisode(input: {
   }
   let output: EpisodeOutput | null = null;
   for (const o of input.outputs) {
-    if (!guideFailedAfterDispatch(o)) continue;
+    if (!guideFailedAfterDispatchLima(o)) continue;
     if (!output || (o.output_number ?? 0) >= (output.output_number ?? 0)) output = o;
   }
   if (!stop && !output) return { key: `order:${input.orderId}`, at: null };

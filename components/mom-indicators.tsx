@@ -5,7 +5,7 @@
 // el teléfono se desplazaba de lado; ahora se elige el periodo y cada celda
 // lleva la tasa, su «n de m» y una barra de proporción.
 
-import { useState, useTransition } from "react";
+import { useCallback, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { agencyUnpaidHref } from "@/lib/agency-payment-cohort";
@@ -13,6 +13,8 @@ import { cn } from "@/components/ui";
 import { ChoiceChip, choiceChipClass } from "@/components/ops-ui";
 import { IconChevronDown } from "@/components/icons";
 import { FIGURE_FRAME, pctText } from "@/components/figures";
+import { LimaDeliveryPanelOnDemand } from "@/components/lima-delivery";
+import type { LimaDeliveryPeriodKey } from "@/lib/lima-delivery";
 import type { MomOwnerKpiKey, MomOwnerPeriodKey, MomOwnerPeriodSummary } from "@/lib/mom-owner-summary";
 
 /** Los nombres cortos de los periodos fijos del MOM, para los chips. */
@@ -26,6 +28,16 @@ const CHIP: Record<MomOwnerPeriodKey, string> = {
 };
 
 const nf = new Intl.NumberFormat("es-PE");
+
+/**
+ * Con qué periodo abre el detalle de «Entrega Lima»: el del chip si el panel
+ * lo tiene; «Hoy», «Ayer» y «Otro mes» abren en el mes en curso.
+ */
+const LIMA_PANEL_PERIOD: Partial<Record<MomOwnerPeriodKey, LimaDeliveryPeriodKey>> = {
+  last7: "last7",
+  month: "month",
+  previous_month: "previous_month",
+};
 
 export function MomIndicators({
   periods,
@@ -45,6 +57,8 @@ export function MomIndicators({
     chosen ? "chosen_month" : periods.some((p) => p.key === "last7") ? "last7" : (periods[0]?.key ?? "last7"),
   );
   const [shownMonth, setShownMonth] = useState(chosenMonth);
+  const [limaOpen, setLimaOpen] = useState(false);
+  const closeLima = useCallback(() => setLimaOpen(false), []);
   // El servidor trajo otro mes (o ninguno): se muestra ese.
   if (chosenMonth !== shownMonth) {
     setShownMonth(chosenMonth);
@@ -135,6 +149,24 @@ export function MomIndicators({
                       {refName} {ref.kpis[row.key]?.rate == null ? "sin datos" : pctText(ref.kpis[row.key]!.rate!)}
                     </span>
                   )}
+                  {row.key === "lima_delivery" && (
+                    <span className="mt-1.5 block">
+                      {period.limaDelivery?.completedRate != null && (
+                        <span className="block" title="Entregados sobre entregados más anulados sin entrega: no cuenta lo que sigue en proceso.">
+                          Operación completada {pctText(period.limaDelivery.completedRate)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        onClick={() => setLimaOpen(true)}
+                        className="mt-1 flex min-h-8 w-fit cursor-pointer items-center rounded-sm font-medium text-brand-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 pointer-coarse:min-h-11"
+                      >
+                        Ver detalle
+                        <span className="sr-only"> de Entrega Lima</span>
+                      </button>
+                    </span>
+                  )}
                   {row.key === "agency_full_payment" && <span className="mt-1.5 block space-y-1">
                     {([
                       ["collect", "Por cobrar"],
@@ -152,6 +184,7 @@ export function MomIndicators({
           );
         })}
       </dl>
+      {limaOpen && <LimaDeliveryPanelOnDemand initial={LIMA_PANEL_PERIOD[period.key] ?? "month"} onClose={closeLima} />}
     </div>
   );
 }

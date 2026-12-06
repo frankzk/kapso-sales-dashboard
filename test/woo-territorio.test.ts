@@ -134,6 +134,12 @@ describe("courierUbigeo: el ubigeo que va a GF Courier (owner, 28-11-2026, #KP20
   it("sin ubigeo de la web, nada", () => {
     expect(courierUbigeo(raw(null), { region: "Lima", district: "Surco" })).toBeNull();
   });
+  it("con otra provincia tampoco va (#AUR901293: el Surco de Huarochirí corregido a Lima)", () => {
+    const huarochiri = raw({ codigo: "150732", region: "Lima", provincia: "Huarochirí", distrito: "Surco" });
+    expect(courierUbigeo(huarochiri, { region: "Lima (departamento)", province: "lima", district: "Surco" })).toBeNull();
+    expect(courierUbigeo(huarochiri, { region: "Lima (departamento)", province: "Huarochiri", district: "Surco" })).toBe("150732");
+    expect(courierUbigeo(huarochiri, { region: "Lima (departamento)", province: null, district: "Surco" })).toBe("150732");
+  });
 });
 
 describe("territorioForOrder: el ubigeo vale mientras siga siendo el del pedido", () => {

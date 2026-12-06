@@ -52,6 +52,7 @@ import { FENIX_DIRECT_CREATED_VIA } from "@/lib/shipment-output";
 import { ttlCache } from "@/lib/ttl-cache";
 import { isWebPrepaid } from "@/lib/order-paid";
 import { paymentGatewayOf, type PaymentGateway } from "@/lib/payment-gateway";
+import { wooWebAdvance } from "@/lib/woo-web-advance";
 import {
   classifyOperation,
   MOM_RESOLUTION_VERSION,
@@ -1419,11 +1420,15 @@ export async function recomputeOrderMaster(
     // La ventana de recuperación es por operación (owner, 03-11-2026): Lima tiene
     // la suya (`LIMA_RECOVERY_DAYS`); Provincia y Agencia, la de la tienda. El
     // estado y la macroetapa usan la misma, con la operación que ve el resolvedor.
+    // La misma operación decide además si la no entrega de Aliclik que vuelve
+    // abre la recuperación sin esperar la anulación: solo en Lima (owner,
+    // 02-12-2026, `aliclikNoEntregaVuelveLima`).
+    const recoveryOperation = classifyOperation(
+      { shipping_mode: order.shipping_mode, coverage: resolvedCoverage, region, province, district },
+      stateShipments.map((s) => ({ courier: s.courier })),
+    );
     const recoveryDays = recoveryWindowDaysForOperation(
-      classifyOperation(
-        { shipping_mode: order.shipping_mode, coverage: resolvedCoverage, region, province, district },
-        stateShipments.map((s) => ({ courier: s.courier })),
-      ),
+      recoveryOperation,
       recoveryWindowByStore.get(order.store_id) ?? RECOVERY_DEFAULT_MAX_DAYS,
     );
 
@@ -1439,6 +1444,7 @@ export async function recomputeOrderMaster(
       override,
       now,
       recoveryWindowDays: recoveryDays,
+      recoveryOperation,
     });
     const macroInput: Parameters<typeof resolveMacroStage>[0] = {
       order: {
@@ -1475,6 +1481,7 @@ export async function recomputeOrderMaster(
       },
       paymentState: resolvedPaymentState,
       recoveryWindowDays: recoveryDays,
+      recoveryOperation,
       now,
     };
     let macro = resolveMacroStage(macroInput);
@@ -1646,6 +1653,9 @@ export async function recomputeOrderMaster(
       financial_status: order.financial_status,
       total_refunded: order.total_refunded ?? 0,
       payment_gateway: paymentGateway,
+      // El adelanto pagado en la web con Flow (0360, MOM §38.19): la chapa
+      // «Adelanto por web» de la tabla. Del payload, como lo registra la entrada.
+      web_advance_amount: wooWebAdvance(order.raw)?.amount ?? null,
       status_since: state.since,
       status_source: state.source,
       // Que EXISTA un override no basta: uno anterior a la anulación en Shopify

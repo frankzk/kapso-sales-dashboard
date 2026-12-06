@@ -231,7 +231,7 @@ export function AttentionPill({ icon: Glyph, label, count, active, onClick, hint
  * cabecera pegajosa con título, chapa de estado, contexto y cierre. El ancho
  * lo decide quien lo abre (`width`, p. ej. `max-w-[960px]`).
  */
-export function SidePanel({ label, title, badge, meta, actions, width, onClose, children }: {
+export function SidePanel({ label, title, badge, meta, actions, width, onClose, lockBackdrop = false, children }: {
   /** Nombre accesible del diálogo. */
   label: string;
   title: ReactNode;
@@ -241,8 +241,16 @@ export function SidePanel({ label, title, badge, meta, actions, width, onClose, 
   actions?: ReactNode;
   width: string;
   onClose: () => void;
+  /** El fondo no cierra (p. ej. con una llamada en curso): solo «Cerrar». */
+  lockBackdrop?: boolean;
   children: ReactNode;
 }) {
+  // EL FONDO CIERRA SOLO CON UN CLIC DE VERDAD (01-12-2026). Arrastrar para
+  // seleccionar un texto de la hoja y soltar sobre el fondo oscuro también es
+  // un «click» para el navegador (lo recibe el ancestro común, el fondo), y
+  // la hoja se cerraba sola a mitad de una llamada. Ahora tiene que empezar Y
+  // terminar en el fondo.
+  const pressedBackdrop = useRef(false);
   // Diálogo modal: el foco entra al abrir (sin saltar el scroll) y vuelve a
   // donde estaba al cerrar, p. ej. al enlace de la fila de Rutas.
   const panel = useRef<HTMLElement>(null);
@@ -252,7 +260,17 @@ export function SidePanel({ label, title, badge, meta, actions, width, onClose, 
     return () => { if (before?.isConnected) before.focus({ preventScroll: true }); };
   }, []);
   return (
-    <div className="fixed inset-0 z-30 flex justify-end bg-ink-900/30" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-30 flex justify-end bg-ink-900/30"
+      onMouseDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const real = pressedBackdrop.current && e.target === e.currentTarget;
+        pressedBackdrop.current = false;
+        if (real && !lockBackdrop) onClose();
+      }}
+    >
       <aside
         ref={panel}
         tabIndex={-1}

@@ -1,0 +1,62 @@
+// La lectura del historial de cada variante de reintento Aliclik de Lima
+// (MOM §9.5, «Qué tan seguido se entrega cada reintento», owner 06-12-2026).
+// La regla —qué cuenta y cómo se clasifica— está en lib/lima-retry-history.ts.
+//
+// Dos lecturas: los hechos «Aprobar» de los últimos 90 días de las tiendas
+// (`order_events_kind_idx`: tienda y tipo) y las guías de Aliclik de esos
+// pedidos. Cada reintento se une a SU guía por el código que quedó en el hecho
+// (`payload.guide`): un pedido de la cadena tiene varias guías de Aliclik.
+//
+// Solo servidor: la llama `loadReproLima` (lib/repro-lima-access.ts) con el
+// cliente de servicio. No lleva `server-only`, como ese archivo: sus pruebas
+// lo cargan sin simular el paquete.
+
+import type { createAdminSupabase } from "@/lib/db";
+import { allCourierRows, courierRowsByIds } from "@/lib/courier-flow";
+import { CHAIN_EVENT_KINDS } from "@/lib/lima-retry-chain";
+import { RETRY_HISTORY_DAYS, buildRetryHistory, retryEventVariant, type RetryHistory } from "@/lib/lima-retry-history";
+
+type Admin = ReturnType<typeof createAdminSupabase>;
+
+type ApprovedEvent = { order_id: string; payload: Record<string, unknown> | null };
+type GuideRow = { order_id: string; guide_code: string | null; external_order_number: string | null; delivery_status: string | null };
+
+const guideKey = (orderId: string, code: string) => `${orderId}|${code.trim().toUpperCase()}`;
+
+/** El historial por variante de los reintentos de estas tiendas. Lanza si una lectura falla. */
+export async function loadRetryHistory(admin: Admin, storeIds: readonly string[], now: Date = new Date()): Promise<RetryHistory> {
+  if (!storeIds.length) return {};
+  const since = new Date(now.getTime() - RETRY_HISTORY_DAYS * 86_400_000).toISOString();
+  // Por páginas y en orden fijo: una respuesta trae 1000 filas como mucho.
+  const events = await allCourierRows<ApprovedEvent>((from, to) => admin
+    .from("order_events")
+    .select("order_id,payload")
+    .in("store_id", [...storeIds])
+    .eq("kind", CHAIN_EVENT_KINDS.approved)
+    .gte("occurred_at", since)
+    .order("occurred_at")
+    .order("id")
+    .range(from, to) as unknown as PromiseLike<{ data: ApprovedEvent[] | null; error: { message: string } | null }>);
+  const retries = events.flatMap((event) => {
+    const variant = retryEventVariant(event.payload);
+    const guide = typeof event.payload?.guide === "string" ? event.payload.guide.trim() : "";
+    return variant && guide ? [{ orderId: event.order_id, variant, guide }] : [];
+  });
+  if (!retries.length) return {};
+  const { data: guides } = await courierRowsByIds<GuideRow>([...new Set(retries.map((r) => r.orderId))], (chunk) => admin
+    .from("shipments")
+    .select("order_id,guide_code,external_order_number,delivery_status")
+    .in("order_id", chunk)
+    .eq("courier", "aliclik") as unknown as PromiseLike<{ data: GuideRow[] | null; error: { message: string } | null }>);
+  const statusByGuide = new Map<string, string | null>();
+  for (const guide of guides) {
+    for (const code of [guide.external_order_number, guide.guide_code]) {
+      if (code?.trim()) statusByGuide.set(guideKey(guide.order_id, code), guide.delivery_status);
+    }
+  }
+  // Un hecho sin su guía en Kapta (se anuló y se borró, o nunca se guardó) no se cuenta.
+  return buildRetryHistory(retries.flatMap((r) => {
+    const key = guideKey(r.orderId, r.guide);
+    return statusByGuide.has(key) ? [{ variant: r.variant, deliveryStatus: statusByGuide.get(key) }] : [];
+  }));
+}

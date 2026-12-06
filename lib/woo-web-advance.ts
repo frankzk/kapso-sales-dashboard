@@ -72,6 +72,18 @@ export function describeWooWebAdvance(advance: WooWebAdvance): string {
     .join(" · ");
 }
 
+/**
+ * La chapa de la tabla del Master (0360, pedido del owner 30-11-2026): al lado
+ * del código, como «Pagado por web», para los pedidos que trajeron el adelanto
+ * pagado en la web. Se lee de `order_master.web_advance_amount`.
+ */
+export const WEB_ADVANCE_BADGE = "Adelanto por web";
+
+/** El tooltip de la chapa: cuánto y por dónde. */
+export function webAdvanceBadgeTitle(amount: number): string {
+  return `Pagó S/ ${amount.toFixed(2)} de adelanto en la web con Flow (validado por la pasarela)`;
+}
+
 export type WooWebAdvanceOutcome = "sin_adelanto" | "registrado" | "ya_tenia_pago" | "error";
 
 /**

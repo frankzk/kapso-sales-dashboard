@@ -436,7 +436,11 @@ function RetryGroup({ org, writable }: { org: AutomationsOrgView; writable: bool
           <>
             <p>
               <strong>Apagado:</strong> la bandeja de Repro Lima lo sigue mostrando para aprobar a mano. <strong>Simulación:</strong> dice qué guía
-              habría creado, sin crearla. <strong>Activo:</strong> crea la guía sola entre 8:00 a. m. y 2:00 p. m., otro día que el intento que falló.
+              habría creado, sin crearla. <strong>Activo:</strong> crea la guía sola entre 8:00 a. m. y 2:00 p. m.
+            </p>
+            <p>
+              Simulación y Activo esperan al tercer día desde el intento que falló y no corren en sábado: los reintentos que salen antes o en sábado
+              casi no se entregan. «Aprobar» en la bandeja no espera.
             </p>
             <p>Conviene pasar cada fila por Simulación unos días y revisar «Hoy y ayer» antes de ponerla en Activo.</p>
           </>
@@ -864,6 +868,28 @@ function SimulateSection({ orgId, canEdit }: { orgId: string; canEdit: boolean }
                 </ul>
               )}
             </div>
+            {sim.waiting.length > 0 && (
+              // Sábado o antes del tercer día desde el fallo (06-12-2026): la pasada espera.
+              <div className={CARD}>
+                <div className={cn(ROW, "border-b border-line py-3 text-[13px] text-ink-600")}>
+                  <span className="font-semibold tabular-nums text-ink-900">{sim.waiting.length}</span>{" "}
+                  {sim.waiting.length === 1 ? "espera su día" : "esperan su día"}: la pasada automática no crea reintentos en sábado ni antes del tercer día desde el fallo. En la bandeja se pueden aprobar a mano.
+                </div>
+                <ul className="divide-y divide-line">
+                  {sim.waiting.map((item) => (
+                    <li key={item.orderId} className={cn(ROW, "py-3")}>
+                      <Link href={`/dashboard/pedidos?abrir=${item.orderId}`} className={cn(LINK, "text-sm font-semibold")}>
+                        {item.orderName}
+                      </Link>
+                      <p className={cn(HELP, "mt-0.5")}>
+                        {item.variantLabel} · ahora: {item.modeLabel}
+                      </p>
+                      <p className={cn(HELP, "mt-0.5")}>{item.detail}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </>
         )}
       </div>

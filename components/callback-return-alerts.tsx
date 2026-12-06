@@ -4,17 +4,17 @@
 // Cuando la clienta escribe después de que esta asesora agendó «Volver a
 // llamar», el lead vuelve a ser solo suyo 10 minutos desde el mensaje. Este
 // aviso se lo dice esté donde esté en Kapta, con la cuenta atrás de esos 10
-// minutos y un botón para abrir el lead. Lee cada 15 s con la pestaña visible
-// (`listCallbackReturns`); el apartado lo decide la base, el aviso solo avisa.
+// minutos y un botón para abrir el lead. Lee cada 15 s con la pestaña visible,
+// en la misma vuelta que el aviso de Yapes (`listAdvisorAlerts`,
+// lib/advisor-alerts-feed.ts, 02-12-2026); el apartado lo decide la base, el aviso solo avisa.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { CallbackReturn } from "@/lib/callback-returns";
-import { listCallbackReturns } from "@/lib/leads-read-client";
+import { listAdvisorAlerts } from "@/lib/leads-read-client";
+import { advisorAlertsFeed } from "@/lib/advisor-alerts-feed";
 import { beep } from "@/components/yape-alerts";
 import { CallbackReturnStack, keyOf } from "@/components/callback-return-stack";
-
-const POLL_MS = 15_000;
 
 export function CallbackReturnAlerts({ enabled = true }: { enabled?: boolean }) {
   const router = useRouter();
@@ -22,42 +22,22 @@ export function CallbackReturnAlerts({ enabled = true }: { enabled?: boolean }) 
   const [now, setNow] = useState(() => Date.now());
   const dismissed = useRef<Set<string>>(new Set());
   const known = useRef<Set<string>>(new Set());
-  const polling = useRef(false);
-
-  const refresh = useCallback(async () => {
-    if (!enabled || polling.current) return;
-    if (typeof document !== "undefined" && document.hidden) return;
-    polling.current = true;
-    let next: CallbackReturn[];
-    try {
-      next = await listCallbackReturns();
-    } catch {
-      return; // un error pasajero: se queda lo que había y se reintenta
-    } finally {
-      polling.current = false;
-    }
-    const visible = next.filter((item) => !dismissed.current.has(keyOf(item)));
-    if (visible.some((item) => !known.current.has(keyOf(item)))) beep();
-    known.current = new Set(visible.map(keyOf));
-    setItems(visible);
-  }, [enabled]);
 
   useEffect(() => {
     if (!enabled) {
       setItems([]);
       return;
     }
-    void refresh();
-    const poll = window.setInterval(() => void refresh(), POLL_MS);
-    const onVisible = () => {
-      if (!document.hidden) void refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.clearInterval(poll);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [enabled, refresh]);
+    // La vuelta compartida con el aviso de Yapes. `null` = un error pasajero:
+    // se queda lo que había y se reintenta en la siguiente.
+    return advisorAlertsFeed(listAdvisorAlerts).subscribe(({ callbacks: next }) => {
+      if (!next) return;
+      const visible = next.filter((item) => !dismissed.current.has(keyOf(item)));
+      if (visible.some((item) => !known.current.has(keyOf(item)))) beep();
+      known.current = new Set(visible.map(keyOf));
+      setItems(visible);
+    });
+  }, [enabled]);
 
   // La cuenta atrás corre solo mientras hay algo que contar.
   useEffect(() => {

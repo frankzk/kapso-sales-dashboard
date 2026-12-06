@@ -23,10 +23,12 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   ANURA_CALL_COLUMNS,
+  ANURA_OUTGOING_MODES,
   activeAnuraCallOf,
   dialAnuraCall,
   releaseStaleAnuraCalls,
   type AnuraCallRow,
+  type AnuraOutgoingMode,
   type AnuraStartResult,
   type DialDeps,
 } from "@/lib/anura/calls";
@@ -105,7 +107,7 @@ export async function liveCallsByExtension(admin: SupabaseClient, orgId: string)
     .from("anura_calls")
     .select("id,user_id,extension")
     .eq("org_id", orgId)
-    .in("mode", ["pedido", "prueba"])
+    .in("mode", [...ANURA_OUTGOING_MODES])
     .lt("status_rank", 100);
   const out = new Map<string, { callId: string; userId: string | null }>();
   for (const r of (data ?? []) as { id: string; user_id: string | null; extension: string | null }[]) {
@@ -151,9 +153,11 @@ export async function poolAvailability(admin: SupabaseClient, orgId: string): Pr
 export interface ReserveLineInput {
   orgId: string;
   userId: string;
-  mode: "pedido" | "prueba";
+  mode: AnuraOutgoingMode;
   storeId: string | null;
   orderId: string | null;
+  /** El lead de una llamada desde Leads (0361). */
+  leadId?: string | null;
   /** 9 dígitos; null en la prueba de Ajustes (el número se escribe al pedirla). */
   phone: string | null;
   /** Solo esa línea (la prueba de una línea concreta desde Ajustes). */
@@ -167,7 +171,7 @@ async function releaseOwnUndialed(admin: SupabaseClient, userId: string, nowIso:
     .update({ status: "fallida", status_rank: 100, failure_reason: ANURA_UNDIALED_REASON, ended_at: nowIso })
     .eq("user_id", userId)
     .eq("status", "solicitada")
-    .in("mode", ["pedido", "prueba"])
+    .in("mode", [...ANURA_OUTGOING_MODES])
     .not("reserved_at", "is", null)
     .is("dialed_at", null)
     .select("id");
@@ -210,6 +214,8 @@ export async function reserveAnuraLine(
       org_id: input.orgId,
       store_id: input.storeId,
       order_id: input.orderId,
+      // Solo con lead: sin la 0361 la columna no existe y el pedido sigue igual.
+      ...(input.leadId ? { lead_id: input.leadId } : {}),
       user_id: input.userId,
       mode: input.mode,
       direction: "out",
@@ -249,9 +255,11 @@ export interface DialReservationInput {
   reservationId: string;
   orgId: string;
   userId: string;
-  mode: "pedido" | "prueba";
+  mode: AnuraOutgoingMode;
   /** En una llamada de pedido, la reserva tiene que ser de ESTE pedido. */
   orderId: string | null;
+  /** En una llamada de lead, de ESTE lead. */
+  leadId?: string | null;
   /** Solo esa línea (la prueba de una línea concreta). */
   extension?: string | null;
   phone: string;
@@ -277,6 +285,7 @@ export async function dialAnuraReservation(admin: SupabaseClient, input: DialRes
     .not("reserved_at", "is", null)
     .is("dialed_at", null);
   if (input.mode === "pedido" && input.orderId) q = q.eq("order_id", input.orderId);
+  if (input.mode === "lead" && input.leadId) q = q.eq("lead_id", input.leadId);
   if (input.extension) q = q.eq("extension", input.extension);
   const { data, error } = await q.select(ANURA_CALL_COLUMNS);
   if (error) return { ok: false, code: "base", error: `No se pudo pedir la llamada: ${error.message}` };

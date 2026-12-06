@@ -1,6 +1,7 @@
 "use client";
 
 import { agencyPaymentWindowLabel } from "@/lib/agency-payment-cohort";
+import { LIMA_DELIVERY_OUTCOME_LABEL, limaDeliveryListRange } from "@/lib/lima-delivery";
 
 // Master de Pedidos — la vista central de control de la operación logística.
 //
@@ -149,6 +150,7 @@ import {
 import { KEY_STATE_LABEL, PAYMENT_STATE_LABEL, type KeyState, type PaymentState } from "@/lib/pickup-key";
 import { orderPaymentPanelPresentation } from "@/lib/order-payment-panel";
 import { isWebPrepaid } from "@/lib/order-paid";
+import { WEB_ADVANCE_BADGE, webAdvanceBadgeTitle } from "@/lib/woo-web-advance";
 import { PAYMENT_GATEWAY_LABEL } from "@/lib/payment-gateway";
 import {
   CONFIRMATION_CHANNELS,
@@ -660,6 +662,12 @@ export function OrdersMasterBoard({
               Almacén · Entregas a couriers
             </Link>
           )}
+          {/* Renovar las preguías Shalom que vencieron sin dejarse en agencia (MOM §12). */}
+          {canCreateShalomGuide && (
+            <Link href="/dashboard/pedidos/shalom-renovar" className={opsButtonClass("ghost", "md", "pointer-coarse:h-11")}>
+              Renovar registros Shalom
+            </Link>
+          )}
           {/* El registro del botón «Enviar por Swayp» (MOM §11.11), donde nace. */}
           {view === "por_confirmar" && (
             <Link href="/dashboard/pedidos/swayp-desde-confirmar" className={opsButtonClass("ghost", "md", "pointer-coarse:h-11")}>
@@ -669,7 +677,23 @@ export function OrdersMasterBoard({
         </div>
       </header>
 
-      {!searchActive && (filters.agencyUnpaid || filters.historicalPaid) && (
+      {/* El listado de un resultado de «Entrega Lima» (MOM §17.1.1): dice qué cohorte es y deja quitarla. */}
+      {!searchActive && filters.limaDelivery && (
+        <section aria-label="Listado de Entrega Lima" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-info-wash px-4 py-3 ring-1 ring-line">
+          <div className="text-sm text-ink-700">
+            <p className="font-semibold text-ink-900">Entrega Lima · {LIMA_DELIVERY_OUTCOME_LABEL[filters.limaDelivery.outcome].toLocaleLowerCase("es-PE")}</p>
+            <p>
+              Pedidos de Lima despachados del {limaDeliveryListRange(filters.limaDelivery)} con ese resultado hoy. Es la misma cuenta del panel
+              «Entrega Lima»; los demás filtros se aplican encima.
+            </p>
+          </div>
+          <OpsButton variant="ghost" size="sm" onClick={() => navigate({ filters: { limaDelivery: null } })}>
+            Quitar este filtro
+          </OpsButton>
+        </section>
+      )}
+
+      {!searchActive && !filters.limaDelivery && (filters.agencyUnpaid || filters.historicalPaid) && (
         <section aria-label={filters.historicalPaid ? "Históricos pagados por conciliar" : "Estado de pago de Agencia"} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-info-wash px-4 py-3 ring-1 ring-line">
           <div className="text-sm text-ink-700">
             <p className="font-semibold text-ink-900">{filters.historicalPaid ? "Históricos pagados · por conciliar" : filters.agencyPaymentView === "validate" ? "Agencia · pago pendiente de validar" : filters.agencyPaymentView === "all" ? "Agencia · Estado de pago" : filters.agencyPaymentView === "complete" ? "Agencia · pago completo" : filters.agencyPaymentView === "review" ? "Agencia · revisar registro" : "Agencia · por cobrar"}</p>
@@ -2429,6 +2453,12 @@ function MasterTable({
                       totalRefunded: r.total_refunded,
                       paymentGateway: r.payment_gateway,
                     }) && <Badge tone="ok">Pagado por web</Badge>}
+                    {/* Pagó solo el adelanto en la web (0360): `info`, no `ok` — falta la diferencia. */}
+                    {Number(r.web_advance_amount) > 0 && (
+                      <Badge tone="info" title={webAdvanceBadgeTitle(Number(r.web_advance_amount))}>
+                        {WEB_ADVANCE_BADGE}
+                      </Badge>
+                    )}
                   </div>
                   <p
                     className="truncate text-[13px] leading-5 text-ink-500"

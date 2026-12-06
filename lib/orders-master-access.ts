@@ -7,6 +7,8 @@
 // TypeScript — son tres consultas pequeñas de un solo pedido, no hacen falta
 // joins (que PostgREST tampoco daría).
 
+import { loadGfGuideMismatch } from "@/lib/gf-guide-mismatch-read";
+import type { GfGuideMismatch } from "@/lib/gf-courier-order";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { masterCohortQuery } from "@/lib/agency-payment-cohort-access";
 import { customerNameFromRaw, type CustomerNameSnapshot } from "@/lib/order-customer-name";
@@ -158,11 +160,13 @@ export class OrderMasterReadError extends Error {
 // —dirección, referencia, coordenadas, origen de la geo— lo trae el detalle al
 // abrir un pedido (`getOrderMasterDetail`, que sí lee la fila entera), que es
 // exactamente cuando hace falta y para UN pedido, no para diez mil.
-// Los hechos de Cobro también identifican el prepago junto al código en la tabla.
+// Los hechos de Cobro también identifican el prepago junto al código en la tabla,
+// y el adelanto pagado en la web (0360): «Pagado por web» / «Adelanto por web».
 const MASTER_PAYMENT_COLUMNS = [
   "financial_status",
   "total_refunded",
   "payment_gateway",
+  "web_advance_amount",
 ] as const;
 const MASTER_COLUMNS =
   "id,store_id,order_id,order_name,order_created_at,customer_name," +
@@ -563,6 +567,8 @@ export interface OrderMasterDetail {
   customerName?: CustomerNameSnapshot;
   row: OrderMasterRow;
   guides: ShipmentRow[];
+  /** La guía GF viva no coincide con el pedido de hoy: monto o productos (owner, 03-12-2026, #KP210502). */
+  gfGuideMismatch?: GfGuideMismatch | null;
   /**
    * El GPS que se mandó a Aliclik con cada guía Aliclik, por id de la guía
    * (`guideGpsByShipment`): «Salidas y guías» lo enseña con su origen.
@@ -1334,6 +1340,11 @@ export async function getOrderMasterDetail(
       return null;
     }),
   ]);
+  // La guía GF viva no coincide con el pedido de hoy (owner, 03-12-2026, #KP210502): un aviso, no un dato del pedido.
+  const gfGuideMismatch = await loadGfGuideMismatch(sb, { orderId, orderTotal: row.order_total, guides, lines: rawItems, payments: puntoPayments }).catch((cause) => {
+    console.error("[order-detail] loadGfGuideMismatch", orderId, cause);
+    return null;
+  });
   const puntoSource = orderPuntoSource(orderRow?.raw, row.order_total);
   // Último cambio de estado que reportó cada courier (Actividad, `courier_status`), para «salida activa».
   const lastCourierChange = new Map<string, string>();
@@ -1341,6 +1352,7 @@ export async function getOrderMasterDetail(
   return {
     row,
     guides,
+    gfGuideMismatch,
     guideGps,
     timeline,
     lineItems,
@@ -2029,6 +2041,8 @@ export async function getOrderMasterPage(
   ]);
 
   if (rowsRes.error || countRes.error) {
+    // Una cohorte que no se pudo leer se dice: nunca la lista vacía ni el Master entero.
+    if (effectiveFilters.limaDelivery) throw new Error("No se pudo leer el listado de Entrega Lima. Reintenta la consulta.");
     if (effectiveFilters.agencyUnpaid || effectiveFilters.historicalPaid) throw new Error("No se pudieron verificar los pendientes de pago de Agencia. Reintenta la consulta.");
     return empty;
   }

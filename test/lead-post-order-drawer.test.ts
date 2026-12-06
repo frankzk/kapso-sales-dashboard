@@ -60,6 +60,13 @@ vi.mock("@/components/aliclik-duplicate-panel", async () => {
 });
 vi.mock("@/components/aliclik-outlook", () => ({ AliclikOutlookBanner: () => null }));
 vi.mock("@/components/pickup-key-panel", () => ({ PickupKeyPanel: () => null }));
+// «Llamar con Anura» (01-12-2026) no es parte del caso.
+vi.mock("@/components/anura-call", () => ({
+  AnuraCallButton: () => null,
+  AnuraCallHistoryDetail: () => null,
+  useAnuraLeadPanel: () => ({ panel: null, reload: async () => {} }),
+  useAnuraLiveLeadId: () => null,
+}));
 vi.mock("@/components/direct-fenix-guide-modal", () => ({ DirectFenixGuideModal: () => null }));
 vi.mock("@/components/swayp-desde-confirmacion-offer", () => ({ EnviarPorSwaypDesdeConfirmacion: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }) }));
