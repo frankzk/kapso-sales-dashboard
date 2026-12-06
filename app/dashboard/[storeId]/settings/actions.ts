@@ -28,11 +28,15 @@ import { repeatedVoucherTelegram } from "@/lib/repeated-voucher-alert";
 import {
   listMetaAdAccounts,
   probeMetaConnection,
+  storeMetaAccountStatuses,
+  summarizeAccountDelivery,
+  type MetaAccountDelivery,
   type MetaAdAccount,
   type MetaConnectionProbe,
+  type StoreMetaAccountStatus,
   type StoreMetaAdAccount,
 } from "@/lib/meta-marketing";
-import { metaInsightsRange, syncMetaInsightsHistory } from "@/lib/meta-insights-sync";
+import { limaDateOffset, metaInsightsRange, syncMetaInsightsHistory } from "@/lib/meta-insights-sync";
 import { gfApiBase, gfCourier } from "@/lib/gf-courier";
 import { loadGfStore } from "@/lib/gf-courier-guide";
 import { compareGfCatalog } from "@/lib/gf-courier-catalog";
@@ -958,6 +962,54 @@ export async function testStoreMetaConnection(
     { from: limaDate(-6), to: limaDate(0) },
   );
   return { result };
+}
+
+/** Días hacia atrás que mira «Estado de las cuentas» en el historial de Kapta. */
+const ACCOUNT_DELIVERY_DAYS = 30;
+
+export interface MetaAccountStatusReport {
+  accounts: (StoreMetaAccountStatus & { delivery: MetaAccountDelivery | null })[];
+  /** El rango del historial: los últimos 30 días completos, hasta ayer (Lima). */
+  range: { from: string; to: string };
+  /** null si el historial no se pudo leer: el estado de Meta igual se muestra. */
+  deliveryError: string | null;
+  checkedAt: string;
+}
+
+/**
+ * El estado de cada cuenta guardada, en vivo desde la Marketing API con el
+ * token de la tienda (owner, 06-12-2026), junto a lo que entregó en los
+ * últimos 30 días según el historial de Kapta. Solo lectura: no toca Meta ni
+ * la tienda.
+ */
+export async function getStoreMetaAccountStatuses(
+  storeId: string,
+): Promise<MetaAccountStatusReport | { error: string }> {
+  const ctx = await requireStoreAdmin(storeId);
+  if (!ctx) return { error: "Sin permiso." };
+  const creds = await getStoreCreds(storeId, ctx.admin);
+  if (!creds?.meta_access_token) return { error: "Esta tienda no tiene access token de Meta." };
+  if (!creds.meta_ad_accounts.length) return { error: "Todavía no hay cuentas publicitarias guardadas." };
+
+  const range = { from: limaDateOffset(-ACCOUNT_DELIVERY_DAYS), to: limaDateOffset(-1) };
+  const [listed, history] = await Promise.all([
+    listMetaAdAccounts(creds.meta_access_token),
+    ctx.admin.rpc("meta_ad_performance", { p_store_id: storeId, p_from: range.from, p_to: range.to }),
+  ]);
+  if (!listed.ok) return { error: `Meta rechazó la consulta: ${listed.error}` };
+  const delivery =
+    !history.error && Array.isArray(history.data)
+      ? summarizeAccountDelivery(history.data as Record<string, unknown>[])
+      : null;
+  return {
+    accounts: storeMetaAccountStatuses(creds.meta_ad_accounts, listed.accounts).map((account) => ({
+      ...account,
+      delivery: delivery ? (delivery.get(account.id.replace(/^act_/, "")) ?? { spend: 0, currency: null, lastDate: null }) : null,
+    })),
+    range,
+    deliveryError: delivery ? null : (history.error?.message ?? "respuesta inválida"),
+    checkedAt: new Date().toISOString(),
+  };
 }
 
 /** Rebuild the auditable daily ad-level history for the last 90 calendar days. */

@@ -20,12 +20,14 @@ import {
   getOrders,
   getSalesProductOrders,
   getWebAdOrders,
+  getPeriodCpaInputs,
   getRollups,
   getUserRoleSummary,
   getWaNumbers,
   parseRange,
   previousRange,
 } from "@/lib/access";
+import { periodCpaResult } from "@/lib/periodo-cpa";
 import { ExecutiveDashboard } from "@/components/executive-dashboard";
 import { salesAttribution } from "@/lib/metrics";
 import { EmptyState } from "@/components/ui";
@@ -129,6 +131,10 @@ async function ConsolidatedContent({
   // Los pedidos del carrito COD de la web, que no llegan por ningún lead y por
   // eso el panel de anuncios no los veía (lib/cod-cart-attribution.ts).
   const webAdOrdersPromise = getWebAdOrders(storeIds, range);
+  // Todas las ventas por día y origen (MOM §17.4): la cabecera y, con el gasto
+  // de Meta de los días completos, el CPA del periodo (MOM §17.7).
+  const originPromise = getOriginSales(storeIds, range);
+  const cpaInputsPromise = getPeriodCpaInputs(stores, range, metaAdPerformancePromise, originPromise);
   const metaAdCatalogPromise = webAdOrdersPromise.then((web) => getMetaAdCatalog(web));
   // La entrega de ESTOS pedidos también, o su ROAS entregado saldría en cero y
   // el panel diría que un anuncio que vende no entrega nada.
@@ -158,6 +164,7 @@ async function ConsolidatedContent({
     origin,
     sourceConversion,
     productOrders,
+    cpaInputs,
   ] =
     await Promise.all([
       t("rollups", getRollups(storeIds, range)),
@@ -177,10 +184,11 @@ async function ConsolidatedContent({
       // Quién cerró TODAS las ventas de las tiendas, no solo las del bot (MOM §17.3).
       t("canalesCierre", getClosingChannels(storeIds, range)),
       // Todas las ventas por día y origen, y la conversión de cada fuente (MOM §17.4).
-      t("origen", getOriginSales(storeIds, range)),
+      t("origen", originPromise),
       t("conversionFuente", getSourceConversion(storeIds, range)),
       // «Productos»: las líneas de todas las ventas, no solo las del bot (26-10-2026).
       t("productos", getSalesProductOrders(storeIds, range)),
+      t("cpaPeriodo", cpaInputsPromise),
     ]);
 
   // Atribución de fuente y canal de cierre, igual que en la página de tienda.
@@ -244,6 +252,7 @@ async function ConsolidatedContent({
       metaAdPerformance={metaAdPerformance}
       webAdOrders={webAdOrders}
       metaAdCatalog={metaAdCatalog}
+      periodCpa={periodCpaResult(cpaInputs, origin)}
     />
   );
 }

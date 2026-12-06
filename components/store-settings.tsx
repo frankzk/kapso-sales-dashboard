@@ -57,7 +57,13 @@ import {
   type RestockProductRow,
   type RestockResultRow,
 } from "@/lib/restock-view";
-import type { MetaAdAccount, MetaConnectionProbe, StoreMetaAdAccount } from "@/lib/meta-marketing";
+import {
+  metaAccountStatusView,
+  type MetaAdAccount,
+  type MetaConnectionProbe,
+  type StoreMetaAdAccount,
+} from "@/lib/meta-marketing";
+import { MetaAccountStatusList } from "@/components/meta-account-status";
 import { InvoiceSettingsSection, type InvoiceSettingsData } from "@/components/invoice-settings-section";
 import { WooCommerceSettingsSection, type WooSettingsView } from "@/components/woocommerce-settings-section";
 import { BotOrdersSettingsSection, type BotOrdersSettingsView } from "@/components/bot-orders-settings-section";
@@ -5201,23 +5207,32 @@ function MetaAdAccountPicker({ storeId, current }: { storeId: string; current: S
         {msg?.notice && <ActionResult state={{ notice: msg.notice }} />}
         {testResult && <MetaConnectionStatus result={testResult} />}
       </div>
+      {saved.length > 0 && (
+        <MetaAccountStatusList storeId={storeId} savedKey={saved.map((a) => a.id).join(",")} />
+      )}
       {accounts && accounts.length > 0 && (
         <>
           <ul className="divide-y divide-line">
-            {accounts.map((a) => (
-              <li key={a.id}>
-                <label className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-wash sm:px-5 pointer-coarse:min-h-11">
-                  <input type="checkbox" checked={selected.has(a.id)} onChange={() => toggle(a.id)} className={CHECKBOX} />
-                  <span className="min-w-0">
-                    <span className="font-medium text-ink-900">{a.name}</span>{" "}
-                    <span className="text-[13px] tabular-nums text-ink-500">
-                      {a.id}
-                      {a.currency ? ` · ${a.currency}` : ""}
+            {accounts.map((a) => {
+              const status = metaAccountStatusView(a.status, a.disableReason);
+              return (
+                <li key={a.id}>
+                  <label className="flex cursor-pointer items-center gap-3 px-4 py-2.5 text-sm transition-colors hover:bg-wash sm:px-5 pointer-coarse:min-h-11">
+                    <input type="checkbox" checked={selected.has(a.id)} onChange={() => toggle(a.id)} className={CHECKBOX} />
+                    <span className="min-w-0 flex-1">
+                      <span className="font-medium text-ink-900">{a.name}</span>{" "}
+                      <span className="text-[13px] tabular-nums text-ink-500">
+                        {a.id}
+                        {a.currency ? ` · ${a.currency}` : ""}
+                      </span>
                     </span>
-                  </span>
-                </label>
-              </li>
-            ))}
+                    <Badge tone={status.tone} title={status.detail ?? undefined} className="shrink-0">
+                      {status.label}
+                    </Badge>
+                  </label>
+                </li>
+              );
+            })}
           </ul>
           <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-3 sm:px-5">
             {dirty && <p className="mr-auto text-[13px] font-medium text-ink-600">Cambios sin guardar</p>}

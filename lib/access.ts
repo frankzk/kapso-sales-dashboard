@@ -35,6 +35,13 @@ import {
 } from "@/lib/consolidado-origen";
 import type { WaNumber } from "@/lib/wa-numbers";
 import { addDays, localMidnightUtc } from "@/lib/local-day";
+import {
+  cpaWindow,
+  lastCompleteSpendDay,
+  type CpaStoreInput,
+  type MetaSyncState,
+  type PeriodCpaInputs,
+} from "@/lib/periodo-cpa";
 
 export interface DateRange {
   from: string; // YYYY-MM-DD inclusive
@@ -961,6 +968,92 @@ export async function getMetaAdPerformance(
       lastDate: typeof row.last_date === "string" ? row.last_date : null,
       syncedAt: typeof row.synced_at === "string" ? row.synced_at : null,
     }));
+}
+
+/**
+ * Lo que necesita el CPA del periodo (MOM §17.7): la última sincronización de
+ * Meta de cada tienda y su gasto en los días que ya están completos, dentro de
+ * la ventana de ventas de la tienda (§17.4).
+ *
+ * El caso común —un periodo que termina hoy— corta el gasto en el día anterior
+ * a la última sincronización, así que pide el histórico de esos días aparte y
+ * en paralelo con el resto del tablero. Si el periodo ya terminó, reusa lo que
+ * el tablero cargó (`periodPerformance`, el mismo rango). Solo una tienda que
+ * cuenta desde un día posterior al inicio del periodo hace una lectura más,
+ * después de saber su ventana. Bajo RLS: cada quien ve solo sus tiendas.
+ */
+export async function getPeriodCpaInputs(
+  stores: readonly { id: string; currency: string; timezone: string }[],
+  range: DateRange,
+  periodPerformance: Promise<import("@/lib/types").MetaAdPerformance[]>,
+  origin: Promise<OriginSalesResult>,
+): Promise<PeriodCpaInputs> {
+  // Quien llama la espera después; si falla antes, que no quede un rechazo suelto.
+  periodPerformance.catch(() => undefined);
+  if (!stores.length) return { status: "ok", inputs: [] };
+  const sb = await createServerSupabase();
+  const { data, error } = await sb
+    .from("sync_state")
+    .select("store_id, status, last_run_at, error")
+    .in("store_id", stores.map((s) => s.id))
+    .eq("source", "meta_insights");
+  if (error) return { status: "error", message: `no se pudo leer la sincronización de Meta (${error.message})` };
+  const sync = new Map<string, MetaSyncState>(
+    ((data ?? []) as { store_id: string; status: string | null; last_run_at: string | null; error: string | null }[]).map((r) => [
+      r.store_id,
+      { storeId: r.store_id, lastRunAt: r.last_run_at, status: r.status, error: r.error },
+    ]),
+  );
+  const tzOf = new Map(stores.map((s) => [s.id, s.timezone || "America/Lima"]));
+  const through = (storeId: string): string | null => {
+    const s = sync.get(storeId);
+    return s?.lastRunAt && s.status !== "error" ? lastCompleteSpendDay(s.lastRunAt, tzOf.get(storeId)!) : null;
+  };
+  const spendFor = (storeId: string, w: { from: string; to: string }) =>
+    w.from === range.from && w.to === range.to
+      ? periodPerformance.then((rows) => rows.filter((r) => r.storeId === storeId))
+      : getMetaAdPerformance(storeId, w);
+
+  // La ventana usual empieza con el periodo: se pide ya, sin esperar a las ventas.
+  const early = new Map<string, { window: { from: string; to: string }; rows: Promise<import("@/lib/types").MetaAdPerformance[]> }>();
+  for (const store of stores) {
+    const w = cpaWindow(range, through(store.id));
+    if (!w) continue;
+    const rows = spendFor(store.id, w);
+    rows.catch(() => undefined); // se espera abajo; si las ventas fallan antes, que no quede un rechazo suelto
+    early.set(store.id, { window: w, rows });
+  }
+
+  const sales = await origin;
+  if (sales.status !== "ok") return { status: "sin_ventas" };
+  try {
+    const currencyOf = new Map(stores.map((s) => [s.id, s.currency]));
+    const inputs = await Promise.all(
+      sales.plan.windows
+        .filter((w) => currencyOf.has(w.storeId))
+        .map(async (w): Promise<CpaStoreInput> => {
+          const s = sync.get(w.storeId) ?? null;
+          const window = s ? cpaWindow({ from: w.from, to: w.to }, through(w.storeId)) : null;
+          const pre = early.get(w.storeId);
+          const rows = window
+            ? pre && pre.window.from === window.from && pre.window.to === window.to
+              ? await pre.rows
+              : await spendFor(w.storeId, window)
+            : [];
+          return {
+            storeId: w.storeId,
+            currency: currencyOf.get(w.storeId)!,
+            sync: s,
+            sales: { from: w.from, to: w.to },
+            window,
+            spend: rows.map((r) => ({ currency: r.currency, spend: r.spend })),
+          };
+        }),
+    );
+    return { status: "ok", inputs };
+  } catch (e) {
+    return { status: "error", message: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 /**

@@ -13,6 +13,7 @@ export interface MetaAdAccount {
   name: string;
   currency: string | null;
   status: number | null; // account_status (1 = active, 2 = disabled, …)
+  disableReason: number | null; // disable_reason (0 = none; motivo cuando Meta la deshabilita)
 }
 
 export type MetaAdAccountsResult =
@@ -85,29 +86,131 @@ export async function listMetaAdAccounts(
   if (!token || !token.trim()) return { ok: false, error: "Falta el access token de Meta." };
   const base = (opts?.baseUrl ?? GRAPH_BASE).replace(/\/$/, "");
   const url = new URL(`${base}/me/adaccounts`);
-  url.searchParams.set("fields", "id,name,account_id,currency,account_status");
+  url.searchParams.set("fields", "id,name,account_id,currency,account_status,disable_reason");
   url.searchParams.set("limit", "200");
   url.searchParams.set("access_token", token.trim());
 
   const doFetch = opts?.fetchImpl ?? fetch;
-  let res: Response;
-  try {
-    res = await doFetch(url.toString(), { headers: { Accept: "application/json" } });
-  } catch (e: any) {
-    return { ok: false, error: e?.message ?? "error de red" };
+  const accounts: MetaAdAccount[] = [];
+  // Un token con más de 200 cuentas pagina: sin seguir `paging.next`, una
+  // cuenta guardada saldría «no accesible» sin serlo. Tope de 10 páginas.
+  let next: string | null = url.toString();
+  for (let page = 0; next && page < 10; page++) {
+    let res: Response;
+    try {
+      res = await doFetch(next, { headers: { Accept: "application/json" } });
+    } catch (e: any) {
+      return { ok: false, error: e?.message ?? "error de red" };
+    }
+    const json: any = await res.json().catch(() => null);
+    if (!res.ok || json?.error) {
+      return { ok: false, error: json?.error?.message ?? json?.error?.type ?? `HTTP ${res.status}` };
+    }
+    for (const a of json?.data ?? []) {
+      accounts.push({
+        id: String(a?.id ?? (a?.account_id ? `act_${a.account_id}` : "")),
+        accountId: String(a?.account_id ?? a?.id ?? "").replace(/^act_/, ""),
+        name: typeof a?.name === "string" && a.name ? a.name : String(a?.id ?? "Cuenta"),
+        currency: typeof a?.currency === "string" ? a.currency : null,
+        status: typeof a?.account_status === "number" ? a.account_status : null,
+        disableReason: typeof a?.disable_reason === "number" ? a.disable_reason : null,
+      });
+    }
+    const following: unknown = json?.paging?.next;
+    next = typeof following === "string" && following !== next ? following : null;
   }
-  const json: any = await res.json().catch(() => null);
-  if (!res.ok || json?.error) {
-    return { ok: false, error: json?.error?.message ?? json?.error?.type ?? `HTTP ${res.status}` };
-  }
-  const accounts: MetaAdAccount[] = (json?.data ?? []).map((a: any) => ({
-    id: String(a?.id ?? (a?.account_id ? `act_${a.account_id}` : "")),
-    accountId: String(a?.account_id ?? a?.id ?? "").replace(/^act_/, ""),
-    name: typeof a?.name === "string" && a.name ? a.name : String(a?.id ?? "Cuenta"),
-    currency: typeof a?.currency === "string" ? a.currency : null,
-    status: typeof a?.account_status === "number" ? a.account_status : null,
-  }));
   return { ok: true, accounts };
+}
+
+// ── Estado de cada cuenta (owner, 06-12-2026) ──────────────────────────────
+// `account_status` y `disable_reason` de la Marketing API, dichos en
+// castellano. Solo lectura: lo que Meta dice de la cuenta, no lo que gasta.
+
+export type MetaAccountTone = "ok" | "warn" | "crit" | "neutral";
+
+/** Los códigos de `account_status` de Meta (AdAccount). */
+const ACCOUNT_STATUS: Record<number, { label: string; tone: MetaAccountTone; detail?: string }> = {
+  1: { label: "Activa", tone: "ok" },
+  2: { label: "Deshabilitada", tone: "crit", detail: "Meta la deshabilitó: no entrega anuncios." },
+  3: { label: "Con saldo impago", tone: "crit", detail: "Meta frenó la entrega hasta que se pague lo que se debe." },
+  7: { label: "En revisión de riesgo", tone: "warn", detail: "Meta está revisando la cuenta; puede frenar la entrega." },
+  8: { label: "Pago por liquidar", tone: "warn", detail: "Hay un pago pendiente de liquidar." },
+  9: { label: "En periodo de gracia", tone: "warn", detail: "Falló un pago; Meta sigue entregando por unos días." },
+  100: { label: "Por cerrar", tone: "warn", detail: "La cuenta está en proceso de cierre." },
+  101: { label: "Cerrada", tone: "neutral", detail: "La cuenta está cerrada: no entrega anuncios." },
+  201: { label: "Activa", tone: "ok" },
+  202: { label: "Cerrada", tone: "neutral", detail: "La cuenta está cerrada: no entrega anuncios." },
+};
+
+/** Los códigos de `disable_reason` de Meta (AdAccount), con su nombre en la API. */
+const DISABLE_REASON: Record<number, { code: string; label: string }> = {
+  1: { code: "ADS_INTEGRITY_POLICY", label: "incumplir las políticas de publicidad" },
+  2: { code: "ADS_IP_REVIEW", label: "una revisión de propiedad intelectual" },
+  3: { code: "RISK_PAYMENT", label: "un riesgo en el método de pago" },
+  4: { code: "GRAY_ACCOUNT_SHUT_DOWN", label: "un cierre de Meta por actividad sospechosa" },
+  5: { code: "ADS_AFC_REVIEW", label: "una revisión de Meta" },
+  6: { code: "BUSINESS_INTEGRITY_RAR", label: "la integridad del negocio" },
+  7: { code: "PERMANENT_CLOSE", label: "un cierre permanente" },
+  8: { code: "UNUSED_RESELLER_ACCOUNT", label: "no usarse (cuenta de revendedor)" },
+  9: { code: "UNUSED_ACCOUNT", label: "no usarse" },
+  10: { code: "UMBRELLA_AD_ACCOUNT", label: "ser una cuenta paraguas" },
+  11: { code: "BUSINESS_MANAGER_INTEGRITY_POLICY", label: "las políticas del Business Manager" },
+  12: { code: "MISREPRESENTED_AD_ACCOUNT", label: "datos de la cuenta que no corresponden" },
+  13: { code: "AOAB_DESHARE_LEGAL_ENTITY", label: "dejar de compartirse la entidad legal" },
+  14: { code: "CTX_THREAD_REVIEW", label: "una revisión de Meta" },
+  15: { code: "COMPROMISED_AD_ACCOUNT", label: "estar comprometida (posible acceso indebido)" },
+};
+
+export interface MetaAccountStatusView {
+  label: string;
+  tone: MetaAccountTone;
+  /** Qué significa, y el motivo de Meta si la deshabilitó. */
+  detail: string | null;
+}
+
+/** El estado de una cuenta como lo lee el owner. Pure. */
+export function metaAccountStatusView(status: number | null, disableReason: number | null): MetaAccountStatusView {
+  if (status == null) return { label: "Sin estado", tone: "neutral", detail: "Meta no devolvió el estado de la cuenta." };
+  const known = ACCOUNT_STATUS[status];
+  const reason = disableReason ? DISABLE_REASON[disableReason] : undefined;
+  const why = disableReason
+    ? reason
+      ? `Motivo de Meta: ${reason.label} (${reason.code}).`
+      : `Motivo de Meta: código ${disableReason}.`
+    : null;
+  if (!known) return { label: `Estado ${status}`, tone: "neutral", detail: why ?? "Meta devolvió un estado que Kapta no conoce." };
+  const detail = [known.detail, why].filter(Boolean).join(" ") || null;
+  return { label: known.label, tone: known.tone, detail };
+}
+
+/** Una cuenta guardada de la tienda, con lo que Meta dice de ella ahora. */
+export interface StoreMetaAccountStatus {
+  id: string;
+  name: string;
+  currency: string | null;
+  /** false: el token de la tienda ya no ve la cuenta. */
+  accessible: boolean;
+  status: number | null;
+  disableReason: number | null;
+}
+
+/**
+ * Cruza las cuentas guardadas con las que el token ve (`listMetaAdAccounts`).
+ * Una guardada que el token no lista sale como no accesible, nunca como activa.
+ * Pure.
+ */
+export function storeMetaAccountStatuses(
+  saved: readonly StoreMetaAdAccount[],
+  listed: readonly MetaAdAccount[],
+): StoreMetaAccountStatus[] {
+  const byId = new Map(listed.map((account) => [account.id, account]));
+  return saved.map((s) => {
+    const id = s.id.startsWith("act_") ? s.id : `act_${s.id}`;
+    const account = byId.get(id);
+    return account
+      ? { id, name: account.name, currency: account.currency, accessible: true, status: account.status, disableReason: account.disableReason }
+      : { id, name: s.name || id, currency: null, accessible: false, status: null, disableReason: null };
+  });
 }
 
 /**
@@ -229,6 +332,48 @@ export async function probeMetaConnection(
     spendByCurrency,
     error: ok ? null : "Una o más cuentas no pudieron consultar Insights.",
   };
+}
+
+/** Lo que una cuenta entregó en el historial de Kapta (`meta_ad_insights_daily`). */
+export interface MetaAccountDelivery {
+  /** Gasto del rango en la moneda de la cuenta; null si mezcla monedas. */
+  spend: number | null;
+  currency: string | null;
+  /** El último día del rango con una fila de Meta (impresiones o gasto). */
+  lastDate: string | null;
+}
+
+/**
+ * Suma, por cuenta, las filas por anuncio de `meta_ad_performance`. Meta solo
+ * devuelve filas de los días con entrega, así que una cuenta sin filas no
+ * entregó nada en el rango. Las claves son el id sin «act_», como en Insights.
+ * Pure.
+ */
+export function summarizeAccountDelivery(
+  rows: readonly { account_id?: unknown; currency?: unknown; spend?: unknown; last_date?: unknown }[],
+): Map<string, MetaAccountDelivery> {
+  const out = new Map<string, MetaAccountDelivery & { currencies: Set<string>; total: number }>();
+  for (const row of rows) {
+    const id = typeof row.account_id === "string" ? row.account_id.replace(/^act_/, "") : "";
+    if (!id) continue;
+    const entry = out.get(id) ?? { spend: 0, currency: null, lastDate: null, currencies: new Set<string>(), total: 0 };
+    const spend = Number(row.spend);
+    entry.total += Number.isFinite(spend) ? spend : 0;
+    if (typeof row.currency === "string" && row.currency) entry.currencies.add(row.currency.toUpperCase());
+    const last = typeof row.last_date === "string" ? row.last_date.slice(0, 10) : null;
+    if (last && (!entry.lastDate || last > entry.lastDate)) entry.lastDate = last;
+    out.set(id, entry);
+  }
+  return new Map(
+    [...out.entries()].map(([id, e]) => [
+      id,
+      {
+        spend: e.currencies.size > 1 ? null : Math.round(e.total * 100) / 100,
+        currency: e.currencies.size === 1 ? [...e.currencies][0]! : null,
+        lastDate: e.lastDate,
+      },
+    ]),
+  );
 }
 
 /** A resolved Meta ad → the row shape stored in `meta_ads` (real names + status). */
