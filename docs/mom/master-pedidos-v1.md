@@ -6214,6 +6214,26 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     al fallo, como siempre, y también en sábado: puede saber algo que la regla
     no (habló con la clienta).
 
+- **«Usar esta ubicación»: la que propuso el agente de IA (owner, 06-12-2026;
+  §42.11).** Aliclik exige la coordenada y a Grupo GF van justo los pedidos que
+  no la tienen: de 207 pedidos que pasaron por «Alexis/Urpi → AUTOECOM», 134 no
+  tenían pin, y de 24 que la pasada tomó en Activo, 19 quedaron «Sin
+  ubicación». De esos 134, el agente tenía «Domicilio localizado» en 19 y «GPS
+  compartido por la clienta» en 12.
+  - **Qué se ve.** En la fila de «Reintentos Aliclik» de un pedido **sin
+    coordenada** con una sugerencia que se ofrece: «Sin ubicación. El agente
+    propone: domicilio localizado. Ver en Maps» y el botón **«Usar esta
+    ubicación»**.
+  - **Qué hace** (`applyAgentLocation`). Vuelve a leer la última nota de
+    ubicación del pedido (el punto nunca llega del navegador), lo guarda donde
+    lo deja «Corregir ubicación» (`order_geo_overrides`), deja en la Actividad
+    «Ubicación tomada de la que propuso el agente de IA (…), aceptada en
+    Reintentos Aliclik» y recalcula el Master. Pide `repro_lima.retries` o
+    `repro_lima.manage`. No crea la guía: después se aprueba como cualquier
+    otro, o lo toma la pasada automática si su variante está en Activo.
+  - **Los candados de siempre siguen.** Con el punto ya en el pedido, la
+    cotización de Aliclik lo contrasta con el distrito como a cualquier pin del
+    pedido: si no lo respalda, «Aprobar» lo dice y no crea.
 - **Con la guía que falló todavía abierta en Aliclik, el reintento espera
   (owner, 06-12-2026).** `aliclikAttemptStillOpen` (`lib/lima-retry-chain.ts`).
   - **Qué pasaba.** Desde el 02-12-2026 un «no contestó» de Aliclik que vuelve
@@ -10161,9 +10181,12 @@ la mitad de veces.
     `leads:delta` sigue: dice si cada recarga salió parcial o entera, y por qué.
   - Si la cola parcial difiere de la huella del servidor, el navegador pide una
     sola reconciliación de las altas y bajas por reparto o borrado. El servidor
-    relee los grupos de ids visibles que cambiaron. Si persiste la diferencia,
-    si la versión cambia durante la lectura o si difieren los conteos visibles,
-    el tablero vuelve a pedir la cola entera.
+    relee los grupos de ids visibles que cambiaron. Si una ficha cambia entre
+    la lectura de versiones y la de sus datos, el servidor repite la lectura
+    parcial una vez desde la base original con reparto y conteos actualizados.
+    Si las versiones vuelven a diferir, persiste la diferencia en la lista o
+    difieren los conteos visibles, el tablero pide la cola entera. La métrica
+    `leads:delta` marca ese reintento con `versionRetried` junto al resultado final.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y
@@ -30043,6 +30066,7 @@ Pruebas: `test/agent-connector.test.ts`, `test/store-policies.test.ts`,
 | Herramienta | Permiso del token | Permiso de quien lo conectó | Qué hace |
 | --- | --- | --- | --- |
 | `agregar_nota` | `pedidos.nota` | `master.edit` | Deja una nota en la Actividad del pedido, al momento: un comentario (`kind = comment`) de tipo «Agente de IA», con `source = agente_ia` y sin persona. La misma nota dos veces en el mismo pedido no se repite. Hasta 1000 caracteres. |
+| `proponer_ubicacion` | `pedidos.nota` | `master.edit` | Deja la ubicación que investigó como **dato** (clase, latitud y longitud, en `agent_actions.details.ubicacion`) y como la misma nota de siempre en la Actividad (§42.11, 06-12-2026). No cambia la ubicación del pedido ni crea guías. |
 | `enviar_whatsapp` | `whatsapp.enviar` | `master.edit` | Le escribe a la clienta del pedido por Kapso (`sendWhatsappText`, el envío de Leads), desde el número de su conversación más reciente. Hasta 1000 caracteres. Queda en la Actividad como «WhatsApp del agente de IA» (`kind = agent_whatsapp`). |
 | `crear_guia_aliclik` | `aliclik.crear_guia` | `aliclik.create_guide` | Crea la guía contra entrega por **el mismo camino que el botón y el envío programado** (`previewAliclikGuideFor`, `aliclikCreateGates`, `createAliclikGuideFor`), con el courier más barato que se puede agendar (`autoTransport`), sin persona y con origen `agente_ia`: «Guía de Aliclik creada por el agente de IA». |
 
@@ -30182,6 +30206,54 @@ Código: `lib/agent-tools.ts` (`listar_pedidos`, `agentChatbyState`) y
 `lib/chatby-autoconfirm.ts` (`chatbyConfirmButtonAt`). Pruebas:
 `test/agent-list-orders.test.ts`, `test/agent-connector.test.ts` y
 `test/agent-connector-mom.test.ts`.
+
+### 42.11 La ubicación que propone el agente (06-12-2026)
+
+**Por qué.** La rutina del agente revisa cada pedido y deja una nota
+«Ubicación (revisión dd-mm-aaaa): <clase>. Coordenadas: …». Al 06-12-2026 eran
+3.589 notas y nadie las usaba sin copiarlas a mano: las guías y los reintentos
+no leen notas. El owner preguntó «¿y el agente de Grok no nos pone el GPS
+correcto?», se midió, y dijo «esto bastaría», «ármalo así».
+
+**Qué tan exacto es.** Contra el pin real del pedido, en Lima, donde existen
+los dos y no son el mismo punto (06-12-2026): «Domicilio localizado» 77 de 90 a
+300 m o menos (mediana 24 m; 7 a más de 1 km); «GPS compartido por cliente» 46
+de 67 (20 a más de 1 km); «Referencia pública» 108 de 181 y «Calle/sector» 104
+de 189, con una de cada cuatro a más de 1 km. Ninguna clase llega al 90 % a
+300 m que Kapta le exige a un punto para usarlo sin persona (§9.5, «criterio
+B»). Otros 135 puntos eran idénticos al pin del pedido y no se contaron.
+
+**La regla** (`lib/agent-location.ts`).
+
+- **Clases:** `domicilio_localizado`, `gps_cliente`, `manzana`, `calle_sector`,
+  `referencia_publica` y `no_localizado`. **Solo las dos primeras se ofrecen**
+  como ubicación (`AGENT_LOCATION_USABLE`).
+- **Es una sugerencia, nunca automática.** No escribe la ubicación del pedido:
+  una persona mira el punto en Maps y lo acepta (§9.5, «Usar esta ubicación»).
+  La pasada automática de los reintentos no la usa.
+- **Manda la última nota de ubicación del pedido** (`agentLocationSuggestion`):
+  si la revisión más reciente dice «no localizado» o una clase que no se
+  ofrece, no hay sugerencia aunque una anterior dijera «domicilio».
+- **El punto tiene que estar en el Perú** (latitud −18,5 a 0; longitud −81,5 a
+  −68,5): fuera de eso es un error de tipeo y no hay punto.
+
+**`proponer_ubicacion`.** El agente entrega la clase, la latitud, la longitud,
+la fuente y lo que falta. Kapta guarda el dato en `agent_actions.details.ubicacion`
+y escribe la nota con el formato que ya usaba la rutina («Ubicación (revisión
+06-12-2026): domicilio localizado. Coordenadas: … Fuente: … No es confirmación
+del cliente.»), por el camino de `agregar_nota`: mismo permiso (`pedidos.nota`),
+mismos frenos, y no se repite la misma dos veces. Toda clase menos
+`no_localizado` exige el punto. **Sin migración:** la nota sigue siendo una
+acción `nota`.
+
+**Las notas anteriores** (escritas a mano por la rutina, sin dato) se leen del
+texto (`parseAgentLocationNote`): la clase, por cómo empieza la nota; el punto,
+el que sigue a «Coordenadas:» o, si no, el primero del texto.
+
+**Ajuste en la rutina de Grok (lo hace el owner):** «Cuando revises la ubicación
+de un pedido, déjala con `proponer_ubicacion` en vez de `agregar_nota`».
+
+Pruebas: `test/agent-location.test.ts`.
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 

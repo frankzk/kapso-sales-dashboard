@@ -23,6 +23,10 @@ import { env } from "@/lib/env";
 import { loadReproFacts, retryChainOf } from "@/lib/repro-lima-access";
 import { CHAIN_EVENT_KINDS } from "@/lib/lima-retry-chain";
 import { limaTodayKey } from "@/lib/shipments";
+import { AGENT_LOCATION_CLASS_INLINE } from "@/lib/agent-location";
+import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
+import { saveOrderCoordinate } from "@/lib/order-coordinate-save";
+import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import type { OrderMasterRow } from "@/lib/types";
 
 const PATHS = ["/dashboard/pedidos/repro-lima", "/dashboard/pedidos"];
@@ -128,6 +132,50 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
 }
 
 /** «A Repro Lima»: lo saca de la cadena, con motivo. La tienda lo atiende como siempre. */
+/**
+ * «Usar esta ubicación» (owner, 06-12-2026; MOM §9.5 y §42.11): guarda en el
+ * pedido el punto que propuso el agente de IA, donde lo deja «Corregir
+ * ubicación». El punto NO llega del navegador: se vuelve a leer la última nota
+ * de ubicación del pedido, y solo vale una clase que se ofrece. No crea la
+ * guía: después se aprueba como cualquier otro (o lo toma la pasada).
+ */
+export async function applyAgentLocation(orderId: string): Promise<RetryActionState> {
+  const who = await gate(false);
+  if ("error" in who) return { error: who.error };
+  const read = await readChain(orderId);
+  if ("error" in read) return { error: read.error };
+  const { row, admin } = read;
+  if (row.latitude != null && row.longitude != null) {
+    return { error: "Este pedido ya tiene ubicación. Recarga la lista.", done: true };
+  }
+  let suggestion;
+  try {
+    suggestion = (await loadAgentLocationSuggestions(admin, [orderId])).get(orderId) ?? null;
+  } catch {
+    return { error: "No se pudo leer la ubicación que propuso el agente. Intenta de nuevo." };
+  }
+  if (!suggestion) {
+    return { error: "El agente ya no propone una ubicación utilizable para este pedido. Recarga la lista.", done: true };
+  }
+  const saveError = await saveOrderCoordinate(admin, { orderId, storeId: row.store_id, userId: who.userId, lat: suggestion.lat, lng: suggestion.lng });
+  if (saveError) return { error: saveError };
+  const label = AGENT_LOCATION_CLASS_INLINE[suggestion.clase];
+  await admin.from("order_events").insert({
+    store_id: row.store_id,
+    order_id: orderId,
+    kind: "comment",
+    occurred_at: new Date().toISOString(),
+    actor: who.userId,
+    source: "manual",
+    comment_type: "ubicacion",
+    note: `Ubicación tomada de la que propuso el agente de IA (${label}), aceptada en Reintentos Aliclik. coordenadas: ${suggestion.lat}, ${suggestion.lng}`,
+    payload: { agent_location: { clase: suggestion.clase, at: suggestion.at } },
+  });
+  await recomputeOrderMasterSafe(admin, [orderId]);
+  for (const path of PATHS) revalidatePath(path);
+  return { notice: "Ubicación guardada. Ya se puede aprobar el reintento.", done: true };
+}
+
 export async function dismissAliclikRetry(orderId: string, reason: string): Promise<RetryActionState> {
   const why = reason.trim();
   if (why.length < 3) return { error: "Escribe por qué pasa a Repro Lima." };
