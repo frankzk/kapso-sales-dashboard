@@ -24,7 +24,8 @@ describe("Leads drawer performance paths", () => {
     const board = read("components", "leads.tsx");
     const drawer = read("components", "leads-drawer.tsx");
 
-    expect(board).toContain("if (update.refreshList) router.refresh()");
+    // Desde el 06-12-2026 la recarga tras un guardado es la de la cola (parcial cuando se puede).
+    expect(board).toContain("if (update.refreshList) refreshQueueRef.current()");
     expect(drawer).toContain('status: "sending"');
     expect(drawer).toContain("onSendSettled(localId, res.sentMessage ?? null)");
     expect(drawer).toContain('startUiMeasure("kapso:call-save")');

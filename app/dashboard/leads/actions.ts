@@ -639,6 +639,24 @@ export async function searchLeads(storeIds: StoreScope, query: string): Promise<
     .slice(0, 40);
 }
 
+/**
+ * Revalidar sin que la respuesta traiga la pantalla (06-12-2026). En Next 16,
+ * cualquier `revalidatePath` dentro de una acción —de la ruta que sea— hace
+ * que la respuesta traiga la página ENTERA en la que está la persona: en Leads,
+ * la cola de ~16.000 leads (2 a 11 s el 05-12). Quien llama estas acciones pide
+ * la cola por su cuenta al terminar (`refreshQueueRef` del tablero, parcial
+ * cuando se puede; `router.refresh()` en la venta por teléfono del Master), así
+ * que esa pantalla era una segunda carga entera. Los archivos por WhatsApp
+ * quedan como los mensajes y las plantillas, que ya lo hacían así: la fila se
+ * pone al día con el sondeo del tablero. Estas rutas no tienen caché del
+ * servidor; se revalidan igual, después de responder, por si algún día la tienen.
+ */
+function revalidateAfterResponse(...paths: string[]) {
+  after(() => {
+    for (const path of paths) revalidatePath(path);
+  });
+}
+
 type AuthorizedLeadContext = {
   userId: string;
   storeId: string;
@@ -1266,7 +1284,7 @@ export async function resolveHandoff(leadId: string): Promise<LeadActionState> {
   ]);
   if (leadRes.error) return { error: `No se pudo resolver: ${leadRes.error.message}` };
 
-  revalidatePath("/dashboard/leads");
+  revalidateAfterResponse("/dashboard/leads");
   return { notice: "Handoff resuelto ✓", leadPatch: patch };
 }
 
@@ -1321,7 +1339,7 @@ export async function confirmLeadWon(leadId: string): Promise<LeadActionState> {
     note: `Confirmado como ganado — ya tiene pedido${o.name ? ` (${o.name})` : ""}.`,
   });
 
-  revalidatePath("/dashboard/leads");
+  revalidateAfterResponse("/dashboard/leads");
   return { notice: `Marcado como ganado${o.name ? ` · ${o.name}` : ""}.`, leadPatch: patch };
 }
 
@@ -2261,7 +2279,7 @@ export async function sendLeadMedia(
   });
   await admin.from("leads").update({ last_interaction_at: new Date().toISOString() }).eq("id", leadId);
 
-  revalidatePath("/dashboard/leads");
+  revalidateAfterResponse("/dashboard/leads");
   return { notice: "Enviado por WhatsApp ✓" };
 }
 
@@ -3564,8 +3582,7 @@ async function registrarVentaGenerada(v: {
   const notice = `Pedido generado ✓ · ${currency} ${amount.toFixed(2)} (contraentrega)${confirmNote}${phoneNote}${pagoOnlineNote}`;
   const confirmationSent = confirmNote.toLowerCase().includes("enviada");
 
-  revalidatePath("/dashboard/leads");
-  revalidatePath("/dashboard");
+  revalidateAfterResponse("/dashboard/leads", "/dashboard");
   return {
     notice,
     generatedOrder: {
@@ -3818,7 +3835,7 @@ async function generateWooOrder(args: {
     if (adoptado) {
       const { data: venta } = await admin.from("order_sales").select("order_id").eq("order_id", internalOrderId).maybeSingle();
       if (venta) {
-        revalidatePath("/dashboard/leads");
+        revalidateAfterResponse("/dashboard/leads");
         return {
           notice: `Pedido ya generado ✓ · ${row.name}: este intento ya lo había creado en WooCommerce, no se creó otro.`,
           generatedOrder: {

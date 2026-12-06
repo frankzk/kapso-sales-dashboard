@@ -4,11 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   LEADS_DELTA_MODE,
   LEADS_FULL_REFRESH_MS,
+  LEADS_FULL_REFRESH_SPREAD_MS,
   buildLeadsDeltaState,
   canonicalJson,
   compareLeadsShadow,
   differingFields,
   hashValue,
+  leadsFullRefreshDue,
   mergeLeadsDelta,
   membershipBucket,
   queueDigest,
@@ -161,6 +163,7 @@ describe("la medición `leads:delta`", () => {
     });
     expect(ok).toMatchObject({ name: "leads:delta", deltaMode: "sombra", changed: 280, same: true, maps: "agentNames", compareMs: 31 });
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, deltaResult: "completa", deltaReason: "huella" })).toMatchObject({ deltaReason: "huella" });
+    expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 0, deltaMode: "activo", deltaResult: "completa", deltaReason: "periodica" })).toMatchObject({ deltaReason: "periodica" });
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, deltaReason: "otra" })).toBeNull();
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, fields: "name,51999888777" })).toBeNull();
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, fields: "Ana Pérez" })).toBeNull();
@@ -189,11 +192,66 @@ describe("lo que no puede cambiar sin querer", () => {
 
   it("solo en «activo» las recargas automáticas son parciales, y caen a la entera si algo no cuadra", () => {
     const board = readFileSync("components/leads.tsx", "utf8");
-    expect(board).toContain('if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base || Date.now() - base.fullAt >= LEADS_FULL_REFRESH_MS) {');
+    expect(board).toContain('if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base) {');
+    expect(board).toMatch(/if \(tabFullRefreshDue\(base\)\) \{\s+reportLeadsPeriodicRefresh\(\);\s+router\.refresh\(\);/);
     expect(board).toMatch(/if \(!outcome\.ok\) \{\s+router\.refresh\(\);/);
-    expect(board.match(/refreshQueueRef\.current\(\);/g)?.length).toBe(2);
     const client = readFileSync("lib/leads-delta-client.ts", "utf8");
     expect(client).toContain('if (!deltaMatches(rows, changes.digest)) {');
+  });
+
+  it("la entera de cada 30 minutos llega con el desfase de cada pestaña (06-12-2026)", () => {
+    expect(LEADS_FULL_REFRESH_SPREAD_MS).toBe(10 * 60_000);
+    const min = 60_000;
+    expect(leadsFullRefreshDue(0, 0, 30 * min)).toBe(true);
+    expect(leadsFullRefreshDue(0, 0, 30 * min - 1)).toBe(false);
+    expect(leadsFullRefreshDue(0, 1, 39 * min)).toBe(false);
+    expect(leadsFullRefreshDue(0, 1, 40 * min)).toBe(true);
+    expect(leadsFullRefreshDue(0, 0.5, 34 * min)).toBe(false);
+    expect(leadsFullRefreshDue(0, 0.5, 35 * min)).toBe(true);
+    // Un desfase fuera de rango no la adelanta ni la aplaza más de 10 minutos.
+    expect(leadsFullRefreshDue(0, -3, 30 * min)).toBe(true);
+    expect(leadsFullRefreshDue(0, 7, 40 * min)).toBe(true);
+    expect(leadsFullRefreshDue(0, Number.NaN, 30 * min)).toBe(true);
+    const client = readFileSync("lib/leads-delta-client.ts", "utf8");
+    expect(client).toContain('const TAB_FULL_REFRESH_SPREAD = typeof window === "undefined" ? 0 : Math.random();');
+  });
+
+  it("después de un guardado se recarga la cola, no la página entera (06-12-2026)", () => {
+    const board = readFileSync("components/leads.tsx", "utf8");
+    // El sondeo (2), «Marcar ganado» y otras con refreshList, el guardado sin
+    // datos (pedido, voz, Anura), la reasignación y el handoff resuelto.
+    expect(board.match(/refreshQueueRef\.current\(\);/g)?.length).toBe(6);
+    expect(board).toContain("if (update.refreshList) refreshQueueRef.current();");
+    expect(board).toContain("refreshQueueRef.current(); // reflect status/queue changes in the list + counts");
+    expect(board).toMatch(/await resolveHandoff\(lead\.id\);\s+refreshQueueRef\.current\(\);/);
+    expect(board).toMatch(/setReassignDone\(message\);\s+refreshQueueRef\.current\(\);/);
+    // Una recarga que sale después deja sin valor a la anterior.
+    expect(board).toContain("if (deltaBaseRef.current !== base || seq !== deltaSeqRef.current) return;");
+  });
+
+  it("las acciones que la gaveta usa no traen la pantalla en la respuesta (06-12-2026)", () => {
+    const actions = readFileSync("app/dashboard/leads/actions.ts", "utf8");
+    const body = (name: string) => {
+      const start = actions.indexOf(`export async function ${name}(`);
+      const end = actions.indexOf("\nexport async function ", start + 1);
+      return actions.slice(start, end === -1 ? undefined : end);
+    };
+    for (const name of ["resolveHandoff", "confirmLeadWon", "sendLeadMedia", "generateOrder"]) {
+      expect(body(name), name).not.toContain("revalidatePath(");
+    }
+    // Mensajes y plantillas ya revalidaban dentro de `after()`.
+    for (const name of ["sendLeadMessage", "sendLeadTemplate"]) {
+      const code = body(name);
+      const afterAt = code.indexOf("after(async () => {");
+      expect(afterAt, name).toBeGreaterThan(-1);
+      expect(code.indexOf("revalidatePath("), name).toBeGreaterThan(afterAt);
+      expect(code.match(/revalidatePath\(/g)?.length, name).toBe(1);
+    }
+    expect(body("resolveHandoff")).toContain('revalidateAfterResponse("/dashboard/leads");');
+    expect(body("confirmLeadWon")).toContain('revalidateAfterResponse("/dashboard/leads");');
+    expect(body("sendLeadMedia")).toContain('revalidateAfterResponse("/dashboard/leads");');
+    expect(body("generateOrder")).toContain('revalidateAfterResponse("/dashboard/leads", "/dashboard");');
+    expect(actions).toMatch(/function revalidateAfterResponse\(\.\.\.paths: string\[\]\) \{\s+after\(\(\) => \{\s+for \(const path of paths\) revalidatePath\(path\);/);
   });
 
   it("la cola trae la versión de cada lead y la página arma la huella solo en «Por llamar»", () => {
