@@ -14,6 +14,7 @@ import { Figure, FIGURE_FRAME, pctText } from "@/components/figures";
 import { CHANNEL_SHADE, SOURCE_SERIES } from "@/components/palette";
 import { StackedDailyBars, dayLabel } from "@/components/charts";
 import { IconChevronRight } from "@/components/icons";
+import type { EmailArrivalSummary } from "@/lib/email-arrival";
 
 // Ventas por fuente y canal de cierre, en el panel de Consolidado: el reparto
 // por canal en un marco de cifras, la tabla de fuentes que se abre para auditar
@@ -72,13 +73,17 @@ export function SalesAttributionModule({
   metaSpend,
   currency,
   timezone,
+  emailArrivals,
 }: {
   attribution: SalesAttribution;
   metaSpend: number | null;
   currency: string;
   timezone: string;
+  /** Las ventas web que llegaron por un correo (`emailArrivalSummary`); null o ausente = no se pudo leer, sin línea. */
+  emailArrivals?: EmailArrivalSummary | null;
 }) {
   const [open, setOpen] = useState<AttributionSource | null>(null);
+  const [openCampaign, setOpenCampaign] = useState<string | null>(null);
   const { sources, channels, total, halo, orders } = attribution;
   const trend = attributionDailyTrend(orders, timezone);
 
@@ -215,6 +220,97 @@ export function SalesAttributionModule({
           </table>
         </div>
       </section>
+
+      {/* Ventas web que llegaron por un correo (owner, 05-12-2026): aparte, no se suman a las del bot (MOM §17.4). */}
+      {emailArrivals && (
+        <section aria-labelledby="atrib-correo">
+          <h3 id="atrib-correo" className="text-sm font-semibold text-ink-900">
+            Ventas web que llegaron por un correo
+          </h3>
+          <p className="mt-0.5 text-[13px] text-ink-500">
+            Pedidos del formulario de la web cuyo enlace traía la marca de un correo de marketing (en su ficha, «Llegó por:
+            Correo»). No pasan por el bot: no se suman a la tabla de arriba.
+          </p>
+          {emailArrivals.orders === 0 ? (
+            <p className="mt-3 text-sm text-ink-600">Ningún pedido de la web llegó por un correo en el periodo.</p>
+          ) : (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[480px] text-sm">
+                <thead>
+                  <tr className="border-b border-line text-left text-xs font-semibold text-ink-600">
+                    <th scope="col" className="py-2 pr-3 font-semibold">Campaña</th>
+                    <th scope="col" className="px-3 py-2 text-right font-semibold">Pedidos</th>
+                    <th scope="col" className="py-2 pl-3 text-right font-semibold">Ingresos</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {emailArrivals.campaigns.map((c) => {
+                    const isOpen = openCampaign === c.campaign;
+                    return (
+                      <Fragment key={c.campaign}>
+                        <tr
+                          onClick={() => setOpenCampaign(isOpen ? null : c.campaign)}
+                          className={cn("cursor-pointer border-b border-line align-top transition-colors hover:bg-wash", isOpen && "bg-wash")}
+                        >
+                          <td className="py-2.5 pr-3">
+                            <button
+                              type="button"
+                              aria-expanded={isOpen}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenCampaign(isOpen ? null : c.campaign);
+                              }}
+                              className="inline-flex min-w-0 items-center gap-2 text-left font-medium text-ink-900"
+                            >
+                              <IconChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-ink-500 transition-transform", isOpen && "rotate-90")} />
+                              {c.campaign}
+                            </button>
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">{c.orders.toLocaleString("es-PE")}</td>
+                          <td className="py-2.5 pl-3 text-right font-semibold tabular-nums text-ink-900">{formatCurrency(c.revenue, currency)}</td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="border-b border-line bg-wash">
+                            <td colSpan={3} className="px-3 pb-3 pt-1">
+                              <div className="max-h-64 overflow-y-auto rounded-md bg-white ring-1 ring-line">
+                                <table className="w-full text-xs">
+                                  <thead className="sticky top-0 bg-white text-left text-ink-600 shadow-[inset_0_-1px_0_var(--color-line)]">
+                                    <tr>
+                                      <th scope="col" className="px-3 py-1.5 font-semibold">Pedido</th>
+                                      <th scope="col" className="px-3 py-1.5 font-semibold">Fecha</th>
+                                      <th scope="col" className="px-3 py-1.5 text-right font-semibold">Neto</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {c.list.map((o) => (
+                                      <tr key={o.id} className="border-t border-line">
+                                        <td className="px-3 py-1.5 font-medium text-ink-900">{o.name ?? "—"}</td>
+                                        <td className="px-3 py-1.5 tabular-nums text-ink-600">{o.createdAt ? dayLabel(o.createdAt.slice(0, 10)) : "—"}</td>
+                                        <td className="px-3 py-1.5 text-right tabular-nums text-ink-900">{formatCurrency(o.net, currency)}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="font-semibold text-ink-900">
+                    <td className="py-2.5 pr-3">Total</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{emailArrivals.orders.toLocaleString("es-PE")}</td>
+                    <td className="py-2.5 pl-3 text-right tabular-nums">{formatCurrency(emailArrivals.revenue, currency)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Winback halo — informational, not added to the winback bucket. */}
       {halo.orders > 0 && (

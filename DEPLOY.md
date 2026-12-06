@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 05-12-2026 · Consolidado: las ventas web que llegaron por un correo, aparte en «Fuente de las ventas del bot» (0367, MOM §17.4.2)
+
+**Migración `0367_email_arrival_orders.sql`: ya aplicada en producción (05-12-2026), antes del código.** Crea
+`order_arrival_is_email(raw)` (inmutable), el índice parcial `orders_email_arrival_idx` y la lectura
+`pedidos_llegados_por_correo(tiendas, desde, hasta)` con RLS. No escribe ni cambia pedidos; se puede correr otra vez. Sin
+ella, la sección no aparece y el resto del panel sigue igual.
+
+Los pedidos que la ficha muestra como «Llegó por: Correo» van en una sección aparte debajo de «Por fuente», por campaña y
+con su lista. No se suman a las ventas del bot. Del 20-11 al 05-12: 8 pedidos de Kenku, S/ 1.576.
+
 ### 05-12-2026 · La ficha dice «Entregado · por validar» cuando el motorizado ya reportó la entrega (sin migración, MOM §17.1.1)
 
 Daysi pasaba a «Entregado» a mano, uno por uno, los pedidos que el motorizado ya había reportado entregados (con foto y
