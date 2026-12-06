@@ -85,6 +85,26 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · Consolidado: «Gasto en Meta» y «CPA del periodo», y el estado de las cuentas de Meta en Ajustes (sin migración, MOM §17.7)
+
+Sin migración, sin variables y sin crons nuevos. Lee lo que ya está en producción: `meta_ad_performance`,
+`ventas_por_origen` (0268) y la última sincronización de Meta (05:15 de Lima).
+
+- **Cabecera de «Ventas del periodo»:** «Gasto en Meta» y «CPA del periodo». El gasto de todas las cuentas guardadas de
+  la tienda (las de dólares, a S/ 3.75) entre todos sus pedidos, solo hasta el último día con el gasto completo; cuando
+  corta, lo dice («hasta el 5 dic»). En el Consolidado, además, «Gasto Meta» y «CPA» por tienda.
+- **Ajustes › Meta Ads, «Estado de las cuentas»:** al abrir Ajustes se le pregunta a Meta, con el token de la tienda, el
+  estado de cada cuenta guardada, y se cruza con su gasto de 30 días. Solo lectura; no guarda nada.
+- Llega junto con los cambios de diseño de Leads y de los modales de guía, que son solo de apariencia.
+
+Verificar después de publicar:
+
+1. Kenku Perú, del 1 al 4 de diciembre: «CPA del periodo» cerca de S/ 37.5 (S/ 29.545 de gasto entre 787 pedidos, medido
+   el 06-12). Noviembre: cerca de S/ 28.4.
+2. Con «Hoy» elegido no hay CPA y la cifra dice por qué.
+3. Ajustes de Kenku Perú: salen las 11 cuentas, cada una con su estado y su gasto de 30 días, primero las que tienen un
+   problema. «Actualizar» vuelve a preguntar a Meta.
+
 ### 06-12-2026 · «Email marketing» como fuente del lead (0368, MOM §17.4.2)
 
 **Migración `0368_conversion_fuente_email.sql`: ya aplicada en producción (06-12-2026), antes del código.** Solo
