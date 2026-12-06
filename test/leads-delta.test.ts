@@ -84,13 +84,14 @@ describe("la mezcla", () => {
       socialPending: 0, routingLabel: null, routed: true,
       snapshot: { counts: { por_llamar: 1, sin_llamar: 0 }, signature: "nueva" },
     };
-    const read = vi.spyOn(reads, "loadLeadsQueueDelta").mockResolvedValueOnce(response)
+    const read = vi.spyOn(reads, "loadLeadsQueueDelta").mockResolvedValueOnce({ ...response, versionRetried: true })
       .mockResolvedValueOnce({ ...response, replacedBuckets: repaired ? [membershipBucket("b")] : [] });
     try {
       const result = await fetchLeadsDelta(["tienda"], { rows, state, fullAt: 17 });
       expect(read).toHaveBeenCalledTimes(2);
       expect(read.mock.calls[0]![1]).not.toHaveProperty("membership");
       expect(read.mock.calls[1]![1]).toMatchObject({ membership: queueMembership(rows), since: state.since });
+      expect(result.versionRetried).toBe(true);
       if (repaired) expect(result).toMatchObject({ ok: true, base: { rows: [rows[0]], fullAt: 17 } });
       else expect(result).toMatchObject({ ok: false, reason: "huella" });
       expect(rows).toHaveLength(2);
@@ -167,6 +168,9 @@ describe("la medición `leads:delta`", () => {
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, same: "si" })).toBeNull();
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, sameSnapshot: true, countFields: "handoff,yape" })).toMatchObject({ sameSnapshot: true, countFields: "handoff,yape" });
     expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, countFields: "cliente" })).toBeNull();
+    expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, deltaResult: "parcial", versionRetried: true }))
+      .toMatchObject({ deltaResult: "parcial", versionRetried: true });
+    expect(parseClientPerformanceMetric({ name: "leads:delta", durationMs: 1, versionRetried: "sí" })).toBeNull();
   });
 
   it("los nombres de columnas que no caben se cortan enteros", () => {

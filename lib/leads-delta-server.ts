@@ -66,6 +66,19 @@ export async function readLeadsQueueDelta(
   input: LeadsDeltaRequest,
   now: () => number = Date.now,
 ): Promise<LeadsDeltaResult<LeadRow[] | PackedRows>> {
+  const first = await readDeltaAttempt(scope, stores, input, now, false);
+  if (first.ok || first.reason !== "huella") return first;
+  const second = await readDeltaAttempt(scope, stores, input, now, true);
+  return { ...second, versionRetried: true };
+}
+
+async function readDeltaAttempt(
+  scope: StoreScope,
+  stores: ReadonlyArray<Pick<StoreSummary, "id" | "org_id">>,
+  input: LeadsDeltaRequest,
+  now: () => number,
+  retry: boolean,
+): Promise<LeadsDeltaResult<LeadRow[] | PackedRows>> {
   // Los catálogos que se comparan son solo de tiendas de la vista: la lectura de
   // catálogos usa el cliente de servicio.
   if (Object.keys(input.catalogs).some((id) => !scope.includes(id))) return { ok: false, reason: "alcance" };
@@ -83,7 +96,7 @@ export async function readLeadsQueueDelta(
   // sabía qué esperaba. Solo milisegundos y conteos.
   const load = pageLoadTimer("leads-parcial", { now });
   try {
-    const routingRead = getLeadRoutingScope(scope);
+    const routingRead = getLeadRoutingScope(scope, null, { fresh: retry });
     // Lo que no hace falta para saber QUÉ cambió (conteos, coberturas, redes y
     // el catálogo) empieza ya y se recoge al final: antes la segunda tanda de
     // lecturas lo esperaba entero.
@@ -152,6 +165,8 @@ export async function readLeadsQueueDelta(
     // cambió durante la segunda lectura, no combinar dos versiones en la ficha.
     const wideVersions = new Map(wideVisible.map((r) => [r.id, r.updated_at]));
     if (visible.some((r) => changedIds.has(r.id) && wideVersions.get(r.id) !== r.updated_at)) {
+      // Recoger la primera tanda antes de repetirla con versiones, reparto y conteos frescos.
+      await sideRead;
       throw new DeltaRefused("huella");
     }
     const decorated = withListaNegra(
@@ -209,7 +224,8 @@ export async function readLeadsQueueDelta(
   } catch (error) {
     const reason = error instanceof DeltaRefused ? error.reason : "lectura";
     // El motivo como conteo (`entera_catalogo: 1`…): la línea lleva solo números.
-    load.done({ [`entera_${reason}`]: 1 });
+    const outcome = reason === "huella" && !retry ? "reintentarVersion" : `entera_${reason}`;
+    load.done({ [outcome]: 1 });
     return { ok: false, reason };
   }
 }
