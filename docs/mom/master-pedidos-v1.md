@@ -6153,11 +6153,72 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
       el interruptor siga encendido (el panel dice «Está encendido, pero no se
       usa»). Cada cambio queda en `automation_switch_events`.
 
+- **Qué tan seguido se entrega cada reintento (owner, 06-12-2026).** La
+  bandeja tenía 86 pedidos y todos se veían igual; el owner pidió
+  clasificarlos «en base a la data y los éxitos en las entregas» para saber
+  cuáles se pueden reenviar sin persona.
+  - **Qué se cuenta** (`lib/lima-retry-history.ts`,
+    `lib/lima-retry-history-access.ts`). Por cada **variante** —el paso de la
+    cadena por el motivo del intento que falló, las doce del panel—, los
+    reintentos que ya salieron **por esta bandeja** en los últimos 90 días
+    (`lima_retry_approved`: «Aprobar» de una persona o la pasada automática),
+    según cómo terminó SU guía de Aliclik (la del código que guardó el hecho):
+    entregada, no entregada o todavía en camino. Un reintento que la tienda
+    acordó por teléfono no se cuenta: la clienta ya dijo que sí y no es
+    comparable con uno que sale sin llamar. Desde hoy «Aprobar» a mano también
+    guarda la variante en el hecho (`payload.variant`); en los anteriores se
+    deduce del transporte, de cuántos es la cadena y del texto del fallo
+    (`retryEventVariant`, `parseChainFailureText`).
+  - **Las clases** (`retryHistoryTier`). Con al menos **5 guías cerradas**:
+    **«Suele entregarse»** si se entregó el 30 % o más, **«Casi no se
+    entrega»** con menos del 15 % y **«A veces se entrega»** en medio. Con
+    menos de 5, **«Pocos datos»**. Las que siguen en camino no cuentan. No son
+    estados del pedido ni subetapas: son una lectura que cambia sola a medida
+    que salen más reintentos.
+  - **Dónde se ve.** Cada fila de «Reintentos Aliclik» lleva, junto a la
+    chapa del reintento, la clase y la cuenta («Suele entregarse · 3 de 8»;
+    la frase completa al pasar el mouse y para el lector de pantalla). Sobre la
+    lista, «Historial de entrega» filtra por clase, con su cifra; «Aprobar
+    todos los listos» aprueba solo lo que el filtro deja a la vista. Si el
+    historial no se pudo leer, la bandeja sigue igual, sin chapa ni filtro.
+  - **No decide nada.** No bloquea «Aprobar» ni cambia lo que hace la pasada
+    automática: qué variante corre sola lo enciende el owner en
+    Automatizaciones (§40).
+  - **Las cifras al 06-12-2026** (120 reintentos de la bandeja, del 03 al
+    26-11): AUTOECOM «no contestó» → ALIDRIVER 3 de 8; Alexis «no contesta» →
+    AUTOECOM 5 de 13; Alexis «otro» → AUTOECOM 3 de 9; Urpi «otro» → AUTOECOM 2
+    de 14; AUTOECOM «otro» (Aliclik lo reporta cancelado) → ALIDRIVER 3 de 68;
+    tercer intento «otro» → ALIDRIVER 0 de 7. De 259 primeros intentos de
+    AUTOECOM que terminaron «otro», 140 acabaron anulados y 11 entregados.
+- **Cuándo sale el automático: desde el tercer día y nunca en sábado (owner,
+  06-12-2026).** `retryAutoWait` (`lib/lima-retry-auto.ts`).
+  - **La regla.** La pasada automática —Activo, Simulación y «Simular
+    ahora»— toma un pedido desde el **tercer día de Lima después del intento
+    que falló** y **no crea reintentos en sábado**: lo que toca en sábado lo
+    toma el domingo (Aliclik fecha esa guía para el lunes, §9 «Aliclik en
+    Lima»). No hay un tope de días propio: lo pone la cadena (10 días desde el
+    primer intento).
+  - **Por qué.** De 271 segundos intentos por Aliclik en Lima entre septiembre
+    y noviembre de 2026, los que salieron un sábado casi no se entregaron (1
+    de 26; por AUTOECOM 1 de 13 contra 67 de 179 de lunes a viernes; por
+    ALIDRIVER 0 de 13). Y los que salieron a los 3 o 4 días del fallo se
+    entregaron más que los de 1 o 2 días (AUTOECOM: 28 de 54 contra 12 de 34;
+    ALIDRIVER: 4 de 23 contra 0 de 17); con 5 a 7 días, 22 de 69 y 2 de 32; con
+    8 o más, 6 de 35 y 1 de 7.
+  - **Qué pasa con el que espera.** No se cotiza ni se simula («Habría creado
+    la guía» solo sale de un pedido que Activo sí crearía hoy), no deja
+    renglón en `lima_retry_auto_log`, no cuenta para el tope y sigue en la
+    bandeja. «Simular ahora» los lista aparte, con el día en que la pasada los
+    tomaría («Falló hace 2 días: el automático lo toma el jue 05/11»).
+  - **«Aprobar» no espera.** Una persona puede aprobar desde el día siguiente
+    al fallo, como siempre, y también en sábado: puede saber algo que la regla
+    no (habló con la clienta).
+
 Pruebas: `test/lima-retry-chain.test.ts`, `test/lima-retry-auto.test.ts`,
 `test/lima-retry-approve.test.ts`, `test/lima-retry-geocode-actions.test.ts`,
 `test/lima-retry-location.test.ts`, `test/lima-retry-chatby-ask.test.ts`,
-`test/geocode-google.test.ts` y, para las compuertas compartidas,
-`test/aliclik-duplicate-create.test.ts`.
+`test/lima-retry-history.test.ts`, `test/geocode-google.test.ts` y, para las
+compuertas compartidas, `test/aliclik-duplicate-create.test.ts`.
 
 #### «Repro Lima» (fase 1, entrega 1a, 12-10-2026)
 
@@ -10061,6 +10122,11 @@ la mitad de veces.
     Encendida, el aviso de «Pago diferencia» del menú se refresca en Leads cada
     30 minutos en vez de cada 5, como en las demás pantallas. La línea
     `leads:delta` sigue: dice si cada recarga salió parcial o entera, y por qué.
+  - Si la cola parcial difiere de la huella del servidor, el navegador pide una
+    sola reconciliación de las altas y bajas por reparto o borrado. El servidor
+    relee los grupos de ids visibles que cambiaron. Si persiste la diferencia,
+    si la versión cambia durante la lectura o si difieren los conteos visibles,
+    el tablero vuelve a pedir la cola entera.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y
@@ -28885,7 +28951,9 @@ Vercel— y algunas no tenían interruptor.
 - **Qué lista** (`lib/automations-catalog.ts`):
   - **Reintentos Aliclik en Lima** (§9.5, entrega 3): la matriz de doce
     variantes con Apagado / Simulación / Activo, el tope diario, «Simular
-    ahora» y lo que hizo o habría hecho hoy y ayer.
+    ahora» y lo que hizo o habría hecho hoy y ayer. Simulación y Activo
+    esperan al tercer día desde el intento que falló y no corren en sábado
+    (06-12-2026, §9.5); «Simular ahora» lista aparte los que esperan su día.
   - **Ubicación por dirección (Google) de los reintentos** (§9.5, 05-11-2026;
     0308): el interruptor «Usar la ubicación por dirección (Google) si el
     pedido no tiene», el botón «Medir la ubicación por dirección en Lima» (solo

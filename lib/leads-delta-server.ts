@@ -31,6 +31,9 @@ import {
   LEADS_DELTA_MAX_AGE_MS,
   LEADS_DELTA_MAX_ROWS,
   LEADS_SIDE_MAP_NAMES,
+  changedMembershipBuckets,
+  membershipBucket,
+  queueMembership,
   hashValue,
   listaNegraHash,
   queueDigest,
@@ -47,7 +50,7 @@ import type { LeadRow, ListaNegraRowMark, StoreSummary } from "@/lib/types";
 
 /** Quién falla primero manda: el motivo viaja como código, nunca el error. */
 class DeltaRefused extends Error {
-  constructor(readonly reason: "lectura" | "lista_negra" | "tope" | "muchos" | "catalogo" | "columnas") {
+  constructor(readonly reason: "lectura" | "lista_negra" | "tope" | "muchos" | "catalogo" | "columnas" | "huella") {
     super(reason);
   }
 }
@@ -97,7 +100,9 @@ export async function readLeadsQueueDelta(
     catalogsRead.catch(() => undefined);
     const [versions, changedAny, routing] = await Promise.all([
       load.timed("versiones", getPorLlamarVersions(scope)),
-      load.timed("cambios", getLeadIdsChangedSince(scope, fromIso, LEADS_DELTA_MAX_ROWS)),
+      // Solo durante la reconciliación las bajas se identifican por grupo de ids.
+      input.membership ? { versions: new Map<string, string | null>(), over: false }
+        : load.timed("cambios", getLeadIdsChangedSince(scope, fromIso, LEADS_DELTA_MAX_ROWS)),
       load.timed("reparto", routingRead),
     ]);
     if (versions.failed) throw new DeltaRefused("lectura");
@@ -109,7 +114,10 @@ export async function readLeadsQueueDelta(
     if (!visible.every((r) => typeof r.updated_at === "string" && r.updated_at)) throw new DeltaRefused("columnas");
     const fromMs = sinceMs - LEADS_DELTA_MARGIN_MS;
     const changedIds = new Set<string>();
-    for (const r of visible) if (Date.parse(r.updated_at!) >= fromMs) changedIds.add(r.id);
+    const replaced = new Set(input.membership ? changedMembershipBuckets(input.membership, queueMembership(visible)) : []);
+    for (const r of visible) {
+      if (Date.parse(r.updated_at!) >= fromMs || (replaced.size > 0 && replaced.has(membershipBucket(r.id)))) changedIds.add(r.id);
+    }
     const visibleIds = new Set(visible.map((r) => r.id));
     for (const id of changedAny.versions.keys()) if (visibleIds.has(id)) changedIds.add(id);
     if (changedIds.size > LEADS_DELTA_MAX_ROWS) throw new DeltaRefused("muchos");
@@ -140,7 +148,12 @@ export async function readLeadsQueueDelta(
     // Solo los que siguen en la cola visible; los que salieron mientras se leía, fuera.
     const wideVisible = wide.filter((r) => visibleIds.has(r.id));
     if (!wideVisible.every((r) => typeof r.updated_at === "string" && r.updated_at)) throw new DeltaRefused("columnas");
-    const returned = new Set(wideVisible.map((r) => r.id));
+    // Los mapas y el reparto se leyeron con las versiones ligeras. Si la fila
+    // cambió durante la segunda lectura, no combinar dos versiones en la ficha.
+    const wideVersions = new Map(wideVisible.map((r) => [r.id, r.updated_at]));
+    if (visible.some((r) => changedIds.has(r.id) && wideVersions.get(r.id) !== r.updated_at)) {
+      throw new DeltaRefused("huella");
+    }
     const decorated = withListaNegra(
       await load.timed("productos", withProductOpeners(admin, wideVisible, { catalogs })),
       marks,
@@ -148,23 +161,13 @@ export async function readLeadsQueueDelta(
       (l) => l.phone,
     ) as LeadRow[];
 
-    // La cola final: la liviana, con la versión de los que se releyeron, sin los que salieron.
-    const final = new Map<string, string | null>();
-    for (const r of visible) final.set(r.id, r.updated_at);
-    for (const r of decorated) final.set(r.id, r.updated_at ?? null);
     const removed: Array<[string, string | null]> = [];
-    for (const id of changedIds) {
-      if (!returned.has(id)) {
-        final.delete(id);
-        removed.push([id, changedAny.versions.get(id) ?? null]);
-      }
-    }
-    for (const [id, version] of changedAny.versions) if (!final.has(id) && !changedIds.has(id)) removed.push([id, version]);
-    const digest = queueDigest([...final].map(([id, updated_at]) => ({ id, updated_at })));
+    for (const [id, version] of changedAny.versions) if (!visibleIds.has(id)) removed.push([id, version]);
+    const digest = queueDigest(visible);
 
     // La lista negra de toda la cola visible, por lead, como la marca la página.
     const listaNegra: Record<string, ListaNegraRowMark> = {};
-    for (const r of withListaNegra(visible.filter((v) => final.has(v.id)), marks, storeOrg, (l) => l.phone)) {
+    for (const r of withListaNegra(visible, marks, storeOrg, (l) => l.phone)) {
       if (r.lista_negra) listaNegra[r.id] = r.lista_negra as ListaNegraRowMark;
     }
 
@@ -185,7 +188,7 @@ export async function readLeadsQueueDelta(
       if (hashes[name] !== input.hashes[name]) changedMaps[name] = maps[name];
     }
     hashes.listaNegra = listaNegraHash(listaNegra);
-    load.done({ filas: final.size, cambiados: decorated.length, quitados: removed.length });
+    load.done({ filas: visible.length, cambiados: decorated.length, quitados: removed.length, tramosReemplazados: replaced.size });
 
     return {
       ok: true,
@@ -193,6 +196,7 @@ export async function readLeadsQueueDelta(
       digest,
       rows: packRows(decorated),
       removed,
+      ...(input.membership ? { replacedBuckets: [...replaced] } : {}),
       snapshot: { counts: { ...snapshot.counts }, signature: snapshot.signature },
       routingLabel: routing.enabled ? routingLabel(routing.blocks) : null,
       socialPending,

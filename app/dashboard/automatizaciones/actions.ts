@@ -400,6 +400,11 @@ export interface RetrySimulationResult extends AutomationActionResult {
     stopped: boolean;
     skipped: string | null;
     items: RetrySimulationItem[];
+    /**
+     * Los que ya se pueden aprobar a mano y la pasada automática todavía no
+     * toma: hoy es sábado o faltan días desde el fallo (`retryAutoWait`).
+     */
+    waiting: { orderId: string; orderName: string; variantLabel: string; modeLabel: string; detail: string }[];
   };
 }
 
@@ -412,7 +417,9 @@ export async function simulateRetriesNow(orgId: string): Promise<RetrySimulation
     const org = report.orgs.find((o) => o.orgId === orgId);
     const skipped = report.skipped ? String(report.skipped) : null;
     return {
-      notice: org?.items.length ? undefined : "Ningún pedido está listo para reintentar ahora.",
+      notice: org?.items.length ? undefined : org?.waiting.length
+        ? "Ningún pedido sale hoy por la pasada automática: los de abajo esperan su día."
+        : "Ningún pedido está listo para reintentar ahora.",
       simulation: {
         today: report.today,
         limaHour: report.limaHour,
@@ -433,6 +440,13 @@ export async function simulateRetriesNow(orgId: string): Promise<RetrySimulation
             detail: item.detail ?? null,
           };
         }),
+        waiting: (org?.waiting ?? []).map((w) => ({
+          orderId: w.orderId,
+          orderName: w.orderName ?? "Pedido",
+          variantLabel: retryVariantLabel(w.variant),
+          modeLabel: RETRY_MODE_LABEL[w.mode],
+          detail: w.detail,
+        })),
       },
     };
   } catch (error) {

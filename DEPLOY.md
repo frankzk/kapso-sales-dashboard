@@ -90,9 +90,8 @@ Verificar:
 Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.
 
 - **Después de un guardado** (pedido generado, «Marcar como ganado», handoff resuelto, reasignación, fin de una llamada
-  de Anura o del agente de voz) el
-  tablero recarga la cola como el sondeo: parcial en «Por llamar» cuando cuadra, entera si no, o en las otras vistas.
-  Antes, la entera.
+  de Anura o del agente de voz) el tablero recarga la cola como el sondeo: parcial en «Por llamar» cuando cuadra,
+  entera si no, o en las otras vistas. Antes, la entera.
 - **Una sola carga por acción.** En Next 16, cualquier `revalidatePath` dentro de una acción hace que su respuesta
   traiga la página entera; el tablero, además, la volvía a pedir. «Resolver handoff», «Marcar como ganado», «Generar
   pedido» y «enviar archivo por WhatsApp» revalidan ahora después de responder (`revalidateAfterResponse`), como ya lo
@@ -103,6 +102,37 @@ Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.
 Verificar en los logs de Vercel: menos líneas `POST /dashboard/leads` con `[leads] carga` (las acciones ya no traen la
 pantalla); más `leads:delta` parciales; las de `"deltaReason":"periodica"` repartidas en el tiempo, sin ráfagas.
 
+### 06-12-2026 · Reintentos Aliclik: el historial de cada variante y cuándo sale el automático (sin migración, MOM §9.5 y §40)
+
+El owner pidió clasificar los 86 reintentos de la bandeja «en base a la data y los éxitos en las entregas» y
+aprobó dos filtros para la pasada automática.
+
+- **La bandeja.** Cada fila de «Reintentos Aliclik» dice qué tan seguido se entregó un reintento igual (mismo paso
+  y motivo) de los que salieron por la bandeja en los últimos 90 días: «Suele entregarse · 3 de 8», «A veces se
+  entrega», «Casi no se entrega · 3 de 68» o «Pocos datos». Arriba, «Historial de entrega» filtra por clase y
+  «Aprobar todos los listos» aprueba solo lo filtrado. Son dos lecturas más al abrir Repro Lima (los hechos
+  `lima_retry_approved` por tienda y tipo, y las guías de Aliclik de esos pedidos).
+- **La pasada automática** (Activo, Simulación y «Simular ahora») ya no toma un pedido antes del tercer día desde
+  el intento que falló ni crea reintentos en sábado. «Aprobar» a mano no cambia.
+- **Desde este despliegue** «Aprobar» a mano guarda la variante en el hecho. Los hechos anteriores se leen igual.
+
+**Qué cambia al publicar, sin tocar nada:** las seis variantes «Alexis/Urpi → AUTOECOM» están hoy en Activo y las
+seis «AUTOECOM → ALIDRIVER» en Simulación. Las activas dejan de crear al día siguiente del fallo: esperan al
+tercer día. Ninguna variante cambia de posición con este despliegue.
+
+**Verificación:**
+
+1. Repro Lima › Reintentos Aliclik: cada fila con reintento lleva su chapa de historial y la fila «Historial de
+   entrega» suma, entre sus cuatro clases, el total de la bandeja.
+2. Elegir «Suele entregarse»: la lista y «Aprobar todos los listos (N)» muestran solo esa clase.
+3. Automatizaciones › Reintentos Aliclik › «Simular ahora» un día de semana: los pedidos que fallaron ayer o
+   anteayer salen en «esperan su día», no en la lista de arriba.
+4. El sábado, `lima_retry_auto_log` no recibe renglones nuevos (ni `activo` ni `simulacion`):
+   `select count(*) from lima_retry_auto_log where lima_day = '<sábado>';` da 0.
+
+**Pendiente del owner (no va en este despliegue):** la 0324 («Pedir la ubicación por WhatsApp», del 08-11-2026)
+no está aplicada en producción: `lima_retry_auto_settings` no tiene `chatby_ask_mode` y la fila del panel sale
+bloqueada.
 ### 05-12-2026 · Repro Lima: «listo para armar» en GF es Programados; «por llamar» es Nuevos (sin migración, MOM §9)
 
 Regla del owner con la pantalla de Preparación de GF Courier. Una primera salida con guía GF automática y día de salida
