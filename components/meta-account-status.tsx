@@ -41,6 +41,8 @@ function viewOf(account: AccountRow): MetaAccountStatusView {
 }
 
 function money(amount: number, currency: string): string {
+  // «US$», como en el resto del panel: Intl en es-PE escribe «USD 12,754».
+  if (currency.toUpperCase() === "USD") return `US$\u00a0${Math.round(amount).toLocaleString("es-PE")}`;
   try {
     return new Intl.NumberFormat("es-PE", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
   } catch {
@@ -98,7 +100,7 @@ export function MetaAccountStatusList({ storeId, savedKey }: { storeId: string; 
   return (
     <section aria-labelledby={`meta-estado-${storeId}`} aria-busy={pending}>
       <div className={cn(ROW, "flex flex-wrap items-start justify-between gap-3")}>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-64">
           <h4 id={`meta-estado-${storeId}`} className="text-sm font-semibold leading-5 text-ink-900">
             Estado de las cuentas
           </h4>
@@ -151,23 +153,24 @@ export function MetaAccountStatusList({ storeId, savedKey }: { storeId: string; 
             {rows.map(({ account, view }) => {
               const delivery = deliveryText(account);
               return (
-                <li key={account.id} className="flex items-start justify-between gap-3 px-4 py-3 sm:px-5">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium leading-5 text-ink-900">{account.name}</p>
-                    <p className="text-[13px] leading-5 tabular-nums text-ink-500">
+                <li key={account.id} className="px-4 py-3 sm:px-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="min-w-0 truncate text-sm font-medium leading-5 text-ink-900">{account.name}</p>
+                    <Badge tone={view.tone} className="shrink-0">
+                      {view.label}
+                    </Badge>
+                  </div>
+                  {/* En el teléfono, el id y la entrega van uno bajo el otro:
+                      lado a lado se pisaban a 390 px (06-12-2026). */}
+                  <div className="mt-0.5 flex flex-col gap-x-4 sm:flex-row sm:items-baseline sm:justify-between">
+                    <p className="min-w-0 truncate text-[13px] leading-5 tabular-nums text-ink-500">
                       {account.id}
                       {account.currency ? ` · ${account.currency}` : ""}
                     </p>
-                    {view.tone !== "ok" && view.detail && (
-                      <p className={cn("mt-0.5 text-pretty text-[13px] leading-5", DETAIL_TEXT[view.tone])}>{view.detail}</p>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1 text-right">
-                    <Badge tone={view.tone}>{view.label}</Badge>
                     {delivery && (
                       <p
                         className={cn(
-                          "max-w-56 text-[13px] leading-5 tabular-nums",
+                          "text-[13px] leading-5 tabular-nums sm:shrink-0 sm:whitespace-nowrap sm:text-right",
                           account.delivery?.lastDate ? "text-ink-700" : "font-medium text-warn-fg",
                         )}
                       >
@@ -175,6 +178,9 @@ export function MetaAccountStatusList({ storeId, savedKey }: { storeId: string; 
                       </p>
                     )}
                   </div>
+                  {view.tone !== "ok" && view.detail && (
+                    <p className={cn("mt-1 text-pretty text-[13px] leading-5", DETAIL_TEXT[view.tone])}>{view.detail}</p>
+                  )}
                 </li>
               );
             })}
