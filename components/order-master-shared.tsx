@@ -124,6 +124,7 @@ import {
   operationalStatusesFor,
   type GeneralStatus,
 } from "@/lib/order-status";
+import { RIDER_DELIVERED_HINT, RIDER_DELIVERED_LABEL } from "@/lib/lima-delivery";
 import {
   MACRO_SUBSTAGES_BY_STAGE,
   macroStageLabel,
@@ -467,16 +468,21 @@ export function ManualOutputCancelButton({
   );
 }
 
-export function StatusBadge({ status, locked }: { status: string; locked?: boolean }) {
+/**
+ * La chapa del estado general. Con `riderDelivered` (`limaRiderDelivered`: el motorizado reportó la entrega y falta
+ * validar el cierre) dice «Entregado · por validar» en vez de «En proceso» (owner, 05-12-2026): es solo la etiqueta,
+ * el estado no cambia.
+ */
+export function StatusBadge({ status, locked, riderDelivered }: { status: string; locked?: boolean; riderDelivered?: boolean }) {
   return (
     <span
       className={cn(
         "inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-xs font-medium leading-none",
-        STATUS_TONE[status] ?? "bg-line text-ink-600",
+        riderDelivered ? "bg-ok-bg text-ok-fg ring-1 ring-inset ring-ok-fg/25" : STATUS_TONE[status] ?? "bg-line text-ink-600",
       )}
-      title={locked ? "Estado fijado manualmente: el recálculo automático no lo pisa" : undefined}
+      title={riderDelivered ? RIDER_DELIVERED_HINT : locked ? "Estado fijado manualmente: el recálculo automático no lo pisa" : undefined}
     >
-      {generalLabel(status)}
+      {riderDelivered ? RIDER_DELIVERED_LABEL : generalLabel(status)}
       {locked && (
         <>
           <IconLock aria-hidden className="size-3" strokeWidth={2.2} />

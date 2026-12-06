@@ -222,6 +222,7 @@ import {
   shipmentStateLabel,
   type GeneralStatus,
 } from "@/lib/order-status";
+import { limaRiderDelivered } from "@/lib/lima-delivery";
 import {
   MACRO_SUBSTAGES_BY_STAGE,
   classifyOperation,
@@ -1627,7 +1628,11 @@ export function OrderDrawer({
                   </a>
                 )}
                 {detail && (
-                  <StatusBadge status={detail.row.general_status} locked={detail.row.status_locked} />
+                  <StatusBadge
+                    status={detail.row.general_status}
+                    locked={detail.row.status_locked}
+                    riderDelivered={limaRiderDelivered({ generalStatus: detail.row.general_status, stage: detail.row.macro_stage ?? null, substage: detail.row.macro_substage ?? null })}
+                  />
                 )}
                 {detail && (
                   <span className="text-sm font-semibold tabular-nums text-ink-900">

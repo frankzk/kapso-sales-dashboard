@@ -68,6 +68,16 @@ export function limaRiderDelivered(facts: Pick<LimaOrderFacts, "generalStatus" |
 }
 
 /**
+ * Cómo se muestra ese pedido en la ficha (owner, 05-12-2026: «esos pedidos se muestran como "Entregado · por validar"
+ * en vez de "En proceso"»). Daysi los estaba pasando a «Entregado» a mano, uno por uno: 2.248 pedidos de Lima de
+ * septiembre a noviembre tenían la entrega reportada por el motorizado y el cierre sin validar. Solo cambia la
+ * etiqueta: el estado general sigue «en proceso» y la validación del cierre sigue pendiente.
+ */
+export const RIDER_DELIVERED_LABEL = "Entregado · por validar";
+export const RIDER_DELIVERED_HINT =
+  "El motorizado reportó la entrega y falta validar el cierre (el cobro). El estado general sigue «En proceso» hasta entonces.";
+
+/**
  * Qué registro dice que se entregó, o null si ninguno. La salida entregada va
  * primero (es lo que el indicador contó siempre); después el reporte del
  * motorizado y, si no, el estado del Master (entregado, o con `delivered_at`).

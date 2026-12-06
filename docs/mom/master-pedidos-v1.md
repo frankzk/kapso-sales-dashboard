@@ -16207,6 +16207,20 @@ Solo cambia cómo se **lee**: nada se liquida, se cierra ni se corrige desde el
 indicador. Las entregas que reportó el motorizado siguen esperando su
 validación de cierre, y esa cola sigue siendo trabajo pendiente.
 
+**En la ficha: «Entregado · por validar» (owner, 05-12-2026).** Daysi reportó
+#KP139357: Yhoni lo entregó el 07/10 con Yape, foto y comprobante, y la ficha
+seguía «En proceso». Los estaba pasando a «Entregado» a mano, uno por uno. Ese
+día había 2.248 pedidos de Lima así (septiembre 105, octubre 1.228, noviembre
+915; unos S/ 397 mil): con el reporte del motorizado y el cierre de la ruta sin
+validar. El owner eligió cambiar solo cómo se ve: con esa misma regla
+(`limaRiderDelivered`: estado general abierto y Por cerrar › «Validación de
+cierre pendiente») la chapa del estado en la ficha del pedido dice **«Entregado
+· por validar»** en verde, y al pasar el cursor explica que falta validar el
+cierre (el cobro). No cambia el estado general (sigue `en_proceso`), ni el
+filtro «Estado» del Master, ni el Excel, ni la cola de validación. No hace falta
+fijar el estado a mano para que se lea como entregado. Prueba:
+`test/rider-delivered-badge.test.ts`.
+
 **La cohorte no cambia.** Sigue siendo «pedidos de Lima con al menos una salida
 despachada en la ventana» (§17.1), deduplicada por pedido: en pantalla, los
 **despachados**. Incluye los pedidos que se armaron («listo despacho») y se

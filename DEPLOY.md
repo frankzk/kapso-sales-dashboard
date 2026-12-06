@@ -85,6 +85,14 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 05-12-2026 · La ficha dice «Entregado · por validar» cuando el motorizado ya reportó la entrega (sin migración, MOM §17.1.1)
+
+Daysi pasaba a «Entregado» a mano, uno por uno, los pedidos que el motorizado ya había reportado entregados (con foto y
+cobro) y cuya ruta nadie validó: la ficha decía «En proceso». Eran 2.248 pedidos de Lima de septiembre a noviembre. Ahora
+la chapa del estado en la ficha dice «Entregado · por validar» con la misma regla del indicador «Entrega Lima»
+(`limaRiderDelivered`). Solo cambia la etiqueta: el estado general, el filtro «Estado», el Excel y la cola de validación
+del cierre siguen igual.
+
 ### 06-12-2026 · Leads: la copia del catálogo de productos, compartida entre servidores (0366, MOM «La copia del catálogo es la misma para todos los servidores»)
 
 **Migración `0366_lead_catalog_snapshots.sql`: aplicar a mano en Supabase.** Da igual antes o después del código: sin
