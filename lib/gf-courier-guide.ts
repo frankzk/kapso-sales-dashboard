@@ -27,7 +27,7 @@ import { gfCourier, gfIdempotencyKey, type GfOrder } from "@/lib/gf-courier";
 import { gfSkuNotFound, gfSkuUploadItem } from "@/lib/gf-courier-catalog";
 import { uploadGfSku } from "@/lib/gf-catalog-upload-server";
 import { gfCancelBlockedByRider, gfDateBoxText, liveGfGuides } from "@/lib/gf-courier-status";
-import { buildGfOrderInput, gfGuideConfirmed, gfNotesInSync, gfOrderNote } from "@/lib/gf-courier-order";
+import { buildGfOrderInput, gfGuideConfirmed, gfNextDayNote, gfNotesInSync, gfOrderNote, gfRequestedDay } from "@/lib/gf-courier-order";
 import { isWebPrepaid } from "@/lib/order-paid";
 import { applyGfSnapshot, GF_COURIER, GF_CREATED_VIA } from "@/lib/gf-courier-track";
 import { gfCancelRequestedText } from "@/lib/gf-courier-status";
@@ -39,7 +39,9 @@ import { courierUbigeo } from "@/lib/woo-territorio";
 import { CUSTOMER_PAYMENT_KINDS } from "@/lib/pending-voucher";
 
 export type GfGuideResult =
-  | { ok: true; trackingId: string; shippingCost: number; estimatedDeliveryDate: string; adopted: boolean }
+  | { ok: true; trackingId: string; shippingCost: number; estimatedDeliveryDate: string; adopted: boolean;
+      /** GF la dejó para otro día porque hoy ya no sale (pasó su corte, o es domingo): lo dice el aviso (#KP211416). */
+      nextDayNote?: string | null }
   | { ok: false; pending?: boolean; error: string; allowed?: unknown[] };
 
 export async function loadGfStore(admin: SupabaseClient, storeId: string) {
@@ -109,13 +111,17 @@ export async function createGfGuideFor(
     quantity: Number(l.quantity), price: Number(l.price) }));
   const day = scheduledFor ?? (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
     ?? await reproAgreedGfDay(admin, orderId);
+  // Hoy no se le pide a GF: decide su corte, y pasado el corte la guía sale el siguiente día de reparto (#KP211416).
+  const today = limaTodayKey();
+  const asked = gfRequestedDay(day, today);
   const built = buildGfOrderInput({
     externalId, customerName: row.customer_name, customerPhone: row.customer_phone, district: row.district,
     ubigeo: courierUbigeo(order.data.raw, { region: row.region, province: row.province, district: row.district }), address: row.address, reference: row.reference,
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
-    scheduledFor: day,
-    // «Confirmado» en GF: la creó una persona o tiene un día acordado (owner, 20-11-2026).
+    scheduledFor: asked,
+    // «Confirmado» en GF: la creó una persona o tiene un día acordado (owner, 20-11-2026). Cuenta el día que tocaba,
+    // aunque sea hoy y no se le pida a GF.
     confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day }),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).
     observations: gfOrderNote(order.data.raw),
@@ -193,7 +199,8 @@ export async function createGfGuideFor(
       ...(uploadedSkus.length ? { gf_catalog_uploaded: uploadedSkus } : {}) },
   });
   await recomputeOrderMasterSafe(admin, [orderId]);
-  return { ok: true, trackingId: gf.tracking_id, shippingCost: gf.shipping_cost, estimatedDeliveryDate: gf.estimated_delivery_date, adopted };
+  return { ok: true, trackingId: gf.tracking_id, shippingCost: gf.shipping_cost, estimatedDeliveryDate: gf.estimated_delivery_date, adopted,
+    nextDayNote: adopted ? null : gfNextDayNote({ asked, estimated: gf.estimated_delivery_date, today }) };
 }
 
 /**

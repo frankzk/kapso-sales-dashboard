@@ -116,6 +116,26 @@ tercer día. Ninguna variante cambia de posición con este despliegue.
 **Pendiente del owner (no va en este despliegue):** la 0324 («Pedir la ubicación por WhatsApp», del 08-11-2026)
 no está aplicada en producción: `lima_retry_auto_settings` no tiene `chatby_ask_mode` y la fila del panel sale
 bloqueada.
+### 05-12-2026 · Repro Lima: «listo para armar» en GF es Programados; «por llamar» es Nuevos (sin migración, MOM §9)
+
+Regla del owner con la pantalla de Preparación de GF Courier. Una primera salida con guía GF automática y día de salida
+pasa a **Programados** cuando GF la reporta lista para armar («por preparar»), en preparación o armada; queda en **Nuevos**
+solo mientras GF la tenga «por llamar» (`CREATED:TO_CALL`, «En GF: por llamar») o no reporte su etapa. Sustituye la regla
+del 18-11 («la guía automática no lo saca de Nuevos»).
+
+**Necesita GF Courier con «por llamar» en el estado (gf-courier, PR #270), publicado antes.** Sin él, GF dice «por
+preparar» para las dos listas y todo iría a Programados. Kapta toma el estado nuevo en la pasada de `gf-reconcile` (cada
+20 minutos) y en los avisos.
+
+### 05-12-2026 · Repro Lima: la guía que GF reporta asignada sale de Nuevos, y el total va en la barra (sin migración, MOM §9 «Asignado hoy»)
+
+- **Asignadas sin aviso.** GF Courier no manda avisos a Kapta desde el 03-12 a las 10:39 am (su proceso de avisos se
+  corta por tiempo; se arregla en GF Courier). Sin el aviso Kapta no sabía el motorizado y 39 guías ya asignadas seguían
+  en Nuevos. Ahora basta el estado que GF reporta («asignado · falta cotejo de oficina», «falta que el motorizado lo
+  reciba»): con día de hoy van a Con el courier · Asignado hoy (sin nombre); con otro día, a Programados. Lo que GF
+  todavía no asigna («por preparar», «por asignar») sigue en Nuevos.
+- **El total.** El botón «N pedidos de Lima por entregar» pasa a la derecha de la barra del flujo y el aviso del corte,
+  junto al título. Una fila menos.
 
 ### 04-12-2026 · Consolidado: «Productos» muestra en grande el total de unidades vendidas (sin migración, MOM §17.4.1)
 

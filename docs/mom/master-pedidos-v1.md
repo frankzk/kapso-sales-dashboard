@@ -7000,7 +7000,10 @@ ubicación sigue en el detalle.
   motorizado asignado y una fecha pendiente de salida, pertenece a
   **Programados**, aunque no haya llamadas y aún esté en la empresa esperando
   cotejo de oficina. Sin esa combinación, la guía automática por sí sola sigue
-  admitiéndose en Nuevos. Una sugerencia de motorizado no es una asignación,
+  admitiéndose en Nuevos. **Regla vigente (owner, 05-12-2026, ver «Listo para
+  armar es Programados; por llamar es Nuevos»):** ya no hace falta el
+  motorizado. Con día de salida, la guía automática queda en Nuevos solo
+  mientras GF la tenga «por llamar» o no reporte su etapa. Una sugerencia de motorizado no es una asignación,
   y una asignación sin día no inventa una programación.
   Esta asignación no prueba recojo ni salida física y no cambia la custodia.
   Se comprueba el origen
@@ -7947,6 +7950,61 @@ el courier» → «sí, hazlo así». Reemplaza, para la ruta de hoy, la regla d
   `MOM_RESOLUTION_VERSION`. Pruebas: `test/repro-lima-asignado-hoy.test.ts`,
   `test/lima-daysi.test.ts`, `test/lima-block-details.test.ts` y
   `test/lima-rider-suggest.test.ts`.
+
+**La guía que GF reporta asignada, aunque no llegue el aviso (owner, 05-12-2026).**
+«Estos dos que tienen 32 y 31 pedidos, ¿no deberían estar en Programados?… este
+también de 3 debería estar entre programado y con el courier, pero no en
+nuevos». Ese día 39 guías GF automáticas estaban en Nuevos con el reporte «En GF:
+asignado · falta cotejo de oficina» o «falta que el motorizado lo reciba». La
+regla del 19-11 y la del 27-11 ya las sacaban de Nuevos, pero dependían del aviso
+de GF con el nombre del motorizado, y GF Courier no publicaba avisos desde el
+03-12 a las 10:39 am (su proceso de avisos se cortaba por tiempo en cada pasada;
+el arreglo es de GF Courier). Kapta sí seguía leyendo el estado de cada guía en
+`gf-reconcile`.
+- **La regla.** Si GF reporta la guía viva asignada o cotejada
+  (`reported_status` = `READY_FOR_PICKUP:AWAITING_OFFICE_CHECK` o
+  `READY_FOR_PICKUP:AWAITING_RIDER`, `gfReportsAssigned`), cuenta como asignada
+  aunque Kapta no sepa el motorizado: con el día de la guía hoy va a **Con el
+  courier · Asignado hoy** (la fila dice «Hoy · Asignado», sin nombre); con otro
+  día, a **Programados**. Ya no queda en Nuevos.
+- **Manda el aviso** cuando trae una ruta de hoy en adelante (su motorizado y su
+  día). Un aviso de una ruta que ya pasó no tapa lo que GF reporta hoy.
+- Sin el aviso, el filtro «Motorizado» no encuentra esas filas por nombre.
+- Prueba: `test/repro-lima-asignado-hoy.test.ts`.
+
+**Listo para armar es Programados; por llamar es Nuevos (owner, 05-12-2026).**
+Con la pantalla «Preparación de pedidos» de GF Courier a la vista: «ya cuando
+pasan a "En preparación" en GF pasan a programados. Pero dentro de "por
+preparar", en la subsección de "listos para armar" ya sería en programados,
+pero en "por llamar" sería en "nuevos"». Sustituye la corrección del 18-11-2026
+(«la guía GF creada automáticamente no lo saca de Nuevos»).
+- **La regla.** Una primera salida con guía GF automática y día de salida:
+  - **Programados** si GF la reporta lista para armar (`CREATED:TO_PREPARE`), en
+    preparación (`CREATED:PREPARING`) o armada sin salir (`READY_FOR_PICKUP` y
+    sus etapas: guía impresa, por asignar). Asignada para otro día, también;
+    asignada para la ruta de hoy, Con el courier · Asignado hoy, como antes.
+  - **Nuevos** si GF la tiene «por llamar» (`CREATED:TO_CALL`) o todavía no
+    reporta su etapa: no se supone.
+  `gfReportsScheduled` en `lib/repro-lima-blocks.ts`.
+- **Qué es «por llamar» en GF.** La lista «Por llamar» de su Preparación: el
+  pedido sin confirmar en la zona de un motorizado que sale solo con
+  confirmados. GF no lo arma hasta que la clienta confirme. Desde el 05-12-2026
+  GF lo dice en el estado de la guía (`CREATED:TO_CALL`, «En GF: por llamar»);
+  al confirmar vuelve a «por preparar» y avisa a Kapta.
+- **Lo que no cambia.** Sin día de salida no hay programación: sigue en Nuevos ·
+  Sin día. Con llamadas de gestión, acuerdo, guía manual o guía de otro courier
+  ya salía de Nuevos. La novedad, «Llamar después» y «Por cerrar» siguen
+  mandando. Es una etiqueta de pantalla: no cambia la macroetapa ni
+  `MOM_RESOLUTION_VERSION`.
+- Pruebas: `test/repro-lima-asignado-hoy.test.ts` y `test/lima-daysi.test.ts`.
+
+**El total, a la derecha de la barra del flujo (owner, 05-12-2026).** «Puedes
+poner el botón que dice pedidos de Lima por entregar ahí a la derecha, donde dice
+1135 pedidos… para ir reduciendo el espacio». El botón «N pedidos de Lima por
+entregar» (que también es «Todos») reemplaza al «= N pedidos» del final de la
+barra, dentro del bloque de los ocho pasos, y el aviso del corte pasa junto al
+título «Repro Lima». La fila que ocupaban los dos desaparece. No cambia ninguna
+cuenta. Prueba: `test/repro-lima-blocks.test.ts`.
 
 **Lo que no hace.** No crea la guía de otro courier (Aliclik, Swayp y Axel siguen
 por la Mesa de ruta). No anula una guía asignada a un motorizado. No pide el
@@ -22138,6 +22196,23 @@ guía automática— usa el **día del acuerdo** del caso abierto de Repro Lima 
 de reparto. Orden: el día pedido explícitamente; si no, la salida programada vigente; si no, el acuerdo abierto con
 GF Courier cuyo día no pasó; si no, el día que decida GF.
 
+**Hoy no se le pide a GF: decide su corte (owner, 05-12-2026, #KP211416: «entiendo que pasó la hora, pero igual se
+debería de crear para la siguiente fecha disponible. Ya, luego si lo quiero sacar hoy, dentro de GF lo jalo a hoy»).**
+Si el día que toca según ese orden es **hoy** (Lima), Kapta crea la guía **sin `scheduled_date`** (`gfRequestedDay`,
+`lib/gf-courier-order.ts`). GF la deja para hoy si llega antes de su corte; si llega después, para el siguiente día de
+reparto (de lunes a sábado; el domingo, el lunes). Antes Kapta pedía hoy y, pasado el corte, GF respondía
+`CUTOFF_EXCEEDED` («Pasó el corte de hoy; solicita otra fecha o coordina una excepción con Despacho.»): la Mesa de ruta,
+la guía automática y Repro Lima se quedaban sin guía. Reglas:
+- Un día que viene se sigue pidiendo tal cual; un día que ya pasó, tampoco se pide.
+- La guía nace «Confirmada» igual que antes: `gfGuideConfirmed` mira el día que tocaba, aunque sea hoy y no se pida.
+- Si GF la dejó para otro día, el aviso de la Mesa de ruta lo dice (`gfNextDayNote`): «Pasó el corte de hoy en GF: sale
+  el lun 07/12. Si tiene que salir hoy, pásala a hoy desde GF (Cambiar fecha).» El domingo: «GF no reparte los
+  domingos: sale el lun 07/12.»
+- Sacarla hoy es de GF: en su «Cambiar fecha», pasar un pedido a hoy fuera del corte lo hace un administrador
+  (`SAME_DAY_ADMIN_ONLY`). Kapta recibe el cambio de fecha como cualquier otro.
+- Sin `scheduled_date`, la Agenda de Repro Lima lee el día que GF devolvió (`estimated_delivery_date`, `gfGuideDay`).
+- La simulación de GF Courier arma el día igual.
+
 , `X-GF-Signature` sobre el cuerpo crudo, ±5 min,
 `X-GF-Event-Id` único en `gf_webhook_events`) solo dispara una relectura de `GET /v1/orders/{guía}`; se aplica el estado
 actual con las mismas guardas que Aliclik (precedencia, intento fallido, sello único de devolución, preparación y
@@ -22196,7 +22271,8 @@ guía GF que GF todavía no asignó.
   - el pedido está en Preparación · Por generar rótulo (`preparacion` / `por_generar_rotulo` en `order_master`);
   - la operación es Lima (`classifyOperation`);
   - `dispatch_scheduled_on` no tiene fecha, es hoy (Lima) o un día que viene: la guía va con ese día
-    (`scheduled_date`, como en Repro Lima);
+    (`scheduled_date`, como en Repro Lima). Hoy no se pide: decide el corte de GF y, pasado el corte, sale el siguiente
+    día de reparto (05-12-2026, #KP211416; «Hoy no se le pide a GF», arriba);
   - no tiene guía viva de ningún courier;
   - no es un acompañante vinculado a la caja de otro pedido (§32). Cuenta aunque la caja ya no preste su estado: para
     darle guía propia hay que desvincularlo antes (§32.1, reglas 8 y 9);
@@ -22341,7 +22417,8 @@ Courier:
 - **La hoja.** En una tienda con GF Courier por API, la hoja de Repro Lima ofrece GF Courier primero y por defecto, sin
   Grupo GF, igual que la Mesa de ruta. El acuerdo guarda `gf_courier` (0347).
 - **La guía del día acordado.** Al guardar el acuerdo, Kapta crea la guía con `createGfGuideFor`. Su `scheduledFor`
-  (el día acordado) se manda como `scheduled_date` y manda sobre `dispatch_scheduled_on`. El hecho `guide_registered`
+  (el día acordado) se manda como `scheduled_date` y manda sobre `dispatch_scheduled_on`. Un acuerdo para hoy va sin
+  `scheduled_date`: decide el corte de GF (05-12-2026, #KP211416). El hecho `guide_registered`
   lleva el actor real, el motivo «Repro Lima: acuerdo con la clienta para el lun 16/11» y el `scheduled_date`.
 - **La guía viva.** Sin asignar (`pendiente`), Kapta la anula primero con `cancelGfGuideFor` («Nuevo acuerdo en Repro
   Lima») y después crea la nueva. Asignada (`en_ruta`), no se crea otra y se dice. Mover el acuerdo de día hace lo
@@ -22367,7 +22444,8 @@ would_create, destination:{ubigeo, district, taken_from_address}}` o el mismo er
 - **El cuerpo.** El mismo de `createGfGuideFor`: las mismas lecturas, `buildGfOrderInput` y el mismo día programado
   (`lib/gf-courier-simulate-server.ts`; `test/gf-courier-simulation.test.ts` vigila que no se separen). Dos cambios:
   si el pedido ya tuvo guía en GF, el `external_id` lleva **«-SIM»** (para que GF no responda `DUPLICATE_ORDER`), y un
-  `scheduled_date` **pasado no se manda** (GF elige el próximo día de reparto). Lo que Kapta no llega a armar (falta
+  `scheduled_date` **pasado no se manda** (GF elige el próximo día de reparto). Hoy tampoco, igual que al crear
+  (`gfRequestedDay`, 05-12-2026). Lo que Kapta no llega a armar (falta
   el nombre, el teléfono, un SKU…) se cuenta como error «Kapta no arma el cuerpo», con el motivo.
 - **Ritmo.** 4 llamadas por segundo como máximo (GF permite 300 por minuto por clave), en pasadas de 120 pedidos.
 - **El resumen** (en la pantalla, con «Copiar resumen»): revisados, válidos y con error; por tienda; errores agrupados
