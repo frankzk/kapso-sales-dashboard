@@ -19,15 +19,17 @@ export async function readRoutingForActor(actor: string, storeIds: string[], lea
   if (error || !scope) throw new Error("No se pudo comprobar la asignación de leads.");
   return scope as LeadRoutingScope;
 }
-const readScope = cache(async (storesKey: string, leadId: string | null): Promise<LeadRoutingScope> => {
+async function readScope(storesKey: string, leadId: string | null): Promise<LeadRoutingScope> {
   const sb = await createServerSupabase();
   const { data } = await sb.auth.getClaims();
   const actor = data?.claims?.sub;
   if (!actor) throw new Error("Sin sesión.");
   return readRoutingForActor(actor, storesKey.split(",").filter(Boolean), leadId);
-});
-export function getLeadRoutingScope(storeIds: string[], leadId: string | null = null) {
-  return readScope([...new Set(storeIds)].sort().join(","), leadId);
+}
+const cachedScope = cache(readScope);
+export function getLeadRoutingScope(storeIds: string[], leadId: string | null = null, options: { fresh?: boolean } = {}) {
+  const read = options.fresh ? readScope : cachedScope;
+  return read([...new Set(storeIds)].sort().join(","), leadId);
 }
 export function filterRoutedLeads<T extends { id?: string }>(rows: T[], scope: LeadRoutingScope): T[] {
   if (!scope.enabled) return rows;

@@ -29,6 +29,8 @@ import { aliclikAttemptStillOpen, chainFailureText, chainReadyOn, type ChainNext
 import { retryVariantOf, type RetryVariant } from "@/lib/lima-retry-auto";
 import type { RetryHistory } from "@/lib/lima-retry-history";
 import { loadRetryHistory } from "@/lib/lima-retry-history-access";
+import type { AgentLocationSuggestion } from "@/lib/agent-location";
+import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
 import type { OwnReplaceDecision } from "@/lib/gf-retry";
 import { priorOutputsWith } from "@/lib/repro-box-action";
 import { isReproLimaCandidate } from "@/lib/repro-lima-pending";
@@ -216,6 +218,12 @@ export interface ReproRow {
      */
     aliclikOpen: boolean;
   } | null;
+  /**
+   * La ubicación que propuso el agente de IA (lib/agent-location.ts, owner
+   * 06-12-2026): solo en un pedido con reintento y SIN coordenada, y solo las
+   * clases que se ofrecen. Una persona la mira en Maps y la acepta.
+   */
+  locationSuggestion?: AgentLocationSuggestion | null;
   /** `porDecidirRank` (solo cuenta en «Por decidir»). */
   rank: number;
   overdue: boolean;
@@ -697,6 +705,13 @@ export async function loadReproLima(
   const notice = cutoffNotice(headerCutoff, now);
   // Empezó con la oleada 2 y casi siempre ya llegó: no es una espera aparte.
   const retryHistory = await historyRead;
+  // La ubicación que propuso el agente, para los reintentos sin coordenada
+  // (unas decenas de pedidos). Si la lectura falla, la fila sale sin ella.
+  const unlocated = built.filter((row) => row.retryChain && !row.hasCoordinate);
+  if (unlocated.length) {
+    const suggestions = await loadAgentLocationSuggestions(admin, unlocated.map((row) => row.orderId)).catch(() => null);
+    for (const row of unlocated) row.locationSuggestion = suggestions?.get(row.orderId) ?? null;
+  }
   return {
     today,
     nowIso,

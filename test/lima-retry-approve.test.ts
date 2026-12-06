@@ -19,6 +19,12 @@ const h = vi.hoisted(() => ({
   // Lo que `locateRetryOrder` le da a «Aprobar»: por defecto, el pin del pedido.
   located: { coordinate: null } as Record<string, unknown>,
   geocodeKeyStores: [] as string[],
+  // «Usar esta ubicación» (06-12-2026): la sugerencia del agente y lo que se guardó.
+  suggestion: null as null | Record<string, unknown>,
+  suggestionError: false,
+  saved: [] as Record<string, unknown>[],
+  saveError: null as string | null,
+  recomputed: [] as string[][],
 }));
 
 vi.mock("server-only", () => ({}));
@@ -51,6 +57,22 @@ vi.mock("@/lib/lima-retry-location", () => ({
   },
   locateRetryOrder: async () => ({ located: h.located, lookedUp: false, quotaHit: false }),
 }));
+vi.mock("@/lib/agent-location-access", () => ({
+  loadAgentLocationSuggestions: async (_admin: unknown, ids: string[]) => {
+    if (h.suggestionError) throw new Error("sin conexión");
+    return new Map(h.suggestion ? ids.map((id) => [id, h.suggestion]) : []);
+  },
+}));
+vi.mock("@/lib/order-coordinate-save", () => ({
+  saveOrderCoordinate: async (_admin: unknown, input: Record<string, unknown>) => {
+    if (h.saveError) return h.saveError;
+    h.saved.push(input);
+    return null;
+  },
+}));
+vi.mock("@/lib/order-master", () => ({
+  recomputeOrderMasterSafe: async (_admin: unknown, ids: string[]) => { h.recomputed.push(ids); },
+}));
 vi.mock("@/lib/repro-lima-access", () => ({
   loadReproFacts: async () => new Map([["o1", { open: null, episode: { key: "e" }, retryChain: h.raw }]]),
   retryChainOf: () => h.chain,
@@ -81,7 +103,7 @@ vi.mock("@/lib/aliclik-guide", () => ({
 }));
 
 import { approveLimaRetry } from "@/lib/lima-retry-approve";
-import { approveAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
+import { applyAgentLocation, approveAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
 import { RETRY_OUTCOMES_COUNTED, autoRetryMotive } from "@/lib/lima-retry-auto";
 
 const RAW = {
@@ -107,11 +129,56 @@ beforeEach(() => {
   h.raw = { ...RAW };
   h.located = { coordinate: null };
   h.geocodeKeyStores = [];
+  h.suggestion = null;
+  h.suggestionError = false;
+  h.saved = [];
+  h.saveError = null;
+  h.recomputed = [];
+  delete ROW.latitude;
+  delete ROW.longitude;
 });
 
 const system = (extra: Record<string, unknown> = {}) => approveLimaRetry({
   admin: fakeAdmin as never, row: ROW as never, chain: CHAIN, raw: RAW as never,
   actor: { system: true, variant: "alexis_autoecom:no_contesta" }, today: "2026-11-04", ...extra,
+});
+
+describe("«Usar esta ubicación»: la que propuso el agente de IA (owner, 06-12-2026)", () => {
+  const SUGGESTION = { clase: "domicilio_localizado", lat: -12.0464, lng: -77.0428, at: "2026-11-03T15:00:00Z" };
+
+  it("guarda el punto que se vuelve a leer en el servidor, lo deja en la Actividad y recalcula; no crea la guía", async () => {
+    h.suggestion = SUGGESTION;
+    expect(await applyAgentLocation("o1")).toEqual({ notice: "Ubicación guardada. Ya se puede aprobar el reintento.", done: true });
+    expect(h.saved).toEqual([{ orderId: "o1", storeId: "s1", userId: "ana", lat: -12.0464, lng: -77.0428 }]);
+    expect(h.events).toEqual([expect.objectContaining({
+      order_id: "o1", store_id: "s1", kind: "comment", comment_type: "ubicacion", actor: "ana", source: "manual",
+      note: "Ubicación tomada de la que propuso el agente de IA (domicilio localizado), aceptada en Reintentos Aliclik. coordenadas: -12.0464, -77.0428",
+      payload: { agent_location: { clase: "domicilio_localizado", at: "2026-11-03T15:00:00Z" } },
+    })]);
+    expect(h.recomputed).toEqual([["o1"]]);
+    expect(h.revalidated).toEqual(["/dashboard/pedidos/repro-lima", "/dashboard/pedidos"]);
+    // No cotiza ni crea nada en Aliclik.
+    expect(h.calls.preview).toEqual([]);
+    expect(h.calls.create).toEqual([]);
+  });
+
+  it("sin sugerencia, con el pedido ya ubicado o sin poder leer, no guarda nada", async () => {
+    expect(await applyAgentLocation("o1")).toMatchObject({ error: expect.stringContaining("ya no propone una ubicación utilizable"), done: true });
+    h.suggestion = SUGGESTION;
+    ROW.latitude = -12.1;
+    ROW.longitude = -77.0;
+    expect(await applyAgentLocation("o1")).toMatchObject({ error: "Este pedido ya tiene ubicación. Recarga la lista.", done: true });
+    delete ROW.latitude;
+    delete ROW.longitude;
+    h.suggestionError = true;
+    expect(await applyAgentLocation("o1")).toEqual({ error: "No se pudo leer la ubicación que propuso el agente. Intenta de nuevo." });
+    h.suggestionError = false;
+    h.saveError = "No se pudo guardar la ubicación: sin conexión";
+    expect(await applyAgentLocation("o1")).toEqual({ error: "No se pudo guardar la ubicación: sin conexión" });
+    expect(h.saved).toEqual([]);
+    expect(h.events).toEqual([]);
+    expect(h.recomputed).toEqual([]);
+  });
 });
 
 describe("«Aprobar» dice lo mismo que antes de la entrega 3", () => {

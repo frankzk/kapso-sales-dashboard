@@ -33,6 +33,10 @@ import type { ConversationMessage, KapsoClientOpts } from "@/lib/kapso";
 import type { ChatbyConversation, ChatbyMessage } from "@/lib/chatby-conversation";
 import type { AgentActions, AgentOrderRef } from "@/lib/agent-actions-flow";
 import { POLICIES_FOR_AGENT_MAX, agentWrittenPolicy, policiesInForce, type StorePolicyRow } from "@/lib/store-policies";
+import {
+  AGENT_LAT_RANGE, AGENT_LNG_RANGE, AGENT_LOCATION_CLASSES, agentCoordinateOk, agentLocationDetails, agentLocationNoteBody,
+} from "@/lib/agent-location";
+import { limaDateKey } from "@/lib/aliclik-geo";
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -899,6 +903,46 @@ const agregarNota: AgentTool<typeof noteInput> = {
   },
 };
 
+const locationInput = z.object({
+  pedido: orderInput.shape.pedido,
+  clase: z.enum(AGENT_LOCATION_CLASSES).describe(
+    "Qué tan precisa es la ubicación. «domicilio_localizado»: la casa o el edificio, con evidencia (número de puerta, lote o fachada). " +
+      "«gps_cliente»: el punto que la clienta mandó. «manzana», «calle_sector» y «referencia_publica»: aproximaciones (un colegio, un parque, la vía). " +
+      "«no_localizado»: no se encontró. Di la verdad: solo las dos primeras se le ofrecen al equipo como ubicación para el courier.",
+  ),
+  latitud: z.number().min(AGENT_LAT_RANGE[0]).max(AGENT_LAT_RANGE[1]).optional().describe("Latitud en grados decimales (el Perú es negativa: -12.0464)."),
+  longitud: z.number().min(AGENT_LNG_RANGE[0]).max(AGENT_LNG_RANGE[1]).optional().describe("Longitud en grados decimales (el Perú es negativa: -77.0428)."),
+  fuente: z.string().min(3).max(200).describe("De dónde salió el punto y qué lo sustenta (por ejemplo «OpenStreetMap, lote 12 de la Mz C» o «ubicación enviada por la clienta»). Sin datos personales."),
+  pendiente: z.string().max(400).optional().describe("Lo que falta para estar seguros, si algo falta."),
+  origen: origenField,
+}).strict();
+
+const proponerUbicacion: AgentTool<typeof locationInput> = {
+  name: "proponer_ubicacion",
+  title: "Proponer la ubicación del pedido",
+  description:
+    "Deja en el pedido la ubicación que investigaste, como DATO (clase, latitud y longitud) y como nota en la Actividad. Úsala en vez de `agregar_nota` " +
+    "cada vez que revises la ubicación de un pedido. No cambia la ubicación del pedido ni crea guías: una persona mira el punto en el mapa y decide si lo usa. " +
+    "Toda clase menos «no_localizado» lleva `latitud` y `longitud`. La misma propuesta dos veces en el mismo pedido no se repite.",
+  scope: "pedidos.nota",
+  input: locationInput,
+  async run(ctx, args, deps) {
+    if (!deps.actions) return ACTIONS_UNAVAILABLE;
+    const { order, error } = await actionOrder(ctx, deps, args.pedido);
+    if (!order) return error!;
+    const located = agentCoordinateOk(args.latitud, args.longitud);
+    if (args.clase !== "no_localizado" && !located) {
+      return fail("faltan_datos", "Con esa clase indica `latitud` y `longitud`. Si no hay un punto, usa la clase «no_localizado».", { storeId: order.storeId, orderId: order.orderId });
+    }
+    const point = located ? { lat: args.latitud, lng: args.longitud } : {};
+    return deps.actions.note(ctx, order, {
+      text: agentLocationNoteBody({ clase: args.clase, ...point, fuente: args.fuente, pendiente: args.pendiente, today: limaDateKey(deps.now) }),
+      origin: args.origen,
+      details: agentLocationDetails({ clase: args.clase, ...point, fuente: args.fuente }),
+    });
+  },
+};
+
 const whatsappInput = z.object({
   pedido: orderInput.shape.pedido,
   texto: z.string().max(1000).optional().describe("El mensaje para la clienta (solo en la vista previa)."),
@@ -964,6 +1008,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   leerConversacion as unknown as AgentTool,
   consultarPoliticas as unknown as AgentTool,
   agregarNota as unknown as AgentTool,
+  proponerUbicacion as unknown as AgentTool,
   enviarWhatsapp as unknown as AgentTool,
   crearGuiaAliclik as unknown as AgentTool,
 ];

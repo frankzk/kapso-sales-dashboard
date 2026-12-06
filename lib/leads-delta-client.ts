@@ -10,6 +10,7 @@ import {
   LEADS_DELTA_MAX_ROWS,
   deltaMatches,
   differingHashes,
+  leadsFullRefreshDue,
   mergeLeadsDelta,
   membershipBucket,
   queueCountsMatch,
@@ -30,9 +31,10 @@ export interface LeadsDeltaBase {
   fullAt: number;
 }
 
-export type LeadsDeltaOutcome =
-  | { ok: true; base: LeadsDeltaBase; changes: LeadsDeltaChanges; ms: number; kb: number }
-  | { ok: false; reason: LeadsDeltaReason; ms: number; kb: number; changed?: number; removed?: number };
+export type LeadsDeltaOutcome = { ms: number; kb: number; versionRetried?: true } & (
+  | { ok: true; base: LeadsDeltaBase; changes: LeadsDeltaChanges }
+  | { ok: false; reason: LeadsDeltaReason; changed?: number; removed?: number }
+);
 
 function sizeKb(value: unknown): number {
   try {
@@ -63,7 +65,8 @@ export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase, mem
   const ms = performance.now() - startedAt;
   const kb = sizeKb(response);
   if (!response || typeof response !== "object" || !("ok" in response)) return { ok: false, reason: "lectura", ms, kb };
-  if (!response.ok) return { ok: false, reason: response.reason, ms, kb };
+  const metrics = { ms, kb, ...(response.versionRetried ? { versionRetried: true as const } : {}) };
+  if (!response.ok) return { ok: false, reason: response.reason, ...metrics };
   const changes: LeadsDeltaChanges = { ...response, rows: unpackRows<LeadRow>(response.rows) };
   // Solo el navegador conoce los ids que tenía antes. Cuenta también las bajas
   // por reparto o borrado sin que el servidor revele ids de otras colas.
@@ -76,19 +79,19 @@ export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase, mem
   }
   const rows = mergeLeadsDelta(base.rows, changes);
   if (changes.removed.length > LEADS_DELTA_MAX_ROWS) {
-    return { ok: false, reason: "muchos", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
+    return { ok: false, reason: "muchos", ...metrics, changed: changes.rows.length, removed: changes.removed.length };
   }
   if (!deltaMatches(rows, changes.digest)) {
     // La petición habitual solo trae los cambios por fecha. Un reparto sin
     // fecha nueva o un borrado merece un único intento desde la misma base.
     if (!membership) {
       const repair = await fetchLeadsDelta(scope, base, queueMembership(base.rows));
-      return { ...repair, ms: performance.now() - startedAt, kb: kb + repair.kb };
+      return { ...metrics, ...repair, ms: performance.now() - startedAt, kb: kb + repair.kb };
     }
-    return { ok: false, reason: "huella", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
+    return { ok: false, reason: "huella", ...metrics, changed: changes.rows.length, removed: changes.removed.length };
   }
   if (!queueCountsMatch(rows, changes.snapshot.counts)) {
-    return { ok: false, reason: "conteos", ms, kb, changed: changes.rows.length, removed: changes.removed.length };
+    return { ok: false, reason: "conteos", ...metrics, changed: changes.rows.length, removed: changes.removed.length };
   }
   return {
     ok: true,
@@ -98,9 +101,24 @@ export async function fetchLeadsDelta(scope: string[], base: LeadsDeltaBase, mem
       fullAt: base.fullAt,
     },
     changes,
-    ms,
-    kb,
+    ...metrics,
   };
+}
+
+/**
+ * El desfase de esta pestaña para la recarga entera periódica (0 a 1, al azar,
+ * fijo mientras la pestaña viva). Ver `LEADS_FULL_REFRESH_SPREAD_MS`.
+ */
+const TAB_FULL_REFRESH_SPREAD = typeof window === "undefined" ? 0 : Math.random();
+
+/** ¿Le toca a esta pestaña la recarga entera periódica? */
+export function tabFullRefreshDue(base: LeadsDeltaBase, now = Date.now()): boolean {
+  return leadsFullRefreshDue(base.fullAt, TAB_FULL_REFRESH_SPREAD, now);
+}
+
+/** Anota la recarga entera periódica: sin esto no se distinguía de una navegación. */
+export function reportLeadsPeriodicRefresh() {
+  reportClientPerformanceMetric("leads:delta", 0, { deltaMode: "activo", deltaResult: "completa", deltaReason: "periodica" });
 }
 
 /** Los nombres de columnas que caben en la medición (hasta 400 caracteres, enteros). */
@@ -120,6 +138,7 @@ export function reportLeadsDelta(mode: "sombra" | "activo", outcome: LeadsDeltaO
   reportClientPerformanceMetric("leads:delta", outcome.ms, {
     deltaMode: mode,
     deltaResult: outcome.ok ? "parcial" : "completa",
+    ...(outcome.versionRetried ? { versionRetried: true } : {}),
     ...(outcome.ok ? {} : { deltaReason: outcome.reason }),
     kb: outcome.kb,
     ...(outcome.ok

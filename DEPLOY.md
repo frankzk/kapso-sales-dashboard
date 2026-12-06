@@ -85,6 +85,51 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · La ubicación que propone el agente de IA: `proponer_ubicacion` y «Usar esta ubicación» (sin migración, MOM §42.11 y §9.5)
+
+La rutina de Grok ya dejaba una nota de ubicación por pedido (3.589 al 06-12) y nadie la usaba sin copiarla a mano.
+Medida contra el pin real en Lima, solo «Domicilio localizado» se acerca (77 de 90 a 300 m o menos) y ninguna
+clase llega al 90 %, así que queda como **sugerencia que acepta una persona**.
+
+- **En la bandeja.** Un reintento sin coordenada cuya última nota de ubicación es «Domicilio localizado» o «GPS
+  compartido por la clienta» muestra «Sin ubicación. El agente propone: … Ver en Maps» y el botón «Usar esta
+  ubicación». Guarda el punto donde lo deja «Corregir ubicación», lo anota en la Actividad y recalcula el Master.
+  No crea la guía. Funciona desde ya con las notas que la rutina escribió.
+- **En el conector.** Herramienta nueva `proponer_ubicacion` (permiso `pedidos.nota`, el de `agregar_nota`: los
+  tokens actuales ya la ven). Recibe clase, latitud, longitud, fuente y pendiente; Kapta guarda el dato en
+  `agent_actions.details.ubicacion` y escribe la nota con el formato de siempre.
+
+**Qué hace el owner:** en la rutina de Grok, cambiar la instrucción a «Cuando revises la ubicación de un pedido,
+déjala con `proponer_ubicacion` en vez de `agregar_nota`». En Grok, volver a cargar las herramientas del conector
+(desconectar y conectar) si no aparece.
+
+**Verificación:**
+
+1. Repro Lima › Reintentos Aliclik: un pedido de «Alexis → AUTOECOM» sin coordenada y con nota «Ubicación (revisión
+   …): domicilio localizado…» muestra la nota azul con «Ver en Maps» (abre el punto) y «Usar esta ubicación».
+2. Pulsarlo: «Ubicación guardada. Ya se puede aprobar el reintento.»; la nota desaparece, la Actividad del pedido
+   dice «Ubicación tomada de la que propuso el agente de IA…» y «Aprobar · AUTOECOM» cotiza con ese punto.
+3. Un pedido cuya última nota de ubicación es «referencia pública» o «no localizado» no muestra nada.
+4. En Grok, `proponer_ubicacion` con clase `domicilio_localizado` sin latitud responde `faltan_datos`; con el punto,
+   deja la nota y `select details from agent_actions order by created_at desc limit 1;` trae `ubicacion`.
+
+### 06-12-2026 · Leads: los guardados recargan solo lo que cambió, y la recarga de 30 minutos se escalona (sin migración, MOM §«Recargas que solo traen lo que cambió»)
+
+Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.
+
+- **Después de un guardado** (pedido generado, «Marcar como ganado», handoff resuelto, reasignación, fin de una llamada
+  de Anura o del agente de voz) el tablero recarga la cola como el sondeo: parcial en «Por llamar» cuando cuadra,
+  entera si no, o en las otras vistas. Antes, la entera.
+- **Una sola carga por acción.** En Next 16, cualquier `revalidatePath` dentro de una acción hace que su respuesta
+  traiga la página entera; el tablero, además, la volvía a pedir. «Resolver handoff», «Marcar como ganado», «Generar
+  pedido» y «enviar archivo por WhatsApp» revalidan ahora después de responder (`revalidateAfterResponse`), como ya lo
+  hacían mensajes y plantillas. Un archivo enviado se ve en la fila con el siguiente sondeo, igual que un mensaje.
+- **La entera de cada 30 minutos** suma un desfase al azar de 0 a 10 minutos por pestaña
+  (`LEADS_FULL_REFRESH_SPREAD_MS`), y `leads:delta` la anota con `"deltaReason":"periodica"`.
+
+Verificar en los logs de Vercel: menos líneas `POST /dashboard/leads` con `[leads] carga` (las acciones ya no traen la
+pantalla); más `leads:delta` parciales; las de `"deltaReason":"periodica"` repartidas en el tiempo, sin ráfagas.
+
 ### 06-12-2026 · Reintentos Aliclik: con la guía que falló abierta en Aliclik, el reintento espera (sin migración, MOM §9.5)
 
 Antes de encender «AUTOECOM → ALIDRIVER · no contesta» apareció un choque de dos reglas: desde el 02-12 un «no
@@ -106,8 +151,8 @@ apagado y la pasada no lo cotiza ni lo saca. «Simular ahora» lo lista entre lo
 
 **En producción, por pedido del owner (06-12-2026):** la 0324 quedó aplicada y «Pedir la ubicación por WhatsApp»
 en Simulación; «Urpi → AUTOECOM · otro» pasó de Activo a Apagado (2 de 14 entregados). Los dos cambios están en
-`automation_switch_events`. «AUTOECOM → ALIDRIVER (cadena de dos) · no contesta» se pasa a Activo DESPUÉS de este
-despliegue, no antes.
+`automation_switch_events`. «AUTOECOM → ALIDRIVER (cadena de dos) · no contesta» se pasó a Activo el 06-12-2026,
+con este despliegue ya arriba.
 
 ### 06-12-2026 · Reintentos Aliclik: el historial de cada variante y cuándo sale el automático (sin migración, MOM §9.5 y §40)
 

@@ -115,7 +115,11 @@ export interface AgentActionsExternal {
 }
 
 export interface AgentActions {
-  note: (ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin }) => Promise<AgentToolOutcome>;
+  /**
+   * `details`: el dato que acompaña a la nota en `agent_actions.details`. Lo usa
+   * `proponer_ubicacion` para guardar el punto (lib/agent-location.ts).
+   */
+  note: (ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin; details?: Record<string, unknown> }) => Promise<AgentToolOutcome>;
   previewWhatsapp: (ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin }) => Promise<AgentToolOutcome>;
   previewGuide: (ctx: AgentContext, order: AgentOrderRef, input: { origin: AgentOrigin }) => Promise<AgentToolOutcome>;
   confirm: (ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik", code: string) => Promise<AgentToolOutcome>;
@@ -319,7 +323,7 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
   // Nota
   // -------------------------------------------------------------------------
 
-  async function note(ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin }): Promise<AgentToolOutcome> {
+  async function note(ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin; details?: Record<string, unknown> }): Promise<AgentToolOutcome> {
     const body = cleanAgentText(input.text);
     if (body.length < AGENT_NOTE_MIN) return no(order, "texto_corto", "La nota está vacía o es demasiado corta.");
     if (body.length > AGENT_NOTE_MAX) return no(order, "texto_largo", `La nota es demasiado larga (máximo ${AGENT_NOTE_MAX} caracteres).`);
@@ -339,7 +343,10 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
     }
     if ((same ?? []).length) return no(order, "repetida", "Esa misma nota ya está en la Actividad de este pedido: no se repite.");
 
-    const inserted = await insertAction({ ...baseRow(ctx, order, "nota", input.origin), status: "en_curso", body, body_key: key });
+    const inserted = await insertAction({
+      ...baseRow(ctx, order, "nota", input.origin), status: "en_curso", body, body_key: key,
+      ...(input.details ? { details: input.details } : {}),
+    });
     if (!inserted.id) return no(order, inserted.error!.code, inserted.error!.message);
     const eventError = await orderEvent(order, {
       kind: "comment",

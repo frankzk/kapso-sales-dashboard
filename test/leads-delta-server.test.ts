@@ -53,7 +53,7 @@ vi.mock("@/lib/lead-products-server", () => ({
   withProductOpeners: async (_admin: unknown, leads: unknown[]) => leads,
 }));
 vi.mock("@/lib/lead-routing-access", () => ({
-  getLeadRoutingScope: async () => ({ enabled: db.routed, blocks: [], blockedIds: [...db.blocked], allowed: true, signature: "r" }),
+  getLeadRoutingScope: vi.fn(async () => ({ enabled: db.routed, blocks: [], blockedIds: [...db.blocked], allowed: true, signature: "r" })),
   filterRoutedLeads: <T extends { id?: string }>(rows: T[], scope: { enabled: boolean; blockedIds: string[] }) =>
     scope.enabled ? rows.filter((r) => !scope.blockedIds.includes(r.id!)) : rows,
 }));
@@ -77,13 +77,21 @@ vi.mock("@/lib/leads-access", () => ({
     db.beforeWide?.();
     return ids.map((id) => db.rows.get(id)).filter((r) => r && inQueue(r)).map((r) => ({ ...r }));
   },
-  getLeadQueueSnapshot: async () => ({ counts: { por_llamar: [...db.rows.values()].filter(inQueue).length }, signature: "s" }),
+  getLeadQueueSnapshot: async () => {
+    const visible = [...db.rows.values()].filter((r) => inQueue(r) && (!db.routed || !db.blocked.has(String(r.id))));
+    const sinLlamar = visible.filter((r) => isInCallQueue({ ...r, status: String(r.status) })).length;
+    return { counts: { por_llamar: visible.length, sin_llamar: sinLlamar }, signature: "s" };
+  },
   getLeadPriorCoverage: async () => ({}),
   getDistrictCoverageRules: async () => [],
   getLeadShopifyLocations: async () => ({}),
 }));
 
 import { readLeadsQueueDelta } from "@/lib/leads-delta-server";
+import { getLeadRoutingScope } from "@/lib/lead-routing-access";
+import { isInCallQueue } from "@/lib/lead-call-queue";
+import { fetchLeadsDelta } from "@/lib/leads-delta-client";
+import * as reads from "@/lib/leads-read-client";
 import { buildLeadsDeltaState, deltaMatches, listaNegraByLead, mergeLeadsDelta, queueMembership, type LeadsDeltaState } from "@/lib/leads-delta";
 import { sortPorLlamar } from "@/lib/lead-queue-order";
 import { withListaNegra } from "@/lib/lista-negra";
@@ -157,6 +165,35 @@ beforeEach(() => {
 });
 
 describe("la recarga parcial deja la misma cola que una entera", () => {
+  it("si cambia una ficha en plena lectura, el navegador acepta la segunda versión con sus mapas, reparto y conteos", async () => {
+    db.routed = true;
+    const base = page(T0);
+    const now = T0 + 60_000;
+    touch(4, T0 + 500);
+    const wideRead = vi.fn().mockImplementationOnce(() => {
+      touch(4, T0 + 1200, { name: "segunda versión", ad_id: "anuncio-nuevo" });
+      touch(7, T0 + 1300, { category: "won" });
+      touch(8, T0 + 1300);
+      db.blocked.add(id(8));
+    });
+    db.beforeWide = wideRead;
+    const http = vi.spyOn(reads, "loadLeadsQueueDelta").mockImplementation((scope, input) =>
+      readLeadsQueueDelta(scope, stores, input, () => now));
+    try {
+      const out = await fetchLeadsDelta([STORE], { ...base, fullAt: T0 });
+      expect(wideRead).toHaveBeenCalledTimes(2);
+      expect(http).toHaveBeenCalledTimes(1);
+      expect(getLeadRoutingScope).toHaveBeenLastCalledWith([STORE], null, { fresh: true });
+      expect(out).toMatchObject({ ok: true, versionRetried: true });
+      if (!out.ok) return;
+      expect(out.base.rows).toEqual(page(now).rows);
+      expect(out.changes.rows.map((r) => r.id)).toEqual([id(4)]);
+      expect(out.changes.maps.adNames).toHaveProperty("anuncio-nuevo");
+      expect(out.changes.snapshot.counts).toEqual({ por_llamar: 58, sin_llamar: 58 });
+    } finally {
+      http.mockRestore();
+    }
+  });
   it("reconcilia una reasignación, una salida y un borrado aunque las fichas visibles conserven su versión", async () => {
     db.routed = true;
     db.blocked.add(id(20));
@@ -240,11 +277,13 @@ describe("la recarga parcial deja la misma cola que una entera", () => {
 });
 
 describe("cuando no puede asegurar la misma cola, pide la entera", () => {
-  it("una ficha cambia entre leer sus mapas y leer sus datos", async () => {
+  it("si la ficha cambia en ambos intentos, pide la entera después del segundo", async () => {
     const base = page(T0);
     touch(4, T0 + 500, { name: "primera versión" });
-    db.beforeWide = () => touch(4, T0 + 1200, { name: "segunda versión" });
-    expect(await delta(base, T0 + 60_000)).toEqual({ ok: false, reason: "huella" });
+    let reads = 0;
+    db.beforeWide = () => touch(4, T0 + 1200 * ++reads);
+    expect(await delta(base, T0 + 60_000)).toEqual({ ok: false, reason: "huella", versionRetried: true });
+    expect(reads).toBe(2);
   });
   it("el reparto oculta un lead que no cambió: la huella no coincide", async () => {
     db.routed = true;

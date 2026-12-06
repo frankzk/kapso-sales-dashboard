@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/components/ui";
-import { approveAliclikRetry, dismissAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
+import { applyAgentLocation, approveAliclikRetry, dismissAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
+import { AGENT_LOCATION_CLASS_INLINE, agentLocationMapsUrl, type AgentLocationSuggestion } from "@/lib/agent-location";
 import { Badge, CHECKBOX, ChoiceChip, OpsButton, choiceChipClass, type BadgeTone } from "@/components/ops-ui";
 import { RETRY_HISTORY_TIER_LABEL, retryHistoryFraction, retryHistoryHint, retryHistoryTier, type RetryHistory, type RetryHistoryCount, type RetryHistoryTier } from "@/lib/lima-retry-history";
 import { OrderLink } from "@/components/order-link";
@@ -150,7 +151,7 @@ function NextStep({ row, repro, cls, stuck, today, now, retryHistory }: { row: L
         // La llamada pedida cuya hora ya llegó va en rojo (owner, 15-11-2026).
         <p className={cn("text-sm leading-5", cls.task === "llamar_despues" && callDue(repro, now ?? new Date()) ? "font-medium text-warn-fg" : "text-ink-900")}>{limaNextStep(row, repro, cls, today, now)}</p>
       )}
-      {repro?.retryChain && <RetryChainNote orderId={row.orderId} chain={repro.retryChain} history={retryHistory} />}
+      {repro?.retryChain && <RetryChainNote orderId={row.orderId} chain={repro.retryChain} history={retryHistory} suggestion={repro.hasCoordinate ? null : repro.locationSuggestion ?? null} />}
     </div>
   );
 }
@@ -211,14 +212,23 @@ function RetryHistoryBadge({ count }: { count: RetryHistoryCount | undefined }) 
   );
 }
 
-function RetryChainNote({ orderId, chain, history }: { orderId: string; chain: NonNullable<ReproRow["retryChain"]>; history?: RetryHistory | null }) {
+function RetryChainNote({ orderId, chain, history, suggestion }: {
+  orderId: string;
+  chain: NonNullable<ReproRow["retryChain"]>;
+  history?: RetryHistory | null;
+  /** La ubicación que propuso el agente de IA, solo si el pedido no tiene ninguna (06-12-2026). */
+  suggestion?: AgentLocationSuggestion | null;
+}) {
   const transport = chain.next === "autoecom" ? "AUTOECOM" : "ALIDRIVER";
   const router = useRouter();
   const [pending, start] = useTransition();
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dismissing, setDismissing] = useState(false);
   const [reason, setReason] = useState("");
-  const run = (action: () => Promise<{ error?: string; notice?: string; done?: boolean }>) => {
+  // Qué botón está trabajando: los dos comparten la espera.
+  const [working, setWorking] = useState<"aprobar" | "ubicacion" | null>(null);
+  const run = (action: () => Promise<{ error?: string; notice?: string; done?: boolean }>, what: "aprobar" | "ubicacion" | null = null) => {
+    setWorking(what);
     setMessage(null);
     start(async () => {
       const result = await action();
@@ -241,15 +251,29 @@ function RetryChainNote({ orderId, chain, history }: { orderId: string; chain: N
           ? "Aliclik aún no cierra la guía que falló: se aprueba cuando la cierre."
           : !chain.ready ? "Falló hoy: el reintento se aprueba desde mañana." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
       </p>
+      {suggestion && (
+        // Aliclik exige la coordenada. El agente la investigó: una persona la mira en el mapa y la acepta.
+        <div role="note" className="space-y-1.5 rounded-md bg-brand-50 px-2.5 py-2 ring-1 ring-inset ring-brand-100">
+          <p className="text-xs leading-5 text-ink-700">
+            Sin ubicación. El agente propone: <b className="font-semibold text-ink-900">{AGENT_LOCATION_CLASS_INLINE[suggestion.clase]}</b>.{" "}
+            <a href={agentLocationMapsUrl(suggestion.lat, suggestion.lng)} target="_blank" rel="noreferrer" className="whitespace-nowrap font-medium text-brand-700 underline underline-offset-2">
+              Ver en Maps<span className="sr-only"> (abre otra pestaña)</span>
+            </a>
+          </p>
+          <OpsButton size="sm" disabled={pending} onClick={() => run(() => applyAgentLocation(orderId), "ubicacion")} className="pointer-coarse:h-11">
+            {pending && working === "ubicacion" ? "Guardando…" : "Usar esta ubicación"}
+          </OpsButton>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         <OpsButton
           size="sm"
           variant="primary"
           disabled={pending || !chain.ready}
-          onClick={() => run(() => approveAliclikRetry(orderId))}
+          onClick={() => run(() => approveAliclikRetry(orderId), "aprobar")}
           className="pointer-coarse:h-11"
         >
-          {pending && !dismissing ? "Creando guía…" : `Aprobar · ${transport}`}
+          {pending && working === "aprobar" ? "Creando guía…" : `Aprobar · ${transport}`}
         </OpsButton>
         <OpsButton size="sm" disabled={pending} onClick={() => setDismissing((v) => !v)} className="pointer-coarse:h-11">
           A Repro Lima
