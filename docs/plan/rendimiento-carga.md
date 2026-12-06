@@ -466,6 +466,14 @@ el punto 2).** Lo que seguía bajando la cola entera:
   minutos ahora suma de 0 a 10 minutos al azar por pestaña y se anota en
   `leads:delta` como `periodica`, para distinguirla de las entradas a Leads.
 
+**D. El catálogo de productos, una copia para todos los servidores (06-12-2026,
+migración 0366).** Cada servidor recién encendido esperaba a WooCommerce 3 a
+4,5 s para marcar el producto de cada lead. La copia completa se guarda en
+`lead_catalog_snapshots` y el tablero usa la más nueva que conozca (la suya o
+la de la base, mirada como mucho una vez por minuto). La caché de datos de
+Next no servía: cada `revalidatePath` de /dashboard/leads la vacía para esa
+página, y eso pasa con cada mensaje enviado.
+
 ### Siguiente paso propuesto
 
 1. Medir un día con lo que ya está en producción (desde el 25-11-2026).

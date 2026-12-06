@@ -85,6 +85,27 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · Leads: la copia del catálogo de productos, compartida entre servidores (0366, MOM «La copia del catálogo es la misma para todos los servidores»)
+
+**Migración `0366_lead_catalog_snapshots.sql`: aplicar a mano en Supabase.** Da igual antes o después del código: sin
+ella, el código sigue como hoy (cada servidor con su copia). Solo rendimiento; se puede correr dos veces. Crea
+`lead_catalog_snapshots` (una fila por tienda, solo `service_role`) y `save_lead_catalog_snapshot`, que guarda una copia
+solo si es más nueva que la guardada.
+
+- Cada lectura completa del catálogo de una tienda (archivo de productos + publicados en WooCommerce) queda en la base.
+- El tablero de Leads usa la copia más nueva que conozca —la de su servidor o la de la base, que mira como mucho una vez
+  por minuto—, hasta 30 minutos. Pasados 5, la renueva por detrás y la guarda para todos. Un servidor recién encendido
+  ya no espera a WooCommerce (3 a 4,5 s).
+- Lo que guarda el producto de un lead (entrada de mensajes, revisión de productos, anuncios a mano) no usa la copia
+  compartida.
+
+Verificar después de aplicar la 0366:
+
+1. `select store_id, read_started_at, products from lead_catalog_snapshots;` da una fila por tienda con productos, y
+   `read_started_at` avanza cada ~5 minutos en horario de atención.
+2. En los logs de Vercel, `productos` en `[leads] carga` y `catalogos` en `[leads-parcial] carga` bajan de 3–4 s a
+   decenas de ms también en las primeras cargas de cada servidor; menos `leads:delta` con `"deltaReason":"catalogo"`.
+
 ### 06-12-2026 · Leads: los guardados recargan solo lo que cambió, y la recarga de 30 minutos se escalona (sin migración, MOM §«Recargas que solo traen lo que cambió»)
 
 Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.
