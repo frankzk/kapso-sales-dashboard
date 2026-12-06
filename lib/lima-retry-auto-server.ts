@@ -69,6 +69,7 @@ import {
   RETRY_OUTCOMES_COUNTED,
   RETRY_OUTCOMES_RETRYABLE,
   anyRetryVariantOn,
+  retryAutoWait,
   retryCapLeft,
   retryModes,
   retryHeldDetail,
@@ -138,6 +139,12 @@ export interface LimaRetryAutoOrgReport {
    * el día que pasó, como «Puede estar creada»).
    */
   held: { orderId: string; orderName: string | null; detail: string }[];
+  /**
+   * Los que ya se pueden aprobar a mano y la pasada todavía no toma
+   * (`retryAutoWait`, 06-12-2026): hoy es sábado o faltan días desde el fallo.
+   * No se cotizan, no dejan renglón en el log y siguen en la bandeja.
+   */
+  waiting: { orderId: string; orderName: string | null; variant: RetryVariant; mode: RetryMode; why: "sabado" | "pronto"; from: string; detail: string }[];
 }
 
 export interface LimaRetryAutoReport {
@@ -497,7 +504,7 @@ async function candidatesOf(
   today: string,
   now: Date,
   preview: boolean,
-): Promise<Candidate[]> {
+): Promise<{ candidates: Candidate[]; waiting: LimaRetryAutoOrgReport["waiting"] }> {
   // Por páginas: nunca confiar en una sola de 1000 filas.
   const rows = (await courierRowsByIds(storeIds, async (chunk) => ({
     data: await allCourierRows<OrderMasterRow>((from, to) => admin
@@ -510,11 +517,12 @@ async function candidatesOf(
       .range(from, to) as unknown as PromiseLike<{ data: OrderMasterRow[] | null; error: { message: string } | null }>),
     error: null,
   }))).data;
-  if (!rows.length) return [];
+  if (!rows.length) return { candidates: [], waiting: [] };
   const facts = await loadReproFacts(admin as never, rows.map((row) => row.order_id), {
     orders: rows as unknown as ReproOrderRow[],
   });
   const out: Candidate[] = [];
+  const waiting: LimaRetryAutoOrgReport["waiting"] = [];
   for (const row of rows) {
     const f = facts.get(row.order_id);
     if (!f) continue;
@@ -526,6 +534,14 @@ async function candidatesOf(
     if (!variant) continue;
     const mode = modes[variant];
     if (mode === "apagado" && !preview) continue;
+    // Sábado, o antes del tercer día desde el fallo (06-12-2026): la pasada
+    // espera. No se cotiza ni se simula: «Habría creado la guía» solo sale de
+    // un pedido que Activo sí crearía hoy.
+    const wait = retryAutoWait({ failedAt: raw.failed.at, today });
+    if (wait) {
+      waiting.push({ orderId: row.order_id, orderName: row.order_name, variant, mode, why: wait.why, from: wait.from, detail: wait.detail });
+      continue;
+    }
     // Una persona con el caso tomado ahora mismo: es suyo, la pasada espera.
     const claimed = claimView(open?.claimed_by, open?.claimed_until, "", now) !== "libre";
     out.push({ row, facts: f, chain, raw, variant, mode, claimed, unsaved: null });
@@ -536,7 +552,7 @@ async function candidatesOf(
   const unsaved = await unsavedIntentsOf(admin, out.map((c) => c.row.order_id));
   for (const c of out) c.unsaved = unsaved.get(c.row.order_id) ?? null;
   // El fallo más viejo primero: es el que más tiempo lleva esperando.
-  return out.sort((a, b) => Date.parse(a.raw.failed.at) - Date.parse(b.raw.failed.at));
+  return { candidates: out.sort((a, b) => Date.parse(a.raw.failed.at) - Date.parse(b.raw.failed.at)), waiting };
 }
 
 /**
@@ -705,7 +721,7 @@ export async function runLimaRetryAuto(
 
   outer: for (const { orgId, modes } of orgModes) {
     const dailyCap = capByOrg.get(orgId) ?? RETRY_DAILY_CAP_DEFAULT;
-    const org: LimaRetryAutoOrgReport = { orgId, dailyCap, capLeft: dailyCap, items: [], released: [], held: [] };
+    const org: LimaRetryAutoOrgReport = { orgId, dailyCap, capLeft: dailyCap, items: [], released: [], held: [], waiting: [] };
     report.orgs.push(org);
     try {
       const geocodeKey = !opts.noGeocode && geocodeOnByOrg.get(orgId) ? await geocodeKeyFor(admin, orgId, errors) : null;
@@ -713,7 +729,9 @@ export async function runLimaRetryAuto(
         .from("stores").select("id").eq("org_id", orgId).eq("status", "active");
       if (storesError) throw new Error(`No se pudieron leer las tiendas: ${storesError.message}`);
       const storeIds = ((stores ?? []) as { id: string }[]).map((s) => s.id);
-      const candidates = storeIds.length ? await candidatesOf(admin, storeIds, modes, today, now, preview) : [];
+      const listed = storeIds.length ? await candidatesOf(admin, storeIds, modes, today, now, preview) : { candidates: [], waiting: [] };
+      const candidates = listed.candidates;
+      org.waiting = listed.waiting;
 
       for (const c of candidates) {
         if (Date.now() - started > budget) {

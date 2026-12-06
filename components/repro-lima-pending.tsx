@@ -9,7 +9,8 @@ import { useEffect, useMemo, useState, useTransition, type ReactNode } from "rea
 import { useRouter } from "next/navigation";
 import { cn } from "@/components/ui";
 import { approveAliclikRetry, dismissAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
-import { Badge, CHECKBOX, ChoiceChip, OpsButton, choiceChipClass } from "@/components/ops-ui";
+import { Badge, CHECKBOX, ChoiceChip, OpsButton, choiceChipClass, type BadgeTone } from "@/components/ops-ui";
+import { RETRY_HISTORY_TIER_LABEL, retryHistoryFraction, retryHistoryHint, retryHistoryTier, type RetryHistory, type RetryHistoryCount, type RetryHistoryTier } from "@/lib/lima-retry-history";
 import { OrderLink } from "@/components/order-link";
 import { CallButton, ClaimBadge, FailureLine, ReproRowChips, phoneLabel } from "@/components/repro-lima-panel";
 import { STUCK_OWNER_TONE } from "@/components/lima-stuck-tray";
@@ -124,7 +125,7 @@ function days(n: number): string {
  * días; si no, lo que toca por su tarea, su día o su courier. Un reintento por
  * Aliclik lleva aquí «Aprobar».
  */
-function NextStep({ row, repro, cls, stuck, today, now }: { row: LimaPendingOrder; repro?: ReproRow; cls: LimaRowClass; stuck?: LimaStuckItem; today: string; now?: Date }) {
+function NextStep({ row, repro, cls, stuck, today, now, retryHistory }: { row: LimaPendingOrder; repro?: ReproRow; cls: LimaRowClass; stuck?: LimaStuckItem; today: string; now?: Date; retryHistory?: RetryHistory | null }) {
   const rule = stuck ? limaStuckRule(stuck.reason) : null;
   return (
     <div className="space-y-1">
@@ -149,7 +150,7 @@ function NextStep({ row, repro, cls, stuck, today, now }: { row: LimaPendingOrde
         // La llamada pedida cuya hora ya llegó va en rojo (owner, 15-11-2026).
         <p className={cn("text-sm leading-5", cls.task === "llamar_despues" && callDue(repro, now ?? new Date()) ? "font-medium text-warn-fg" : "text-ink-900")}>{limaNextStep(row, repro, cls, today, now)}</p>
       )}
-      {repro?.retryChain && <RetryChainNote orderId={row.orderId} chain={repro.retryChain} />}
+      {repro?.retryChain && <RetryChainNote orderId={row.orderId} chain={repro.retryChain} history={retryHistory} />}
     </div>
   );
 }
@@ -191,7 +192,26 @@ function AgendaCell({ row, cls, repro, today }: { row: LimaPendingOrder; cls: Li
  * con qué transporte y si el paquete ya está en la oficina. No se llama: la
  * guía se crea desde la ficha con ese transporte.
  */
-function RetryChainNote({ orderId, chain }: { orderId: string; chain: NonNullable<ReproRow["retryChain"]> }) {
+const HISTORY_TONE: Record<RetryHistoryTier, BadgeTone> = { buena: "ok", media: "info", baja: "warn", sin_datos: "neutral" };
+
+/**
+ * Qué tan seguido se entrega un reintento como este (MOM §9.5, owner
+ * 06-12-2026): la clase de su variante y cuántos se entregaron de los que ya
+ * tienen resultado. La cuenta completa, al pasar el mouse y para el lector.
+ */
+function RetryHistoryBadge({ count }: { count: RetryHistoryCount | undefined }) {
+  const tier = retryHistoryTier(count);
+  const fraction = retryHistoryFraction(count);
+  const hint = retryHistoryHint(count);
+  return (
+    <Badge tone={HISTORY_TONE[tier]} title={hint} wrap>
+      <span className="tabular-nums">{fraction ? `${RETRY_HISTORY_TIER_LABEL[tier]} · ${fraction}` : RETRY_HISTORY_TIER_LABEL[tier]}</span>
+      <span className="sr-only">. {hint}</span>
+    </Badge>
+  );
+}
+
+function RetryChainNote({ orderId, chain, history }: { orderId: string; chain: NonNullable<ReproRow["retryChain"]>; history?: RetryHistory | null }) {
   const transport = chain.next === "autoecom" ? "AUTOECOM" : "ALIDRIVER";
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -211,7 +231,10 @@ function RetryChainNote({ orderId, chain }: { orderId: string; chain: NonNullabl
   };
   return (
     <div className="space-y-1">
-      <Badge tone="brand" wrap>{`Reintento Aliclik ${chain.attempt} de ${chain.of} · ${transport}`}</Badge>
+      <div className="flex flex-wrap items-center gap-1">
+        <Badge tone="brand" wrap>{`Reintento Aliclik ${chain.attempt} de ${chain.of} · ${transport}`}</Badge>
+        {history && chain.variant && <RetryHistoryBadge count={history[chain.variant]} />}
+      </div>
       <p className="text-xs text-ink-500">{chain.failedText}</p>
       <p className={chain.ready ? "text-xs text-ink-500" : "text-xs text-warn-fg"}>
         {!chain.ready ? "Falló hoy: el reintento se aprueba desde mañana." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
@@ -364,8 +387,10 @@ function PriorCountsTag({ counts }: { counts: PriorCounts | undefined }) {
  * La única lista. «Atender» siempre abre la gestión y el código, la ficha del
  * pedido. Sin `classes` se clasifica aquí (la pantalla las pasa ya hechas).
  */
-export function LimaPendingList({ rows, reproRows, today, now, classes, stuck, renderActions, emptyText, selection }: {
+export function LimaPendingList({ rows, reproRows, today, now, classes, stuck, renderActions, emptyText, selection, retryHistory }: {
   rows: readonly LimaPendingOrder[]; reproRows: readonly ReproRow[]; today: string;
+  /** El historial de cada variante de reintento (`ReproLimaData.retryHistory`): la chapa de la fila. */
+  retryHistory?: RetryHistory | null;
   /** La hora de Lima para «Llamar hoy 15:00». */
   now?: Date;
   /** El paso, el día y el courier de cada fila (`classifyLimaRows`). */
@@ -415,7 +440,7 @@ export function LimaPendingList({ rows, reproRows, today, now, classes, stuck, r
               <td className="space-y-0.5 px-3 py-4"><p className="truncate font-medium text-ink-900" title={row.customerName}>{row.customerName}</p>{telHref(row.customerPhone) ? <a href={telHref(row.customerPhone)!} className="text-[13px] tabular-nums text-brand-700 hover:underline">{phoneLabel(row.customerPhone)}</a> : <p className="text-xs text-ink-500">Sin teléfono</p>}<PriorCountsTag counts={priors.get(row.orderId)} /><PendingAddress row={row} /></td>
               <td className="px-3 py-4"><WhatHappens row={row} repro={repro} today={today} cls={cls} /></td>
               <td className="px-3 py-4">{cls && <AgendaCell row={row} cls={cls} repro={repro} today={today} />}</td>
-              <td className="px-3 py-4">{cls && <NextStep row={row} repro={repro} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} />}</td>
+              <td className="px-3 py-4">{cls && <NextStep row={row} repro={repro} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} retryHistory={retryHistory} />}</td>
               <td className="px-4 py-4"><div className="flex flex-col gap-1.5">{action(row, true)}</div></td>
             </tr>;
           })}</tbody>
@@ -443,7 +468,7 @@ export function LimaPendingList({ rows, reproRows, today, now, classes, stuck, r
           {cls && (
             <div className="grid gap-2 border-t border-line pt-2 sm:grid-cols-[auto_minmax(0,1fr)]">
               <AgendaCell row={row} cls={cls} repro={repro} today={today} />
-              <NextStep row={row} repro={repro} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} />
+              <NextStep row={row} repro={repro} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} retryHistory={retryHistory} />
             </div>
           )}
           {repro && <ClaimBadge row={repro} />}

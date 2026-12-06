@@ -53,6 +53,7 @@ import {
   retryCoordinateNote,
   autoRetryMotive,
   retryLocationMissing,
+  retryVariantOf,
   type RetryVariant,
 } from "@/lib/lima-retry-auto";
 import { limaTodayKey } from "@/lib/shipments";
@@ -196,6 +197,8 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
   const system = isSystem(actor);
   const transport = RETRY_TRANSPORT_LABEL[chain.next];
   const today = input.today ?? limaTodayKey();
+  // El automático ya deja su variante en el hecho (`recordChainEvent`).
+  const manualVariant = system ? null : retryVariantOf(input.raw);
 
   // La persona lee con su sesión (sin scope, como siempre); el sistema no
   // tiene sesión y lee acotado a la organización del pedido.
@@ -307,6 +310,9 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
     `Reintento Aliclik ${chain.attempt} de ${chain.of} ${system ? "automático" : "aprobado"}: guía con ${transport}${result.orderNumber ? ` (${result.orderNumber})` : ""}.`,
     {
       attempt: chain.attempt, of: chain.of, transport, guide: result.orderNumber ?? null, failed: chain.failedText,
+      // La variante también en «Aprobar» a mano (06-12-2026): con ella se
+      // cuenta el historial de cada variante (lib/lima-retry-history.ts).
+      ...(manualVariant ? { variant: manualVariant } : {}),
       ...(external ? { coordinate_source: external.source } : {}),
     });
   return {

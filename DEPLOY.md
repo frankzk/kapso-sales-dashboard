@@ -85,6 +85,38 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 06-12-2026 · Reintentos Aliclik: el historial de cada variante y cuándo sale el automático (sin migración, MOM §9.5 y §40)
+
+El owner pidió clasificar los 86 reintentos de la bandeja «en base a la data y los éxitos en las entregas» y
+aprobó dos filtros para la pasada automática.
+
+- **La bandeja.** Cada fila de «Reintentos Aliclik» dice qué tan seguido se entregó un reintento igual (mismo paso
+  y motivo) de los que salieron por la bandeja en los últimos 90 días: «Suele entregarse · 3 de 8», «A veces se
+  entrega», «Casi no se entrega · 3 de 68» o «Pocos datos». Arriba, «Historial de entrega» filtra por clase y
+  «Aprobar todos los listos» aprueba solo lo filtrado. Son dos lecturas más al abrir Repro Lima (los hechos
+  `lima_retry_approved` por tienda y tipo, y las guías de Aliclik de esos pedidos).
+- **La pasada automática** (Activo, Simulación y «Simular ahora») ya no toma un pedido antes del tercer día desde
+  el intento que falló ni crea reintentos en sábado. «Aprobar» a mano no cambia.
+- **Desde este despliegue** «Aprobar» a mano guarda la variante en el hecho. Los hechos anteriores se leen igual.
+
+**Qué cambia al publicar, sin tocar nada:** las seis variantes «Alexis/Urpi → AUTOECOM» están hoy en Activo y las
+seis «AUTOECOM → ALIDRIVER» en Simulación. Las activas dejan de crear al día siguiente del fallo: esperan al
+tercer día. Ninguna variante cambia de posición con este despliegue.
+
+**Verificación:**
+
+1. Repro Lima › Reintentos Aliclik: cada fila con reintento lleva su chapa de historial y la fila «Historial de
+   entrega» suma, entre sus cuatro clases, el total de la bandeja.
+2. Elegir «Suele entregarse»: la lista y «Aprobar todos los listos (N)» muestran solo esa clase.
+3. Automatizaciones › Reintentos Aliclik › «Simular ahora» un día de semana: los pedidos que fallaron ayer o
+   anteayer salen en «esperan su día», no en la lista de arriba.
+4. El sábado, `lima_retry_auto_log` no recibe renglones nuevos (ni `activo` ni `simulacion`):
+   `select count(*) from lima_retry_auto_log where lima_day = '<sábado>';` da 0.
+
+**Pendiente del owner (no va en este despliegue):** la 0324 («Pedir la ubicación por WhatsApp», del 08-11-2026)
+no está aplicada en producción: `lima_retry_auto_settings` no tiene `chatby_ask_mode` y la fila del panel sale
+bloqueada.
+
 ### 04-12-2026 · Consolidado: «Productos» muestra en grande el total de unidades vendidas (sin migración, MOM §17.4.1)
 
 La cifra grande de la tarjeta era la cantidad del producto más vendido (115 u el 03-12) y confundía. Ahora es la

@@ -26,6 +26,9 @@ import { limaClock, sameDayCutoffLabel } from "@/lib/grupo-gf-courier";
 import { limaDay } from "@/lib/dispatch-day";
 import { guideFailedAt } from "@/lib/reproprovincia";
 import { chainFailureText, chainReadyOn, type ChainNext } from "@/lib/lima-retry-chain";
+import { retryVariantOf, type RetryVariant } from "@/lib/lima-retry-auto";
+import type { RetryHistory } from "@/lib/lima-retry-history";
+import { loadRetryHistory } from "@/lib/lima-retry-history-access";
 import type { OwnReplaceDecision } from "@/lib/gf-retry";
 import { priorOutputsWith } from "@/lib/repro-box-action";
 import { isReproLimaCandidate } from "@/lib/repro-lima-pending";
@@ -193,6 +196,11 @@ export interface ReproRow {
     of: number;
     next: ChainNext;
     failedText: string;
+    /**
+     * El paso de la cadena y el motivo del fallo (lib/lima-retry-auto.ts): con
+     * ella se lee el historial de la variante (`ReproLimaData.retryHistory`).
+     */
+    variant: RetryVariant | null;
     /** El paquete ya está en la oficina. Informativo: no hace falta para aprobar. */
     inOffice: boolean;
     /**
@@ -245,6 +253,12 @@ export interface ReproLimaData {
   stores: { id: string; name: string }[];
   rows: ReproRow[];
   me: string;
+  /**
+   * Cuántos reintentos de cada variante se entregaron (lib/lima-retry-history.ts,
+   * owner 06-12-2026). Solo viene si alguna fila tiene reintento; `null` si no
+   * se pudo leer: la bandeja sigue sin la chapa.
+   */
+  retryHistory?: RetryHistory | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -486,6 +500,7 @@ export function retryChainOf(
     of: chain.of,
     next: chain.next,
     failedText: chainFailureText(chain.failed),
+    variant: retryVariantOf(chain),
     inOffice: f.box.kind === "en_oficina",
     ready: chainReadyOn(chain.failed, today),
   };
@@ -562,6 +577,12 @@ export async function loadReproLima(
   // Candidatos, no cierres: la etapa se lee por páginas y un pedido que sale
   // de ella entre página y página corre a los demás. Se releen antes de cerrar.
   const outOfStage = openCases.filter((row) => !inStage.has(row.order_id) && (opts.attention || !row.episode_key?.startsWith("attention:")));
+
+  // El historial de los reintentos (06-12-2026) se lee mientras tanto: dos
+  // lecturas cortas que no dependen de los hechos. Si falla, no hay chapa.
+  const historyRead: Promise<RetryHistory | null> = rows.length
+    ? loadRetryHistory(admin, storeIds, now).catch(() => null)
+    : Promise.resolve(null);
 
   // Oleadas 2 y 3: los hechos de cada pedido.
   mark("c.filtro");
@@ -664,6 +685,8 @@ export async function loadReproLima(
   }
 
   const notice = cutoffNotice(headerCutoff, now);
+  // Empezó con la oleada 2 y casi siempre ya llegó: no es una espera aparte.
+  const retryHistory = await historyRead;
   return {
     today,
     nowIso,
@@ -673,5 +696,7 @@ export async function loadReproLima(
     stores: visibleStores,
     rows: sortRepro(built),
     me: scope.userId,
+    // Solo con algún reintento a la vista: sin ellos no hay chapa que pintar.
+    ...(built.some((row) => row.retryChain) ? { retryHistory } : {}),
   };
 }

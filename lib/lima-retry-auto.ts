@@ -17,7 +17,7 @@
 //
 // Pura: sin base ni red. La pasada está en `lib/lima-retry-auto-server.ts`.
 
-import { CHAIN_REASONS, type ChainReason, type LimaRetryChain } from "@/lib/lima-retry-chain";
+import { CHAIN_REASONS, chainLimaDay, type ChainReason, type LimaRetryChain } from "@/lib/lima-retry-chain";
 
 /** Los pasos de la cadena, en el orden del panel. */
 export const RETRY_STEPS = [
@@ -92,6 +92,81 @@ export const RETRY_LAST_HOUR_LIMA = 13;
 
 export function retryPassOpen(limaHour: number): boolean {
   return limaHour >= RETRY_FIRST_HOUR_LIMA && limaHour <= RETRY_LAST_HOUR_LIMA;
+}
+
+// ---------------------------------------------------------------------------
+// Cuándo sale el reintento automático (owner, 06-12-2026)
+//
+// De 271 segundos intentos por Aliclik en Lima (septiembre a noviembre de
+// 2026), los que salieron un SÁBADO casi no se entregaron (1 de 26; por
+// AUTOECOM 1 de 13 contra 67 de 179 de lunes a viernes), y los que salieron a
+// los 3 o 4 días del fallo se entregaron más que los de 1 o 2 días (AUTOECOM:
+// 28 de 54 contra 12 de 34; ALIDRIVER: 4 de 23 contra 0 de 17). Por eso la
+// pasada automática espera: no crea en sábado y toma el pedido desde el tercer
+// día después del intento que falló. No hay tope de días propio: lo pone la
+// cadena (`CHAIN_MAX_DAYS`). «Aprobar» de la bandeja no espera nada: una
+// persona puede saber algo que la regla no (habló con la clienta).
+
+/** Desde qué día después del intento que falló toma el pedido la pasada automática. */
+export const RETRY_AUTO_MIN_DAYS = 3;
+
+/** Los días de la semana (0 = domingo … 6 = sábado) en que la pasada no crea reintentos. */
+export const RETRY_AUTO_SKIP_WEEKDAYS: readonly number[] = [6];
+
+/** Por qué la pasada automática todavía no toma un pedido que ya se puede aprobar a mano. */
+export type RetryAutoWaitWhy = "sabado" | "pronto";
+
+export interface RetryAutoWait {
+  why: RetryAutoWaitWhy;
+  /** El primer día de Lima (YYYY-MM-DD) en que la pasada lo tomaría. */
+  from: string;
+  detail: string;
+}
+
+const DAY_MS = 86_400_000;
+
+function dayMs(day: string): number {
+  return Date.parse(`${day}T12:00:00Z`);
+}
+
+function addDay(day: string, days: number): string {
+  return new Date(dayMs(day) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+function weekday(day: string): number {
+  return new Date(dayMs(day)).getUTCDay();
+}
+
+/** «lun 08/12». */
+function dayLabel(day: string): string {
+  const name = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][weekday(day)];
+  return `${name} ${day.slice(8, 10)}/${day.slice(5, 7)}`;
+}
+
+/**
+ * ¿La pasada automática espera con este pedido? Null: lo toma hoy. Si no, por
+ * qué y desde qué día. `failedAt` es cuándo salió el intento que falló
+ * (`ChainAttempt.at`) y `today`, el día de Lima. Un `failedAt` ilegible no
+ * espera: eso ya lo frena `chainReadyOn`. Pura.
+ */
+export function retryAutoWait(input: { failedAt: string; today: string }): RetryAutoWait | null {
+  const failedDay = chainLimaDay(input.failedAt);
+  if (!failedDay || !/^\d{4}-\d{2}-\d{2}$/.test(input.today)) return null;
+  let from = addDay(failedDay, RETRY_AUTO_MIN_DAYS);
+  const early = from > input.today;
+  if (!early) from = input.today;
+  // El primer día que no sea de los que se saltan (hoy, si hoy sirve).
+  for (let i = 0; i < 7 && RETRY_AUTO_SKIP_WEEKDAYS.includes(weekday(from)); i += 1) from = addDay(from, 1);
+  if (from === input.today) return null;
+  if (early) {
+    const days = Math.round((dayMs(input.today) - dayMs(failedDay)) / DAY_MS);
+    return {
+      why: "pronto",
+      from,
+      detail: `Falló hace ${days} ${days === 1 ? "día" : "días"}: el automático lo toma el ${dayLabel(from)} (desde el día ${RETRY_AUTO_MIN_DAYS}, nunca en sábado).`,
+    };
+  }
+  return { why: "sabado", from, detail: `Hoy es sábado: el automático no crea reintentos y lo toma el ${dayLabel(from)}.` };
 }
 
 /**

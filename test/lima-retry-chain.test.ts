@@ -143,7 +143,7 @@ describe("la fila de Repro Lima", () => {
   const base = { retryChain: chain, cancelled: false, inStage: true, otherLiveCourier: null, box: { kind: "en_oficina" as const, since: "2026-11-02T22:00:00Z" } };
 
   it("propone el reintento y se aprueba desde el día siguiente, sin esperar la devolución", () => {
-    expect(retryChainOf(base, null, "2026-11-03")).toEqual({ attempt: 2, of: 3, next: "autoecom", failedText: "Falló con Alexis (Grupo GF) el 02/11: otro motivo", inOffice: true, ready: true });
+    expect(retryChainOf(base, null, "2026-11-03")).toEqual({ attempt: 2, of: 3, next: "autoecom", failedText: "Falló con Alexis (Grupo GF) el 02/11: otro motivo", variant: "alexis_autoecom:otro", inOffice: true, ready: true });
     // Con el paquete todavía con Alexis también se aprueba (owner, 03-11-2026).
     const withRider = retryChainOf({ ...base, box: { kind: "con_motorizado", riderName: "Alexis", since: null } }, null, "2026-11-03");
     expect(withRider).toMatchObject({ inOffice: false, ready: true });

@@ -87,10 +87,11 @@ describe("Ordenar la lista de Repro Lima", () => {
 
   it("el tablero ordena la lista ya armada, con su píldora, y «Quitar filtros» no lo toca", () => {
     const board = read("components/repro-lima-board.tsx");
-    expect(board).toContain("const inQueue = useMemo(() => sortLimaRows(listInFlow, classes, sort), [listInFlow, classes, sort]);");
+    expect(board).toContain("const sorted = useMemo(() => sortLimaRows(listInFlow, classes, sort), [listInFlow, classes, sort]);");
     expect(board).toContain('label="Ordenar"');
     expect(board).toContain('<Sheet look="ops" title="Ordenar la lista"');
-    expect(board).toContain(":${sort.key}:${sort.dir}`}");
+    // La clase del historial (06-12-2026) también vacía la selección y el tope de filas al cambiar.
+    expect(board).toContain(":${sort.key}:${sort.dir}:${activeTier ?? \"\"}`}");
     expect(read("lib/repro-lima-pending.ts")).not.toMatch(/ROW_FILTER_PARAMS = \{[^}]*orden/);
   });
 });

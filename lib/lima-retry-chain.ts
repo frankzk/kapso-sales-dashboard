@@ -209,6 +209,11 @@ const REASON_LABEL: Record<string, string> = {
   otro: "otro motivo",
 };
 
+/** El día de Lima (YYYY-MM-DD) de un instante, o null si no es una fecha. Pura. */
+export function chainLimaDay(iso: string): string | null {
+  return limaDayOf(iso);
+}
+
 /** El día de Lima (YYYY-MM-DD) de un instante. */
 function limaDayOf(iso: string): string | null {
   const ms = Date.parse(iso);
@@ -237,4 +242,22 @@ export function chainFailureText(failed: ChainAttempt): string {
   const day = failed.at.slice(0, 10);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day.slice(8, 10)}/${day.slice(5, 7)}` : "";
   return `Falló con ${CHAIN_CARRIER_LABEL[failed.carrier]}${date ? ` el ${date}` : ""}: ${REASON_LABEL[failed.reason ?? ""] ?? failed.reason ?? "sin motivo"}`;
+}
+
+/**
+ * Lo inverso de `chainFailureText`: de qué courier y con qué motivo de la
+ * cadena falló. Lo usa el historial de cada variante (lib/lima-retry-history.ts)
+ * para los hechos «Aprobar» anteriores al 06-12-2026, que guardaban el texto y
+ * no la variante. Null si el texto no es de un intento de la cadena. Pura.
+ */
+export function parseChainFailureText(text: string | null | undefined): { carrier: ChainCarrier; reason: ChainReason } | null {
+  const value = (text ?? "").trim();
+  const prefix = "Falló con ";
+  const cut = value.lastIndexOf(": ");
+  if (!value.startsWith(prefix) || cut < 0) return null;
+  const who = value.slice(prefix.length, cut);
+  const carrier = (Object.keys(CHAIN_CARRIER_LABEL) as ChainCarrier[])
+    .find((key) => who === CHAIN_CARRIER_LABEL[key] || who.startsWith(`${CHAIN_CARRIER_LABEL[key]} el `));
+  const reason = CHAIN_REASONS.find((key) => REASON_LABEL[key] === value.slice(cut + 2));
+  return carrier && reason ? { carrier, reason } : null;
 }
