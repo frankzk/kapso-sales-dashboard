@@ -10092,6 +10092,20 @@ la mitad de veces.
   se guarda. Un producto recién publicado en WooCommerce puede tardar unos
   minutos más en reconocerse en la lista. Pruebas:
   `test/lead-products-server.test.ts`.
+- **La copia del catálogo es la misma para todos los servidores (06-12-2026,
+  owner: «si» al punto 3; migración 0366).** «Solo la primera carga de cada
+  servidor la espera» seguía costando: cada servidor recién encendido esperaba a
+  WooCommerce 3 a 4,5 s (picos de 5 a 6 s en la carga entera y 1 de cada 4
+  recargas parciales al empezar). Ahora cada lectura completa del catálogo se
+  guarda en `lead_catalog_snapshots` (una fila por tienda, solo si es más
+  nueva). El tablero usa la copia más nueva que conozca —la del servidor o la
+  de la base, que mira como mucho una vez por minuto—, con el mismo límite de
+  30 minutos, y si pasó de 5 la renueva por detrás y la guarda para todos. Lo
+  que guarda el producto de un lead sigue leyendo el catálogo vigente y no usa
+  la copia compartida; solo la renueva. Sin la 0366 todo sigue como antes. No
+  se usó la caché de datos de Next: cualquier `revalidatePath` de
+  /dashboard/leads (cada mensaje enviado, cada guía de Aliclik) la vacía para
+  esa página.
 - **El tope de la cola se avisa (27-11-2026).** «Por llamar» se lee entera
   hasta 20.000 leads por vista. Al pasar el tope, los que sobran quedan fuera
   de la lista y de los conteos, y no son los más viejos: los ids son al azar.

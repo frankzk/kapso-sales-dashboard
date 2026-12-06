@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 vi.mock("@/lib/woocommerce-orders", () => ({ loadStoreOrderPlatform: vi.fn(async () => ({ ok: true, platform: "shopify" })), wooSaleClient: vi.fn() }));
 vi.mock("@/lib/woocommerce", () => ({ wooGetPage: vi.fn() }));
 vi.mock("@/lib/woocommerce-intake", () => ({ withWooAuthFallback: vi.fn() }));
-import { LEAD_CATALOG_MAX_STALE_MS, LEAD_CATALOG_TTL_MS, loadLeadProductCatalog, backfillLeadProducts, saveCustomerProducts, withProductOpeners, markProductConversationAttempt, repairSevenProductNames, syncManualAdProductReferences, repairLeadProductReferences } from "@/lib/lead-products-server";
+import { LEAD_CATALOG_MAX_STALE_MS, LEAD_CATALOG_SHARED_RECHECK_MS, LEAD_CATALOG_TTL_MS, loadLeadProductCatalog, backfillLeadProducts, saveCustomerProducts, withProductOpeners, markProductConversationAttempt, repairSevenProductNames, syncManualAdProductReferences, repairLeadProductReferences } from "@/lib/lead-products-server";
 import { readFileSync } from "node:fs";
 
 const products = [{ handle: "astaxantina", title: "Astaxantina – Antioxidante" }];
@@ -108,7 +108,9 @@ describe("persistencia e historial de producto", () => {
     const lead = { id: "x", store_id: "projection-test", first_seen_at: "2026-11-10", first_inbound_text: "Astaxantina", status: "nuevo" };
     const result = await withProductOpeners(c.admin, [lead]);
     expect(result[0]).toMatchObject({ ...lead, entry_product: { handle: "astaxantina" } });
-    expect(c.rpc).not.toHaveBeenCalled();
+    // Lo único que escribe es la copia compartida del catálogo (0366), nunca al lead.
+    expect((c.rpc.mock.calls as unknown as [string][]).map(([name]) => name).filter((name) => name !== "save_lead_catalog_snapshot")).toEqual([]);
+    expect(c.calls.some((call) => call.table === "leads")).toBe(false);
     expect(lead).not.toHaveProperty("entry_product");
   });
   it("reprocesa un histórico con cursor propio y no avanza tras un lote fallido", async () => {
@@ -243,5 +245,128 @@ describe("el tablero no espera el catálogo que se renueva", () => {
     for (const path of ["lib/leads-ingest.ts", "app/dashboard/actions.ts", "app/api/internal/leads/product-review/route.ts"]) {
       expect(readFileSync(path, "utf8"), path).not.toContain("allowStale");
     }
+  });
+});
+
+// 06-12-2026, punto 3 del plan de carga: un servidor recién encendido esperaba a WooCommerce (3 a 4,5 s) porque
+// cada uno guardaba su propia copia del catálogo. La 0366 la comparte por la base.
+describe("la copia compartida del catálogo (0366)", () => {
+  type Snapshot = { read_started_at: string; catalogue: unknown } | null;
+  function sharedDb(initial: Snapshot, opts: { missing?: boolean } = {}) {
+    let snapshot = initial;
+    let snapshotReads = 0;
+    const pending: Array<(rows: unknown[]) => void> = [];
+    const rpc = vi.fn(async () => ({ data: true, error: null }));
+    const admin = { rpc, from(table: string) {
+      if (table === "lead_catalog_snapshots") {
+        snapshotReads += 1;
+        const b = { select: () => b, eq: () => b,
+          maybeSingle: async () => opts.missing
+            ? { data: null, error: { message: 'relation "lead_catalog_snapshots" does not exist' } }
+            : { data: snapshot, error: null } };
+        return b;
+      }
+      const builder = { select: () => builder, eq: () => builder, order: () => builder,
+        range: () => new Promise((resolve) => { pending.push((rows) => resolve({ data: rows, error: null })); }) };
+      return builder;
+    } } as unknown as SupabaseClient;
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return { admin, rpc, pending, settle, reads: () => snapshotReads, set: (next: Snapshot) => { snapshot = next; } };
+  }
+  const v1 = [{ handle: "astaxantina", title: "Astaxantina" }];
+  const v2 = [{ handle: "astaxantina", title: "Astaxantina" }, { handle: "colageno", title: "Colágeno" }];
+  const handles = (catalogue: { handle: string }[]) => catalogue.map((p) => p.handle);
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it("un servidor nuevo pinta con la copia de la base, sin esperar el catálogo", async () => {
+    const clock = 10_000_000;
+    const db = sharedDb({ read_started_at: iso(clock - 60_000), catalogue: v2 });
+    expect(handles(await loadLeadProductCatalog(db.admin, "shared-a", { allowStale: true, now: () => clock }))).toEqual(["astaxantina", "colageno"]);
+    await db.settle();
+    expect(db.pending).toHaveLength(0);
+    expect(db.rpc).not.toHaveBeenCalled();
+  });
+
+  it("pasados 5 minutos la usa igual, la renueva por detrás y deja la nueva para todos", async () => {
+    const clock = 20_000_000;
+    const db = sharedDb({ read_started_at: iso(clock - LEAD_CATALOG_TTL_MS), catalogue: v1 });
+    expect(handles(await loadLeadProductCatalog(db.admin, "shared-b", { allowStale: true, now: () => clock }))).toEqual(["astaxantina"]);
+    await db.settle();
+    expect(db.pending).toHaveLength(1);
+    // Otra carga mientras se renueva no lanza otra lectura.
+    await loadLeadProductCatalog(db.admin, "shared-b", { allowStale: true, now: () => clock + 1_000 });
+    await db.settle();
+    expect(db.pending).toHaveLength(1);
+    db.pending[0]!(v2);
+    await db.settle();
+    expect(db.rpc).toHaveBeenCalledWith("save_lead_catalog_snapshot", {
+      p_store_id: "shared-b", p_read_started_at: iso(clock), p_catalogue: v2.map((p) => expect.objectContaining(p)),
+    });
+    // La nueva, de este servidor, gana a la vieja que trajo de la base.
+    expect(handles(await loadLeadProductCatalog(db.admin, "shared-b", { allowStale: true, now: () => clock + 2_000 }))).toEqual(["astaxantina", "colageno"]);
+  });
+
+  it("una copia de la base de más de 30 minutos no se usa: se espera la nueva", async () => {
+    const clock = 30_000_000;
+    const db = sharedDb({ read_started_at: iso(clock - LEAD_CATALOG_MAX_STALE_MS), catalogue: v1 });
+    let done = false;
+    const fresh = loadLeadProductCatalog(db.admin, "shared-c", { allowStale: true, now: () => clock }).then((v) => { done = true; return v; });
+    await db.settle();
+    expect(done).toBe(false);
+    expect(db.pending).toHaveLength(1);
+    db.pending[0]!(v2);
+    expect(handles(await fresh)).toEqual(["astaxantina", "colageno"]);
+  });
+
+  it("mira la base como mucho una vez por minuto por tienda", async () => {
+    const clock = 40_000_000;
+    const db = sharedDb({ read_started_at: iso(clock - 1_000), catalogue: v1 });
+    const first = await loadLeadProductCatalog(db.admin, "shared-d", { allowStale: true, now: () => clock });
+    const again = await loadLeadProductCatalog(db.admin, "shared-d", { allowStale: true, now: () => clock + LEAD_CATALOG_SHARED_RECHECK_MS - 1 });
+    expect(db.reads()).toBe(1);
+    // La misma copia conserva la misma lista (su huella no se recalcula).
+    expect(again).toBe(first);
+    db.set({ read_started_at: iso(clock + 30_000), catalogue: v2 });
+    const later = await loadLeadProductCatalog(db.admin, "shared-d", { allowStale: true, now: () => clock + LEAD_CATALOG_SHARED_RECHECK_MS });
+    expect(db.reads()).toBe(2);
+    expect(handles(later)).toEqual(["astaxantina", "colageno"]);
+  });
+
+  it("sin la 0366, o con una copia rota, todo sigue como antes", async () => {
+    const clock = 50_000_000;
+    for (const [store, db] of [
+      ["shared-e", sharedDb(null, { missing: true })],
+      ["shared-f", sharedDb({ read_started_at: iso(clock), catalogue: [{ handle: 1 }] })],
+      ["shared-g", sharedDb({ read_started_at: "no es fecha", catalogue: v2 })],
+    ] as const) {
+      let done = false;
+      const first = loadLeadProductCatalog(db.admin, store, { allowStale: true, now: () => clock }).then((v) => { done = true; return v; });
+      await db.settle();
+      expect(done, store).toBe(false);
+      db.pending[0]!(v1);
+      expect(handles(await first), store).toEqual(["astaxantina"]);
+      // Dentro de los 5 minutos no vuelve a leer el catálogo.
+      expect(handles(await loadLeadProductCatalog(db.admin, store, { allowStale: true, now: () => clock + 1_000 })), store).toEqual(["astaxantina"]);
+      expect(db.pending, store).toHaveLength(1);
+    }
+  });
+
+  it("lo que escribe atribución no usa la copia compartida, pero la renueva", async () => {
+    const clock = 60_000_000;
+    const db = sharedDb({ read_started_at: iso(clock - 1_000), catalogue: v1 });
+    const strict = loadLeadProductCatalog(db.admin, "shared-h", { now: () => clock });
+    await db.settle();
+    expect(db.reads()).toBe(0);
+    db.pending[0]!(v2);
+    expect(handles(await strict)).toEqual(["astaxantina", "colageno"]);
+    await db.settle();
+    expect(db.rpc).toHaveBeenCalledWith("save_lead_catalog_snapshot", expect.objectContaining({ p_store_id: "shared-h", p_catalogue: v2.map((p) => expect.objectContaining(p)) }));
+  });
+
+  it("la migración guarda solo una copia más nueva, y solo el servidor la toca", () => {
+    const sql = readFileSync("db/migrations/0366_lead_catalog_snapshots.sql", "utf8");
+    expect(sql).toContain("where s.read_started_at < excluded.read_started_at");
+    expect(sql).toContain("revoke all on public.lead_catalog_snapshots from public, anon, authenticated;");
+    expect(sql).toContain("grant execute on function public.save_lead_catalog_snapshot(uuid, timestamptz, jsonb) to service_role;");
   });
 });
