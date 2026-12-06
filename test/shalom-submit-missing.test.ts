@@ -339,7 +339,9 @@ describe("el modal y el servidor usan las mismas reglas", () => {
     expect(modal).toContain("Para poder crear la guía:");
     expect(modal).toContain('aria-describedby={showMissing ? "shalom-submit-missing" : undefined}');
     const box = modal.slice(modal.indexOf('id="shalom-submit-missing"'), modal.indexOf("Para poder crear la guía:"));
-    expect(box).toContain("bg-amber-50");
+    // El aviso de bloqueo en el lavado `warn` del mundo de operación (28-11-2026).
+    expect(box).toContain("bg-warn-wash");
+    expect(box).toContain("text-warn-fg");
     // La lista vieja de condiciones sueltas ya no existe.
     expect(modal).not.toMatch(/!softHeld &&\s*sessionReady &&/);
   });
@@ -370,8 +372,9 @@ describe("el modal y el servidor usan las mismas reglas", () => {
     expect(action).toContain("shalomNotePaymentLine(row.payment_state, validated, blocked)");
     expect(modal).toContain("draft.notePaymentLine &&");
     const note = modal.slice(modal.indexOf("{draft.shopifyNote && ("), modal.indexOf("{/* 3. Destinatario */}"));
-    expect(note).toContain("bg-emerald-50");
-    expect(note).not.toContain("amber");
+    // La línea del pago, en verde `ok`; nunca en ámbar ni en `warn`.
+    expect(note).toContain("bg-ok-wash");
+    expect(note).not.toMatch(/amber|warn/);
   });
 
   it("el MOM lo cuenta", () => {

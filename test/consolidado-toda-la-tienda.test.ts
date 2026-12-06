@@ -31,9 +31,13 @@ describe("Consolidado: toda la tienda primero", () => {
   });
 
   it("la cabecera solo lleva cifras de toda la tienda", () => {
-    const head = dash.slice(dash.indexOf('<dl className={cn(FIGURE_FRAME, "grid-cols-2 lg:grid-cols-3")}>'));
+    const anchor = '<dl className={cn(FIGURE_FRAME, cpaFigures ? "grid-cols-2 xl:grid-cols-5" : "grid-cols-2 lg:grid-cols-3")}>';
+    expect(dash).toContain(anchor);
+    const head = dash.slice(dash.indexOf(anchor));
     const dl = head.slice(0, head.indexOf("</dl>"));
     expect(dl).toContain("label={`Ingresos${of}`}");
+    // El CPA del periodo también es de toda la tienda: todos sus pedidos (MOM §17.7).
+    expect(dl).toContain('label="CPA del periodo"');
     expect(dl).not.toContain("Conversión del bot");
     expect(dl).not.toContain("Primera respuesta");
   });

@@ -14,6 +14,10 @@ import {
   DistrictMismatchWarning,
   useDistrictMismatchCheck,
 } from "@/components/district-mismatch-warning";
+import { Banner, FIELD, OpsButton, opsButtonClass } from "@/components/ops-ui";
+import { Field, TEXTAREA } from "@/components/settings-ui";
+import { IconX } from "@/components/icons";
+import { cn } from "@/components/ui";
 
 export function ManualRouteOutputModal({
   orderId,
@@ -63,107 +67,129 @@ export function ManualRouteOutputModal({
     });
   }
 
+  // Mundo de operación (DESIGN.md › Ficha del pedido, 28-11-2026): velo de tinta,
+  // hoja de 8 px con sombra de popover, cabecera con hairline y avisos en Banner.
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/40 p-4 sm:p-8" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-2xl bg-white p-4 shadow-2xl" onClick={(event) => event.stopPropagation()}>
-        <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-3">
-          <div>
-            <p className="text-sm font-semibold text-slate-950">Nueva salida · {route.label}</p>
-            <p className="mt-0.5 text-xs text-slate-500">Kapta generará un rótulo interno y un QR único para esta caja.</p>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-900/30 p-4 sm:p-8" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="salida-manual-titulo"
+        className="w-full max-w-lg rounded-lg bg-white shadow-pop"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-line px-5 pb-3 pt-4">
+          <div className="min-w-0">
+            <h2 id="salida-manual-titulo" className="text-lg font-semibold leading-7 text-ink-900">
+              Nueva salida · {route.label}
+            </h2>
+            <p className="text-[13px] leading-5 text-ink-500">Kapta generará un rótulo interno y un QR único para esta caja.</p>
           </div>
-          <button type="button" onClick={onClose} className="text-sm text-slate-400 hover:text-slate-700">Cerrar</button>
-        </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar"
+            className="-mr-1.5 grid size-8 shrink-0 place-items-center rounded-md text-ink-500 transition-colors hover:bg-wash hover:text-ink-900 pointer-coarse:size-11"
+          >
+            <IconX aria-hidden className="size-4" />
+          </button>
+        </header>
 
         {created ? (
-          <div className="space-y-3 pt-4">
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-              <p className="font-mono text-sm font-bold text-emerald-950">{created.outputCode}</p>
-              <p className="mt-1 text-sm text-emerald-800">{created.notice}</p>
-            </div>
+          <div className="space-y-3 px-5 py-4">
+            <Banner tone="ok" role="status" title={<span className="font-mono">{created.outputCode}</span>}>
+              {created.notice}
+            </Banner>
             <a
               href={created.labelUrl}
               target="_blank"
               rel="noreferrer"
-              className="flex min-h-10 items-center justify-center rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white hover:bg-slate-800"
+              className={opsButtonClass("primary", "lg", "w-full")}
             >
               Imprimir rótulo con QR
             </a>
             {/* Recién impreso el rótulo, lo que sigue es armar la caja y
                 escanearla; la ruta se decide después, en la mesa. */}
-            <Link
-              href="/dashboard/pedidos/almacen"
-              className="flex min-h-10 items-center justify-center rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
+            <Link href="/dashboard/pedidos/almacen" className={opsButtonClass("secondary", "lg", "w-full")}>
               Ir al Almacén a escanear
             </Link>
           </div>
         ) : (
-          <div className="space-y-3 pt-4">
+          <div className="space-y-4 px-5 py-4">
             {activeOutputs > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+              <Banner tone="warn">
                 Este pedido tiene {activeOutputs} salida{activeOutputs === 1 ? "" : "s"} activa{activeOutputs === 1 ? "" : "s"}. La nueva caja tendrá otro QR; debes escribir por qué sale en paralelo.
-              </div>
+              </Banner>
             )}
             {route.key === "olva" && <DistrictMismatchWarning orderId={orderId} check={districtCheck} />}
             {route.key === "olva" && (
-              <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-900">
+              <Banner tone="info">
                 Antes de crear Olva Agencia, el adelanto validado acumulado debe llegar como mínimo a {ADELANTO_MINIMO_LABEL}, salvo que el pedido ya esté pagado.
-              </div>
+              </Banner>
             )}
             {route.key === "olva" && (
               // El tracking lo emite Olva en el mostrador y llega por correo,
               // casi siempre DESPUÉS de armar la caja: por eso es opcional aquí
               // y se puede registrar luego desde Salidas y guías. Con él, Kapta
               // consulta el estado en Olva sola (§12).
-              <label className="block text-xs font-medium text-slate-600">
-                Tracking de Olva (opcional, si ya lo tienes)
+              <Field
+                label="Tracking de Olva (opcional, si ya lo tienes)"
+                htmlFor="salida-olva-tracking"
+                hint="Como lo trae el correo de Olva («26-2552504») o su página («2552504 - 26»). Se puede registrar después."
+              >
                 <input
+                  id="salida-olva-tracking"
                   type="text"
                   inputMode="numeric"
                   value={olvaTracking}
                   onChange={(event) => setOlvaTracking(event.target.value)}
                   placeholder="2552504-26"
-                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm text-slate-900"
+                  className={cn(FIELD, "font-mono")}
                 />
-                <span className="mt-1 block text-[11px] font-normal text-slate-500">
-                  Como lo trae el correo de Olva («26-2552504») o su página («2552504 - 26»). Se puede registrar después.
-                </span>
-              </label>
+              </Field>
             )}
-            <label className="block text-xs font-medium text-slate-600">
-              Fecha prevista de salida
+            <Field label="Fecha prevista de salida" htmlFor="salida-fecha">
               <input
+                id="salida-fecha"
                 type="date"
                 value={dispatchDate}
                 onChange={(event) => setDispatchDate(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                className={cn(FIELD, "tabular-nums")}
               />
-            </label>
-            <label className="block text-xs font-medium text-slate-600">
-              Motivo / coordinación {activeOutputs > 0 ? "(obligatorio)" : "(opcional)"}
+            </Field>
+            <Field
+              label={<>Motivo / coordinación {activeOutputs > 0 ? "(obligatorio)" : "(opcional)"}</>}
+              htmlFor="salida-nota"
+            >
               <textarea
+                id="salida-nota"
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
                 rows={3}
                 placeholder={activeOutputs > 0 ? "Ej.: salida anterior en retorno; cliente reconfirmó…" : "Horario, coordinación o indicación para el equipo…"}
-                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900"
+                className={TEXTAREA}
               />
-            </label>
-            <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600">
-              La salida quedará como <b>Rótulo generado</b> y en custodia de la empresa. No se considera despachada hasta completar el doble cotejo.
-            </div>
-            {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+            </Field>
+            <Banner tone="neutral">
+              La salida quedará como <b className="font-semibold text-ink-900">Rótulo generado</b> y en custodia de la empresa. No se considera despachada hasta completar el doble cotejo.
+            </Banner>
+            {error && (
+              <Banner tone="crit" role="alert">
+                {error}
+              </Banner>
+            )}
             {districtCheck.blocking && (
               <p className="text-[13px] font-medium leading-5 text-warn-fg">{DISTRICT_MISMATCH_BLOCK_REASON}</p>
             )}
-            <button
-              type="button"
+            <OpsButton
+              variant="primary"
+              size="lg"
+              className="w-full"
               onClick={create}
               disabled={pending || !dispatchDate || (activeOutputs > 0 && !note.trim()) || districtCheck.blocking}
-              className="w-full rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {pending ? "Creando salida…" : "Crear salida y QR"}
-            </button>
+            </OpsButton>
           </div>
         )}
       </div>
