@@ -18941,7 +18941,12 @@ owner) **Kapta oculta solo los insultos y el spam; las quejas nunca**.
   responder y cuánto espera la más antigua; en cada fila, lo que lleva
   esperando (en tono de atención desde 1 hora) y, en un mensaje directo, «Más
   de 24 h» o «Sin ventana». El hilo abierto muestra el post o anuncio del
-  comentario, los mensajes (quién respondió: la asesora, «Respuesta
+  comentario con «Ver en Facebook / Instagram» (`socialPostUrl`): el
+  `permalink` que manda Zernio y, si no lo manda (un anuncio, una publicación
+  oscura: el 07-12-2026 faltaba en 594 de 701 comentarios de Facebook), en
+  Facebook se arma desde el id del post, `{página}_{post}` →
+  `facebook.com/{página}/posts/{post}` (owner, 07-12-2026: «¿cómo consigo el
+  link a la publicación?»); en Instagram el id no lleva a un enlace. Luego, los mensajes (quién respondió: la asesora, «Respuesta
   automática» o «Desde Meta») y la respuesta: Ctrl + Enter envía, y
   «Marcar resuelta» pasa a la siguiente de la lista. Se refresca cada 20
   segundos.
