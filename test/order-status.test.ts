@@ -655,14 +655,15 @@ describe("resolveOrderState — registrar la guía DESPUÉS del cambio manual", 
   });
 
   // LA LÍNEA QUE SEPARA las dos cosas: el candado existe justo para que el
-  // reporte de un courier no pise a una persona. Si `courier_status` valiera,
-  // el candado no serviría para nada.
-  it("un reporte del courier NO suelta el candado", () => {
+  // reporte de un courier no pise a una persona. Si cualquier `courier_status`
+  // valiera, el candado no serviría para nada. Desde el 07-12-2026 la entrega
+  // es la única excepción (abajo, «una entrega posterior…»).
+  it("un reporte del courier que no es entrega NO suelta el candado", () => {
     const s = resolveOrderState({
       order: order(),
-      guides: [guide("1", { courier: "shalom", delivery_status: "entregado", closed_at: DESPUES })],
+      guides: [guide("1", { courier: "shalom", delivery_status: "en_ruta", dispatched_at: DESPUES, created_at: DESPUES })],
       events: [
-        { kind: "courier_status", occurred_at: DESPUES, courier: "shalom", new_status: null, new_operational: null },
+        { kind: "courier_status", occurred_at: DESPUES, courier: "shalom", new_status: "en_proceso", new_operational: null },
       ],
       override: disponible,
       now: NOW,
@@ -681,6 +682,86 @@ describe("resolveOrderState — registrar la guía DESPUÉS del cambio manual", 
     });
     expect(s.general).toBe("en_proceso");
     expect(s.overrideApplied).toBe(true);
+  });
+});
+
+describe("una entrega posterior del courier suelta el cambio manual a «pendiente» o «en proceso» (owner, 07-12-2026)", () => {
+  // #KP200373: marcado «en proceso» a mano el 27-10 y entregado por Aliclik el
+  // 28-10; el candado lo dejaba «En tránsito» en Repro Lima. Medido el 07-12:
+  // 15 pedidos así, ninguno con una entrega reportada antes del cambio manual.
+  const CAMBIO = "2026-10-27T21:07:12.065Z";
+  const ANTES = "2026-10-27T15:00:00.000Z";
+  const DESPUES = "2026-10-29T16:14:19.984Z";
+  const enProceso = { general_status: "en_proceso" as const, operational_status: null, occurred_at: CAMBIO };
+  const state = (guides: GuideSnapshot[], events: OrderEventSnapshot[] = [], override: typeof enProceso | { general_status: "pendiente" | "anulado" | "devuelto"; operational_status: null; occurred_at: string } = enProceso) =>
+    resolveOrderState({ order: order(), guides, events, override, now: NOW });
+  const entregaDelCourier = (occurred_at: string): OrderEventSnapshot =>
+    ({ kind: "courier_status", occurred_at, courier: "aliclik", new_status: "entregado", new_operational: null });
+
+  it("con el cierre de la guía después del cambio: entregado, sin candado", () => {
+    const s = state([guide("1", { delivery_status: "entregado", created_at: ANTES, dispatched_at: "2026-10-28T14:44:14.540Z", closed_at: DESPUES })]);
+    expect(s.general).toBe("entregado");
+    expect(s.overrideApplied).toBe(false);
+    expect(s.source).toBe("aliclik");
+    expect(s.deliveredAt).toBe(DESPUES);
+  });
+
+  it("también desde «pendiente»", () => {
+    const s = state([guide("1", { delivery_status: "entregado", created_at: ANTES, closed_at: DESPUES })], [], { general_status: "pendiente", operational_status: null, occurred_at: CAMBIO });
+    expect(s.general).toBe("entregado");
+  });
+
+  it("sin cierre: cuenta si la guía se creó o salió después del cambio", () => {
+    expect(state([guide("1", { delivery_status: "entregado", created_at: DESPUES, dispatched_at: null })]).general).toBe("entregado");
+    // Creada antes, salió después (#KP128103: guía 17:52, cambio 18:18, salida 20:46).
+    expect(state([guide("1", { delivery_status: "entregado", created_at: ANTES, dispatched_at: DESPUES })]).general).toBe("entregado");
+    // Creada y salida antes, sin cierre ni hecho: no se sabe cuándo se entregó y el cambio manual sigue mandando.
+    const unknown = state([guide("1", { delivery_status: "entregado", created_at: ANTES, dispatched_at: ANTES, updated_at: DESPUES })]);
+    expect(unknown.general).toBe("en_proceso");
+    expect(unknown.overrideApplied).toBe(true);
+  });
+
+  it("sin cierre, el hecho del courier con «entregado» después del cambio también cuenta (Shalom)", () => {
+    const s = state([guide("1", { courier: "shalom", delivery_status: "entregado", created_at: ANTES })], [entregaDelCourier(DESPUES)]);
+    expect(s.general).toBe("entregado");
+    expect(s.overrideApplied).toBe(false);
+  });
+
+  it("si la entrega ya estaba reportada cuando se cambió el estado, el cambio la corrige y sigue mandando", () => {
+    const closedBefore = state([guide("1", { delivery_status: "entregado", created_at: ANTES, closed_at: ANTES })]);
+    expect(closedBefore.general).toBe("en_proceso");
+    expect(closedBefore.overrideApplied).toBe(true);
+    // Un reporte de entrega anterior corta aunque otra guía se entregue después.
+    const reportedBefore = state(
+      [guide("1", { delivery_status: "entregado", created_at: ANTES }), guide("2", { delivery_status: "entregado", created_at: DESPUES, closed_at: DESPUES })],
+      [entregaDelCourier(ANTES)],
+    );
+    expect(reportedBefore.overrideApplied).toBe(true);
+    // En el mismo instante no hay forma de saber cuál fue después: gana el cambio manual.
+    expect(state([guide("1", { delivery_status: "entregado", created_at: ANTES, closed_at: CAMBIO })]).overrideApplied).toBe(true);
+  });
+
+  it("un cambio a «anulado» o «devuelto» no cede ante la entrega: lo mira una persona", () => {
+    const delivered = [guide("1", { delivery_status: "entregado", created_at: ANTES, closed_at: DESPUES })];
+    for (const general_status of ["anulado", "devuelto"] as const) {
+      const s = state(delivered, [entregaDelCourier(DESPUES)], { general_status, operational_status: null, occurred_at: CAMBIO });
+      expect(s.general).toBe(general_status);
+      expect(s.overrideApplied).toBe(true);
+    }
+  });
+
+  it("lo puro: qué fechas cuentan", async () => {
+    const { deliveryReportedAfter, OVERRIDE_YIELDS_TO_DELIVERY } = await import("@/lib/order-status");
+    expect([...OVERRIDE_YIELDS_TO_DELIVERY]).toEqual(["pendiente", "en_proceso"]);
+    const g = (o: Partial<GuideSnapshot>) => ({ delivery_status: "entregado", closed_at: null, created_at: null, dispatched_at: null, ...o });
+    expect(deliveryReportedAfter([g({ closed_at: DESPUES })], [], CAMBIO)).toBe(true);
+    expect(deliveryReportedAfter([g({ closed_at: DESPUES, delivery_status: "en_ruta" })], [], CAMBIO)).toBe(false);
+    expect(deliveryReportedAfter([], [{ kind: "delivered", new_status: null, occurred_at: DESPUES }], CAMBIO)).toBe(true);
+    expect(deliveryReportedAfter([], [{ kind: "courier_status", new_status: "en_proceso", occurred_at: DESPUES }], CAMBIO)).toBe(false);
+    // Las fechas se comparan como instantes, no como texto.
+    expect(deliveryReportedAfter([g({ closed_at: "2026-10-27 21:07:13+00" })], [], CAMBIO)).toBe(true);
+    expect(deliveryReportedAfter([g({ closed_at: DESPUES })], [], "no es una fecha")).toBe(false);
+    expect(deliveryReportedAfter([], [], CAMBIO)).toBe(false);
   });
 });
 

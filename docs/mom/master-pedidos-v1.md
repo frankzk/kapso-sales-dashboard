@@ -698,7 +698,7 @@ Registro:
 - **Registrar una salida también lo decide alguien**, así que cede igual. Una
   guía registrada **después** del cambio manual lo deja sin efecto; registrada
   antes, el cambio manual sigue mandando. Lo que NO suelta el candado es el
-  reporte de un courier (`courier_status`): es exactamente de lo que protege, y
+  reporte de un courier (`courier_status`), salvo la entrega (abajo): es exactamente de lo que protege, y
   la diferencia no es de criterio sino de dato —los `guide_registered` y
   `guide_created` llevan actor los 3.672 de los últimos 30 días, y los 15.969
   `courier_status` no lo llevan ni uno—.
@@ -711,6 +711,28 @@ Registro:
   (S/ 1.439) aparecieron en la alerta de cobro**. La estimación previa al cambio
   decía «11 pedidos y S/ 1.062» y salió mal en las dos direcciones; queda escrita
   la medida, no la estimación.
+- **Una entrega posterior del courier suelta un cambio a «pendiente» o «en
+  proceso»** (owner, 07-12-2026; `deliveryReportedAfter`, `lib/order-status.ts`).
+  Ese cambio decía «todavía no se entregó», y la entrega posterior lo contesta:
+  «entregado es pegajoso» perdía contra un estado puesto a mano antes de que el
+  paquete llegara a la puerta. #KP200373, marcado «en proceso» el 27-10 y
+  entregado por Aliclik el 28-10, seguía «En tránsito» en Repro Lima el 07-12.
+  - **Qué es «después».** El cierre de la guía entregada (`closed_at`); sin
+    cierre, que la guía se haya creado o haya salido después del cambio (la
+    entrega no puede ser anterior); o un hecho `delivered` o `courier_status`
+    con «entregado» posterior. Con todo anterior o sin fecha, no se sabe y el
+    cambio manual sigue mandando.
+  - **Si la entrega ya estaba reportada** cuando la persona cambió el estado (en
+    el mismo instante o antes), el cambio la corrige a propósito y sigue
+    mandando.
+  - **Un cambio a «anulado» o «devuelto» no cede**: es otra decisión (la venta,
+    el retorno). El 07-12-2026 había 3 pedidos de Lima anulados a mano y
+    entregados después por el courier; quedan para una persona.
+  - Medido el 07-12-2026: **15 pedidos** con un cambio a «pendiente» o «en
+    proceso» y una entrega posterior (1 de Lima, 13 de provincia COD, 1 de
+    agencia), ninguno con una entrega reportada antes del cambio. El resto de
+    los reportes del courier (en ruta, no entregado, devolución) sigue sin
+    soltar el candado.
 - **Vincular un pedido acompañante también lo decide alguien** (§32, regla 7):
   `companion_linked` cede el candado anterior en los dos pedidos, como un
   registro de guía. Los cuatro casos que lo motivaron tenían justo un «Cambiar

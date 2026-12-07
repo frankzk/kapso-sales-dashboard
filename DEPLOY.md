@@ -134,6 +134,28 @@ Verificar después de aplicar la 0366:
 2. En los logs de Vercel, `productos` en `[leads] carga` y `catalogos` en `[leads-parcial] carga` bajan de 3–4 s a
    decenas de ms también en las primeras cargas de cada servidor; menos `leads:delta` con `"deltaReason":"catalogo"`.
 
+### 07-12-2026 · Una entrega posterior del courier suelta el cambio manual a «pendiente» o «en proceso» (sin migración, MOM §6)
+
+Al cuadrar Repro Lima con el panel «Entrega Lima» apareció #KP200373: Aliclik lo entregó el 28-10, pero un cambio
+manual a «en proceso» del 27-10 lo dejaba congelado y seguía «En tránsito» en Repro Lima. El owner aprobó la regla:
+si el cambio manual decía «pendiente» o «en proceso» y el courier reporta la entrega **después**, el candado se
+suelta y el pedido queda «Entregado». Si la entrega ya estaba reportada cuando se cambió el estado, el cambio sigue
+mandando. Los cambios a «anulado» o «devuelto» no se tocan.
+
+**Alcance medido (07-12-2026):** 15 pedidos (11 «en proceso» y 4 «pendiente»; 1 de Lima, 13 de provincia COD, 1 de
+agencia). Ningún otro pedido cambia.
+
+**Después de publicar, para corregir los 15:** se marcan para el barrido del Master (`recomputed_at` antiguo en
+esas 15 filas de `order_master`, nada más) y `master-reconcile` los recalcula en su siguiente pasada (cada 10 min).
+
+**Verificación:**
+
+1. `select order_name, general_status, status_locked from order_master where order_name in ('#KP200373', '#KP127265', '#KP128738');`
+   da `entregado` y `status_locked = false`.
+2. Repro Lima ya no lista #KP200373.
+3. Los 3 pedidos de Lima anulados a mano y entregados después (#AUR901361, #KP208414, #AUR901584) siguen
+   `anulado`: los decide una persona.
+
 ### 06-12-2026 · La ubicación que propone el agente de IA: `proponer_ubicacion` y «Usar esta ubicación» (sin migración, MOM §42.11 y §9.5)
 
 La rutina de Grok ya dejaba una nota de ubicación por pedido (3.589 al 06-12) y nadie la usaba sin copiarla a mano.

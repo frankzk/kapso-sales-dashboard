@@ -451,6 +451,61 @@ const AGENCY_COURIERS = new Set(["shalom", "olva"]);
 const HUMAN_GUIDE_EVENTS = new Set(["guide_registered", "guide_created", COMPANION_LINKED]);
 
 /**
+ * Los cambios manuales que una entrega POSTERIOR del courier deja sin efecto
+ * (owner, 07-12-2026): los que decían «todavía no se entregó». Un cambio a
+ * «anulado» o «devuelto» es otra decisión —la venta, el retorno— y sigue
+ * mandando aunque el courier entregue después.
+ */
+export const OVERRIDE_YIELDS_TO_DELIVERY: ReadonlySet<string> = new Set(["pendiente", "en_proceso"]);
+
+function isoMs(value: string | null | undefined): number | null {
+  const ms = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * ¿Hay una entrega reportada DESPUÉS de `at` y ninguna en `at` o antes?
+ *
+ *   * Una guía entregada con cierre (`closed_at`): ese es el momento.
+ *   * Sin cierre, la entrega no puede ser anterior a cuando la guía se creó ni
+ *     a cuando salió: si una de las dos es posterior a `at`, la entrega también.
+ *     Si las dos son anteriores, no se sabe y no cuenta.
+ *   * Los hechos `delivered` y `courier_status` con «entregado»: su hora.
+ *
+ * Una entrega fechada en `at` o antes corta: quien cambió el estado ya la
+ * conocía, así que su cambio la corrige a propósito. Pura.
+ */
+export function deliveryReportedAfter(
+  guides: readonly Pick<GuideSnapshot, "delivery_status" | "closed_at" | "created_at" | "dispatched_at">[],
+  events: readonly Pick<OrderEventSnapshot, "kind" | "new_status" | "occurred_at">[],
+  at: string,
+): boolean {
+  const limit = isoMs(at);
+  if (limit === null) return false;
+  let after = false;
+  for (const guide of guides) {
+    if (guide.delivery_status !== "entregado") continue;
+    const closed = isoMs(guide.closed_at);
+    if (closed !== null) {
+      if (closed <= limit) return false;
+      after = true;
+      continue;
+    }
+    const earliest = Math.max(isoMs(guide.created_at) ?? Number.NEGATIVE_INFINITY, isoMs(guide.dispatched_at) ?? Number.NEGATIVE_INFINITY);
+    if (earliest > limit) after = true;
+  }
+  for (const event of events) {
+    const delivery = event.kind === "delivered" || (event.kind === "courier_status" && event.new_status === "entregado");
+    if (!delivery) continue;
+    const when = isoMs(event.occurred_at);
+    if (when === null) continue;
+    if (when <= limit) return false;
+    after = true;
+  }
+  return after;
+}
+
+/**
  * Intentos de entrega de nuestros motorizados (Grupo GF, courier `propio`).
  * Cada parada que el motorizado reportó es un intento, entregada o no: dos «No
  * contesta» y una entrega son tres. Una parada que se corrige (de «no
@@ -661,7 +716,10 @@ function inProgressOperational(
  *    reporte que dice "devuelto" NO cierra el pedido: lo deja en proceso con
  *    estado operativo "en proceso de retorno". Así no se contabiliza como
  *    devolución algo que nunca salió físicamente.
- *  - **Un override manual gana siempre**, y queda auditado en order_events.
+ *  - **Un override manual gana a lo automático**, y queda auditado en
+ *    order_events. Cede ante otra decisión humana posterior (la anulación en
+ *    Shopify, registrar una guía) y, si decía «pendiente» o «en proceso», ante
+ *    una entrega que el courier reportó después (owner, 07-12-2026).
  *
  * Pura: no lee la base de datos ni el reloj (salvo `now`, inyectable).
  */
@@ -816,7 +874,28 @@ export function resolveOrderState(inputs: ResolveInputs): ResolvedOrderState {
         (event) => HUMAN_GUIDE_EVENTS.has(event.kind) && event.occurred_at > override.occurred_at,
       ),
   );
-  if (override && !cancelledAfterOverride && !guideRegisteredAfterOverride) {
+  // Y UNA ENTREGA QUE EL COURIER REPORTÓ DESPUÉS (owner, 07-12-2026).
+  //
+  // Un reporte del courier sigue sin soltar el candado —es de lo que protege—,
+  // con una sola excepción: la entrega, cuando el cambio manual decía
+  // «pendiente» o «en proceso», o sea «todavía no se entregó». «Entregado es
+  // pegajoso» perdía contra un estado puesto a mano ANTES de que el paquete
+  // llegara a la puerta: #KP200373, marcado «en proceso» el 27-10 y entregado
+  // por Aliclik el 28-10, seguía «En tránsito» en Repro Lima el 07-12.
+  //
+  // ALCANCE MEDIDO ese día: 15 pedidos (1 de Lima, 13 de provincia COD, 1 de
+  // agencia), ninguno con una entrega reportada antes del cambio manual. Los
+  // cambios a «anulado» no se tocan (`OVERRIDE_YIELDS_TO_DELIVERY`): 3 pedidos
+  // de Lima anulados a mano y entregados después quedan para una persona.
+  //
+  // Si la entrega ya estaba reportada cuando la persona cambió el estado, el
+  // cambio la corrige a propósito y sigue mandando (`deliveryReportedAfter`).
+  const deliveredAfterOverride = Boolean(
+    override &&
+      OVERRIDE_YIELDS_TO_DELIVERY.has(override.general_status) &&
+      deliveryReportedAfter(guides, events, override.occurred_at),
+  );
+  if (override && !cancelledAfterOverride && !guideRegisteredAfterOverride && !deliveredAfterOverride) {
     return {
       ...rollup,
       general: override.general_status,
