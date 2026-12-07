@@ -15,7 +15,7 @@ describe("restricted lists and counters use the same server scope", () => {
       let after: string | null = null;
       let lo: string | null = null;
       let hi: string | null = null;
-      for (const method of ["select", "in", "neq", "eq", "order"]) q[method] = () => q;
+      for (const method of ["select", "in", "neq", "eq", "order", "is"]) q[method] = () => q;
       q.range = async (from: number, to: number) => ({ data: rows.slice(from, to + 1), count: rows.length, error: null });
       // «Por llamar» se drena por clave (`id > último`) dentro de los cortes de cada tramo de ids
       // (`gte`/`lt`); `rows` va en el orden en que la base las devuelve.

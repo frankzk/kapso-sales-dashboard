@@ -496,6 +496,8 @@ const WIN_LABEL = { fresca: "A tiempo", por_vencer: "Por vencer", cerrada: "Venc
 // «Bloques por asesora»). Lo propio se ve al momento; lo de las demás, en
 // hasta un minuto. Al volver a la pestaña se pregunta en el acto.
 const LEADS_LIVE_POLL_MS = 60_000;
+/** Si la recarga entera periódica no llegó en este tiempo, se puede volver a pedir. */
+const LEADS_PERIODIC_RETRY_MS = 30_000;
 // Cuándo recargar de verdad —urgente, tranquila cada cinco minutos (dos hasta el 25-11-2026), o forzada
 // cada cinco— lo decide lib/leads-live-refresh.ts, que es puro y está probado.
 // El panel de gráficos se recarga con la misma calma: ve una semana entera, y
@@ -589,7 +591,7 @@ export function LeadsBoard({
   /** Comentarios y mensajes de Facebook e Instagram por responder (Leads → Redes, MOM §25.4). */
   socialPending?: number;
   routingLabel?: string;
-  /** La lectura llegó al tope de 20.000 filas: faltan leads en la lista y en los conteos (27-11-2026). */
+  /** La lectura llegó al tope de filas (30.000 desde el 07-12-2026): faltan leads en la lista y en los conteos (27-11-2026). */
   queueCapped?: boolean;
   /** Con qué arranca la recarga parcial de «Por llamar» (lib/leads-delta.ts). */
   deltaState?: LeadsDeltaState | null;
@@ -915,6 +917,10 @@ export function LeadsBoard({
   // Cada recarga parcial lleva su número: si sale otra antes de que vuelva,
   // vale la última (la que salió después del guardado), no la primera que llegue.
   const deltaSeqRef = useRef(0);
+  // La entera periódica ya pedida para esta base. El 07-12 salió tres veces dos
+  // veces en el mismo segundo (dos cargas enteras de ~17.000 leads): mientras la
+  // primera no llega, la base es la misma y una segunda llamada la volvía a pedir.
+  const periodicAskedRef = useRef<{ base: LeadsDeltaBase; at: number } | null>(null);
   refreshQueueRef.current = () => {
     const seq = ++deltaSeqRef.current;
     const base = deltaBaseRef.current;
@@ -922,8 +928,12 @@ export function LeadsBoard({
       router.refresh();
       return;
     }
-    // La entera de cada 30 minutos, con el desfase de esta pestaña.
+    // La entera de cada 30 minutos, con el desfase de esta pestaña. Una vez por
+    // base: si en 30 s no llegó, se puede volver a pedir.
     if (tabFullRefreshDue(base)) {
+      const asked = periodicAskedRef.current;
+      if (asked && asked.base === base && Date.now() - asked.at < LEADS_PERIODIC_RETRY_MS) return;
+      periodicAskedRef.current = { base, at: Date.now() };
       reportLeadsPeriodicRefresh();
       router.refresh();
       return;
@@ -1889,7 +1899,7 @@ export function LeadsBoard({
           {routingLabel && <p className="mt-1 text-sm font-medium text-brand-700">Tu cola: {routingLabel} · incluye tus reservas y citas</p>}
           {queueCapped && (
             <p role="status" className="mt-1 text-sm font-medium text-amber-800">
-              Esta vista pasó de 20.000 leads: algunos no aparecen en la lista ni en los conteos.
+              Esta vista pasó de 30.000 leads: algunos no aparecen en la lista ni en los conteos.
             </p>
           )}
           <p className="mt-0.5 text-sm text-ink-500">

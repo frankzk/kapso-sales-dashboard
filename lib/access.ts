@@ -1092,7 +1092,7 @@ export async function getPeriodCpaInputs(
 }
 
 /**
- * El producto que una persona confirmó para cada campaña de Meta (0369, MOM
+ * El producto que una persona confirmó para cada campaña de Meta (0370, MOM
  * §17.8), bajo RLS. Sin la migración no rompe el tablero: el CPA por producto
  * cuenta solo el producto puesto en cada anuncio y lo dice.
  */

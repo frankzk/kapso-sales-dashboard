@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0369_meta_campaign_products.sql — Qué producto vende cada campaña de Meta,
+-- 0370_meta_campaign_products.sql — Qué producto vende cada campaña de Meta,
 -- confirmado por una persona, para el «CPA por producto» (MOM §17.8).
 --
 -- POR QUÉ. El owner (06-12-2026): «¿cómo sacamos CPA por producto? ¿debo

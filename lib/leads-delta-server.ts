@@ -48,6 +48,13 @@ import { packRows, type PackedRows } from "@/lib/packed-rows";
 import { pageLoadTimer } from "@/lib/page-load-log";
 import type { LeadRow, ListaNegraRowMark, StoreSummary } from "@/lib/types";
 
+/**
+ * Lo que arma los mapas laterales, la lista negra y las reservas a partir de la
+ * versión ligera de cada lead (`LEAD_VERSION_SELECT`). Si una ficha cambió
+ * durante la lectura sin tocar nada de esto, sus mapas siguen valiendo.
+ */
+const LEAD_MAP_INPUTS = ["store_id", "phone", "ad_id", "wa_phone_number_id", "claimed_by", "claimed_at"] as const;
+
 /** Quién falla primero manda: el motivo viaja como código, nunca el error. */
 class DeltaRefused extends Error {
   constructor(readonly reason: "lectura" | "lista_negra" | "tope" | "muchos" | "catalogo" | "columnas" | "huella") {
@@ -161,10 +168,37 @@ async function readDeltaAttempt(
     // Solo los que siguen en la cola visible; los que salieron mientras se leía, fuera.
     const wideVisible = wide.filter((r) => visibleIds.has(r.id));
     if (!wideVisible.every((r) => typeof r.updated_at === "string" && r.updated_at)) throw new DeltaRefused("columnas");
-    // Los mapas y el reparto se leyeron con las versiones ligeras. Si la fila
-    // cambió durante la segunda lectura, no combinar dos versiones en la ficha.
-    const wideVersions = new Map(wideVisible.map((r) => [r.id, r.updated_at]));
-    if (visible.some((r) => changedIds.has(r.id) && wideVersions.get(r.id) !== r.updated_at)) {
+    // Los mapas se armaron con las versiones ligeras. Si la ficha cambió durante
+    // la segunda lectura, no combinar dos versiones en la ficha.
+    //
+    // PERO SOLO SI CAMBIÓ ALGO DE LO QUE ARMA LOS MAPAS (07-12-2026). En horario
+    // de atención un lead con conversación activa cambia cada pocos segundos (un
+    // mensaje mueve `last_interaction_at`), y descartar la recarga por eso hacía
+    // que 4 de cada 10 se leyeran dos veces y 1 de cada 4 acabara en la cola
+    // entera (07-12, de 08:00 a 11:00 de Lima). Si lo que cambió no toca teléfono,
+    // anuncio, número de WhatsApp, reserva ni tienda, los mapas siguen valiendo:
+    // la ficha nueva entra con SU versión, y la huella se calcula con ella. El
+    // reparto no depende de la ficha (solo de `blockedIds`). Una ficha que salió
+    // de la cola, o que cambió algo de eso, sigue pidiendo el reintento.
+    const wideById = new Map(wideVisible.map((r) => [r.id, r]));
+    let refreshedVersions = 0;
+    let mixed = false;
+    const settled = visible.map((r) => {
+      if (!changedIds.has(r.id)) return r;
+      const fresh = wideById.get(r.id);
+      if (!fresh) {
+        mixed = true;
+        return r;
+      }
+      if (fresh.updated_at === r.updated_at) return r;
+      if (LEAD_MAP_INPUTS.some((field) => (fresh[field] ?? null) !== (r[field] ?? null))) {
+        mixed = true;
+        return r;
+      }
+      refreshedVersions += 1;
+      return { ...r, updated_at: fresh.updated_at };
+    });
+    if (mixed) {
       // Recoger la primera tanda antes de repetirla con versiones, reparto y conteos frescos.
       await sideRead;
       throw new DeltaRefused("huella");
@@ -178,11 +212,11 @@ async function readDeltaAttempt(
 
     const removed: Array<[string, string | null]> = [];
     for (const [id, version] of changedAny.versions) if (!visibleIds.has(id)) removed.push([id, version]);
-    const digest = queueDigest(visible);
+    const digest = queueDigest(settled);
 
     // La lista negra de toda la cola visible, por lead, como la marca la página.
     const listaNegra: Record<string, ListaNegraRowMark> = {};
-    for (const r of withListaNegra(visible, marks, storeOrg, (l) => l.phone)) {
+    for (const r of withListaNegra(settled, marks, storeOrg, (l) => l.phone)) {
       if (r.lista_negra) listaNegra[r.id] = r.lista_negra as ListaNegraRowMark;
     }
 
@@ -203,7 +237,7 @@ async function readDeltaAttempt(
       if (hashes[name] !== input.hashes[name]) changedMaps[name] = maps[name];
     }
     hashes.listaNegra = listaNegraHash(listaNegra);
-    load.done({ filas: visible.length, cambiados: decorated.length, quitados: removed.length, tramosReemplazados: replaced.size });
+    load.done({ filas: visible.length, cambiados: decorated.length, quitados: removed.length, tramosReemplazados: replaced.size, versionesAlDia: refreshedVersions });
 
     return {
       ok: true,
