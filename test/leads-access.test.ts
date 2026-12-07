@@ -52,7 +52,7 @@ describe("getStoreLeads pagination", () => {
           wantsCount = opts?.count === "exact";
           return query;
         });
-        for (const method of ["eq", "in", "neq", "order", "not", "lte"]) {
+        for (const method of ["eq", "in", "neq", "order", "not", "lte", "or", "is"]) {
           query[method] = vi.fn(() => query);
         }
         query.range = vi.fn(async (from: number, to: number) => {
@@ -155,7 +155,7 @@ describe("getStoreLeads «Por llamar»: por clave y en tramos de ids a la vez", 
           request.count = opts?.count === "exact";
           return query;
         });
-        for (const method of ["eq", "in", "neq", "order"]) query[method] = vi.fn(() => query);
+        for (const method of ["eq", "in", "neq", "order", "or", "is"]) query[method] = vi.fn(() => query);
         const bound = (key: "from" | "before" | "after") => vi.fn((column: string, value: string) => {
           expect(column).toBe("id");
           request[key] = value;
@@ -274,22 +274,22 @@ describe("getStoreLeads «Por llamar»: por clave y en tramos de ids a la vez", 
     expect(await getStoreLeads(["kenku-peru"], "por_llamar", null)).toEqual([]);
   });
 
-  it("con más del tope, la cola son los 20.000 ids más bajos, como antes", async () => {
-    // 1.600 por tramo: 25.600 leads.
-    const source = DIGITS.flatMap((digit) => Array.from({ length: 1600 }, (_, n) => ({ id: uuid(digit, n) })));
+  it("con más del tope, la cola son los 30.000 ids más bajos, como antes", async () => {
+    // 2.000 por tramo: 32.000 leads (el tope pasó de 20.000 a 30.000 el 07-12-2026).
+    const source = DIGITS.flatMap((digit) => Array.from({ length: 2000 }, (_, n) => ({ id: uuid(digit, n) })));
     const { sorted } = mockKeysetLeads(source);
     const rows = await getStoreLeads(["kenku-peru"], "por_llamar", null);
-    expect(rows).toHaveLength(20_000);
-    expect(rows.map((l) => l.id)).toEqual(sorted.slice(0, 20_000).map((l) => l.id));
+    expect(rows).toHaveLength(30_000);
+    expect(rows.map((l) => l.id)).toEqual(sorted.slice(0, 30_000).map((l) => l.id));
   });
 
   // 27-11-2026: al llegar al tope faltan leads cualesquiera (los ids son al azar), y nadie lo sabía.
   it("la lectura dice si llegó al tope, para que la pantalla lo avise", async () => {
-    const full = DIGITS.flatMap((digit) => Array.from({ length: 1600 }, (_, n) => ({ id: uuid(digit, n) })));
+    const full = DIGITS.flatMap((digit) => Array.from({ length: 2000 }, (_, n) => ({ id: uuid(digit, n) })));
     mockKeysetLeads(full);
     const capped = await getStoreLeadsRead(["kenku-peru"], "por_llamar", null);
     expect(capped.capped).toBe(true);
-    expect(capped.rows).toHaveLength(20_000);
+    expect(capped.rows).toHaveLength(30_000);
     const small = DIGITS.flatMap((digit) => Array.from({ length: 40 }, (_, n) => ({ id: uuid(digit, n) })));
     mockKeysetLeads(small);
     const read = await getStoreLeadsRead(["kenku-peru"], "por_llamar", null);
@@ -315,14 +315,14 @@ describe("«Por llamar» en tramos: lo que no puede cambiar sin querer", () => {
   });
 
   it("el tope se avisa en la pantalla y en la línea de carga", () => {
-    expect(src).toContain("const LEADS_PAGE_CAP = 20_000;");
-    expect(src).toContain("return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP, failed: failedSlice !== null };");
+    expect(src).toContain("export const LEADS_PAGE_CAP = 30_000;");
+    expect(src).toContain("return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP, failed: failedSlice !== null, queueAliveMissing };");
     expect(src).toContain("return { rows, capped: rows.length >= LEADS_PAGE_CAP };");
     const page = readFileSync(join(process.cwd(), "app/dashboard/leads/page.tsx"), "utf8");
     expect(page).toContain("queueCapped={queueCapped}");
     const board = readFileSync(join(process.cwd(), "components/leads.tsx"), "utf8");
     // El texto dice el mismo número que el tope.
-    expect(board).toContain("Esta vista pasó de 20.000 leads: algunos no aparecen en la lista ni en los conteos.");
+    expect(board).toContain("Esta vista pasó de 30.000 leads: algunos no aparecen en la lista ni en los conteos.");
     expect(board).toContain("{queueCapped && (");
   });
 

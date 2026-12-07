@@ -38,6 +38,7 @@ import type { LeadCallRow, LeadRow, OrderPlatform } from "@/lib/types";
 import type { DistrictCoverageRule } from "@/lib/district-coverage";
 import type { PedidoPrevio } from "@/lib/pedido-duplicado";
 import { sortHandoffWithPendingVouchers } from "@/lib/pending-voucher";
+import { noteQueueAliveError, withQueueAlive } from "@/lib/lead-queue-silence";
 import {
   countExtraPendingVoucherLeads,
   loadPendingVoucherLeads,
@@ -72,7 +73,12 @@ export function handoffFreshCutoffIso(nowMs = Date.now()): string {
 }
 
 const LEADS_PAGE_SIZE = 1000;
-const LEADS_PAGE_CAP = 20_000;
+/**
+ * Lo más que se lee de una vista. 20.000 hasta el 07-12-2026; ese día «Todas»
+ * iba en ~17.400 y el owner aprobó subirlo a 30.000 junto con sacar de «Por
+ * llamar» a los leads callados hace más de 96 días (lib/lead-queue-silence.ts).
+ */
+export const LEADS_PAGE_CAP = 30_000;
 // Keep the queue payload lean: the drawer refetches the full row on open. Every
 // field below is used by the list, its facets, or the drawer's instant shell.
 const LEAD_BOARD_SELECT = [
@@ -211,9 +217,10 @@ export async function getStoreLeadsRead(
       .in("store_id", storeIds);
     switch (view) {
       case "por_llamar":
-        q = q
+        // Fuera quien lleva más de 96 días callado (07-12-2026; `queue_alive`, 0369).
+        q = withQueueAlive(q
           .in("category", ["open", "hot"])
-          .neq("status", "yape_por_verificar") // payment-pending leads live in the Yape/Shalom tab
+          .neq("status", "yape_por_verificar")) // payment-pending leads live in the Yape/Shalom tab
           // Solo por `id`: la cola se carga ENTERA y se ordena aquí
           // (sortPorLlamar). Ordenar en la base las filas anchas de la cola
           // —~7.000 con 40 columnas— desbordaba a disco en CADA página de cada
@@ -352,7 +359,7 @@ export interface LeadVersionRow {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function porLlamarFilter(q: any) {
-  return q.in("category", ["open", "hot"]).neq("status", "yape_por_verificar");
+  return withQueueAlive(q.in("category", ["open", "hot"]).neq("status", "yape_por_verificar"));
 }
 
 /**
@@ -365,7 +372,9 @@ export async function getPorLlamarVersions(storeIds: StoreScope): Promise<{ rows
   const sb = await createServerSupabase();
   const buildQuery = (select: string = LEAD_VERSION_SELECT) =>
     porLlamarFilter(sb.from("leads").select(select).in("store_id", storeIds)).order("id", { ascending: true });
-  const drained = await drainLeadSlices(buildQuery, LEAD_VERSION_SELECT);
+  let drained = await drainLeadSlices(buildQuery, LEAD_VERSION_SELECT);
+  // Sin la 0369 la columna `queue_alive` no existe: otra vez, sin el corte.
+  if (drained.queueAliveMissing) drained = await drainLeadSlices(buildQuery, LEAD_VERSION_SELECT);
   // Un tramo que falla deja la lista corta: aquí eso no se perdona.
   const failed = drained.firstReadFailed || drained.failed;
   return { rows: drained.rows as unknown as LeadVersionRow[], capped: drained.capped, failed };
@@ -383,7 +392,10 @@ export async function getPorLlamarRowsByIds(storeIds: StoreScope, ids: readonly 
   const batches: string[][] = [];
   for (let at = 0; at < ids.length; at += 100) batches.push(ids.slice(at, at + 100));
   const results = await Promise.all(batches.map(async (batch) => {
-    const res = await porLlamarFilter(sb.from("leads").select(LEAD_BOARD_SELECT).in("store_id", storeIds).in("id", batch));
+    const read = () => porLlamarFilter(sb.from("leads").select(LEAD_BOARD_SELECT).in("store_id", storeIds).in("id", batch));
+    let res = await read();
+    // Sin la 0369, otra vez sin el corte.
+    if (res.error && noteQueueAliveError(res.error)) res = await read();
     if (res.error) throw new Error("No se pudieron leer los leads que cambiaron.");
     return (res.data as unknown as LeadRow[] | null) ?? [];
   }));
@@ -458,7 +470,9 @@ async function drainLeadsById(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   buildQuery: (select?: string, count?: "exact") => any,
 ): Promise<{ rows: LeadRow[]; capped: boolean }> {
-  const drained = await drainLeadSlices(buildQuery, LEAD_BOARD_SELECT);
+  let drained = await drainLeadSlices(buildQuery, LEAD_BOARD_SELECT);
+  // Sin la 0369 la columna `queue_alive` no existe: otra vez, con las mismas columnas y sin el corte.
+  if (drained.queueAliveMissing) drained = await drainLeadSlices(buildQuery, LEAD_BOARD_SELECT);
   const done = drained.firstReadFailed ? await drainLeadSlices(buildQuery, LEAD_BOARD_SELECT_LEGACY) : drained;
   return { rows: done.rows, capped: done.capped };
 }
@@ -467,13 +481,14 @@ async function drainLeadSlices(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   buildQuery: (select?: string, count?: "exact") => any,
   select: string,
-): Promise<{ rows: LeadRow[]; firstReadFailed: boolean; capped: boolean; failed: boolean }> {
+): Promise<{ rows: LeadRow[]; firstReadFailed: boolean; capped: boolean; failed: boolean; queueAliveMissing: boolean }> {
   const bounds: Array<string | null> = [null, ...LEAD_ID_SLICE_STARTS, null];
   const slices: Array<LeadRow[] | null> = new Array(bounds.length - 1).fill(null);
   let fetched = 0;
   let nextSlice = 0;
   let failedSlice: number | null = null;
   let firstReadFailed = false;
+  let queueAliveMissing = false;
   const drainSlice = async (index: number) => {
     const rows: LeadRow[] = [];
     slices[index] = rows;
@@ -488,6 +503,7 @@ async function drainLeadSlices(
       if (before) query = query.lt("id", before);
       const res = await query.limit(LEADS_PAGE_SIZE);
       if (res.error) {
+        if (noteQueueAliveError(res.error)) queueAliveMissing = true;
         if (index === 0 && after === null) firstReadFailed = true;
         if (failedSlice === null || index < failedSlice) failedSlice = index;
         return;
@@ -514,7 +530,7 @@ async function drainLeadSlices(
   // Con el tope leído (o justo en él) puede haber más: se avisa, aunque falte uno solo.
   // `failed`: un tramo falló y la lista quedó corta. La pantalla la muestra así,
   // como siempre; la recarga parcial no la acepta (pide la cola entera).
-  return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP, failed: failedSlice !== null };
+  return { rows: rows.slice(0, LEADS_PAGE_CAP), firstReadFailed, capped: rows.length >= LEADS_PAGE_CAP, failed: failedSlice !== null, queueAliveMissing };
 }
 
 async function drainLeads(
@@ -1136,14 +1152,15 @@ async function legacyLeadCounts(
 ): Promise<LeadCounts> {
   const head = () =>
     sb.from("leads").select("*", { count: "exact", head: true }).in("store_id", storeIds);
+  // La misma regla de silencio que la lista (07-12-2026).
   const [porLlamar, handoff, yape, seguimientos, ganados, perdidos, sinLlamar] = await Promise.all([
-    head().in("category", ["open", "hot"]).neq("status", "yape_por_verificar"),
+    withQueueAlive(head().in("category", ["open", "hot"]).neq("status", "yape_por_verificar")),
     head().eq("needs_attention", true).gte("handoff_at", handoffFreshCutoffIso()), // "Atender ahora"
     head().eq("status", "yape_por_verificar"),
     head().not("next_followup_at", "is", null).lte("next_followup_at", nowIso),
     head().eq("category", "won"),
     head().eq("category", "lost"),
-    head().in("category", ["open", "hot"]).is("contact_opt_out_at", null).or(CALL_QUEUE_FILTER), // Por llamar
+    withQueueAlive(head().in("category", ["open", "hot"]).is("contact_opt_out_at", null).or(CALL_QUEUE_FILTER)), // Por llamar
   ]);
   return {
     por_llamar: porLlamar.count ?? 0,

@@ -113,6 +113,30 @@ la chapa del estado en la ficha dice «Entregado · por validar» con la misma r
 (`limaRiderDelivered`). Solo cambia la etiqueta: el estado general, el filtro «Estado», el Excel y la cola de validación
 del cierre siguen igual.
 
+### 07-12-2026 · Leads: los leads callados hace más de 96 días salen de «Por llamar» y el tope sube a 30.000 (0369, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+Decisión del owner («si, haz las dos cosas»). **Migración `0369_lead_queue_silence.sql`: aplicar en Supabase después de
+publicar el código** (el código no corta mientras la 0369 no esté: lee como antes; aplicada, el corte entra solo en
+≤ 10 minutos). Se puede correr dos veces; no borra ni cambia datos.
+
+- Un lead sigue en «Por llamar» si el cliente escribió o apareció en los últimos 96 días, armó un carrito en ese tiempo,
+  tiene una cita desde hoy en adelante, o no tiene ninguna de esas fechas. Los 96 días se cuentan desde la medianoche
+  de Lima. No se toca ningún lead: si el cliente vuelve a escribir o arma un carrito, vuelve solo.
+- La 0369 crea `lead_queue_alive` y la columna calculada `queue_alive(leads)`, y pone el corte solo en los conteos de
+  «Por llamar» y «Sin llamar» de `lead_queue_counts`, `lead_routing_scope` (cuerpo de la 0359, con el `work_mem` de la
+  0362) y `lead_insights_rollup`. Los demás conteos no cambian.
+- El tope de lectura sube de 20.000 a 30.000 (`LEADS_PAGE_CAP`).
+- Medido en producción el 07-12 (solo lectura): la cola «Todas» tenía 17.337 leads y el corte saca ~1.746; contar con
+  el corte la tienda más grande (42.000 leads) tarda 98 ms, y el carrito se busca solo en los pocos que lo necesitan,
+  por `draft_orders_store_gid_idx`.
+
+Verificar después de aplicar la 0369:
+
+1. `select count(*) filter (where public.queue_alive(l)) as en_cola, count(*) as abiertos from leads l where category
+   in ('open','hot') and status <> 'yape_por_verificar';` — la diferencia, ~1.750.
+2. En Leads, «Todas» muestra ~1.750 leads menos y el aviso del tope no aparece; los conteos de las pestañas cuadran
+   con la lista (sin `leads:delta` con `"deltaReason":"conteos"` después de los primeros 10 minutos).
+
 ### 07-12-2026 · Leads: una ficha que solo cambió su contenido no tira la recarga parcial (sin migración, MOM «Recargas que solo traen lo que cambió»)
 
 Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.

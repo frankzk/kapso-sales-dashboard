@@ -591,7 +591,7 @@ export function LeadsBoard({
   /** Comentarios y mensajes de Facebook e Instagram por responder (Leads → Redes, MOM §25.4). */
   socialPending?: number;
   routingLabel?: string;
-  /** La lectura llegó al tope de 20.000 filas: faltan leads en la lista y en los conteos (27-11-2026). */
+  /** La lectura llegó al tope de filas (30.000 desde el 07-12-2026): faltan leads en la lista y en los conteos (27-11-2026). */
   queueCapped?: boolean;
   /** Con qué arranca la recarga parcial de «Por llamar» (lib/leads-delta.ts). */
   deltaState?: LeadsDeltaState | null;
@@ -1899,7 +1899,7 @@ export function LeadsBoard({
           {routingLabel && <p className="mt-1 text-sm font-medium text-brand-700">Tu cola: {routingLabel} · incluye tus reservas y citas</p>}
           {queueCapped && (
             <p role="status" className="mt-1 text-sm font-medium text-amber-800">
-              Esta vista pasó de 20.000 leads: algunos no aparecen en la lista ni en los conteos.
+              Esta vista pasó de 30.000 leads: algunos no aparecen en la lista ni en los conteos.
             </p>
           )}
           <p className="mt-0.5 text-sm text-ink-500">
