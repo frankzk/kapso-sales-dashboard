@@ -47,8 +47,11 @@ describe("el tope de espera de las lecturas con la sesión", () => {
 describe("gf-reconcile termina a tiempo", () => {
   const route = read("app/api/cron/gf-reconcile/route.ts");
 
-  it("lee las guías de a 4, no de a una", () => {
-    expect(route).toContain("const GF_CONCURRENCY = 4;");
+  // 07-12-2026: de a 4 llenaba la base de GF en cada pasada y sus pantallas respondían 503. De a una lee lo mismo.
+  it("lee las guías de a una: de a 4 llenaba la base de GF", () => {
+    expect(route).toContain("const GF_CONCURRENCY = 1;");
+    expect(route).not.toContain("const GF_CONCURRENCY = 4;");
+    expect(read("docs/mom/master-pedidos-v1.md")).toContain("Las relee **de a una** (07-12-2026)");
     expect(route).toContain("await mapBounded(live ?? [], GF_CONCURRENCY, async (s) => {");
     expect(route).toContain("await mapBounded(ghostList, GF_CONCURRENCY, async (c) => {");
   });
