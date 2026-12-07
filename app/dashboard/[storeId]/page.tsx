@@ -5,6 +5,7 @@ import {
   getCampaignDeliveryOutcomes,
   getCampaignLeadsForDashboard,
   getAttributionInputs,
+  getCampaignProducts,
   getEmailArrivalOrders,
   getClosingChannels,
   getConversations,
@@ -27,6 +28,8 @@ import {
   previousRange,
 } from "@/lib/access";
 import { periodCpaResult } from "@/lib/periodo-cpa";
+import { attributedOrders, productCpaResult } from "@/lib/producto-cpa";
+import { getMasterPermissions } from "@/lib/permissions-access";
 import { salesAttribution } from "@/lib/metrics";
 import { emailArrivalSummary } from "@/lib/email-arrival";
 import { ExecutiveDashboard } from "@/components/executive-dashboard";
@@ -82,7 +85,7 @@ export default async function StorePage({
   // Resolve Meta ad names + WhatsApp-number labels for the breakdowns, the
   // per-phone attribution signals (source / advisor touches / winback sends,
   // keyed off the period's orders), and Meta ad spend for ROAS. All best-effort.
-  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows] = await Promise.all([
+  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows, campaignProducts, perms] = await Promise.all([
     metaAdPerformancePromise,
     getWaNumbers(leads.map((l) => l.wa_phone_number_id)),
     getAttributionInputs([storeId], orders),
@@ -96,6 +99,9 @@ export default async function StorePage({
     getMetaAdCatalog(webAdOrders),
     // Las ventas web que llegaron por un correo: la línea aparte del panel de fuentes (owner, 05-12-2026).
     getEmailArrivalOrders([storeId], range, timeZones),
+    // El producto confirmado de cada campaña: el CPA por producto (MOM §17.8).
+    getCampaignProducts([storeId]),
+    getMasterPermissions(),
   ]);
   const campaignOrders = await campaignOrdersPromise;
   const adNames = await getAdNames([
@@ -105,6 +111,17 @@ export default async function StorePage({
   // Compute attribution server-side so only plain, serializable objects cross to
   // the client (the inputs are Maps keyed by phone).
   const attribution = salesAttribution(orders, attributionInputs);
+  // CPA por producto (MOM §17.8): el gasto de cada anuncio va al producto de su
+  // anuncio o de su campaña confirmada. Se calcula aquí y solo cruza el resultado.
+  const productCpa = productCpaResult({
+    cpa: cpaInputs,
+    origin,
+    orders: productOrders,
+    confirmations: campaignProducts,
+    stores: [store],
+    ads: adNames,
+    attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
+  });
 
   return (
     <ExecutiveDashboard
@@ -136,6 +153,8 @@ export default async function StorePage({
       webAdOrders={webAdOrders}
       metaAdCatalog={metaAdCatalog}
       periodCpa={periodCpaResult(cpaInputs, origin)}
+      productCpa={productCpa}
+      canAssignProducts={perms.can("leads.map_ads")}
     />
   );
 }

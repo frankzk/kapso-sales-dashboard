@@ -1,0 +1,620 @@
+// CPA por producto (owner, 06-12-2026; MOM §17.8). Puro + testeado.
+//
+// «¿Cómo sacamos CPA por producto? para saber qué escalar». Y la regla del
+// owner: «no tomo la decisión en base al margen, sino en base a la división
+// entre el CPA / Ticket promedio: si está debajo de 16 % escalo, si no
+// mantengo o si es muy alto, reduzco»; «muy alto» es mayor a 19 % (owner,
+// 07-12-2026). CPA ÷ ticket = (gasto ÷ pedidos) ÷ (ventas ÷ pedidos) = gasto ÷
+// ventas del producto, así que la cuenta no depende de cómo se cuenten los
+// pedidos con dos productos.
+//
+// El gasto de Meta viene por anuncio. Cada anuncio toma su producto así:
+//
+// 1. El que tiene el ANUNCIO (`meta_ads.promoted_*`, «Anuncios de Meta»): manda
+//    siempre. Es la excepción, p. ej. el conjunto «b12» dentro de «CBO R-alpha».
+// 2. El que una persona CONFIRMÓ para su CAMPAÑA (`meta_campaign_products`,
+//    0369). Kapta lo sugiere con los pedidos atribuidos a la campaña: con
+//    10 o más y el mismo producto en el 80 % o más, se confirma con un clic.
+//    La sugerencia no cuenta hasta que alguien la confirma.
+// 3. Ninguno: ese gasto queda en «Sin producto» y se dice cuánto es.
+//
+// Por producto, dos cifras:
+// - **CPA** = su gasto ÷ TODOS los pedidos de la tienda que lo llevan (la misma
+//   base que el CPA del periodo, §17.7). Es el que decide.
+// - **CPA atribuido** = su gasto ÷ los pedidos que llegaron por esos anuncios y
+//   lo llevan. Más alto: no ve la venta que el anuncio empujó por otro lado.
+//
+// Las mismas reglas que el CPA del periodo: solo los días con el gasto
+// completo, el día local de la tienda, sin cancelados, y los dólares a soles a
+// 3.75. Las ventas de un producto son el neto del pedido (total − reembolso)
+// repartido por el valor de sus líneas.
+
+import { idsEnUtm, type WebAdOrder } from "@/lib/cod-cart-attribution";
+import { spendInCurrency } from "@/lib/ltv";
+import { campaignLineMatches, compactCampaignText } from "@/lib/metrics";
+import type { AdMeta } from "@/lib/meta-ads";
+import type { OriginSalesResult } from "@/lib/consolidado-origen";
+import { cpaStoreState, type CpaStoreInput, type PeriodCpaInputs } from "@/lib/periodo-cpa";
+import type { LeadRow, OrderRow } from "@/lib/types";
+
+/** CPA ÷ ticket por debajo de esto: escalar (owner, 06-12-2026). */
+export const SCALE_BELOW = 0.16;
+/** CPA ÷ ticket por encima de esto: reducir (owner, 07-12-2026: «mayor a 19 %»). */
+export const REDUCE_ABOVE = 0.19;
+/** Pedidos atribuidos que necesita una campaña para que Kapta sugiera su producto. */
+export const SUGGEST_MIN_ORDERS = 10;
+/** Parte de esos pedidos que tiene que llevar el mismo producto. */
+export const SUGGEST_MIN_SHARE = 0.8;
+/**
+ * Pedidos atribuidos que necesita una campaña SIN confirmar para que la fila de
+ * su producto avise de su gasto (con menos, dos pedidos sueltos ya darían 100 %).
+ */
+export const PENDING_MIN_ORDERS = 5;
+/** Cuántos productos se ofrecen para elegir a mano. */
+const MAX_CHOICES = 80;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const round4 = (n: number) => Math.round(n * 10000) / 10000;
+
+/** Lo que guarda la 0369: el producto que una persona confirmó para una campaña. */
+export interface CampaignProductConfirmation {
+  storeId: string;
+  campaignId: string;
+  productName: string;
+  skus: string[];
+  confirmedAt: string | null;
+}
+
+/** Un pedido que llegó por un anuncio: por un lead del anuncio o por la web con su `utm`. */
+export interface AttributedOrder {
+  storeId: string;
+  adId: string | null;
+  campaignId: string | null;
+  order: OrderRow;
+}
+
+/**
+ * Los pedidos atribuidos a Meta, sin repetir: los de los leads de anuncios y los
+ * de la web. Un pedido web toma el anuncio que cita su `utm` y, si no cita
+ * ninguno conocido, su campaña (`utm_id`). Pure.
+ */
+export function attributedOrders(
+  leads: readonly Pick<LeadRow, "ad_id" | "order_id">[],
+  leadOrders: readonly OrderRow[],
+  webOrders: readonly WebAdOrder[],
+  ads: Record<string, AdMeta>,
+): AttributedOrder[] {
+  const byId = new Map(leadOrders.filter((o) => o.id).map((o) => [o.id!, o]));
+  const campaigns = new Set(Object.values(ads).map((a) => a.campaignId).filter((c): c is string => !!c));
+  const out = new Map<string, AttributedOrder>();
+  for (const lead of leads) {
+    const order = lead.order_id ? byId.get(lead.order_id) : undefined;
+    if (!order?.id || out.has(order.id)) continue;
+    const adId = lead.ad_id ?? null;
+    out.set(order.id, { storeId: order.store_id, adId, campaignId: adId ? ads[adId]?.campaignId ?? null : null, order });
+  }
+  for (const web of webOrders) {
+    const order = web.order;
+    if (!order.id || out.has(order.id)) continue;
+    const adId = idsEnUtm(web.utm).find((id) => ads[id]) ?? null;
+    const campaignId = adId ? ads[adId]!.campaignId : web.utm.utmId && campaigns.has(web.utm.utmId) ? web.utm.utmId : null;
+    if (!adId && !campaignId) continue;
+    out.set(order.id, { storeId: order.store_id, adId, campaignId, order });
+  }
+  return [...out.values()];
+}
+
+export type ProductSignal = "escalar" | "mantener" | "reducir";
+
+/** La decisión del owner para un CPA ÷ ticket: < 16 % escalar; > 19 % reducir; si no, mantener. */
+export function signalOf(ratio: number): ProductSignal {
+  if (ratio < SCALE_BELOW) return "escalar";
+  if (ratio > REDUCE_ABOVE) return "reducir";
+  return "mantener";
+}
+
+export interface ProductCpaRow {
+  key: string;
+  title: string;
+  /** El gasto de sus anuncios en los días completos, en la moneda de la tienda. */
+  spend: number;
+  /** Pedidos de la tienda en esos días que llevan el producto. */
+  orders: number;
+  /** Su parte del neto de esos pedidos. */
+  revenue: number;
+  ticket: number | null;
+  cpa: number | null;
+  /** CPA ÷ ticket (= gasto ÷ ventas). null sin ventas. */
+  ratio: number | null;
+  /** null sin ventas, o si depende de confirmar campañas (`undecided`). */
+  signal: ProductSignal | null;
+  /** Pedidos que llegaron por sus anuncios y lo llevan. */
+  attributedOrders: number;
+  attributedCpa: number | null;
+  /** Campañas confirmadas con este producto que gastaron. */
+  campaigns: number;
+  /** Anuncios con este producto puesto en el propio anuncio que gastaron. */
+  ads: number;
+  /** El producto no se vendió en el periodo: se reconoce solo por el nombre confirmado. */
+  unsold: boolean;
+  /**
+   * Gasto de campañas SIN confirmar con 5 o más pedidos atribuidos y este
+   * producto en el 80 % o más de ellos: no está en `spend` (aún no cuenta),
+   * pero avisa que el CPA de la fila puede quedarse corto. 0 si no hay.
+   */
+  pendingSpend: number;
+  pendingCampaigns: number;
+  /**
+   * Con su gasto sale una decisión y sumándole el de esas campañas sin
+   * confirmar sale otra (p. ej. 6 % «escalar» y 24 % «reducir»): depende de
+   * confirmarlas, así que no se da (`signal` null).
+   */
+  undecided: boolean;
+}
+
+export interface ProductChoice {
+  productName: string;
+  skus: string[];
+  orders: number;
+}
+
+export interface CampaignProductRow {
+  campaignId: string;
+  campaignName: string | null;
+  spend: number;
+  /** Gasto de anuncios con su propio producto: no lo decide la campaña. */
+  adLevelSpend: number;
+  confirmed: { productName: string; skus: string[]; confirmedAt: string | null } | null;
+  /** El producto que más se repite entre sus pedidos atribuidos del periodo. */
+  leader: (ProductChoice & { share: number }) | null;
+  /** Sus pedidos atribuidos del periodo (sin cancelados). */
+  attributedOrders: number;
+  /** Kapta la sugiere: sin confirmar, ≥ 10 pedidos y el mismo producto en ≥ 80 %. */
+  suggested: boolean;
+}
+
+export interface StoreProductCpa {
+  storeId: string;
+  currency: string;
+  window: { from: string; to: string };
+  /** Los días con gasto terminan antes que el periodo. */
+  cut: boolean;
+  spend: number;
+  /** El gasto con producto (del anuncio o de la campaña). */
+  assignedSpend: number;
+  rows: ProductCpaRow[];
+  campaigns: CampaignProductRow[];
+  choices: ProductChoice[];
+  unknownCurrencies: string[];
+}
+
+export interface ProductCpa {
+  stores: StoreProductCpa[];
+  /** Falta la 0369: solo cuenta el producto puesto en cada anuncio. */
+  confirmationsMissing: boolean;
+}
+
+export type ProductCpaResult = { status: "ok"; data: ProductCpa } | { status: "error"; message: string };
+
+export interface ProductCpaInputs {
+  stores: readonly { id: string; currency: string; timezone: string }[];
+  /** Los de `getPeriodCpaInputs`: la ventana de cada tienda y su gasto por anuncio. */
+  cpa: readonly CpaStoreInput[];
+  ads: Record<string, AdMeta>;
+  /** null: falta la 0369. */
+  confirmations: readonly CampaignProductConfirmation[] | null;
+  /** Todas las ventas del periodo con sus líneas (`getSalesProductOrders`). */
+  orders: readonly OrderRow[];
+  attributed: readonly AttributedOrder[];
+}
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function localDate(iso: string, timeZone: string): string {
+  let f = formatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    formatters.set(timeZone, f);
+  }
+  return f.format(new Date(iso));
+}
+
+const squish = (v: unknown) => (v == null ? "" : String(v).replace(/\s+/g, " ").trim());
+const upperSkus = (skus: readonly (string | null | undefined)[] | null | undefined) =>
+  [...new Set((skus ?? []).map((s) => squish(s).toUpperCase()).filter(Boolean))].sort();
+
+interface Group {
+  key: string;
+  titles: Map<string, number>;
+  skus: Set<string>;
+  periodOrders: Set<string>;
+  windowOrders: Set<string>;
+  windowRevenue: number;
+}
+
+/** Un producto = las líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1). */
+function productGroups(orders: readonly OrderRow[], storeId: string) {
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let root = x;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    for (let cur = x; cur !== root; ) {
+      const next = parent.get(cur)!;
+      parent.set(cur, root);
+      cur = next;
+    }
+    return root;
+  };
+  const nodesOf = (li: OrderRow["line_items"][number]) => {
+    const sku = squish(li.sku).toUpperCase();
+    const titleKey = squish(li.title).toLowerCase();
+    const pid = squish(li.product_id);
+    return [sku ? `s:${sku}` : null, titleKey ? `t:${titleKey}` : null, pid ? `p:${storeId}:${pid}` : null].filter(
+      (n): n is string => n != null,
+    );
+  };
+  for (const o of orders) {
+    for (const li of o.line_items ?? []) {
+      const nodes = nodesOf(li);
+      if (!nodes.length) continue;
+      for (const n of nodes) if (!parent.has(n)) parent.set(n, n);
+      const head = find(nodes[0]!);
+      for (const n of nodes.slice(1)) {
+        const r = find(n);
+        if (r !== head) parent.set(r, head);
+      }
+    }
+  }
+  /** La raíz del producto de una línea, o null si la línea no dice nada. */
+  const rootOf = (li: OrderRow["line_items"][number]) => {
+    const nodes = nodesOf(li);
+    return nodes.length ? find(nodes[0]!) : null;
+  };
+  return { rootOf };
+}
+
+/** El producto que nombra una asignación (nombre + SKU) entre los vendidos. */
+function matchGroup(groups: readonly Group[], productName: string, skus: readonly string[]): Group | null {
+  const wanted = upperSkus(skus);
+  const byOrders = (a: Group, b: Group) => b.periodOrders.size - a.periodOrders.size;
+  if (wanted.length) {
+    const hits = groups.filter((g) => wanted.some((s) => g.skus.has(s)));
+    if (hits.length) return [...hits].sort(byOrders)[0]!;
+  }
+  const name = compactCampaignText(productName);
+  if (!name) return null;
+  const exact = groups.filter((g) => [...g.titles.keys()].some((t) => compactCampaignText(t) === name));
+  if (exact.length) return [...exact].sort(byOrders)[0]!;
+  const loose = groups.filter((g) => [...g.titles.keys()].some((t) => campaignLineMatches(t, null, productName, [])));
+  return loose.length ? [...loose].sort(byOrders)[0]! : null;
+}
+
+function mostUsed(counts: Map<string, number>): string {
+  let best = "";
+  let bestN = -1;
+  for (const [text, n] of counts) if (n > bestN) [best, bestN] = [text, n];
+  return best;
+}
+
+/** El CPA por producto de cada tienda con el CPA del periodo en «ok». Pure. */
+export function productCpa(inputs: ProductCpaInputs): ProductCpa {
+  const tzOf = new Map(inputs.stores.map((s) => [s.id, s.timezone || "America/Lima"]));
+  const confirmations = new Map((inputs.confirmations ?? []).map((c) => [`${c.storeId}|${c.campaignId}`, c]));
+  const stores: StoreProductCpa[] = [];
+
+  for (const input of inputs.cpa) {
+    if (cpaStoreState(input) !== "ok" || !input.window) continue;
+    const storeId = input.storeId;
+    const w = input.window;
+    const tz = tzOf.get(storeId) ?? "America/Lima";
+    const inWindow = (o: OrderRow) => {
+      if (!o.created_at) return false;
+      const d = localDate(o.created_at, tz);
+      return d >= w.from && d <= w.to;
+    };
+    const sales = inputs.orders.filter((o) => o.store_id === storeId && !o.cancelled_at && o.id);
+    const attributed = inputs.attributed.filter((a) => a.storeId === storeId && !a.order.cancelled_at && a.order.id);
+
+    // ── Los productos vendidos ──────────────────────────────────────────────
+    const { rootOf } = productGroups([...sales, ...attributed.map((a) => a.order)], storeId);
+    const groups = new Map<string, Group>();
+    /**
+     * Las raíces de producto de un pedido, con la parte de su valor que lleva
+     * cada una. Un REGALO (una línea con precio 0 en un pedido que sí vale
+     * algo) no cuenta: el pedido no «lleva» ese producto, ni para sus pedidos ni
+     * para sugerir el producto de una campaña. Una línea sin precio (null) sí
+     * cuenta, con parte 0: no se sabe que sea regalo.
+     */
+    const sharesMemo = new Map<OrderRow, Map<string, number>>();
+    const shares = (o: OrderRow) => {
+      const memo = sharesMemo.get(o);
+      if (memo) return memo;
+      const value = new Map<string, number>();
+      const priced = new Set<string>();
+      for (const li of o.line_items ?? []) {
+        const root = rootOf(li);
+        if (!root) continue;
+        const v = Math.max(0, (li.price ?? 0) * (li.quantity ?? 0));
+        value.set(root, (value.get(root) ?? 0) + v);
+        if (li.price == null || v > 0) priced.add(root);
+      }
+      const total = [...value.values()].reduce((n, v) => n + v, 0);
+      const out = new Map(
+        [...value.entries()]
+          .filter(([root]) => total <= 0 || priced.has(root))
+          .map(([root, v]) => [root, total > 0 ? v / total : 1 / value.size]),
+      );
+      sharesMemo.set(o, out);
+      return out;
+    };
+    const touch = (root: string) => {
+      let g = groups.get(root);
+      if (!g) {
+        g = { key: root, titles: new Map(), skus: new Set(), periodOrders: new Set(), windowOrders: new Set(), windowRevenue: 0 };
+        groups.set(root, g);
+      }
+      return g;
+    };
+    for (const o of [...sales, ...attributed.map((a) => a.order)]) {
+      for (const li of o.line_items ?? []) {
+        const root = rootOf(li);
+        if (!root) continue;
+        const g = touch(root);
+        const title = squish(li.title) || squish(li.sku);
+        if (title) g.titles.set(title, (g.titles.get(title) ?? 0) + (li.quantity ?? 0));
+        const sku = squish(li.sku).toUpperCase();
+        if (sku) g.skus.add(sku);
+      }
+    }
+    for (const o of sales) {
+      const net = (o.total_amount ?? 0) - (o.total_refunded ?? 0);
+      const window = inWindow(o);
+      for (const [root, share] of shares(o)) {
+        const g = groups.get(root)!;
+        g.periodOrders.add(o.id!);
+        if (window) {
+          g.windowOrders.add(o.id!);
+          g.windowRevenue += net * share;
+        }
+      }
+    }
+    const groupList = [...groups.values()];
+    const titleOf = (g: Group) => mostUsed(g.titles) || g.key;
+
+    // ── El producto de cada anuncio ─────────────────────────────────────────
+    type Assigned = { key: string; title: string; source: "anuncio" | "campaña"; group: Group | null };
+    const productKey = new Map<string, { title: string; group: Group | null }>();
+    const resolved = new Map<string, Assigned>();
+    const resolve = (productName: string, skus: readonly string[], source: Assigned["source"]): Assigned => {
+      const memo = `${source}|${productName}|${skus.join(",")}`;
+      const hit = resolved.get(memo);
+      if (hit) return hit;
+      const group = matchGroup(groupList, productName, skus);
+      const key = group ? group.key : `n:${compactCampaignText(productName)}`;
+      if (!productKey.has(key)) productKey.set(key, { title: group ? titleOf(group) : squish(productName), group });
+      const out = { key, title: productKey.get(key)!.title, source, group };
+      resolved.set(memo, out);
+      return out;
+    };
+    const adLevel = (adId: string | null): Assigned | null => {
+      const ad = adId ? inputs.ads[adId] : undefined;
+      const name = squish(ad?.promotedProductName);
+      const skus = upperSkus(ad?.promotedSkus);
+      if (!name && !skus.length) return null;
+      return resolve(name || skus.join(", "), skus, "anuncio");
+    };
+    const campaignLevel = (campaignId: string | null): Assigned | null => {
+      const c = campaignId ? confirmations.get(`${storeId}|${campaignId}`) : undefined;
+      return c ? resolve(c.productName, c.skus, "campaña") : null;
+    };
+    const assignmentOf = (adId: string | null, campaignId: string | null) => adLevel(adId) ?? campaignLevel(campaignId);
+
+    // ── El gasto: por producto y por campaña ────────────────────────────────
+    const toStore = (byCurrency: Map<string, number>) =>
+      spendInCurrency(
+        [...byCurrency.entries()].map(([currency, spend]) => ({ storeId, month: w.from, currency, spend })),
+        input.currency,
+      );
+    const add = (m: Map<string, number>, currency: string, spend: number) => m.set(currency, (m.get(currency) ?? 0) + spend);
+    const productSpend = new Map<string, { byCurrency: Map<string, number>; campaigns: Set<string>; ads: Set<string> }>();
+    const campaignSpend = new Map<string, { byCurrency: Map<string, number>; adLevel: Map<string, number> }>();
+    const totalSpend = new Map<string, number>();
+    const assignedSpend = new Map<string, number>();
+    for (const row of input.spend) {
+      const spend = Number.isFinite(row.spend) ? row.spend : 0;
+      if (!spend) continue;
+      const currency = (row.currency ?? "").toUpperCase() || "?";
+      const adId = row.adId ?? null;
+      const campaignId = adId ? inputs.ads[adId]?.campaignId ?? null : null;
+      add(totalSpend, currency, spend);
+      if (campaignId) {
+        let c = campaignSpend.get(campaignId);
+        if (!c) campaignSpend.set(campaignId, (c = { byCurrency: new Map(), adLevel: new Map() }));
+        add(c.byCurrency, currency, spend);
+        if (adLevel(adId)) add(c.adLevel, currency, spend);
+      }
+      const assigned = assignmentOf(adId, campaignId);
+      if (!assigned) continue;
+      add(assignedSpend, currency, spend);
+      let p = productSpend.get(assigned.key);
+      if (!p) productSpend.set(assigned.key, (p = { byCurrency: new Map(), campaigns: new Set(), ads: new Set() }));
+      add(p.byCurrency, currency, spend);
+      if (assigned.source === "anuncio" && adId) p.ads.add(adId);
+      if (assigned.source === "campaña" && campaignId) p.campaigns.add(campaignId);
+    }
+
+    // ── Los pedidos atribuidos: a qué producto van ──────────────────────────
+    const attributedByKey = new Map<string, Set<string>>();
+    const byCampaign = new Map<string, OrderRow[]>();
+    for (const a of attributed) {
+      if (a.campaignId) {
+        const list = byCampaign.get(a.campaignId) ?? [];
+        list.push(a.order);
+        byCampaign.set(a.campaignId, list);
+      }
+      if (!inWindow(a.order)) continue;
+      const assigned = assignmentOf(a.adId, a.campaignId);
+      if (!assigned?.group || !shares(a.order).has(assigned.group.key)) continue;
+      const set = attributedByKey.get(assigned.key) ?? new Set<string>();
+      set.add(a.order.id!);
+      attributedByKey.set(assigned.key, set);
+    }
+
+    // ── Filas por producto ──────────────────────────────────────────────────
+    const unknown = new Set<string>();
+    const rows: ProductCpaRow[] = [...productSpend.entries()]
+      .map(([key, p]) => {
+        const converted = toStore(p.byCurrency);
+        converted.unknown.forEach((c) => unknown.add(c));
+        const spend = round2(converted.amount);
+        const info = productKey.get(key)!;
+        const orders = info.group?.windowOrders.size ?? 0;
+        const revenue = round2(info.group?.windowRevenue ?? 0);
+        const ratio = revenue > 0 ? round4(spend / revenue) : null;
+        const attributedOrders = attributedByKey.get(key)?.size ?? 0;
+        return {
+          key,
+          title: info.title,
+          spend,
+          orders,
+          revenue,
+          ticket: orders ? round2(revenue / orders) : null,
+          cpa: orders ? round2(spend / orders) : null,
+          ratio,
+          signal: ratio == null || spend <= 0 ? null : signalOf(ratio),
+          attributedOrders,
+          attributedCpa: attributedOrders ? round2(spend / attributedOrders) : null,
+          campaigns: p.campaigns.size,
+          ads: p.ads.size,
+          unsold: !info.group,
+          pendingSpend: 0,
+          pendingCampaigns: 0,
+          undecided: false,
+        };
+      })
+      .sort((a, b) => b.spend - a.spend || a.title.localeCompare(b.title));
+    const rowByKey = new Map(rows.map((r) => [r.key, r]));
+
+    // ── Campañas: lo confirmado y lo que sugieren sus pedidos ───────────────
+    const campaignNames = new Map<string, string>();
+    for (const a of Object.values(inputs.ads)) {
+      if (a.campaignId && a.campaignName && !campaignNames.has(a.campaignId)) campaignNames.set(a.campaignId, a.campaignName);
+    }
+    const campaignName = (id: string) => campaignNames.get(id) ?? null;
+    const choiceOf = (g: Group): ProductChoice => ({ productName: titleOf(g), skus: [...g.skus].sort(), orders: g.periodOrders.size });
+    const campaigns: CampaignProductRow[] = [...campaignSpend.entries()]
+      .map(([campaignId, c]) => {
+        const spend = round2(toStore(c.byCurrency).amount);
+        const adLevelSpend = round2(toStore(c.adLevel).amount);
+        const conf = confirmations.get(`${storeId}|${campaignId}`);
+        const orders = byCampaign.get(campaignId) ?? [];
+        const counts = new Map<string, number>();
+        for (const o of orders) for (const root of shares(o).keys()) counts.set(root, (counts.get(root) ?? 0) + 1);
+        let leader: CampaignProductRow["leader"] = null;
+        let leaderRoot: string | null = null;
+        for (const [root, n] of counts) {
+          if (!leader || n > leader.orders) {
+            leader = { ...choiceOf(groups.get(root)!), orders: n, share: 0 };
+            leaderRoot = root;
+          }
+        }
+        if (leader) leader.share = round4(leader.orders / orders.length);
+        const suggested =
+          !conf && !!leader && orders.length >= SUGGEST_MIN_ORDERS && leader.share >= SUGGEST_MIN_SHARE && adLevelSpend < spend;
+        // Su gasto sin producto, si parece del producto de una fila: la fila lo avisa.
+        const row = leaderRoot ? rowByKey.get(leaderRoot) : undefined;
+        if (
+          !conf &&
+          row &&
+          leader &&
+          orders.length >= PENDING_MIN_ORDERS &&
+          leader.share >= SUGGEST_MIN_SHARE &&
+          spend - adLevelSpend > 0
+        ) {
+          row.pendingSpend = round2(row.pendingSpend + spend - adLevelSpend);
+          row.pendingCampaigns += 1;
+        }
+        return {
+          campaignId,
+          campaignName: campaignName(campaignId),
+          spend,
+          adLevelSpend,
+          confirmed: conf ? { productName: conf.productName, skus: [...conf.skus], confirmedAt: conf.confirmedAt } : null,
+          leader,
+          attributedOrders: orders.length,
+          suggested,
+        };
+      })
+      .filter((c) => c.spend > 0)
+      .sort((a, b) => b.spend - a.spend);
+
+    // La decisión solo se da si el gasto sin confirmar no la puede cambiar. Más
+    // gasto solo sube el CPA ÷ ticket: «reducir» se da igual; las demás, solo si
+    // sumándole ese gasto la decisión sigue siendo la misma. Si no, se confirma
+    // primero.
+    for (const row of rows) {
+      if (!row.signal || row.pendingSpend <= 0 || row.revenue <= 0) continue;
+      if (signalOf((row.spend + row.pendingSpend) / row.revenue) !== row.signal) {
+        row.signal = null;
+        row.undecided = true;
+      }
+    }
+
+    const total = toStore(totalSpend);
+    total.unknown.forEach((c) => unknown.add(c));
+    stores.push({
+      storeId,
+      currency: input.currency,
+      window: w,
+      cut: w.to < input.sales.to,
+      spend: round2(total.amount),
+      assignedSpend: round2(toStore(assignedSpend).amount),
+      rows,
+      campaigns,
+      choices: groupList
+        .filter((g) => g.periodOrders.size > 0)
+        .sort((a, b) => b.periodOrders.size - a.periodOrders.size || titleOf(a).localeCompare(titleOf(b)))
+        .slice(0, MAX_CHOICES)
+        .map(choiceOf),
+      unknownCurrencies: [...unknown].sort(),
+    });
+  }
+  return { stores, confirmationsMissing: inputs.confirmations == null };
+}
+
+/** Lo que devuelve la lectura de la 0369 (`getCampaignProducts`). */
+export type CampaignProductsRead =
+  | { status: "ok"; rows: CampaignProductConfirmation[] }
+  | { status: "sin_migracion" }
+  | { status: "error"; message: string };
+
+/**
+ * Del fetch al tablero. null donde el CPA del periodo tampoco se muestra (la
+ * cabecera no cuenta todas las ventas). Un fallo se dice; nunca se vuelve una
+ * tabla vacía.
+ */
+export function productCpaResult(args: {
+  cpa: PeriodCpaInputs;
+  origin: OriginSalesResult;
+  /** null: las ventas del periodo no llegaron enteras (`getSalesProductOrders`). */
+  orders: readonly OrderRow[] | null;
+  confirmations: CampaignProductsRead;
+  stores: ProductCpaInputs["stores"];
+  ads: Record<string, AdMeta>;
+  attributed: readonly AttributedOrder[];
+}): ProductCpaResult | null {
+  if (args.cpa.status === "sin_ventas" || args.origin.status !== "ok") return null;
+  if (args.cpa.status === "error") return { status: "error", message: args.cpa.message };
+  if (!args.orders) return { status: "error", message: "las ventas del periodo no se pudieron leer enteras" };
+  if (args.confirmations.status === "error") return { status: "error", message: args.confirmations.message };
+  return {
+    status: "ok",
+    data: productCpa({
+      stores: args.stores,
+      cpa: args.cpa.inputs,
+      ads: args.ads,
+      confirmations: args.confirmations.status === "ok" ? args.confirmations.rows : null,
+      orders: args.orders,
+      attributed: args.attributed,
+    }),
+  };
+}
