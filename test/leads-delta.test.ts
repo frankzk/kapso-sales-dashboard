@@ -193,7 +193,10 @@ describe("lo que no puede cambiar sin querer", () => {
   it("solo en «activo» las recargas automáticas son parciales, y caen a la entera si algo no cuadra", () => {
     const board = readFileSync("components/leads.tsx", "utf8");
     expect(board).toContain('if (LEADS_DELTA_MODE !== "activo" || view !== "por_llamar" || !base) {');
-    expect(board).toMatch(/if \(tabFullRefreshDue\(base\)\) \{\s+reportLeadsPeriodicRefresh\(\);\s+router\.refresh\(\);/);
+    expect(board).toMatch(/if \(tabFullRefreshDue\(base\)\) \{[\s\S]{0,400}?reportLeadsPeriodicRefresh\(\);\s+router\.refresh\(\);/);
+    // Una sola entera periódica por base mientras no llega (07-12-2026).
+    expect(board).toContain("if (asked && asked.base === base && Date.now() - asked.at < LEADS_PERIODIC_RETRY_MS) return;");
+    expect(board).toContain("periodicAskedRef.current = { base, at: Date.now() };");
     expect(board).toMatch(/if \(!outcome\.ok\) \{\s+router\.refresh\(\);/);
     const client = readFileSync("lib/leads-delta-client.ts", "utf8");
     expect(client).toContain('if (!deltaMatches(rows, changes.digest)) {');

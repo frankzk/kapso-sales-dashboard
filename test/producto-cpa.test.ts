@@ -515,7 +515,7 @@ describe("productCpa: qué tiendas entran", () => {
     expect(out.stores.map((s) => s.storeId)).toEqual([STORE]);
   });
 
-  it("sin la 0369 lo dice: solo cuenta el producto puesto en cada anuncio", () => {
+  it("sin la 0370 lo dice: solo cuenta el producto puesto en cada anuncio", () => {
     const out = run({
       cpa: [cpaInput([{ adId: AD_B12, currency: "PEN", spend: 40 }])],
       confirmations: null,

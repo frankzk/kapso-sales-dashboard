@@ -10129,12 +10129,13 @@ la mitad de veces.
   /dashboard/leads (cada mensaje enviado, cada guía de Aliclik) la vacía para
   esa página.
 - **El tope de la cola se avisa (27-11-2026).** «Por llamar» se lee entera
-  hasta 20.000 leads por vista. Al pasar el tope, los que sobran quedan fuera
-  de la lista y de los conteos, y no son los más viejos: los ids son al azar.
-  Antes pasaba sin que nadie lo supiera; ahora la pantalla lo dice («Esta
-  vista pasó de 20.000 leads: algunos no aparecen en la lista ni en los
-  conteos.») y la línea `[leads] carga` lo cuenta (`tope`). El 27-11 la vista
-  «Todas» tenía 13.232 leads. No cambia qué leads salen ni su orden.
+  hasta 20.000 leads por vista (30.000 desde el 07-12-2026). Al pasar el tope,
+  los que sobran quedan fuera de la lista y de los conteos, y no son los más
+  viejos: los ids son al azar. Antes pasaba sin que nadie lo supiera; ahora la
+  pantalla lo dice («Esta vista pasó de 30.000 leads: algunos no aparecen en la
+  lista ni en los conteos.») y la línea `[leads] carga` lo cuenta (`tope`). El
+  27-11 la vista «Todas» tenía 13.232 leads; el 07-12, ~17.300 (ver «Los leads
+  que ya no vuelven salen de Por llamar»). No cambia qué leads salen ni su orden.
 - **Lo que pesa la cola en el navegador se mide (27-11-2026).** Cada vez que
   llega la cola, el navegador deja `leads:board-data`: cuánto se esperó desde
   que se pidió, cuánto tardó en bajar, cuánto pesa y cuántas filas son. Solo
@@ -10209,10 +10210,50 @@ la mitad de veces.
     Si las versiones vuelven a diferir, persiste la diferencia en la lista o
     difieren los conteos visibles, el tablero pide la cola entera. La métrica
     `leads:delta` marca ese reintento con `versionRetried` junto al resultado final.
+  - **Una ficha que solo cambió su contenido no obliga a repetir (07-12-2026,
+    owner: «si, haz las dos cosas»).** El primer día de semana con el reintento,
+    de 08:00 a 11:00 de Lima, 4 de cada 10 recargas parciales se leyeron dos
+    veces y 1 de cada 4 acabó en la cola entera (47 en 3 horas; antes, 32 en
+    tres días): un lead con conversación activa cambia cada pocos segundos. Si
+    lo que cambió entre las dos lecturas no toca nada de lo que arma los mapas
+    —teléfono, anuncio, número de WhatsApp, reserva ni tienda—, la ficha entra
+    con su versión nueva y la huella se calcula con ella (el reparto no depende
+    de la ficha). Si cambió algo de eso, o la ficha salió de la cola, se repite
+    como antes. `[leads-parcial] carga` cuenta las aceptadas (`versionesAlDia`).
+  - La recarga entera de cada 30 minutos se pide una sola vez por base: el
+    07-12 salió tres veces dos veces en el mismo segundo. Si en 30 s no llegó,
+    se puede volver a pedir.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
-    ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
-    tope de 20.000. Pruebas: `test/leads-delta.test.ts` y
+    ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). El tope pasó
+    a 30.000 el 07-12-2026, con el corte de los leads callados (ver «Los leads
+    que ya no vuelven salen de Por llamar»). Pruebas: `test/leads-delta.test.ts` y
     `test/leads-delta-server.test.ts` (base simulada).
+
+**Los leads que ya no vuelven salen de «Por llamar» (07-12-2026, decisión del owner; 0369).**
+El owner: «en cierta fecha ya los leads mueren… a partir de qué tiempo de un lead
+que se quedó quieto ya nunca se generó un pedido… más un día por si acaso,
+sacarlos». Medido el 06-12-2026 en 4.276 ventas registradas desde la gaveta con
+el silencio del cliente conocido (no escribió después de la venta): el 99 % se
+cerró antes de 95,4 días de silencio; la más tardía, a los 155. Corte: **más de
+96 días**. El 07-12 la cola «Todas» iba en ~17.300 leads, cerca del tope de
+lectura, y el corte saca ~1.750.
+
+- Un lead sigue en «Por llamar» si el cliente escribió o apareció en los
+  últimos 96 días (`last_inbound_at`, `first_seen_at`), o armó un carrito en
+  ese tiempo (`draft_orders`, la misma señal de interés del reparto: el 07-12
+  eran 151 leads que nunca escribieron y sí armaron un carrito), o tiene una
+  cita desde hoy en adelante, o no tiene ninguna de esas fechas.
+- Los 96 días se cuentan desde la medianoche de hoy en Lima: el corte se mueve
+  una vez al día y la lista, «Por llamar», «Sin llamar», el reparto y el panel
+  de «sin llamar» por día usan el mismo (`lead_queue_alive` y la columna
+  calculada `queue_alive`).
+- No se borra ni se cambia nada del lead, ni su estado ni su categoría: no
+  cuenta como perdido. Si el cliente vuelve a escribir o arma un carrito,
+  vuelve solo a la cola. Sigue en el buscador, en Seguimientos, en Ganados y
+  en Perdidos como siempre.
+- El tope de lectura sube de 20.000 a 30.000 en el mismo cambio.
+- Sin la 0369 la pantalla lee como antes (sin corte); aplicada, el corte entra
+  solo en ≤ 10 minutos. Pruebas: `test/lead-queue-silence.test.ts`.
 
 **Por llamar: nuevos y reintentos en una sola cola (29-10-2026, decisión del owner).**
 La pestaña antes llamada «Sin llamar» se llama **Por llamar**. Las asesoras
@@ -17189,7 +17230,7 @@ campaña» (confirmar a qué producto va cada campaña).
    Manda siempre: es la excepción dentro de una campaña (p. ej. el conjunto
    «b12» dentro de «CBO R-alpha»).
 2. El que una persona CONFIRMÓ para su CAMPAÑA (`meta_campaign_products`,
-   migración 0369; quién y cuándo). Solo reparte el gasto; no etiqueta leads
+   migración 0370; quién y cuándo). Solo reparte el gasto; no etiqueta leads
    (eso sigue en `ad_product_declarations`).
 3. Ninguno: ese gasto queda en «Sin producto», con su monto. No se reparte.
 
@@ -17232,7 +17273,7 @@ la puede cambiar: más gasto solo sube el CPA ÷ ticket, así que «Reducir» se
 igual; «Escalar» y «Mantener», solo si sumándole ese gasto la decisión sigue
 siendo la misma. Si no, dice «Confirma sus campañas» en vez de decidir.
 
-**Sin la 0369** el panel lo avisa y calcula solo con el producto puesto en cada
+**Sin la 0370** el panel lo avisa y calcula solo con el producto puesto en cada
 anuncio; no se puede confirmar. Si las ventas del periodo no se pudieron leer
 enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
 

@@ -13,7 +13,7 @@
 // 1. El que tiene el ANUNCIO (`meta_ads.promoted_*`, «Anuncios de Meta»): manda
 //    siempre. Es la excepción, p. ej. el conjunto «b12» dentro de «CBO R-alpha».
 // 2. El que una persona CONFIRMÓ para su CAMPAÑA (`meta_campaign_products`,
-//    0369). Kapta lo sugiere con los pedidos atribuidos a la campaña: con
+//    0370). Kapta lo sugiere con los pedidos atribuidos a la campaña: con
 //    10 o más y el mismo producto en el 80 % o más, se confirma con un clic.
 //    La sugerencia no cuenta hasta que alguien la confirma.
 // 3. Ninguno: ese gasto queda en «Sin producto» y se dice cuánto es.
@@ -56,7 +56,7 @@ const MAX_CHOICES = 80;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
 
-/** Lo que guarda la 0369: el producto que una persona confirmó para una campaña. */
+/** Lo que guarda la 0370: el producto que una persona confirmó para una campaña. */
 export interface CampaignProductConfirmation {
   storeId: string;
   campaignId: string;
@@ -190,7 +190,7 @@ export interface StoreProductCpa {
 
 export interface ProductCpa {
   stores: StoreProductCpa[];
-  /** Falta la 0369: solo cuenta el producto puesto en cada anuncio. */
+  /** Falta la 0370: solo cuenta el producto puesto en cada anuncio. */
   confirmationsMissing: boolean;
 }
 
@@ -201,7 +201,7 @@ export interface ProductCpaInputs {
   /** Los de `getPeriodCpaInputs`: la ventana de cada tienda y su gasto por anuncio. */
   cpa: readonly CpaStoreInput[];
   ads: Record<string, AdMeta>;
-  /** null: falta la 0369. */
+  /** null: falta la 0370. */
   confirmations: readonly CampaignProductConfirmation[] | null;
   /** Todas las ventas del periodo con sus líneas (`getSalesProductOrders`). */
   orders: readonly OrderRow[];
@@ -581,7 +581,7 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
   return { stores, confirmationsMissing: inputs.confirmations == null };
 }
 
-/** Lo que devuelve la lectura de la 0369 (`getCampaignProducts`). */
+/** Lo que devuelve la lectura de la 0370 (`getCampaignProducts`). */
 export type CampaignProductsRead =
   | { status: "ok"; rows: CampaignProductConfirmation[] }
   | { status: "sin_migracion" }

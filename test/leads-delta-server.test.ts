@@ -277,13 +277,44 @@ describe("la recarga parcial deja la misma cola que una entera", () => {
 });
 
 describe("cuando no puede asegurar la misma cola, pide la entera", () => {
-  it("si la ficha cambia en ambos intentos, pide la entera después del segundo", async () => {
+  it("si en ambos intentos la ficha cambia algo que arma los mapas (la reserva), pide la entera después del segundo", async () => {
     const base = page(T0);
     touch(4, T0 + 500, { name: "primera versión" });
     let reads = 0;
-    db.beforeWide = () => touch(4, T0 + 1200 * ++reads);
+    db.beforeWide = () => { reads += 1; touch(4, T0 + 1200 * reads, { claimed_by: `asesora-${reads}`, claimed_at: at(T0 + 1200 * reads) }); };
     expect(await delta(base, T0 + 60_000)).toEqual({ ok: false, reason: "huella", versionRetried: true });
     expect(reads).toBe(2);
+  });
+  it("una ficha que solo cambió su contenido durante la lectura (otro mensaje) entra con su versión nueva, sin reintento (07-12-2026)", async () => {
+    const base = page(T0);
+    touch(4, T0 + 500, { name: "primera versión" });
+    touch(9, T0 + 600);
+    let reads = 0;
+    // Entre la lectura ligera y la ancha llegan dos mensajes más a cada uno.
+    db.beforeWide = () => {
+      reads += 1;
+      touch(4, T0 + 1_200, { last_interaction_at: at(T0 + 1_200), name: "segunda versión" });
+      touch(9, T0 + 1_300, { needs_attention: true });
+    };
+    const now = T0 + 60_000;
+    const out = await client(base, now);
+    expect(reads).toBe(1);
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.result).not.toHaveProperty("versionRetried");
+    expect(out.matches).toBe(true);
+    expect(out.rows).toEqual(page(now).rows);
+    expect(out.rows.find((r) => r.id === id(4))!.name).toBe("segunda versión");
+  });
+  it("una ficha que salió de la cola durante la lectura sigue pidiendo el reintento", async () => {
+    const base = page(T0);
+    touch(4, T0 + 500);
+    let reads = 0;
+    db.beforeWide = () => { reads += 1; if (reads === 1) touch(4, T0 + 1_200, { category: "won" }); };
+    const out = await client(base, T0 + 60_000);
+    expect(reads).toBe(2);
+    expect(out.ok && out.matches).toBe(true);
+    if (out.ok) expect(out.rows.some((r) => r.id === id(4))).toBe(false);
   });
   it("el reparto oculta un lead que no cambió: la huella no coincide", async () => {
     db.routed = true;

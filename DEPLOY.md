@@ -85,14 +85,17 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
-### 07-12-2026 · Consolidado: «CPA por producto» y el producto confirmado de cada campaña de Meta (0369, MOM §17.8)
+### 07-12-2026 · Consolidado: «CPA por producto» y el producto confirmado de cada campaña de Meta (0370, MOM §17.8)
 
-**Migración `0369_meta_campaign_products.sql`: ya aplicada en producción (07-12-2026), antes del código.** Crea
+**Migración `0370_meta_campaign_products.sql`: ya aplicada en producción (07-12-2026), antes del código.** Se aplicó con
+el nombre provisional `0369_meta_campaign_products` (así queda en `supabase_migrations.schema_migrations`), que chocó con
+la `0369_lead_queue_silence` de Leads entrada directo en `main`; el contenido es el mismo e idempotente, así que correr
+`db/apply.sql` otra vez no cambia nada. Crea
 `meta_campaign_products` (tienda, campaña, producto, SKU, quién y cuándo lo confirmó), con RLS: la lee quien ve la
 tienda y la escriben los admins de su organización; el servidor escribe con el cliente admin después de comprobar el
 permiso `leads.map_ads`. Aditiva: solo rehace sus propias políticas (`drop policy if exists`), no toca otras tablas ni
 datos y se puede correr otra vez. Sin ella, la celda funciona
-igual pero solo cuenta el producto puesto en cada anuncio, avisa «Falta aplicar la migración 0369» y no deja confirmar.
+igual pero solo cuenta el producto puesto en cada anuncio, avisa «Falta aplicar la migración 0370» y no deja confirmar.
 
 Sin variables, crons ni permisos nuevos (usa `leads.map_ads`, el mismo de «Anuncios de Meta»). Lee lo mismo que el CPA
 del periodo (§17.7) y las ventas del periodo con sus líneas.
@@ -105,7 +108,7 @@ del periodo (§17.7) y las ventas del periodo con sus líneas.
   ninguna confirmada: casi todo el gasto sale en «Sin producto» hasta que alguien confirme.
 
 Verificar:
-1. Que la 0369 está: `select count(*) from meta_campaign_products;` → 0, y
+1. Que la 0370 está: `select count(*) from meta_campaign_products;` → 0, y
    `select polname from pg_policy where polrelid = 'meta_campaign_products'::regclass;` → sus dos políticas.
 2. Kenku Perú, del 8 nov al 6 dic: «Producto de cada campaña» propone 28 de 62 campañas. «Confirmar las 28
    sugeridas» deja cerca del 91 % del gasto con producto (S/ 153,951 de S/ 169,395, medido el 07-12) y la fila
@@ -164,6 +167,44 @@ cobro) y cuya ruta nadie validó: la ficha decía «En proceso». Eran 2.248 ped
 la chapa del estado en la ficha dice «Entregado · por validar» con la misma regla del indicador «Entrega Lima»
 (`limaRiderDelivered`). Solo cambia la etiqueta: el estado general, el filtro «Estado», el Excel y la cola de validación
 del cierre siguen igual.
+
+### 07-12-2026 · Leads: los leads callados hace más de 96 días salen de «Por llamar» y el tope sube a 30.000 (0369, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+Decisión del owner («si, haz las dos cosas»). **Migración `0369_lead_queue_silence.sql`: aplicar en Supabase después de
+publicar el código** (el código no corta mientras la 0369 no esté: lee como antes; aplicada, el corte entra solo en
+≤ 10 minutos). Se puede correr dos veces; no borra ni cambia datos.
+
+- Un lead sigue en «Por llamar» si el cliente escribió o apareció en los últimos 96 días, armó un carrito en ese tiempo,
+  tiene una cita desde hoy en adelante, o no tiene ninguna de esas fechas. Los 96 días se cuentan desde la medianoche
+  de Lima. No se toca ningún lead: si el cliente vuelve a escribir o arma un carrito, vuelve solo.
+- La 0369 crea `lead_queue_alive` y la columna calculada `queue_alive(leads)`, y pone el corte solo en los conteos de
+  «Por llamar» y «Sin llamar» de `lead_queue_counts`, `lead_routing_scope` (cuerpo de la 0359, con el `work_mem` de la
+  0362) y `lead_insights_rollup`. Los demás conteos no cambian.
+- El tope de lectura sube de 20.000 a 30.000 (`LEADS_PAGE_CAP`).
+- Medido en producción el 07-12 (solo lectura): la cola «Todas» tenía 17.337 leads y el corte saca ~1.746; contar con
+  el corte la tienda más grande (42.000 leads) tarda 98 ms, y el carrito se busca solo en los pocos que lo necesitan,
+  por `draft_orders_store_gid_idx`.
+
+Verificar después de aplicar la 0369:
+
+1. `select count(*) filter (where public.queue_alive(l)) as en_cola, count(*) as abiertos from leads l where category
+   in ('open','hot') and status <> 'yape_por_verificar';` — la diferencia, ~1.750.
+2. En Leads, «Todas» muestra ~1.750 leads menos y el aviso del tope no aparece; los conteos de las pestañas cuadran
+   con la lista (sin `leads:delta` con `"deltaReason":"conteos"` después de los primeros 10 minutos).
+
+### 07-12-2026 · Leads: una ficha que solo cambió su contenido no tira la recarga parcial (sin migración, MOM «Recargas que solo traen lo que cambió»)
+
+Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.
+
+- El 07-12 de 08:00 a 11:00 de Lima, 4 de cada 10 recargas parciales de «Por llamar» se leyeron dos veces y 1 de cada 4
+  acabó pidiendo la cola entera (47 en 3 horas, motivo `huella` con `versionRetried`): si un lead cambiaba entre la
+  lectura de versiones y la de sus datos, el servidor descartaba todo. Ahora, si lo que cambió no toca teléfono,
+  anuncio, número de WhatsApp, reserva ni tienda, la ficha entra con su versión nueva (`versionesAlDia` en
+  `[leads-parcial] carga`). Si cambió algo de eso o la ficha salió de la cola, se repite como antes.
+- La recarga entera de cada 30 minutos se pide una sola vez por base (salió dos veces en el mismo segundo tres veces).
+
+Verificar en los logs de Vercel: menos `leads:delta` con `"deltaReason":"huella"` y menos `reintentarVersion` en
+`[leads-parcial] carga`; ningún par de `"deltaReason":"periodica"` en el mismo segundo.
 
 ### 06-12-2026 · Leads: la copia del catálogo de productos, compartida entre servidores (0366, MOM «La copia del catálogo es la misma para todos los servidores»)
 

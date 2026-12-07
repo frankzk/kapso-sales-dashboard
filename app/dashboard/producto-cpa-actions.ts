@@ -1,7 +1,7 @@
 "use server";
 
 // Confirmar qué producto vende una campaña de Meta, para el «CPA por producto»
-// del tablero (MOM §17.8, migración 0369).
+// del tablero (MOM §17.8, migración 0370).
 //
 // La sugerencia sale de los pedidos de la campaña, pero no cuenta hasta que una
 // persona la confirma: eso es lo que hacen estas acciones. Solo reparten el
@@ -104,7 +104,7 @@ export async function confirmCampaignProducts(input: {
     return {
       ok: false,
       error: missingTable(error)
-        ? "Falta aplicar la migración 0369 en la base: todavía no se pueden confirmar campañas."
+        ? "Falta aplicar la migración 0370 en la base: todavía no se pueden confirmar campañas."
         : `No se pudo guardar (${error.message}).`,
     };
   }
@@ -126,7 +126,7 @@ export async function removeCampaignProduct(input: { storeId: string; campaignId
   if (error) {
     return {
       ok: false,
-      error: missingTable(error) ? "Falta aplicar la migración 0369 en la base." : `No se pudo quitar (${error.message}).`,
+      error: missingTable(error) ? "Falta aplicar la migración 0370 en la base." : `No se pudo quitar (${error.message}).`,
     };
   }
   revalidatePath("/dashboard", "layout");

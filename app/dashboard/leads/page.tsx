@@ -152,7 +152,7 @@ async function LeadsContent({
   // mismo universo que el gráfico; las demás vistas mantienen el tope estándar.
   // Dos tiempos (25-11-2026): `lista` es leer la cola y `productos` reconocer el
   // producto de cada lead. Iban sumados y no se sabía cuál pesaba.
-  // `capped`: la lectura llegó al tope de 20.000 filas (27-11-2026); la pantalla lo avisa.
+  // `capped`: la lectura llegó al tope de filas (27-11-2026; 30.000 desde el 07-12-2026); la pantalla lo avisa.
   // La recarga parcial (28-11-2026, lib/leads-delta.ts) parte de la hora de
   // ANTES de leer y del catálogo con que se reconoció el producto de cada tienda.
   const deltaSince = new Date().toISOString();

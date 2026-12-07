@@ -382,7 +382,7 @@ export function ProductCpaPanel({
   return (
     <div className="flex flex-col gap-8">
       {data.confirmationsMissing && (
-        <Banner tone="warn" title="Falta aplicar la migración 0369">
+        <Banner tone="warn" title="Falta aplicar la migración 0370">
           Mientras tanto solo cuenta el producto puesto en cada anuncio (en «Anuncios de Meta») y no se pueden confirmar campañas.
         </Banner>
       )}
