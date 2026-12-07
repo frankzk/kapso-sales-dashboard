@@ -220,6 +220,21 @@ export function socialPlatformLabel(p: string): string {
   return p === "instagram" ? "Instagram" : p === "facebook" ? "Facebook" : p;
 }
 
+/**
+ * El enlace al post o anuncio de un comentario (MOM §25.4). Zernio manda el
+ * `permalink` solo en las publicaciones normales: en un anuncio (publicación
+ * oscura) llega vacío, y el 07-12-2026 a 594 de 701 comentarios de Facebook les
+ * faltaba. En Facebook el id del post es `{página}_{post}` y su enlace es
+ * `facebook.com/{página}/posts/{post}`, el mismo formato del `permalink`. En
+ * Instagram el id del post no lleva a ningún enlace: sin `permalink`, nada.
+ */
+export function socialPostUrl(t: { platform: string; post_permalink: string | null; post_id?: string | null }): string | null {
+  if (t.post_permalink) return t.post_permalink;
+  if (t.platform !== "facebook" || !t.post_id) return null;
+  const m = /^(\d+)_(\d+)$/.exec(t.post_id.trim());
+  return m ? `https://www.facebook.com/${m[1]}/posts/${m[2]}` : null;
+}
+
 /** «Comentario» o «Mensaje directo» (Messenger en Facebook). */
 export function socialKindLabel(kind: SocialKind, platform: string): string {
   if (kind === "comment") return "Comentario";

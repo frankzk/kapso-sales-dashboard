@@ -28,7 +28,7 @@ import { Switch } from "@/components/settings-ui";
 import { IconAlert, IconArrowLeft, IconArrowUpRight, IconBot, IconChat, IconCheck, IconClock, IconImage, IconLock, IconRepeat, IconSearch, IconUndo, IconWhatsApp } from "@/components/icons";
 import { cn } from "@/components/ui";
 import { chatbyDayLabel, chatbyLimaDay, chatbyLimaTime } from "@/lib/chatby-conversation";
-import { dmReplyMode, privateReplyAllowed, socialKindLabel, socialPlatformLabel } from "@/lib/social-inbox";
+import { dmReplyMode, privateReplyAllowed, socialKindLabel, socialPlatformLabel, socialPostUrl } from "@/lib/social-inbox";
 import { hiddenReasonLabel, isMetaSystemNotice } from "@/lib/social-ai";
 
 export interface SocialThreadView {
@@ -37,6 +37,8 @@ export interface SocialThreadView {
   account_id: string;
   platform: string;
   kind: "dm" | "comment";
+  /** Facebook: `{página}_{post}`; arma el enlace cuando Zernio no manda el `permalink`. */
+  post_id?: string | null;
   post_text: string | null;
   post_permalink: string | null;
   post_image_url: string | null;
@@ -575,7 +577,8 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
   const statusBadge = thread.status === "cerrado"
     ? <Badge>Resuelta</Badge>
     : isPending(thread) ? <Badge tone="warn">Por responder</Badge> : <Badge tone="ok">Respondida</Badge>;
-  const showPost = thread.kind === "comment" && Boolean(thread.post_text || thread.post_image_url || thread.post_permalink);
+  const postUrl = thread.kind === "comment" ? socialPostUrl(thread) : null;
+  const showPost = thread.kind === "comment" && Boolean(thread.post_text || thread.post_image_url || postUrl);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -619,8 +622,8 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
           <div className="min-w-0 flex-1 text-[13px] leading-5">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="font-medium text-ink-900">{thread.ad_id ? "Comentó en un anuncio" : "Comentó en una publicación"}</span>
-              {thread.post_permalink && (
-                <a href={thread.post_permalink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand-700 hover:underline">
+              {postUrl && (
+                <a href={postUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand-700 hover:underline">
                   Ver en {socialPlatformLabel(thread.platform)} <IconArrowUpRight aria-hidden className="size-3.5" />
                 </a>
               )}

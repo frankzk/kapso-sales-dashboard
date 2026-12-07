@@ -85,6 +85,17 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 07-12-2026 · Redes: «Ver en Facebook» también en los comentarios de anuncios (MOM §25.4)
+
+- Sin migración. Zernio no manda el `permalink` del post en los comentarios de
+  anuncios (publicaciones oscuras): a 594 de 701 comentarios de Facebook les
+  faltaba y el hilo no mostraba de qué publicación eran. Ahora el enlace se arma
+  desde `social_threads.post_id` (`{página}_{post}` →
+  `facebook.com/{página}/posts/{post}`) con `socialPostUrl`
+  (`lib/social-inbox.ts`). Instagram sin `permalink` sigue sin enlace.
+- Verificar: Leads → Redes → un comentario de Facebook sin texto del post →
+  arriba de los mensajes, «Comentó en una publicación · Ver en Facebook».
+
 ### 07-12-2026 · Consolidado: «CPA por producto» y el producto confirmado de cada campaña de Meta (0370, MOM §17.8)
 
 **Migración `0370_meta_campaign_products.sql`: ya aplicada en producción (07-12-2026), antes del código.** Se aplicó con

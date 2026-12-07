@@ -2,7 +2,7 @@
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { dmReplyMode, matchStoreForAccount, normalizeZernioEvent, privateReplyAllowed, threadStatusAfter } from "@/lib/social-inbox";
+import { dmReplyMode, matchStoreForAccount, normalizeZernioEvent, privateReplyAllowed, socialPostUrl, threadStatusAfter } from "@/lib/social-inbox";
 import { verifyZernioSignature } from "@/lib/zernio-signature";
 
 const read = (p: string) => readFileSync(p, "utf8");
@@ -179,5 +179,28 @@ describe("lo antiguo entra resuelto (owner, 25-11-2026)", () => {
   });
   it("el MOM lo cuenta", () => {
     expect(read("docs/mom/master-pedidos-v1.md")).toContain("más de 7 días entra resuelto");
+  });
+});
+
+describe("el enlace al post del comentario (owner, 07-12-2026)", () => {
+  it("usa el permalink de Zernio cuando llega", () => {
+    expect(socialPostUrl({ platform: "facebook", post_permalink: "https://www.facebook.com/1/posts/2", post_id: "9_8" })).toBe("https://www.facebook.com/1/posts/2");
+    expect(socialPostUrl({ platform: "instagram", post_permalink: "https://www.instagram.com/p/abc/", post_id: "1789" })).toBe("https://www.instagram.com/p/abc/");
+  });
+  it("en Facebook lo arma desde el id {página}_{post} cuando falta (anuncios)", () => {
+    expect(socialPostUrl({ platform: "facebook", post_permalink: null, post_id: "101112732747014_1114636864716501" }))
+      .toBe("https://www.facebook.com/101112732747014/posts/1114636864716501");
+  });
+  it("sin permalink, Instagram o un id raro no llevan enlace", () => {
+    expect(socialPostUrl({ platform: "instagram", post_permalink: null, post_id: "17890000000000000" })).toBeNull();
+    expect(socialPostUrl({ platform: "facebook", post_permalink: null, post_id: "1114636864716501" })).toBeNull();
+    expect(socialPostUrl({ platform: "facebook", post_permalink: null, post_id: null })).toBeNull();
+    expect(socialPostUrl({ platform: "facebook", post_permalink: null })).toBeNull();
+  });
+  it("la pantalla lee post_id y muestra el enlace armado", () => {
+    expect(read("app/dashboard/leads/redes/page.tsx")).toMatch(/kind,post_id,post_text/);
+    const ui = read("components/social-inbox.tsx");
+    expect(ui).toMatch(/socialPostUrl\(thread\)/);
+    expect(ui).toMatch(/href=\{postUrl\}/);
   });
 });
