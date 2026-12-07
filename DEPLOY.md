@@ -85,6 +85,27 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 07-12-2026 · Redes: ocultar quejas (con privado), copias y respuestas (0371, MOM §25.4)
+
+**Migración 0371_social_reply_moderation: ya aplicada en producción (07-12-2026).**
+Columnas nuevas y nulas en `social_messages` (`hidden_at`, `hidden_reason`,
+`hidden_by`, `hide_error`, `moderation`) y `social_threads` (`moderation`,
+`replies_hidden_at`), y el índice `social_messages_author_comments_idx`.
+
+- Una **queja** en un comentario se oculta y se le escribe solo por privado
+  (antes se respondía en público y quedaba visible).
+- Las **respuestas** dentro de un comentario se revisan: insulto, spam o queja
+  se ocultan.
+- **Copias**: casi el mismo texto 3 veces o más de la misma persona en 7 días →
+  se ocultan todas («Repetido»).
+- «Ocultar» / «Mostrar» en cada respuesta; el chip «Ocultos» incluye los hilos
+  con una respuesta oculta.
+- «Revisar comentarios anteriores» (Respuestas automáticas): aplica la regla a
+  los últimos 30 días; solo oculta.
+- Verificar: Leads → Redes → Respuestas automáticas → «Revisar comentarios
+  anteriores»; el anuncio `100085105942984/posts/1148517861328401` debe quedar
+  con las 34 copias del aviso «cápsulas negras» y las quejas ocultas.
+
 ### 07-12-2026 · Redes: «Ver en Facebook» también en los comentarios de anuncios (MOM §25.4)
 
 - Sin migración. Zernio no manda el `permalink` del post en los comentarios de

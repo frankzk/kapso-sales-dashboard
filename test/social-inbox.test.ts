@@ -198,7 +198,7 @@ describe("el enlace al post del comentario (owner, 07-12-2026)", () => {
     expect(socialPostUrl({ platform: "facebook", post_permalink: null })).toBeNull();
   });
   it("la pantalla lee post_id y muestra el enlace armado", () => {
-    expect(read("app/dashboard/leads/redes/page.tsx")).toMatch(/kind,post_id,post_text/);
+    expect(read("app/dashboard/leads/redes/page.tsx")).toMatch(/kind,external_id,post_id,post_text/);
     const ui = read("components/social-inbox.tsx");
     expect(ui).toMatch(/socialPostUrl\(thread\)/);
     expect(ui).toMatch(/href=\{postUrl\}/);

@@ -18917,7 +18917,10 @@ sobre la de Meta; Kenku se conectó primero. Se construye por fases: **1)**
 recibir, guardar y responder; **2)** reparto (reserva de 10 minutos como Leads)
 y «Pasar a WhatsApp»; **3)** respuestas automáticas. Hasta el 28-11-2026 los
 comentarios negativos quedaban visibles; desde ese día (fase 5, opción B del
-owner) **Kapta oculta solo los insultos y el spam; las quejas nunca**.
+owner) Kapta ocultaba solo los insultos y el spam. **Desde el 07-12-2026 Kapta
+oculta los insultos, el spam y las quejas**, también en las respuestas dentro
+de un comentario y las copias de una misma persona; a la queja se le escribe
+solo por privado.
 
 **Fase 1: recibir, guardar y responder.**
 
@@ -19097,18 +19100,52 @@ ocultar comentarios negativos en los posts?», opción B: automático; «intente
 en las publicaciones oscuras; 0358).**
 
 - **Qué se oculta solo.** Con las respuestas automáticas encendidas, la IA
-  clasifica cada comentario principal (`moderacion`): **insulto** (groserías o
-  ataques a la tienda, a una persona o a un grupo) y **spam** (publicidad ajena,
-  enlaces o números de terceros, estafas, cadenas) se **ocultan** en la red y no
-  se responden; una **queja**, aunque sea dura, **nunca** se oculta: se responde
-  (disculpa y WhatsApp). Ante la duda entre queja e insulto, es queja.
+  clasifica cada comentario (`moderacion`): **insulto** (groserías o ataques a
+  la tienda, a una persona o a un grupo) y **spam** (publicidad ajena, enlaces o
+  números de terceros, estafas de terceros, cadenas) se **ocultan** en la red y
+  no se responden. Hasta el 07-12-2026 una **queja** nunca se ocultaba: se
+  respondía en público y por privado.
+- **Quejas, copias y respuestas (owner, 07-12-2026).** En un anuncio de Kenku
+  con 62 comentarios solo 2 estaban ocultos: una persona pegó **34 veces** el
+  mismo aviso («me llegó cápsulas negras… polvo… estafadores») como respuesta a
+  otros clientes, y las quejas («es estafa», «es mentira», «no sirve») seguían
+  visibles. El owner eligió:
+  - **Queja** (reclama, acusa a la tienda de estafa, mentira o engaño, dice que
+    no sirve o que le llegó mal, o advierte a otros; acusar a la tienda NO es
+    spam): **se oculta** y se le escribe **solo por privado** (disculpa y
+    WhatsApp, `hideRootAndMaybePrivate`), si el privado aún se puede (uno solo,
+    7 días); nunca en público. Ante la duda entre queja e insulto, es queja.
+  - **Las respuestas dentro de un comentario también se revisan**
+    (`moderateIncomingReply`): insulto, spam o queja se ocultan **sin
+    responder** (el privado es del comentario principal). En «Responder
+    pendientes con IA», si lo último de la clienta es una respuesta, se oculta
+    esa respuesta y no el comentario principal.
+  - **Copias** (`lib/social-moderation.ts`): **casi el mismo texto 3 veces o
+    más de la misma persona en 7 días** (mismas palabras en un 75 % del texto
+    más corto, 6 palabras o más; las copias solo cambian el nombre de a quién
+    responden) se ocultan **todas**, motivo «Repetido», aunque sea una queja. Las
+    ya ocultas cuentan para llegar a 3.
+  - **«Revisar comentarios anteriores»** (Respuestas automáticas, permiso
+    «Tiendas»): la regla nueva sobre lo de los **últimos 30 días** de las tiendas
+    encendidas: copias, comentarios principales y respuestas sin clasificar,
+    20 por llamada a la IA. **Solo oculta**: no responde ni manda privados. Corta
+    a los 4 minutos y dice cuánto quedó («quedan N: aprieta otra vez»).
+  - **0371.** `social_messages.hidden_at`, `hidden_reason`, `hidden_by`,
+    `hide_error` (oculto en la red, principal o respuesta), `moderation` en el
+    mensaje y en el hilo (null = sin revisar) y
+    `social_threads.replies_hidden_at` (el chip «Ocultos» también muestra los
+    hilos con una respuesta oculta). Al ocultar respuestas, si lo último visible
+    lo dijo la tienda, el hilo sale de «Por responder» (`settleAfterHide`).
 - **Oculto** = solo lo ven quien lo escribió y los administradores de la página
   (Zernio `POST /v1/inbox/comments/{postId}/{commentId}/hide`; se deshace con
   `DELETE …/hide`). El hilo pasa a «Resueltas» con la chapa «Oculto · Insulto» o
   «Oculto · Spam» (`hidden_at`, `hidden_reason`, `hidden_by` null = la IA) y
   aparece el chip **«Ocultos»** para que una asesora los revise.
 - **A mano.** En cada comentario, «Ocultar» (pide confirmar) y «Mostrar»
-  (`setSocialCommentHidden`, `hidden_reason = a_mano`).
+  (`setSocialCommentHidden`, `hidden_reason = a_mano`). Desde el 07-12-2026,
+  también en cada respuesta de una clienta dentro del hilo
+  (`setSocialReplyHidden`): la respuesta oculta se ve en gris con su chapa
+  («Oculto · Queja», «Oculto · Repetido»…).
 - **Publicaciones oscuras de anuncios.** Zernio no documenta si se pueden
   ocultar; se intenta con la publicación del comentario. Si la red no lo acepta,
   el hilo queda abierto con «No se pudo ocultar» y el error (`hide_error`) para
@@ -19135,7 +19172,10 @@ avisos y plazos de Meta, puro), `lib/zernio-signature.ts`,
 `lib/social-inbox-store.ts`, `lib/social-send.ts` (el envío, manual o
 automático), `lib/social-auto.ts` y `lib/social-auto-server.ts`,
 `app/api/webhooks/zernio/route.ts`, `app/dashboard/leads/redes/` y
-`components/social-inbox.tsx`. Pruebas: `test/social-inbox.test.ts`.
+`components/social-inbox.tsx`, `lib/social-moderation.ts` y
+`lib/social-moderation-server.ts` (quejas, copias y respuestas). Pruebas:
+`test/social-inbox.test.ts`, `test/social-ai.test.ts` y
+`test/social-moderation.test.ts`.
 
 ## 26. Costo de producto (COGS)
 

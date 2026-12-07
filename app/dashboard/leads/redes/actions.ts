@@ -15,7 +15,8 @@ import { sendSocial } from "@/lib/social-send";
 import { zernio, zernioConfigured, ZernioError } from "@/lib/zernio";
 import { socialAiConfigured } from "@/lib/social-ai-server";
 import { backfillDarkPostAds } from "@/lib/social-ads";
-import { hideThreadComment, unhideThreadComment } from "@/lib/social-hide";
+import { hideReplyComment, hideThreadComment, unhideReplyComment, unhideThreadComment } from "@/lib/social-hide";
+import { moderateRecentComments, type ModerateRecentResult } from "@/lib/social-moderation-server";
 import { answerOneWithAi, answerPendingWithAi, draftAiReply, loadAutoThread, storeWhatsappPhone, type PendingAiResult } from "@/lib/social-auto-server";
 
 const PATH = "/dashboard/leads/redes";
@@ -33,6 +34,12 @@ export interface SocialMessageView {
   occurredAt: string;
   status: "ok" | "enviando" | "fallo";
   error: string | null;
+  /** El id del comentario en la red: si es el del hilo, es el comentario principal. */
+  externalId?: string | null;
+  /** Comentario oculto en la red (0371): principal o respuesta. */
+  hiddenAt?: string | null;
+  hiddenReason?: string | null;
+  hideError?: string | null;
 }
 
 type Result = { ok: true; notice?: string } | { ok: false; error: string };
@@ -71,7 +78,7 @@ async function sessionThread(threadId: string): Promise<{ thread: ThreadRow; use
 export async function getSocialThreadMessages(threadId: string): Promise<{ messages: SocialMessageView[] } | { error: string }> {
   const sb = await createServerSupabase();
   const { data, error } = await sb.from("social_messages")
-    .select("id,direction,channel,text,attachments,author_name,via,sent_by,occurred_at,status,error")
+    .select("id,direction,channel,text,attachments,author_name,via,sent_by,occurred_at,status,error,external_id,hidden_at,hidden_reason,hide_error")
     .eq("thread_id", threadId).order("occurred_at", { ascending: true }).limit(300);
   if (error) return { error: "No se pudieron leer los mensajes." };
   const rows = (data ?? []) as Array<Record<string, unknown>>;
@@ -98,6 +105,10 @@ export async function getSocialThreadMessages(threadId: string): Promise<{ messa
       occurredAt: r.occurred_at as string,
       status: r.status as SocialMessageView["status"],
       error: (r.error as string | null) ?? null,
+      externalId: (r.external_id as string | null) ?? null,
+      hiddenAt: (r.hidden_at as string | null) ?? null,
+      hiddenReason: (r.hidden_reason as string | null) ?? null,
+      hideError: (r.hide_error as string | null) ?? null,
     })),
   };
 }
@@ -334,6 +345,50 @@ export async function setSocialCommentHidden(threadId: string, hide: boolean): P
   const res = hide ? await hideThreadComment(admin, thread, "a_mano", got.userId) : await unhideThreadComment(admin, thread);
   revalidatePath(PATH);
   return res.ok ? { ok: true, notice: hide ? "Comentario oculto: solo lo ven quien lo escribió y la página." : "El comentario se ve otra vez." } : { ok: false, error: res.error };
+}
+
+/**
+ * Ocultar o mostrar a mano UNA respuesta dentro de un hilo (owner, 07-12-2026).
+ * Si es el comentario principal, oculta el hilo como «Ocultar».
+ */
+export async function setSocialReplyHidden(threadId: string, messageId: string, hide: boolean): Promise<Result> {
+  if (!zernioConfigured()) return { ok: false, error: "Falta conectar Zernio (ZERNIO_API_KEY en Vercel)." };
+  const got = await sessionThread(threadId);
+  if ("error" in got) return { ok: false, error: got.error };
+  if (got.thread.kind !== "comment") return { ok: false, error: "Solo se ocultan comentarios." };
+  const sb = await createServerSupabase();
+  const { data: msg } = await sb.from("social_messages").select("id,external_id,direction,channel").eq("id", messageId).eq("thread_id", threadId).maybeSingle();
+  const m = msg as { id: string; external_id: string | null; direction: string; channel: string } | null;
+  if (!m || m.channel !== "comment_public" || !m.external_id) return { ok: false, error: "Ese comentario no se puede ocultar." };
+  const admin = createAdminSupabase();
+  const thread = { id: got.thread.id, kind: got.thread.kind, account_id: got.thread.account_id, external_id: got.thread.external_id, post_id: got.thread.post_id };
+  const res = hide ? await hideReplyComment(admin, thread, m, "a_mano", got.userId) : await unhideReplyComment(admin, thread, m);
+  revalidatePath(PATH);
+  return res.ok ? { ok: true, notice: hide ? "Respuesta oculta: solo la ven quien la escribió y la página." : "La respuesta se ve otra vez." } : { ok: false, error: res.error };
+}
+
+/** Cuánto puede correr «Revisar comentarios anteriores» antes de cortar (la página tiene 300 s). */
+const REVIEW_BUDGET_MS = 240_000;
+
+/**
+ * «Revisar comentarios anteriores» (owner, 07-12-2026): la regla nueva sobre
+ * lo de los últimos 30 días de las tiendas con respuestas automáticas
+ * encendidas. Oculta copias, insultos, spam y quejas; no responde. Pide «Tiendas».
+ */
+export async function reviewRecentSocialComments(): Promise<{ ok: true; result: ModerateRecentResult } | { ok: false; error: string }> {
+  const perms = await getMasterPermissions();
+  if (!perms.can("stores.manage")) return { ok: false, error: "Solo quien gestiona las tiendas puede revisar los comentarios anteriores." };
+  if (!zernioConfigured()) return { ok: false, error: "Falta conectar Zernio (ZERNIO_API_KEY en Vercel)." };
+  const sb = await createServerSupabase();
+  const { data: stores } = await sb.from("stores").select("id");
+  const ids = ((stores as Array<{ id: string }> | null) ?? []).map((s) => s.id);
+  const admin = createAdminSupabase();
+  const { data: on } = await admin.from("social_auto_settings").select("store_id").in("store_id", ids).eq("enabled", true);
+  const enabled = ((on as Array<{ store_id: string }> | null) ?? []).map((r) => r.store_id);
+  if (!enabled.length) return { ok: false, error: "Ninguna tienda tiene las respuestas automáticas encendidas." };
+  const result = await moderateRecentComments(admin, enabled, { deadline: Date.now() + REVIEW_BUDGET_MS });
+  revalidatePath(PATH);
+  return { ok: true, result };
 }
 
 export interface SocialAutoSettingsView {
