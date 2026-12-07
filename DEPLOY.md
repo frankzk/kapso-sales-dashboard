@@ -87,7 +87,7 @@ Verificar:
 
 ### 07-12-2026 · Consolidado: «CPA por producto» y el producto confirmado de cada campaña de Meta (0369, MOM §17.8)
 
-**Migración `0369_meta_campaign_products.sql`: aplicar a mano en producción ANTES del código (o con él).** Crea
+**Migración `0369_meta_campaign_products.sql`: ya aplicada en producción (07-12-2026), antes del código.** Crea
 `meta_campaign_products` (tienda, campaña, producto, SKU, quién y cuándo lo confirmó), con RLS: la lee quien ve la
 tienda y la escriben los admins de su organización; el servidor escribe con el cliente admin después de comprobar el
 permiso `leads.map_ads`. Aditiva: solo rehace sus propias políticas (`drop policy if exists`), no toca otras tablas ni
@@ -98,8 +98,8 @@ Sin variables, crons ni permisos nuevos (usa `leads.map_ads`, el mismo de «Anun
 del periodo (§17.7) y las ventas del periodo con sus líneas.
 
 - **Celda «CPA por producto»** en «Por canal y origen» (Consolidado y página de tienda): «N para escalar». Por producto:
-  gasto, pedidos de la tienda que lo llevan, ticket, CPA, CPA ÷ ticket y la decisión (debajo del 16 %, «Escalar»; si
-  no, «Mantener»), más el CPA atribuido de referencia.
+  gasto, pedidos de la tienda que lo llevan, ticket, CPA, CPA ÷ ticket y la decisión (debajo del 16 %, «Escalar»; más
+  del 19 %, «Reducir»; entre los dos, «Mantener»), más el CPA atribuido de referencia.
 - **«Producto de cada campaña»:** Kapta sugiere el producto de cada campaña con sus pedidos atribuidos (10 o más y el
   mismo en el 80 %); no cuenta hasta confirmarlo («Confirmar las N sugeridas» o uno por uno). Al desplegar no hay
   ninguna confirmada: casi todo el gasto sale en «Sin producto» hasta que alguien confirme.
@@ -109,7 +109,8 @@ Verificar:
    `select polname from pg_policy where polrelid = 'meta_campaign_products'::regclass;` → sus dos políticas.
 2. Kenku Perú, del 8 nov al 6 dic: «Producto de cada campaña» propone 28 de 62 campañas. «Confirmar las 28
    sugeridas» deja cerca del 91 % del gasto con producto (S/ 153,951 de S/ 169,395, medido el 07-12) y la fila
-   «SUPER HUMAN Ethiopian Black Seed Oil» con CPA ÷ ticket cerca del 10.8 % («Escalar»).
+   «SUPER HUMAN Ethiopian Black Seed Oil» con CPA ÷ ticket cerca del 10.8 % («Escalar») y «Cayenne Pepper» cerca del
+   24.3 % («Reducir»).
 3. Con un rol sin `leads.map_ads` se ve la tabla sin botones.
 4. «Quitar» una campaña devuelve su gasto a «Sin producto».
 

@@ -17174,9 +17174,8 @@ Pruebas: `test/periodo-cpa.test.ts` y `test/meta-marketing.test.ts`.
 El owner preguntó «¿cómo sacamos CPA por producto? ¿debo asignar manualmente
 campaña con cada producto? para saber qué escalar», y dio su regla: «no tomo la
 decisión en base al margen, sino en base a la división entre el CPA / Ticket
-promedio: si está debajo de 16 % escalo, si no mantengo». El umbral para
-«reducir» («si es muy alto») todavía no está definido: no se muestra hasta que
-el owner lo fije.
+promedio: si está debajo de 16 % escalo, si no mantengo o si es muy alto,
+reduzco». «Muy alto» es mayor a 19 % (owner, 07-12-2026).
 
 **Dónde se ve.** En el Consolidado y en la página de cada tienda, grupo «Por
 canal y origen», la celda «CPA por producto» («N para escalar»). Su panel tiene
@@ -17218,8 +17217,9 @@ se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
   por el valor de sus líneas.
 - **Ticket** = ventas ÷ pedidos. **CPA** = gasto ÷ pedidos. **CPA ÷ ticket** =
   gasto ÷ ventas del producto.
-- **Decisión:** CPA ÷ ticket debajo del 16 %, «Escalar»; 16 % o más,
-  «Mantener». Sin ventas, no hay decisión.
+- **Decisión:** CPA ÷ ticket debajo del 16 %, «Escalar»; mayor a 19 %,
+  «Reducir»; del 16 % al 19 % (los dos incluidos), «Mantener». Sin ventas, no
+  hay decisión. La celda dice cuántos productos van a cada una.
 - **CPA atribuido** (solo de referencia): gasto ÷ los pedidos que llegaron por
   esos anuncios y llevan el producto. Sale más alto: no ve la venta que el
   anuncio empujó por otro lado.
@@ -17228,9 +17228,9 @@ se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
 tiene 5 o más pedidos atribuidos y el 80 % o más llevan un producto que ya
 tiene fila, la fila lo avisa («+ S/ 592 de 1 campaña sin confirmar que parece
 suya»): su CPA puede quedarse corto. Y la decisión solo se da si ese gasto no
-la puede cambiar: con 16 % o más ya es «Mantener» (más gasto solo lo sube);
-debajo, solo es «Escalar» si sigue debajo sumándole ese gasto. Si no, dice
-«Confirma sus campañas» en vez de decidir.
+la puede cambiar: más gasto solo sube el CPA ÷ ticket, así que «Reducir» se da
+igual; «Escalar» y «Mantener», solo si sumándole ese gasto la decisión sigue
+siendo la misma. Si no, dice «Confirma sus campañas» en vez de decidir.
 
 **Sin la 0369** el panel lo avisa y calcula solo con el producto puesto en cada
 anuncio; no se puede confirmar. Si las ventas del periodo no se pudieron leer

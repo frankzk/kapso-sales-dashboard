@@ -1,7 +1,7 @@
 "use client";
 
 // «CPA por producto» (MOM §17.8): el panel del tablero. Arriba la tabla que
-// decide (CPA ÷ ticket debajo de 16 %: escalar), debajo las campañas con su
+// decide (CPA ÷ ticket debajo de 16 %: escalar; más de 19 %: reducir), debajo las campañas con su
 // producto confirmado o la sugerencia de Kapta para confirmar con un clic. Los
 // números vienen calculados del servidor (lib/producto-cpa.ts); aquí solo se
 // enseñan y se confirma.
@@ -9,7 +9,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { formatCurrency } from "@/lib/metrics";
-import { SCALE_BELOW, type CampaignProductRow, type ProductCpa, type ProductCpaRow, type StoreProductCpa } from "@/lib/producto-cpa";
+import { REDUCE_ABOVE, SCALE_BELOW, type CampaignProductRow, type ProductCpa, type ProductCpaRow, type StoreProductCpa } from "@/lib/producto-cpa";
 import { confirmCampaignProducts, removeCampaignProduct } from "@/app/dashboard/producto-cpa-actions";
 import { pctText } from "@/components/figures";
 import { cn } from "@/components/ui";
@@ -21,6 +21,7 @@ const TH = "px-3 py-2 text-xs font-semibold text-ink-600";
 const TD = "px-3 py-2 align-top tabular-nums";
 /** Campañas que se ven antes de «Ver todas». */
 const FIRST_CAMPAIGNS = 15;
+const RATIO_TONE = { escalar: "text-ok-fg", mantener: "text-ink-900", reducir: "text-warn-fg" } as const;
 
 function money(n: number, currency: string): string {
   try {
@@ -38,12 +39,19 @@ function shortDay(iso: string): string {
 
 function SignalBadge({ row }: { row: ProductCpaRow }) {
   if (row.signal === "escalar") return <Badge tone="ok" title={`CPA ÷ ticket debajo del ${pctText(SCALE_BELOW, 0)}`}>Escalar</Badge>;
-  if (row.signal === "mantener") return <Badge tone="neutral" title={`CPA ÷ ticket del ${pctText(SCALE_BELOW, 0)} o más`}>Mantener</Badge>;
+  if (row.signal === "mantener") {
+    return (
+      <Badge tone="neutral" title={`CPA ÷ ticket entre el ${pctText(SCALE_BELOW, 0)} y el ${pctText(REDUCE_ABOVE, 0)}`}>
+        Mantener
+      </Badge>
+    );
+  }
+  if (row.signal === "reducir") return <Badge tone="warn" title={`CPA ÷ ticket de más del ${pctText(REDUCE_ABOVE, 0)}`}>Reducir</Badge>;
   if (row.undecided) {
     return (
       <span
         className="text-[13px] text-warn-fg"
-        title="Con su gasto sale debajo del 16 %, pero sumándole el de sus campañas sin confirmar no: confírmalas abajo para decidir"
+        title="Con su gasto sale una decisión y sumándole el de sus campañas sin confirmar sale otra: confírmalas abajo para decidir"
       >
         Confirma sus campañas
       </span>
@@ -87,7 +95,7 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
                 {/* En el teléfono la decisión va aquí: sin desplazar la tabla. */}
                 {row.ratio != null && (
                   <div className="mt-1 flex items-center gap-2 sm:hidden">
-                    <span className={cn("text-[13px] font-semibold", row.signal === "escalar" ? "text-ok-fg" : "text-ink-900")}>
+                    <span className={cn("text-[13px] font-semibold", RATIO_TONE[row.signal ?? "mantener"])}>
                       {pctText(row.ratio)}
                     </span>
                     <SignalBadge row={row} />
@@ -116,7 +124,7 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
               <td className={cn(TD, "text-right")}>{nf.format(row.orders)}</td>
               <td className={cn(TD, "text-right")}>{row.ticket != null ? formatCurrency(row.ticket, cur) : "—"}</td>
               <td className={cn(TD, "text-right")}>{row.cpa != null ? formatCurrency(row.cpa, cur) : "—"}</td>
-              <td className={cn(TD, "text-right font-semibold", row.signal === "escalar" ? "text-ok-fg" : "text-ink-900")}>
+              <td className={cn(TD, "text-right font-semibold", RATIO_TONE[row.signal ?? "mantener"])}>
                 {row.ratio != null ? pctText(row.ratio) : "—"}
               </td>
               <td className={TD}>
@@ -392,7 +400,7 @@ export function ProductCpaPanel({
                 <h4 className="text-sm font-semibold leading-5 text-ink-900">Por producto</h4>
                 <p className="mt-0.5 max-w-[72ch] text-[13px] leading-5 text-ink-500">
                   CPA = gasto ÷ todos los pedidos de la tienda que llevan el producto. CPA ÷ ticket = gasto ÷ ventas del producto: debajo del{" "}
-                  {pctText(SCALE_BELOW, 0)}, escalar; si no, mantener. Del {shortDay(store.window.from)} al {shortDay(store.window.to)}
+                  {pctText(SCALE_BELOW, 0)}, escalar; más del {pctText(REDUCE_ABOVE, 0)}, reducir; entre los dos, mantener. Del {shortDay(store.window.from)} al {shortDay(store.window.to)}
                   {store.cut ? " (sin los días cuyo gasto aún no llega)" : ""}
                   {SEP}
                   {pctText(coverage, 0)} del gasto ({money(store.assignedSpend, store.currency)} de {money(store.spend, store.currency)}) tiene producto.

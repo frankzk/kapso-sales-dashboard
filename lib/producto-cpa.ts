@@ -3,7 +3,8 @@
 // «¿Cómo sacamos CPA por producto? para saber qué escalar». Y la regla del
 // owner: «no tomo la decisión en base al margen, sino en base a la división
 // entre el CPA / Ticket promedio: si está debajo de 16 % escalo, si no
-// mantengo». CPA ÷ ticket = (gasto ÷ pedidos) ÷ (ventas ÷ pedidos) = gasto ÷
+// mantengo o si es muy alto, reduzco»; «muy alto» es mayor a 19 % (owner,
+// 07-12-2026). CPA ÷ ticket = (gasto ÷ pedidos) ÷ (ventas ÷ pedidos) = gasto ÷
 // ventas del producto, así que la cuenta no depende de cómo se cuenten los
 // pedidos con dos productos.
 //
@@ -38,6 +39,8 @@ import type { LeadRow, OrderRow } from "@/lib/types";
 
 /** CPA ÷ ticket por debajo de esto: escalar (owner, 06-12-2026). */
 export const SCALE_BELOW = 0.16;
+/** CPA ÷ ticket por encima de esto: reducir (owner, 07-12-2026: «mayor a 19 %»). */
+export const REDUCE_ABOVE = 0.19;
 /** Pedidos atribuidos que necesita una campaña para que Kapta sugiera su producto. */
 export const SUGGEST_MIN_ORDERS = 10;
 /** Parte de esos pedidos que tiene que llevar el mismo producto. */
@@ -101,7 +104,14 @@ export function attributedOrders(
   return [...out.values()];
 }
 
-export type ProductSignal = "escalar" | "mantener";
+export type ProductSignal = "escalar" | "mantener" | "reducir";
+
+/** La decisión del owner para un CPA ÷ ticket: < 16 % escalar; > 19 % reducir; si no, mantener. */
+export function signalOf(ratio: number): ProductSignal {
+  if (ratio < SCALE_BELOW) return "escalar";
+  if (ratio > REDUCE_ABOVE) return "reducir";
+  return "mantener";
+}
 
 export interface ProductCpaRow {
   key: string;
@@ -135,9 +145,9 @@ export interface ProductCpaRow {
   pendingSpend: number;
   pendingCampaigns: number;
   /**
-   * Debajo del 16 % con su gasto, pero no sumándole el de esas campañas sin
-   * confirmar: la decisión depende de confirmarlas, así que no se da (`signal`
-   * null).
+   * Con su gasto sale una decisión y sumándole el de esas campañas sin
+   * confirmar sale otra (p. ej. 6 % «escalar» y 24 % «reducir»): depende de
+   * confirmarlas, así que no se da (`signal` null).
    */
   undecided: boolean;
 }
@@ -470,7 +480,7 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
           ticket: orders ? round2(revenue / orders) : null,
           cpa: orders ? round2(spend / orders) : null,
           ratio,
-          signal: ratio == null || spend <= 0 ? null : ratio < SCALE_BELOW ? ("escalar" as const) : ("mantener" as const),
+          signal: ratio == null || spend <= 0 ? null : signalOf(ratio),
           attributedOrders,
           attributedCpa: attributedOrders ? round2(spend / attributedOrders) : null,
           campaigns: p.campaigns.size,
@@ -537,12 +547,13 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
       .filter((c) => c.spend > 0)
       .sort((a, b) => b.spend - a.spend);
 
-    // La decisión solo se da si el gasto sin confirmar no la puede cambiar: con
-    // 16 % o más ya es «mantener» (más gasto solo lo sube); debajo, solo es
-    // «escalar» si sigue debajo sumándole ese gasto. Si no, se confirma primero.
+    // La decisión solo se da si el gasto sin confirmar no la puede cambiar. Más
+    // gasto solo sube el CPA ÷ ticket: «reducir» se da igual; las demás, solo si
+    // sumándole ese gasto la decisión sigue siendo la misma. Si no, se confirma
+    // primero.
     for (const row of rows) {
-      if (row.signal !== "escalar" || row.pendingSpend <= 0 || row.revenue <= 0) continue;
-      if ((row.spend + row.pendingSpend) / row.revenue >= SCALE_BELOW) {
+      if (!row.signal || row.pendingSpend <= 0 || row.revenue <= 0) continue;
+      if (signalOf((row.spend + row.pendingSpend) / row.revenue) !== row.signal) {
         row.signal = null;
         row.undecided = true;
       }

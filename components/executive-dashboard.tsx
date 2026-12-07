@@ -1307,12 +1307,13 @@ export function ExecutiveDashboard({
   // ── CPA por producto (MOM §17.8) ───────────────────────────────────────────
   // Donde se ve el CPA del periodo: con la cabecera de todas las ventas. El
   // gasto de cada anuncio va al producto de su anuncio o de su campaña
-  // confirmada; CPA ÷ ticket debajo de 16 %, escalar.
+  // confirmada; CPA ÷ ticket debajo de 16 %, escalar; más de 19 %, reducir.
   const productCpaData = period && productCpa?.status === "ok" && productCpa.data.stores.length ? productCpa.data : null;
   const productCpaError = period && productCpa?.status === "error" ? productCpa.message : null;
   const productRows = productCpaData?.stores.flatMap((st) => st.rows.map((r) => ({ ...r, currency: st.currency }))) ?? [];
   const toScale = productRows.filter((r) => r.signal === "escalar").length;
   const toKeep = productRows.filter((r) => r.signal === "mantener").length;
+  const toReduce = productRows.filter((r) => r.signal === "reducir").length;
   const toConfirm = productCpaData?.stores.reduce((n, st) => n + st.campaigns.filter((c) => c.suggested).length, 0) ?? 0;
   const cpaCurrencies = new Set(productCpaData?.stores.map((st) => st.currency) ?? []);
   const productCoverage =
@@ -1339,7 +1340,7 @@ export function ExecutiveDashboard({
             tone: productRows.length ? (toScale ? "ok" : undefined) : "muted",
             sub: [
               productRows.length
-                ? `${nf.format(toKeep)} para mantener`
+                ? `${nf.format(toReduce)} para reducir${SEP}${nf.format(toKeep)} para mantener`
                 : "Confirma el producto de cada campaña para verlo",
               productCoverage != null ? `${pct(productCoverage, 0)} del gasto con producto` : null,
               toConfirm ? `${nf.format(toConfirm)} ${toConfirm === 1 ? "campaña sugerida" : "campañas sugeridas"} por confirmar` : null,
@@ -1355,7 +1356,7 @@ export function ExecutiveDashboard({
               />
             ) : undefined,
             panel: {
-              meta: `${periodMeta}${SEP}gasto de Meta de los días completos${SEP}CPA ÷ ticket debajo de 16 %: escalar`,
+              meta: `${periodMeta}${SEP}gasto de Meta de los días completos${SEP}CPA ÷ ticket debajo de 16 %: escalar; más de 19 %: reducir`,
               width: "max-w-[1120px]",
               body: (
                 <ProductCpaPanel data={productCpaData} storeNames={names} canAssign={canAssignProducts} single={!!singleStore || productCpaData.stores.length === 1} />

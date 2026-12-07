@@ -1,6 +1,6 @@
 // CPA por producto (owner, 06-12-2026; MOM §17.8). «¿Cómo sacamos CPA por
 // producto? para saber qué escalar» y la regla: CPA ÷ ticket debajo de 16 %,
-// escalo; si no, mantengo.
+// escalo; más de 19 %, reduzco; si no, mantengo.
 
 import { describe, expect, it } from "vitest";
 import type { WebAdOrder } from "@/lib/cod-cart-attribution";
@@ -9,7 +9,9 @@ import type { AdMeta } from "@/lib/meta-ads";
 import type { CpaStoreInput } from "@/lib/periodo-cpa";
 import {
   PENDING_MIN_ORDERS,
+  REDUCE_ABOVE,
   SCALE_BELOW,
+  signalOf,
   attributedOrders,
   productCpa,
   productCpaResult,
@@ -158,6 +160,29 @@ describe("productCpa: el reparto del gasto", () => {
     });
     expect(out.stores[0]!.rows[0]!.ratio).toBe(SCALE_BELOW);
     expect(out.stores[0]!.rows[0]!.signal).toBe("mantener");
+  });
+
+  it("más de 19 % es «reducir»; 19 % justo todavía se mantiene", () => {
+    const at = (spend: number) =>
+      run({
+        cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "PEN", spend }])],
+        confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+        orders: repeat(10, () => order("2026-12-02", [ACEITE])), // S/ 2,000
+      }).stores[0]!.rows[0]!;
+    expect(at(380)).toMatchObject({ ratio: REDUCE_ABOVE, signal: "mantener" });
+    expect(at(382)).toMatchObject({ ratio: 0.191, signal: "reducir" });
+    expect(at(600)).toMatchObject({ ratio: 0.3, signal: "reducir" });
+  });
+
+  it("signalOf: la regla del owner", () => {
+    expect([0, 0.1599, 0.16, 0.19, 0.1901, 0.5].map(signalOf)).toEqual([
+      "escalar",
+      "escalar",
+      "mantener",
+      "mantener",
+      "reducir",
+      "reducir",
+    ]);
   });
 
   it("el producto puesto en el anuncio manda sobre la campaña (el «b12» dentro de «CBO R-alpha»)", () => {
@@ -435,10 +460,14 @@ describe("productCpa: la sugerencia de cada campaña", () => {
         orders: viaSuelta,
         attributed: viaSuelta.map((o) => attributed(o, CAMP_SUELTA, AD_SUELTO)),
       }).stores[0]!.rows[0]!;
-    // 50 ÷ 1,000 = 5 %, pero (50 + 150) ÷ 1,000 = 20 %.
+    // 50 ÷ 1,000 = 5 % («escalar»), pero (50 + 150) ÷ 1,000 = 20 % («reducir»).
     expect(keep(150, 50)).toMatchObject({ ratio: 0.05, signal: null, undecided: true });
-    // Ya en 16 % o más: más gasto solo lo sube, así que «mantener» se da igual.
-    expect(keep(150, 200)).toMatchObject({ ratio: 0.2, signal: "mantener", undecided: false });
+    // 17 % («mantener»), pero con todo 32 % («reducir»): tampoco se da.
+    expect(keep(150, 170)).toMatchObject({ ratio: 0.17, signal: null, undecided: true });
+    // 17 % y con todo 18 %: sigue «mantener».
+    expect(keep(10, 170)).toMatchObject({ ratio: 0.17, signal: "mantener", undecided: false });
+    // Ya en más de 19 %: más gasto solo lo sube, así que «reducir» se da igual.
+    expect(keep(150, 200)).toMatchObject({ ratio: 0.2, signal: "reducir", undecided: false });
   });
 
   it("con menos de 5 pedidos la campaña sin confirmar no hace avisar a la fila", () => {
