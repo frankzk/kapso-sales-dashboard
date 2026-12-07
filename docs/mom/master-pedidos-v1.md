@@ -10209,6 +10209,19 @@ la mitad de veces.
     Si las versiones vuelven a diferir, persiste la diferencia en la lista o
     difieren los conteos visibles, el tablero pide la cola entera. La métrica
     `leads:delta` marca ese reintento con `versionRetried` junto al resultado final.
+  - **Una ficha que solo cambió su contenido no obliga a repetir (07-12-2026,
+    owner: «si, haz las dos cosas»).** El primer día de semana con el reintento,
+    de 08:00 a 11:00 de Lima, 4 de cada 10 recargas parciales se leyeron dos
+    veces y 1 de cada 4 acabó en la cola entera (47 en 3 horas; antes, 32 en
+    tres días): un lead con conversación activa cambia cada pocos segundos. Si
+    lo que cambió entre las dos lecturas no toca nada de lo que arma los mapas
+    —teléfono, anuncio, número de WhatsApp, reserva ni tienda—, la ficha entra
+    con su versión nueva y la huella se calcula con ella (el reparto no depende
+    de la ficha). Si cambió algo de eso, o la ficha salió de la cola, se repite
+    como antes. `[leads-parcial] carga` cuenta las aceptadas (`versionesAlDia`).
+  - La recarga entera de cada 30 minutos se pide una sola vez por base: el
+    07-12 salió tres veces dos veces en el mismo segundo. Si en 30 s no llegó,
+    se puede volver a pedir.
   - No cambia ninguna regla de la cola, ni qué sale, ni su orden, ni el reparto,
     ni cuándo se revisa (60 s) o se recarga (urgente, 5 minutos). No resuelve el
     tope de 20.000. Pruebas: `test/leads-delta.test.ts` y

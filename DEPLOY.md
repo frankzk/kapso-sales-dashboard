@@ -113,6 +113,20 @@ la chapa del estado en la ficha dice «Entregado · por validar» con la misma r
 (`limaRiderDelivered`). Solo cambia la etiqueta: el estado general, el filtro «Estado», el Excel y la cola de validación
 del cierre siguen igual.
 
+### 07-12-2026 · Leads: una ficha que solo cambió su contenido no tira la recarga parcial (sin migración, MOM «Recargas que solo traen lo que cambió»)
+
+Sin migración, variables ni crons. Solo rendimiento; lo que se ve es lo mismo.
+
+- El 07-12 de 08:00 a 11:00 de Lima, 4 de cada 10 recargas parciales de «Por llamar» se leyeron dos veces y 1 de cada 4
+  acabó pidiendo la cola entera (47 en 3 horas, motivo `huella` con `versionRetried`): si un lead cambiaba entre la
+  lectura de versiones y la de sus datos, el servidor descartaba todo. Ahora, si lo que cambió no toca teléfono,
+  anuncio, número de WhatsApp, reserva ni tienda, la ficha entra con su versión nueva (`versionesAlDia` en
+  `[leads-parcial] carga`). Si cambió algo de eso o la ficha salió de la cola, se repite como antes.
+- La recarga entera de cada 30 minutos se pide una sola vez por base (salió dos veces en el mismo segundo tres veces).
+
+Verificar en los logs de Vercel: menos `leads:delta` con `"deltaReason":"huella"` y menos `reintentarVersion` en
+`[leads-parcial] carga`; ningún par de `"deltaReason":"periodica"` en el mismo segundo.
+
 ### 06-12-2026 · Leads: la copia del catálogo de productos, compartida entre servidores (0366, MOM «La copia del catálogo es la misma para todos los servidores»)
 
 **Migración `0366_lead_catalog_snapshots.sql`: aplicar a mano en Supabase.** Da igual antes o después del código: sin
