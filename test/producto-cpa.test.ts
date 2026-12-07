@@ -1,0 +1,577 @@
+// CPA por producto (owner, 06-12-2026; MOM §17.8). «¿Cómo sacamos CPA por
+// producto? para saber qué escalar» y la regla: CPA ÷ ticket debajo de 16 %,
+// escalo; si no, mantengo.
+
+import { describe, expect, it } from "vitest";
+import type { WebAdOrder } from "@/lib/cod-cart-attribution";
+import type { OriginSalesResult } from "@/lib/consolidado-origen";
+import type { AdMeta } from "@/lib/meta-ads";
+import type { CpaStoreInput } from "@/lib/periodo-cpa";
+import {
+  PENDING_MIN_ORDERS,
+  SCALE_BELOW,
+  attributedOrders,
+  productCpa,
+  productCpaResult,
+  type AttributedOrder,
+  type CampaignProductConfirmation,
+  type ProductCpaInputs,
+} from "@/lib/producto-cpa";
+import type { OrderLineItem, OrderRow } from "@/lib/types";
+
+const STORE = "kenku-pe";
+// Campañas y anuncios con ids de Meta de verdad (15+ dígitos): los UTM se leen por eso.
+const CAMP_ACEITE = "120200000000000001";
+const CAMP_RALPHA = "120200000000000002";
+const CAMP_SUELTA = "120200000000000003";
+const AD_ACEITE_1 = "120210000000000001";
+const AD_ACEITE_2 = "120210000000000002";
+const AD_RALPHA = "120210000000000003";
+const AD_B12 = "120210000000000004";
+const AD_SUELTO = "120210000000000005";
+
+const ad = (campaignId: string, campaignName: string, over: Partial<AdMeta> = {}): AdMeta => ({
+  accountId: "act_1",
+  campaignId,
+  campaignName,
+  objective: null,
+  adsetId: null,
+  adsetName: null,
+  adName: null,
+  status: "ACTIVE",
+  fetchedAt: null,
+  promotedProductName: null,
+  promotedSkus: [],
+  promotedProductUpdatedAt: null,
+  ...over,
+});
+
+const ADS: Record<string, AdMeta> = {
+  [AD_ACEITE_1]: ad(CAMP_ACEITE, "CBO Aceite"),
+  [AD_ACEITE_2]: ad(CAMP_ACEITE, "CBO Aceite"),
+  [AD_RALPHA]: ad(CAMP_RALPHA, "CBO R-alpha"),
+  // El conjunto «b12» dentro de «CBO R-alpha»: su producto va en el anuncio.
+  [AD_B12]: ad(CAMP_RALPHA, "CBO R-alpha", { promotedProductName: "Vitamina B12", promotedSkus: ["B12-60"] }),
+  [AD_SUELTO]: ad(CAMP_SUELTA, "Prueba creativos"),
+};
+
+const ACEITE: OrderLineItem = { title: "Aceite de Comino Negro", quantity: 1, sku: "ACE-1", product_id: "11", variant_id: "111", price: 200 };
+const RALPHA: OrderLineItem = { title: "R-alfa Lipoico", quantity: 1, sku: "RAL-1", product_id: "22", variant_id: "221", price: 180 };
+const B12: OrderLineItem = { title: "Vitamina B12", quantity: 1, sku: "B12-60", product_id: "33", variant_id: "331", price: 160 };
+
+let seq = 0;
+/** Un pedido de Lima a mediodía del día dado (17:00 UTC). */
+const order = (date: string, lines: OrderLineItem[], over: Partial<OrderRow> = {}): OrderRow => ({
+  id: `o${++seq}`,
+  store_id: STORE,
+  shopify_order_id: `s${seq}`,
+  name: null,
+  created_at: `${date}T17:00:00.000Z`,
+  processed_at: null,
+  updated_at: null,
+  total_amount: lines.reduce((n, l) => n + (l.price ?? 0) * l.quantity, 0),
+  currency: "PEN",
+  financial_status: null,
+  cancelled_at: null,
+  total_refunded: 0,
+  tags: [],
+  discount_codes: [],
+  promo_applied: false,
+  stock_por_validar: false,
+  shipping_mode: "standard" as OrderRow["shipping_mode"],
+  kapso_conversation_id: null,
+  line_items: lines,
+  ...over,
+});
+
+const cpaInput = (spend: CpaStoreInput["spend"], over: Partial<CpaStoreInput> = {}): CpaStoreInput => ({
+  storeId: STORE,
+  currency: "PEN",
+  sync: { storeId: STORE, lastRunAt: "2026-12-06T10:15:00.000Z", status: "ok", error: null },
+  sales: { from: "2026-12-01", to: "2026-12-06" },
+  window: { from: "2026-12-01", to: "2026-12-05" },
+  spend,
+  ...over,
+});
+
+const confirmed = (campaignId: string, productName: string, skus: string[] = []): CampaignProductConfirmation => ({
+  storeId: STORE,
+  campaignId,
+  productName,
+  skus,
+  confirmedAt: "2026-12-06T15:00:00.000Z",
+});
+
+const attributed = (o: OrderRow, campaignId: string | null, adId: string | null = null): AttributedOrder => ({
+  storeId: STORE,
+  adId,
+  campaignId,
+  order: o,
+});
+
+const run = (over: Partial<ProductCpaInputs>) =>
+  productCpa({
+    stores: [{ id: STORE, currency: "PEN", timezone: "America/Lima" }],
+    cpa: [cpaInput([])],
+    ads: ADS,
+    confirmations: [],
+    orders: [],
+    attributed: [],
+    ...over,
+  });
+
+const repeat = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
+
+describe("productCpa: el reparto del gasto", () => {
+  it("la campaña confirmada lleva su gasto a su producto; CPA ÷ ticket = gasto ÷ ventas", () => {
+    const orders = repeat(10, () => order("2026-12-02", [ACEITE])); // 10 × S/ 200
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 200 },
+        { adId: AD_ACEITE_2, currency: "PEN", spend: 100 },
+      ])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders,
+    });
+    const [row] = out.stores[0]!.rows;
+    expect(row).toMatchObject({
+      title: "Aceite de Comino Negro",
+      spend: 300,
+      orders: 10,
+      revenue: 2000,
+      ticket: 200,
+      cpa: 30,
+      ratio: 0.15,
+      signal: "escalar",
+      campaigns: 1,
+      ads: 0,
+      unsold: false,
+    });
+    expect(out.stores[0]).toMatchObject({ spend: 300, assignedSpend: 300 });
+  });
+
+  it("16 % justo ya no es «escalar»: se mantiene", () => {
+    const out = run({
+      cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "PEN", spend: 320 }])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: repeat(10, () => order("2026-12-02", [ACEITE])),
+    });
+    expect(out.stores[0]!.rows[0]!.ratio).toBe(SCALE_BELOW);
+    expect(out.stores[0]!.rows[0]!.signal).toBe("mantener");
+  });
+
+  it("el producto puesto en el anuncio manda sobre la campaña (el «b12» dentro de «CBO R-alpha»)", () => {
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_RALPHA, currency: "PEN", spend: 100 },
+        { adId: AD_B12, currency: "PEN", spend: 40 },
+      ])],
+      confirmations: [confirmed(CAMP_RALPHA, "R-alfa Lipoico")],
+      orders: [order("2026-12-02", [RALPHA]), order("2026-12-03", [B12])],
+    });
+    const rows = out.stores[0]!.rows;
+    expect(rows.map((r) => [r.title, r.spend, r.campaigns, r.ads])).toEqual([
+      ["R-alfa Lipoico", 100, 1, 0],
+      ["Vitamina B12", 40, 0, 1],
+    ]);
+    const camp = out.stores[0]!.campaigns.find((c) => c.campaignId === CAMP_RALPHA)!;
+    expect(camp).toMatchObject({ spend: 140, adLevelSpend: 40 });
+  });
+
+  it("el gasto sin producto no se reparte: queda fuera de las filas y se dice cuánto es", () => {
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 300 },
+        { adId: AD_SUELTO, currency: "PEN", spend: 50 },
+        { adId: "999999999999999999", currency: "PEN", spend: 25 }, // anuncio que no está en meta_ads
+      ])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: [order("2026-12-02", [ACEITE])],
+    });
+    expect(out.stores[0]).toMatchObject({ spend: 375, assignedSpend: 300 });
+    expect(out.stores[0]!.rows).toHaveLength(1);
+  });
+
+  it("sin confirmar nada no hay filas: la sugerencia no cuenta hasta que alguien la confirma", () => {
+    const orders = repeat(12, () => order("2026-12-02", [ACEITE]));
+    const out = run({
+      cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "PEN", spend: 300 }])],
+      orders,
+      attributed: orders.map((o) => attributed(o, CAMP_ACEITE)),
+    });
+    expect(out.stores[0]!.rows).toEqual([]);
+    expect(out.stores[0]!.assignedSpend).toBe(0);
+    expect(out.stores[0]!.campaigns[0]!.suggested).toBe(true);
+  });
+
+  it("los dólares pasan a soles a 3.75", () => {
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "USD", spend: 40 },
+        { adId: AD_ACEITE_2, currency: "PEN", spend: 50 },
+      ])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: [order("2026-12-02", [ACEITE])],
+    });
+    expect(out.stores[0]!.rows[0]!.spend).toBe(200);
+    expect(out.stores[0]!.spend).toBe(200);
+  });
+
+  it("otra moneda no se suma y se avisa", () => {
+    const out = run({
+      cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "COP", spend: 50000 }])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: [order("2026-12-02", [ACEITE])],
+    });
+    expect(out.stores[0]!.rows[0]!.spend).toBe(0);
+    expect(out.stores[0]!.unknownCurrencies).toEqual(["COP"]);
+  });
+});
+
+describe("productCpa: los pedidos y las ventas", () => {
+  const spend = [{ adId: AD_ACEITE_1, currency: "PEN", spend: 100 }];
+  const conf = [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")];
+
+  it("solo los días con el gasto completo, en el día de Lima", () => {
+    const out = run({
+      cpa: [cpaInput(spend)],
+      confirmations: conf,
+      orders: [
+        order("2026-12-05", [ACEITE]),
+        // 6 de diciembre: hay ventas pero aún no el gasto de ese día.
+        order("2026-12-06", [ACEITE]),
+        // 04:30 UTC del 6 son las 23:30 del 5 en Lima: cuenta.
+        order("2026-12-05", [ACEITE], { created_at: "2026-12-06T04:30:00.000Z" }),
+        // 03:00 UTC del 1 son las 22:00 del 30 de noviembre en Lima: fuera.
+        order("2026-12-01", [ACEITE], { created_at: "2026-12-01T03:00:00.000Z" }),
+      ],
+    });
+    expect(out.stores[0]!.rows[0]!.orders).toBe(2);
+    expect(out.stores[0]!.cut).toBe(true);
+  });
+
+  it("sin cancelados; las ventas son el neto (total − reembolso)", () => {
+    const out = run({
+      cpa: [cpaInput(spend)],
+      confirmations: conf,
+      orders: [
+        order("2026-12-02", [ACEITE], { total_refunded: 50 }),
+        order("2026-12-02", [ACEITE], { cancelled_at: "2026-12-02T20:00:00.000Z" }),
+      ],
+    });
+    expect(out.stores[0]!.rows[0]).toMatchObject({ orders: 1, revenue: 150, ticket: 150, cpa: 100 });
+  });
+
+  it("un pedido con dos productos reparte su neto por el valor de sus líneas", () => {
+    // S/ 200 de aceite + S/ 180 de R-alfa, con S/ 38 de descuento: neto S/ 342.
+    const both = order("2026-12-02", [ACEITE, RALPHA], { total_amount: 342 });
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 30 },
+        { adId: AD_RALPHA, currency: "PEN", spend: 30 },
+      ])],
+      confirmations: [...conf, confirmed(CAMP_RALPHA, "R-alfa Lipoico")],
+      orders: [both],
+    });
+    const byTitle = Object.fromEntries(out.stores[0]!.rows.map((r) => [r.title, r]));
+    expect(byTitle["Aceite de Comino Negro"]).toMatchObject({ orders: 1, revenue: 180 });
+    expect(byTitle["R-alfa Lipoico"]).toMatchObject({ orders: 1, revenue: 162 });
+  });
+
+  it("un regalo (línea a S/ 0) no cuenta como pedido de ese producto", () => {
+    const gift: OrderLineItem = { ...RALPHA, price: 0 };
+    const sinPrecio: OrderLineItem = { ...RALPHA, price: null };
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 60 },
+        { adId: AD_RALPHA, currency: "PEN", spend: 30 },
+      ])],
+      confirmations: [...conf, confirmed(CAMP_RALPHA, "R-alfa Lipoico")],
+      orders: [
+        order("2026-12-02", [ACEITE, gift]), // aceite con R-alfa de regalo
+        order("2026-12-02", [ACEITE, gift]),
+        order("2026-12-03", [RALPHA]),
+        // Sin precio no se sabe si es regalo: cuenta, con S/ 0 de ventas.
+        order("2026-12-03", [ACEITE, sinPrecio]),
+        // Un pedido entero a S/ 0 (cortesía): cuenta para todos sus productos.
+        order("2026-12-04", [{ ...ACEITE, price: 0 }]),
+      ],
+    });
+    const byTitle = Object.fromEntries(out.stores[0]!.rows.map((r) => [r.title, r]));
+    expect(byTitle["Aceite de Comino Negro"]).toMatchObject({ orders: 4, revenue: 600, cpa: 15, ticket: 150 });
+    expect(byTitle["R-alfa Lipoico"]).toMatchObject({ orders: 2, revenue: 180, cpa: 15 });
+  });
+
+  it("las variantes con SKU distinto son el mismo producto", () => {
+    const grande: OrderLineItem = { ...ACEITE, sku: "ACE-2", variant_id: "112", variant_title: "250 ml", price: 300 };
+    const out = run({
+      cpa: [cpaInput(spend)],
+      confirmations: conf,
+      orders: [order("2026-12-02", [ACEITE]), order("2026-12-03", [grande])],
+    });
+    expect(out.stores[0]!.rows).toHaveLength(1);
+    expect(out.stores[0]!.rows[0]).toMatchObject({ orders: 2, revenue: 500 });
+  });
+
+  it("el SKU confirmado manda sobre el nombre", () => {
+    const out = run({
+      cpa: [cpaInput(spend)],
+      confirmations: [confirmed(CAMP_ACEITE, "Otro nombre cualquiera", ["RAL-1"])],
+      orders: [order("2026-12-02", [ACEITE]), order("2026-12-02", [RALPHA])],
+    });
+    expect(out.stores[0]!.rows[0]!.title).toBe("R-alfa Lipoico");
+  });
+
+  it("un producto confirmado que no se vendió sale con su gasto y sin pedidos", () => {
+    const out = run({
+      cpa: [cpaInput(spend)],
+      confirmations: [confirmed(CAMP_ACEITE, "Colágeno Marino")],
+      orders: [order("2026-12-02", [RALPHA])],
+    });
+    expect(out.stores[0]!.rows[0]).toMatchObject({
+      title: "Colágeno Marino",
+      spend: 100,
+      orders: 0,
+      cpa: null,
+      ratio: null,
+      signal: null,
+      unsold: true,
+    });
+  });
+
+  it("el CPA atribuido solo cuenta los pedidos de sus anuncios que llevan el producto", () => {
+    const fromAd = repeat(3, () => order("2026-12-02", [ACEITE]));
+    const crossSell = order("2026-12-02", [RALPHA]); // llegó por el anuncio del aceite pero compró otra cosa
+    const organic = repeat(2, () => order("2026-12-03", [ACEITE]));
+    const out = run({
+      cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "PEN", spend: 150 }])],
+      confirmations: conf,
+      orders: [...fromAd, crossSell, ...organic],
+      attributed: [...fromAd.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_1)), attributed(crossSell, CAMP_ACEITE, AD_ACEITE_1)],
+    });
+    expect(out.stores[0]!.rows[0]).toMatchObject({ orders: 5, cpa: 30, attributedOrders: 3, attributedCpa: 50 });
+  });
+});
+
+describe("productCpa: la sugerencia de cada campaña", () => {
+  const spend = [{ adId: AD_ACEITE_1, currency: "PEN", spend: 300 }];
+  const withOrders = (good: number, other: number) => {
+    const orders = [...repeat(good, () => order("2026-12-02", [ACEITE])), ...repeat(other, () => order("2026-12-02", [RALPHA]))];
+    return { orders, attributed: orders.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_1)) };
+  };
+
+  it("con 10 pedidos y el mismo producto en el 80 %, la sugiere", () => {
+    const out = run({ cpa: [cpaInput(spend)], ...withOrders(8, 2) });
+    expect(out.stores[0]!.campaigns[0]).toMatchObject({
+      campaignId: CAMP_ACEITE,
+      campaignName: "CBO Aceite",
+      attributedOrders: 10,
+      suggested: true,
+      leader: { productName: "Aceite de Comino Negro", skus: ["ACE-1"], orders: 8, share: 0.8 },
+    });
+  });
+
+  it("con 9 pedidos no: muy pocos para decir", () => {
+    const out = run({ cpa: [cpaInput(spend)], ...withOrders(9, 0) });
+    expect(out.stores[0]!.campaigns[0]).toMatchObject({ attributedOrders: 9, suggested: false });
+    expect(out.stores[0]!.campaigns[0]!.leader?.share).toBe(1);
+  });
+
+  it("con el producto en menos del 80 % no: la campaña vende de todo", () => {
+    const out = run({ cpa: [cpaInput(spend)], ...withOrders(7, 3) });
+    expect(out.stores[0]!.campaigns[0]).toMatchObject({ suggested: false, leader: { share: 0.7 } });
+  });
+
+  it("el regalo que va en todos los pedidos no se vuelve el producto de la campaña", () => {
+    // «CBO Hemocalm» salía con «Acondicionador» al 100 %: el regalo de cada pedido.
+    const gift: OrderLineItem = { ...B12, price: 0 };
+    const orders = repeat(10, () => order("2026-12-02", [ACEITE, gift]));
+    const out = run({ cpa: [cpaInput(spend)], orders, attributed: orders.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_1)) });
+    expect(out.stores[0]!.campaigns[0]).toMatchObject({
+      suggested: true,
+      leader: { productName: "Aceite de Comino Negro", orders: 10, share: 1 },
+    });
+    expect(out.stores[0]!.choices.map((c) => c.productName)).toEqual(["Aceite de Comino Negro"]);
+  });
+
+  it("la fila avisa del gasto de campañas sin confirmar que parecen de su producto", () => {
+    // «Óxido Nítrico»: S/ 121 en anuncios, pero su CBO (7 pedidos) aún sin confirmar.
+    const viaSuelta = repeat(5, () => order("2026-12-02", [ACEITE]));
+    const viaMixta = [order("2026-12-02", [ACEITE]), order("2026-12-02", [RALPHA])];
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 100 },
+        { adId: AD_SUELTO, currency: "PEN", spend: 80 },
+        { adId: AD_RALPHA, currency: "PEN", spend: 40 }, // 50 % aceite: no avisa
+      ])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: [...viaSuelta, ...viaMixta],
+      attributed: [
+        ...viaSuelta.map((o) => attributed(o, CAMP_SUELTA, AD_SUELTO)),
+        ...viaMixta.map((o) => attributed(o, CAMP_RALPHA, AD_RALPHA)),
+      ],
+    });
+    // 6 pedidos de aceite (S/ 1,200): 100 ÷ 1,200 = 8.3 %; aun con los 80, 15 %: sigue «escalar».
+    expect(out.stores[0]!.rows[0]).toMatchObject({
+      spend: 100,
+      pendingSpend: 80,
+      pendingCampaigns: 1,
+      signal: "escalar",
+      undecided: false,
+    });
+    expect(out.stores[0]!.campaigns.find((c) => c.campaignId === CAMP_SUELTA)!.suggested).toBe(false); // 5 < 10
+  });
+
+  it("si el gasto sin confirmar puede cambiar la decisión, no se da: primero se confirma", () => {
+    // «Cayenne» antes de confirmar: 6.4 % con lo de sus anuncios, 24.3 % con todo.
+    const viaSuelta = repeat(5, () => order("2026-12-02", [ACEITE])); // S/ 1,000
+    const keep = (spendSuelta: number, spendAceite: number) =>
+      run({
+        cpa: [cpaInput([
+          { adId: AD_ACEITE_1, currency: "PEN", spend: spendAceite },
+          { adId: AD_SUELTO, currency: "PEN", spend: spendSuelta },
+        ])],
+        confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+        orders: viaSuelta,
+        attributed: viaSuelta.map((o) => attributed(o, CAMP_SUELTA, AD_SUELTO)),
+      }).stores[0]!.rows[0]!;
+    // 50 ÷ 1,000 = 5 %, pero (50 + 150) ÷ 1,000 = 20 %.
+    expect(keep(150, 50)).toMatchObject({ ratio: 0.05, signal: null, undecided: true });
+    // Ya en 16 % o más: más gasto solo lo sube, así que «mantener» se da igual.
+    expect(keep(150, 200)).toMatchObject({ ratio: 0.2, signal: "mantener", undecided: false });
+  });
+
+  it("con menos de 5 pedidos la campaña sin confirmar no hace avisar a la fila", () => {
+    // «CBO GLP-1 Activate»: 2 pedidos con champú no dicen que la campaña sea del champú.
+    const two = repeat(PENDING_MIN_ORDERS - 1, () => order("2026-12-02", [ACEITE]));
+    const out = run({
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 100 },
+        { adId: AD_SUELTO, currency: "PEN", spend: 80 },
+      ])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: two,
+      attributed: two.map((o) => attributed(o, CAMP_SUELTA, AD_SUELTO)),
+    });
+    expect(out.stores[0]!.rows[0]).toMatchObject({ pendingSpend: 0, pendingCampaigns: 0 });
+  });
+
+  it("una campaña ya confirmada no se vuelve a sugerir", () => {
+    const out = run({ cpa: [cpaInput(spend)], confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")], ...withOrders(10, 0) });
+    expect(out.stores[0]!.campaigns[0]).toMatchObject({
+      suggested: false,
+      confirmed: { productName: "Aceite de Comino Negro", skus: [] },
+    });
+  });
+
+  it("los productos para elegir a mano: los vendidos, de más a menos pedidos", () => {
+    const out = run({ cpa: [cpaInput(spend)], ...withOrders(3, 5) });
+    expect(out.stores[0]!.choices.map((c) => [c.productName, c.orders])).toEqual([
+      ["R-alfa Lipoico", 5],
+      ["Aceite de Comino Negro", 3],
+    ]);
+  });
+});
+
+describe("productCpa: qué tiendas entran", () => {
+  it("solo las que tienen el CPA del periodo en «ok»", () => {
+    const out = run({
+      cpa: [
+        cpaInput([], { storeId: "sin-meta", sync: null }),
+        cpaInput([], { storeId: "fallo", sync: { storeId: "fallo", lastRunAt: "2026-12-06T10:15:00.000Z", status: "error", error: "x" } }),
+        cpaInput([], { storeId: "hoy", window: null }),
+        cpaInput([]),
+      ],
+    });
+    expect(out.stores.map((s) => s.storeId)).toEqual([STORE]);
+  });
+
+  it("sin la 0369 lo dice: solo cuenta el producto puesto en cada anuncio", () => {
+    const out = run({
+      cpa: [cpaInput([{ adId: AD_B12, currency: "PEN", spend: 40 }])],
+      confirmations: null,
+      orders: [order("2026-12-02", [B12])],
+    });
+    expect(out.confirmationsMissing).toBe(true);
+    expect(out.stores[0]!.rows.map((r) => r.title)).toEqual(["Vitamina B12"]);
+  });
+});
+
+describe("attributedOrders", () => {
+  const utm = (over: Partial<WebAdOrder["utm"]>): WebAdOrder["utm"] => ({
+    utmId: null,
+    utmSource: null,
+    utmMedium: null,
+    utmCampaign: null,
+    utmContent: null,
+    utmTerm: null,
+    ...over,
+  });
+
+  it("junta los pedidos de leads y los de la web, sin repetir", () => {
+    const a = order("2026-12-02", [ACEITE]);
+    const b = order("2026-12-02", [ACEITE]);
+    const out = attributedOrders(
+      [{ ad_id: AD_ACEITE_1, order_id: a.id! }, { ad_id: AD_ACEITE_2, order_id: null }],
+      [a],
+      [
+        { order: a, utm: utm({ utmId: CAMP_ACEITE }) }, // el mismo pedido: ya vino por su lead
+        { order: b, utm: utm({ utmId: CAMP_ACEITE, utmContent: `KC ACEITE---${AD_ACEITE_2}` }) },
+      ],
+      ADS,
+    );
+    expect(out.map((x) => [x.order.id, x.adId, x.campaignId])).toEqual([
+      [a.id, AD_ACEITE_1, CAMP_ACEITE],
+      [b.id, AD_ACEITE_2, CAMP_ACEITE],
+    ]);
+  });
+
+  it("un pedido web sin anuncio conocido toma su campaña; sin campaña conocida, no entra", () => {
+    const a = order("2026-12-02", [ACEITE]);
+    const b = order("2026-12-02", [ACEITE]);
+    const out = attributedOrders(
+      [],
+      [],
+      [
+        { order: a, utm: utm({ utmId: CAMP_RALPHA }) },
+        { order: b, utm: utm({ utmId: "120299999999999999", utmSource: "tiktok" }) },
+      ],
+      ADS,
+    );
+    expect(out.map((x) => [x.order.id, x.adId, x.campaignId])).toEqual([[a.id, null, CAMP_RALPHA]]);
+  });
+});
+
+describe("productCpaResult", () => {
+  const origin: OriginSalesResult = {
+    status: "ok",
+    rows: [],
+    prevRows: null,
+    plan: { windows: [], multiStore: false } as unknown as Extract<OriginSalesResult, { status: "ok" }>["plan"],
+  };
+  const base = {
+    cpa: { status: "ok" as const, inputs: [cpaInput([{ adId: AD_B12, currency: "PEN", spend: 40 }])] },
+    origin,
+    orders: [order("2026-12-02", [B12])],
+    confirmations: { status: "ok" as const, rows: [] },
+    stores: [{ id: STORE, currency: "PEN", timezone: "America/Lima" }],
+    ads: ADS,
+    attributed: [],
+  };
+
+  it("donde el CPA del periodo no se muestra, este tampoco", () => {
+    expect(productCpaResult({ ...base, origin: { status: "sin_migracion" } })).toBeNull();
+    expect(productCpaResult({ ...base, cpa: { status: "sin_ventas" } })).toBeNull();
+  });
+
+  it("un fallo se dice, no se vuelve una tabla vacía", () => {
+    expect(productCpaResult({ ...base, cpa: { status: "error", message: "sync" } })).toEqual({ status: "error", message: "sync" });
+    expect(productCpaResult({ ...base, orders: null })?.status).toBe("error");
+    expect(productCpaResult({ ...base, confirmations: { status: "error", message: "rls" } })).toEqual({ status: "error", message: "rls" });
+  });
+
+  it("sin la migración, calcula con lo que hay y avisa", () => {
+    const out = productCpaResult({ ...base, confirmations: { status: "sin_migracion" } });
+    expect(out?.status === "ok" && out.data.confirmationsMissing).toBe(true);
+  });
+});

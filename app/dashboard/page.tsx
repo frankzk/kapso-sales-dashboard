@@ -7,6 +7,7 @@ import {
   getAccessibleStores,
   getAdNames,
   getAttributionInputs,
+  getCampaignProducts,
   getEmailArrivalOrders,
   getCampaignDeliveryOutcomes,
   getClosingChannels,
@@ -30,6 +31,8 @@ import {
   previousRange,
 } from "@/lib/access";
 import { periodCpaResult } from "@/lib/periodo-cpa";
+import { attributedOrders, productCpaResult } from "@/lib/producto-cpa";
+import { getMasterPermissions } from "@/lib/permissions-access";
 import { ExecutiveDashboard } from "@/components/executive-dashboard";
 import { salesAttribution } from "@/lib/metrics";
 import { EmptyState } from "@/components/ui";
@@ -173,6 +176,8 @@ async function ConsolidatedContent({
     cpaInputs,
     attribution,
     emailArrivalRows,
+    campaignProducts,
+    perms,
   ] =
     await Promise.all([
       t("rollups", getRollups(storeIds, range)),
@@ -200,8 +205,23 @@ async function ConsolidatedContent({
       attributionPromise,
       // Las ventas web que llegaron por un correo: la línea aparte del panel de fuentes (owner, 05-12-2026).
       t("correo", getEmailArrivalOrders(storeIds, range, timeZones)),
+      // El producto confirmado de cada campaña: el CPA por producto (MOM §17.8).
+      t("productoCampanas", getCampaignProducts(storeIds)),
+      getMasterPermissions(),
     ]);
   timer.done({ tiendas: storeIds.length, dias: Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) || null });
+
+  // CPA por producto (MOM §17.8): el gasto de cada anuncio va al producto de su
+  // anuncio o de su campaña confirmada. Se calcula aquí y solo cruza el resultado.
+  const productCpa = productCpaResult({
+    cpa: cpaInputs,
+    origin,
+    orders: productOrders,
+    confirmations: campaignProducts,
+    stores,
+    ads: adNames,
+    attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
+  });
 
   const first = stores[0]!;
   const currency = stores.every((s) => s.currency === first.currency) ? first.currency : "PEN";
@@ -256,6 +276,8 @@ async function ConsolidatedContent({
       webAdOrders={webAdOrders}
       metaAdCatalog={metaAdCatalog}
       periodCpa={periodCpaResult(cpaInputs, origin)}
+      productCpa={productCpa}
+      canAssignProducts={perms.can("leads.map_ads")}
     />
   );
 }

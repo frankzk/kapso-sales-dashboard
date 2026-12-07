@@ -53,6 +53,8 @@ import { ClosingChannels } from "@/components/closing-channels";
 import { CLOSING_GROUPS, GROUP_LABEL, type ClosingChannelResult, type ClosingGroupKey } from "@/lib/closing-channel";
 import { coverageCopy, noCoverageCopy, type WindowPlan } from "@/lib/sales-coverage";
 import { USD_TO_PEN, type PeriodCpaResult, type StoreCpa } from "@/lib/periodo-cpa";
+import type { ProductCpaResult } from "@/lib/producto-cpa";
+import { ProductCpaPanel } from "@/components/product-cpa";
 import {
   CONVERSION_DAYS,
   SOURCE_LABEL,
@@ -397,6 +399,8 @@ export function ExecutiveDashboard({
   webAdOrders,
   metaAdCatalog,
   periodCpa,
+  productCpa,
+  canAssignProducts = false,
   today,
   operations,
   nowIso,
@@ -448,6 +452,10 @@ export function ExecutiveDashboard({
    *  los pedidos, en los días con el gasto completo. null: la cabecera no
    *  cuenta todas las ventas, y el CPA no se muestra. */
   periodCpa?: PeriodCpaResult | null;
+  /** CPA por producto (MOM §17.8), calculado en el servidor. null: no se muestra (como el CPA del periodo). */
+  productCpa?: ProductCpaResult | null;
+  /** Quien ve el tablero puede confirmar el producto de una campaña (`leads.map_ads`). */
+  canAssignProducts?: boolean;
   /** «Cómo van las ventas» (MOM §17.5): hoy, la semana o el mes contra el anterior, lo primero bajo la cabecera. */
   today?: ReactNode;
   /** La operación del MOM (excepciones e indicadores), entre la cabecera y el periodo. */
@@ -1296,6 +1304,66 @@ export function ExecutiveDashboard({
       : null,
   };
 
+  // ── CPA por producto (MOM §17.8) ───────────────────────────────────────────
+  // Donde se ve el CPA del periodo: con la cabecera de todas las ventas. El
+  // gasto de cada anuncio va al producto de su anuncio o de su campaña
+  // confirmada; CPA ÷ ticket debajo de 16 %, escalar.
+  const productCpaData = period && productCpa?.status === "ok" && productCpa.data.stores.length ? productCpa.data : null;
+  const productCpaError = period && productCpa?.status === "error" ? productCpa.message : null;
+  const productRows = productCpaData?.stores.flatMap((st) => st.rows.map((r) => ({ ...r, currency: st.currency }))) ?? [];
+  const toScale = productRows.filter((r) => r.signal === "escalar").length;
+  const toKeep = productRows.filter((r) => r.signal === "mantener").length;
+  const toConfirm = productCpaData?.stores.reduce((n, st) => n + st.campaigns.filter((c) => c.suggested).length, 0) ?? 0;
+  const cpaCurrencies = new Set(productCpaData?.stores.map((st) => st.currency) ?? []);
+  const productCoverage =
+    productCpaData && cpaCurrencies.size === 1
+      ? (() => {
+          const spend = productCpaData.stores.reduce((n, st) => n + st.spend, 0);
+          return spend > 0 ? productCpaData.stores.reduce((n, st) => n + st.assignedSpend, 0) / spend : null;
+        })()
+      : null;
+  const cpaProducto: ModuleCell | null =
+    productCpaError != null
+      ? {
+          id: "cpa-producto",
+          title: "CPA por producto",
+          figure: "—",
+          tone: "muted",
+          sub: `No se pudo calcular (${productCpaError}).`,
+        }
+      : productCpaData
+        ? {
+            id: "cpa-producto",
+            title: "CPA por producto",
+            figure: productRows.length ? `${nf.format(toScale)} para escalar` : "—",
+            tone: productRows.length ? (toScale ? "ok" : undefined) : "muted",
+            sub: [
+              productRows.length
+                ? `${nf.format(toKeep)} para mantener`
+                : "Confirma el producto de cada campaña para verlo",
+              productCoverage != null ? `${pct(productCoverage, 0)} del gasto con producto` : null,
+              toConfirm ? `${nf.format(toConfirm)} ${toConfirm === 1 ? "campaña sugerida" : "campañas sugeridas"} por confirmar` : null,
+            ]
+              .filter(Boolean)
+              .join(SEP),
+            glyph: productRows.length ? (
+              <BarsGlyph
+                rows={[...productRows]
+                  .sort((a, b) => b.spend - a.spend)
+                  .slice(0, 3)
+                  .map((r) => ({ label: r.title, value: r.spend, display: r.ratio != null ? pct(r.ratio) : "sin pedidos" }))}
+              />
+            ) : undefined,
+            panel: {
+              meta: `${periodMeta}${SEP}gasto de Meta de los días completos${SEP}CPA ÷ ticket debajo de 16 %: escalar`,
+              width: "max-w-[1120px]",
+              body: (
+                <ProductCpaPanel data={productCpaData} storeNames={names} canAssign={canAssignProducts} single={!!singleStore || productCpaData.stores.length === 1} />
+              ),
+            },
+          }
+        : null;
+
   const trendDays = campaignTrend.rows.map((row) => campaignTrend.series.reduce((s, x) => s + Number(row[x.key] ?? 0), 0));
   const trendTotal = trendDays.reduce((s, v) => s + v, 0);
   const trendBySeries = campaignTrend.series.map((x, i) => ({
@@ -1736,7 +1804,7 @@ export function ExecutiveDashboard({
   // chatbot de Kapso (owner, 31-10-2026; MOM §17.4.2).
   const groups: ModuleGroup[] = [
     { id: "ventas", label: "Ventas de toda la tienda", cells: [ventasDia, storeCell, productos, canal] },
-    { id: "origen", label: "Por canal y origen", cells: [conversionFuente, anuncios, tendencia] },
+    { id: "origen", label: "Por canal y origen", cells: [conversionFuente, anuncios, ...(cpaProducto ? [cpaProducto] : []), tendencia] },
     { id: "bot", label: "Chatbot de Kapso: sus ventas", cells: [conversion, primeraRespuesta, fuente, carritos, negocio] },
     { id: "perdida", label: "Chatbot de Kapso: lo que se pierde", cells: [embudo, saludEmbudo, motivos, impacto] },
     { id: "sistema", label: "Chatbot de Kapso: números y sistema", cells: [whatsapp, integridad, saludOp] },
