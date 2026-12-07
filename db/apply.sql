@@ -737,4 +737,6 @@
 \ir migrations/0367_email_arrival_orders.sql
 \echo 'Applying 0368_conversion_fuente_email.sql'
 \ir migrations/0368_conversion_fuente_email.sql
+\echo 'Applying 0369_lead_queue_silence.sql'
+\ir migrations/0369_lead_queue_silence.sql
 \echo 'Done.'
