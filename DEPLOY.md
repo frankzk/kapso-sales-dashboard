@@ -85,6 +85,61 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 07-12-2026 · Consolidado: «CPA por producto» y el producto confirmado de cada campaña de Meta (0370, MOM §17.8)
+
+**Migración `0370_meta_campaign_products.sql`: ya aplicada en producción (07-12-2026), antes del código.** Se aplicó con
+el nombre provisional `0369_meta_campaign_products` (así queda en `supabase_migrations.schema_migrations`), que chocó con
+la `0369_lead_queue_silence` de Leads entrada directo en `main`; el contenido es el mismo e idempotente, así que correr
+`db/apply.sql` otra vez no cambia nada. Crea
+`meta_campaign_products` (tienda, campaña, producto, SKU, quién y cuándo lo confirmó), con RLS: la lee quien ve la
+tienda y la escriben los admins de su organización; el servidor escribe con el cliente admin después de comprobar el
+permiso `leads.map_ads`. Aditiva: solo rehace sus propias políticas (`drop policy if exists`), no toca otras tablas ni
+datos y se puede correr otra vez. Sin ella, la celda funciona
+igual pero solo cuenta el producto puesto en cada anuncio, avisa «Falta aplicar la migración 0370» y no deja confirmar.
+
+Sin variables, crons ni permisos nuevos (usa `leads.map_ads`, el mismo de «Anuncios de Meta»). Lee lo mismo que el CPA
+del periodo (§17.7) y las ventas del periodo con sus líneas.
+
+- **Celda «CPA por producto»** en «Por canal y origen» (Consolidado y página de tienda): «N para escalar». Por producto:
+  gasto, pedidos de la tienda que lo llevan, ticket, CPA, CPA ÷ ticket y la decisión (debajo del 16 %, «Escalar»; más
+  del 19 %, «Reducir»; entre los dos, «Mantener»), más el CPA atribuido de referencia.
+- **«Producto de cada campaña»:** Kapta sugiere el producto de cada campaña con sus pedidos atribuidos (10 o más y el
+  mismo en el 80 %); no cuenta hasta confirmarlo («Confirmar las N sugeridas» o uno por uno). Al desplegar no hay
+  ninguna confirmada: casi todo el gasto sale en «Sin producto» hasta que alguien confirme.
+
+Verificar:
+1. Que la 0370 está: `select count(*) from meta_campaign_products;` → 0, y
+   `select polname from pg_policy where polrelid = 'meta_campaign_products'::regclass;` → sus dos políticas.
+2. Kenku Perú, del 8 nov al 6 dic: «Producto de cada campaña» propone 28 de 62 campañas. «Confirmar las 28
+   sugeridas» deja cerca del 91 % del gasto con producto (S/ 153,951 de S/ 169,395, medido el 07-12) y la fila
+   «SUPER HUMAN Ethiopian Black Seed Oil» con CPA ÷ ticket cerca del 10.8 % («Escalar») y «Cayenne Pepper» cerca del
+   24.3 % («Reducir»).
+3. Con un rol sin `leads.map_ads` se ve la tabla sin botones.
+4. «Quitar» una campaña devuelve su gasto a «Sin producto».
+
+**Marcha atrás.** Revertir el commit: la celda desaparece. La tabla puede quedarse (nadie más la lee) o borrarse con
+`drop table public.meta_campaign_products;`.
+
+### 06-12-2026 · Consolidado: «Gasto en Meta» y «CPA del periodo», y el estado de las cuentas de Meta en Ajustes (sin migración, MOM §17.7)
+
+Sin migración, sin variables y sin crons nuevos. Lee lo que ya está en producción: `meta_ad_performance`,
+`ventas_por_origen` (0268) y la última sincronización de Meta (05:15 de Lima).
+
+- **Cabecera de «Ventas del periodo»:** «Gasto en Meta» y «CPA del periodo». El gasto de todas las cuentas guardadas de
+  la tienda (las de dólares, a S/ 3.75) entre todos sus pedidos, solo hasta el último día con el gasto completo; cuando
+  corta, lo dice («hasta el 5 dic»). En el Consolidado, además, «Gasto Meta» y «CPA» por tienda.
+- **Ajustes › Meta Ads, «Estado de las cuentas»:** al abrir Ajustes se le pregunta a Meta, con el token de la tienda, el
+  estado de cada cuenta guardada, y se cruza con su gasto de 30 días. Solo lectura; no guarda nada.
+- Llega junto con los cambios de diseño de Leads y de los modales de guía, que son solo de apariencia.
+
+Verificar después de publicar:
+
+1. Kenku Perú, del 1 al 4 de diciembre: «CPA del periodo» cerca de S/ 37.5 (S/ 29.545 de gasto entre 787 pedidos, medido
+   el 06-12). Noviembre: cerca de S/ 28.4.
+2. Con «Hoy» elegido no hay CPA y la cifra dice por qué.
+3. Ajustes de Kenku Perú: salen las 11 cuentas, cada una con su estado y su gasto de 30 días, primero las que tienen un
+   problema. «Actualizar» vuelve a preguntar a Meta.
+
 ### 06-12-2026 · «Email marketing» como fuente del lead (0368, MOM §17.4.2)
 
 **Migración `0368_conversion_fuente_email.sql`: ya aplicada en producción (06-12-2026), antes del código.** Solo

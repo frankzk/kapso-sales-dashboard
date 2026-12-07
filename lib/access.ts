@@ -365,7 +365,8 @@ export async function getSalesProductOrders(storeIds: string[], range: DateRange
     return async (upper, after) => {
       let q = sb
         .from("orders")
-        .select("id,store_id,created_at,cancelled_at,line_items")
+        // Los montos también: el CPA por producto reparte el neto de cada pedido (MOM §17.8).
+        .select("id,store_id,created_at,cancelled_at,total_amount,total_refunded,line_items")
         .eq("store_id", storeId)
         .gte("created_at", startIso);
       // La primera página va hasta el fin del día local (exclusivo); las demás,
@@ -1080,7 +1081,7 @@ export async function getPeriodCpaInputs(
             sync: s,
             sales: { from: w.from, to: w.to },
             window,
-            spend: rows.map((r) => ({ currency: r.currency, spend: r.spend })),
+            spend: rows.map((r) => ({ adId: r.adId, currency: r.currency, spend: r.spend })),
           };
         }),
     );
@@ -1088,6 +1089,39 @@ export async function getPeriodCpaInputs(
   } catch (e) {
     return { status: "error", message: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/**
+ * El producto que una persona confirmó para cada campaña de Meta (0370, MOM
+ * §17.8), bajo RLS. Sin la migración no rompe el tablero: el CPA por producto
+ * cuenta solo el producto puesto en cada anuncio y lo dice.
+ */
+export async function getCampaignProducts(storeIds: string[]): Promise<import("@/lib/producto-cpa").CampaignProductsRead> {
+  if (!storeIds.length) return { status: "ok", rows: [] };
+  const sb = await createServerSupabase();
+  const { data, error } = await sb
+    .from("meta_campaign_products")
+    .select("store_id,campaign_id,product_name,skus,confirmed_at")
+    .in("store_id", storeIds)
+    .limit(5000);
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205" || /meta_campaign_products/.test(error.message ?? "")) {
+      return { status: "sin_migracion" };
+    }
+    return { status: "error", message: `no se pudo leer el producto de las campañas (${error.message})` };
+  }
+  return {
+    status: "ok",
+    rows: ((data ?? []) as { store_id: string; campaign_id: string; product_name: string; skus: string[] | null; confirmed_at: string | null }[]).map(
+      (r) => ({
+        storeId: r.store_id,
+        campaignId: r.campaign_id,
+        productName: r.product_name,
+        skus: r.skus ?? [],
+        confirmedAt: r.confirmed_at,
+      }),
+    ),
+  };
 }
 
 /**

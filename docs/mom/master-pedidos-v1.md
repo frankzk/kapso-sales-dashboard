@@ -17210,6 +17210,76 @@ tienen un problema. Solo lectura; no se guarda.
 
 Pruebas: `test/periodo-cpa.test.ts` y `test/meta-marketing.test.ts`.
 
+### 17.8 CPA por producto: qué escalar (owner, 07-12-2026)
+
+El owner preguntó «¿cómo sacamos CPA por producto? ¿debo asignar manualmente
+campaña con cada producto? para saber qué escalar», y dio su regla: «no tomo la
+decisión en base al margen, sino en base a la división entre el CPA / Ticket
+promedio: si está debajo de 16 % escalo, si no mantengo o si es muy alto,
+reduzco». «Muy alto» es mayor a 19 % (owner, 07-12-2026).
+
+**Dónde se ve.** En el Consolidado y en la página de cada tienda, grupo «Por
+canal y origen», la celda «CPA por producto» («N para escalar»). Su panel tiene
+dos partes: «Por producto» (la tabla para decidir) y «Producto de cada
+campaña» (confirmar a qué producto va cada campaña).
+
+**El producto de cada gasto.** El gasto de Meta viene por anuncio
+(`meta_ad_insights_daily`). Cada anuncio toma su producto así, en este orden:
+
+1. El puesto en el propio ANUNCIO (`meta_ads.promoted_*`, «Anuncios de Meta»).
+   Manda siempre: es la excepción dentro de una campaña (p. ej. el conjunto
+   «b12» dentro de «CBO R-alpha»).
+2. El que una persona CONFIRMÓ para su CAMPAÑA (`meta_campaign_products`,
+   migración 0370; quién y cuándo). Solo reparte el gasto; no etiqueta leads
+   (eso sigue en `ad_product_declarations`).
+3. Ninguno: ese gasto queda en «Sin producto», con su monto. No se reparte.
+
+**La sugerencia.** Kapta mira los pedidos atribuidos a cada campaña en el
+periodo (los de sus leads y los web por su `utm`, sin cancelados): con 10 o más
+y el mismo producto en el 80 % o más, lo sugiere. La sugerencia NO cuenta hasta
+que alguien la confirma (uno por uno o «Confirmar las N sugeridas»). Sin
+sugerencia, se elige el producto de una lista de los vendidos. Cambiar o quitar
+se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
+`leads.map_ads`; quien no lo tiene ve la tabla sin los botones.
+
+**Cómo se calcula** (`lib/producto-cpa.ts`):
+
+- **Días, moneda y tiendas:** los mismos del CPA del periodo (§17.7): solo los
+  días con el gasto completo, el día local de la tienda, los dólares a soles a
+  3.75, y solo las tiendas cuyo CPA del periodo se muestra.
+- **Pedidos del producto:** TODOS los de la tienda en esos días que lo llevan,
+  sin cancelados (la misma base que el CPA del periodo). Un producto son las
+  líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1).
+- **Un regalo no cuenta.** Una línea con precio 0 en un pedido que sí vale algo
+  no hace que el pedido «lleve» ese producto, ni para sus pedidos ni para
+  sugerir el de una campaña. Una línea sin precio sí cuenta (no se sabe que sea
+  regalo); un pedido entero en 0 cuenta para todos sus productos.
+- **Ventas del producto:** el neto del pedido (total − reembolsado) repartido
+  por el valor de sus líneas.
+- **Ticket** = ventas ÷ pedidos. **CPA** = gasto ÷ pedidos. **CPA ÷ ticket** =
+  gasto ÷ ventas del producto.
+- **Decisión:** CPA ÷ ticket debajo del 16 %, «Escalar»; mayor a 19 %,
+  «Reducir»; del 16 % al 19 % (los dos incluidos), «Mantener». Sin ventas, no
+  hay decisión. La celda dice cuántos productos van a cada una.
+- **CPA atribuido** (solo de referencia): gasto ÷ los pedidos que llegaron por
+  esos anuncios y llevan el producto. Sale más alto: no ve la venta que el
+  anuncio empujó por otro lado.
+
+**Gasto sin confirmar que parece de un producto.** Si una campaña sin confirmar
+tiene 5 o más pedidos atribuidos y el 80 % o más llevan un producto que ya
+tiene fila, la fila lo avisa («+ S/ 592 de 1 campaña sin confirmar que parece
+suya»): su CPA puede quedarse corto. Y la decisión solo se da si ese gasto no
+la puede cambiar: más gasto solo sube el CPA ÷ ticket, así que «Reducir» se da
+igual; «Escalar» y «Mantener», solo si sumándole ese gasto la decisión sigue
+siendo la misma. Si no, dice «Confirma sus campañas» en vez de decidir.
+
+**Sin la 0370** el panel lo avisa y calcula solo con el producto puesto en cada
+anuncio; no se puede confirmar. Si las ventas del periodo no se pudieron leer
+enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
+
+Pruebas: `test/producto-cpa.test.ts` (y `test/consolidado-origen.test.ts` para
+el lugar de la celda).
+
 ## 18. Implementación incremental
 
 ### Fase 1 — Fundaciones
