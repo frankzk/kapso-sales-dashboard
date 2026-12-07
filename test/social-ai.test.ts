@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-import { buildSystemPrompt, buildUserPrompt, isMetaSystemNotice, isPersonUnavailable, isUnreachableError, parseAiReply, sanitizeAiText, SOCIAL_AI_MODEL, type SocialAiInput } from "@/lib/social-ai";
+import { buildSystemPrompt, buildUserPrompt, hiddenReasonLabel, isMetaSystemNotice, isPersonUnavailable, isUnreachableError, parseAiReply, sanitizeAiText, shouldHide, SOCIAL_AI_MODEL, type SocialAiInput } from "@/lib/social-ai";
 import { generateSocialAiReply } from "@/lib/social-ai-server";
 
 const WA = "https://wa.me/51989256981?text=Hola%2C%20vengo%20de%20redes";
@@ -210,26 +210,49 @@ describe("el catálogo completo (28-11-2026)", () => {
   });
 });
 
-describe("ocultar insultos y spam, nunca quejas (owner, 28-11-2026, opción B)", () => {
-  it("el modelo clasifica y una queja dura no es insulto", () => {
+describe("ocultar insultos, spam y quejas (owner, 28-11-2026 opción B; quejas desde el 07-12-2026)", () => {
+  it("el modelo clasifica: una queja dura no es insulto y acusar a la tienda no es spam", () => {
     const sys = buildSystemPrompt("Kenku Peru");
-    expect(sys).toContain('"queja" si reclama o está insatisfecho sin insultar (una queja, aunque sea dura, NO es insulto)');
+    expect(sys).toContain("(una queja, aunque sea dura, NO es insulto)");
+    expect(sys).toContain("acusa a la tienda (estafa, mentira, engaño)");
+    expect(sys).toContain("(acusar a la tienda de estafa NO es spam)");
     expect(sys).toContain("Ante la duda entre queja e insulto, es queja.");
+    expect(sys).toContain('Con "queja" en un comentario: el comentario se oculta');
+    expect(sys).toContain('salvo una queja (solo "privado")');
   });
-  it("insulto o spam en un comentario: se oculta y no se responde; queja: se responde", () => {
+  it("insulto o spam: se oculta y no se responde; queja: se oculta y solo va el privado", () => {
     const ins = parseAiReply('{"omitir":false,"moderacion":"insulto","publico":"x","privado":"y"}', "comment", WA)!;
     expect(ins).toMatchObject({ skip: true, moderation: "insulto", publicText: null, privateText: null });
     const spam = parseAiReply('{"omitir":true,"moderacion":"spam","publico":"","privado":""}', "comment", WA)!;
     expect(spam.moderation).toBe("spam");
-    const queja = parseAiReply(JSON.stringify({ omitir: false, moderacion: "queja", publico: "Lamentamos lo ocurrido, te escribimos por interno.", privado: `Escríbenos por WhatsApp: ${WA}` }), "comment", WA)!;
-    expect(queja).toMatchObject({ skip: false, moderation: "queja" });
+    const queja = parseAiReply(JSON.stringify({ omitir: false, moderacion: "queja", publico: "Lamentamos lo ocurrido, te escribimos por interno.", privado: `Lamentamos lo ocurrido. Escríbenos por WhatsApp: ${WA}` }), "comment", WA)!;
+    expect(queja).toMatchObject({ skip: false, moderation: "queja", publicText: null });
+    expect(queja.privateText).toContain(WA);
+    // Sin privado disponible: nada que mandar, pero igual se oculta.
+    const sinPrivado = parseAiReply('{"omitir":false,"moderacion":"queja","publico":"Lo sentimos","privado":""}', "comment", WA)!;
+    expect(sinPrivado).toMatchObject({ skip: true, moderation: "queja", publicText: null, privateText: null });
+    // En un mensaje directo una queja se responde como siempre.
+    const dm = parseAiReply(JSON.stringify({ omitir: false, moderacion: "queja", publico: "", privado: `Lo sentimos, escríbenos: ${WA}` }), "dm", WA)!;
+    expect(dm).toMatchObject({ skip: false, privateText: `Lo sentimos, escríbenos: ${WA}` });
   });
-  it("lo automático y la acción a mano usan el mismo ocultar", () => {
+  it("qué se oculta y cómo se llama", () => {
+    expect(shouldHide("queja")).toBe(true);
+    expect(shouldHide("insulto")).toBe(true);
+    expect(shouldHide("spam")).toBe(true);
+    expect(shouldHide("ok")).toBe(false);
+    expect(shouldHide(null)).toBe(false);
+    expect(hiddenReasonLabel("queja")).toBe("Queja");
+    expect(hiddenReasonLabel("repetido")).toBe("Repetido");
+    expect(hiddenReasonLabel("a_mano")).toBe("A mano");
+  });
+  it("lo automático oculta y a la queja le escribe por privado; nunca en público", () => {
     const src = read("lib/social-auto-server.ts");
-    expect(src.match(/hideThreadComment\(admin, thread, (reply|draft)\.moderation as "insulto" \| "spam", null\)/g)?.length).toBe(2);
+    expect(src).toContain("async function hideRootAndMaybePrivate");
+    expect(src).toContain('if (m === "queja" && reply.privateText)');
+    expect(src.match(/hideRootAndMaybePrivate\(admin, thread, (reply|draft),/g)?.length).toBe(2);
     expect(read("app/dashboard/leads/redes/actions.ts")).toContain('hideThreadComment(admin, thread, "a_mano", got.userId)');
     expect(read("db/migrations/0358_social_hidden.sql")).toContain("add column if not exists hidden_at");
-    expect(read("docs/mom/master-pedidos-v1.md")).toContain("Kapta oculta solo los insultos y el spam; las quejas nunca");
+    expect(read("docs/mom/master-pedidos-v1.md")).toContain("oculta los insultos, el spam y las quejas");
   });
 });
 

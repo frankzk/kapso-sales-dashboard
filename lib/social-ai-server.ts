@@ -7,7 +7,8 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
-import { buildSystemPrompt, buildUserPrompt, parseAiReply, SOCIAL_AI_MODEL, SOCIAL_AI_SCHEMA, type CatalogItem, type SocialAiInput, type SocialAiReply } from "@/lib/social-ai";
+import { buildSystemPrompt, buildUserPrompt, parseAiReply, SOCIAL_AI_MODEL, SOCIAL_AI_SCHEMA, type CatalogItem, type SocialAiInput, type SocialAiReply, type SocialModeration } from "@/lib/social-ai";
+import { buildModerationSystemPrompt, buildModerationUserPrompt, parseModerations, SOCIAL_MODERATION_SCHEMA } from "@/lib/social-moderation";
 import { loadStoreOrderPlatform, wooSaleClient } from "@/lib/woocommerce-orders";
 import { wooGetPage } from "@/lib/woocommerce";
 import { withWooAuthFallback } from "@/lib/woocommerce-intake";
@@ -104,6 +105,44 @@ export async function generateSocialAiReply(input: SocialAiInput, fetchImpl: typ
     return parseAiReply(extractText(json), input.kind, input.whatsapp);
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Cuántos comentarios se clasifican por llamada. */
+export const MODERATION_BATCH = 20;
+
+/**
+ * Clasifica comentarios sin responderlos (owner, 07-12-2026): las respuestas
+ * dentro de un hilo y «Revisar comentarios anteriores». Hasta MODERATION_BATCH
+ * por llamada. Los que el modelo no devolvió quedan fuera del mapa (sin revisar).
+ */
+export async function classifySocialComments(storeName: string, items: Array<{ id: string; text: string }>, postText: string | null = null, fetchImpl: typeof fetch = fetch): Promise<Map<string, SocialModeration>> {
+  const apiKey = env.anthropicApiKey();
+  const batch = items.filter((i) => i.text.trim()).slice(0, MODERATION_BATCH);
+  if (!apiKey || !batch.length) return new Map();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(`${env.anthropicApiBase()}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
+      body: JSON.stringify({
+        model: model(),
+        max_tokens: 2048,
+        output_config: { effort: "low", format: { type: "json_schema", schema: SOCIAL_MODERATION_SCHEMA } },
+        system: buildModerationSystemPrompt(storeName),
+        messages: [{ role: "user", content: buildModerationUserPrompt(batch, postText) }],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return new Map();
+    const json = await res.json();
+    if ((json as { stop_reason?: string }).stop_reason === "refusal") return new Map();
+    return parseModerations(extractText(json), batch.map((i) => i.id));
+  } catch {
+    return new Map();
   } finally {
     clearTimeout(timer);
   }
