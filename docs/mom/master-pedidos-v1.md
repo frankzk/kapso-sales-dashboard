@@ -10493,6 +10493,18 @@ lectura, y el corte saca ~1.750.
 - El tope de lectura sube de 20.000 a 30.000 en el mismo cambio.
 - Sin la 0369 la pantalla lee como antes (sin corte); aplicada, el corte entra
   solo en ≤ 10 minutos. Pruebas: `test/lead-queue-silence.test.ts`.
+- **El corte sin una función aparte por lead (08-12-2026, 0376; la regla no
+  cambia).** Medido el 08-12: desde el corte, el servidor de Leads tardaba ~1 s
+  más en cada carga entera y en cada recarga parcial (el reparto, de ~0,65 s a
+  ~2,1 s; las versiones de la cola, de ~0,55 s a ~1,65 s). Postgres no podía
+  incrustar `lead_queue_alive` en las consultas porque buscaba el carrito con
+  una subconsulta adentro, y la ejecutaba aparte por cada lead (~19.000 veces
+  por lectura). Desde la 0376 las preguntas de fechas van en una sola
+  expresión que se incrusta, y el carrito lo busca `lead_queue_cart_alive`
+  solo para el lead callado que tiene uno. Mismas fechas, mismo orden y mismo
+  resultado lead por lead. Pruebas: `scripts/sql/lead_queue_alive_inline_smoke.sql`
+  (compara con la regla de la 0369 y revisa el plan) y
+  `test/lead-queue-silence.test.ts`.
 
 **Por llamar: nuevos y reintentos en una sola cola (29-10-2026, decisión del owner).**
 La pestaña antes llamada «Sin llamar» se llama **Por llamar**. Las asesoras

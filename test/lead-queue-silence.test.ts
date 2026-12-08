@@ -97,3 +97,55 @@ describe("la misma regla en la lista, los conteos y el reparto", () => {
     expect(mom).toContain("más de 96 días");
   });
 });
+
+describe("la 0376: el mismo corte, incrustado en cada consulta (08-12-2026)", () => {
+  const sql = readFileSync("db/migrations/0376_lead_queue_alive_inline.sql", "utf8");
+  const body = (name: string) => {
+    const start = sql.indexOf(`function public.${name}(`);
+    return sql.slice(start, sql.indexOf("$$;", start));
+  };
+
+  it("lead_queue_alive no lleva subconsulta: así Postgres la incrusta", () => {
+    const f = body("lead_queue_alive");
+    expect(f).not.toMatch(/\bexists\b|\bfrom\b/i);
+    expect(f).not.toMatch(/\bset\s+\w+\s*=/i);
+    expect(f).not.toMatch(/security definer/i);
+    // Las mismas preguntas de la 0369, en el mismo orden; el carrito, al final.
+    const old = readFileSync("db/migrations/0369_lead_queue_silence.sql", "utf8");
+    const oldBody = old.slice(old.indexOf("function public.lead_queue_alive("), old.indexOf("$$;", old.indexOf("function public.lead_queue_alive(")));
+    const flat = (s: string) => s.replace(/\s+/g, " ");
+    const datesOf = (s: string) => flat(s).slice(flat(s).indexOf("select case"), flat(s).indexOf("when p_draft_gid is null then false"));
+    expect(datesOf(f)).toBe(datesOf(oldBody));
+    expect(flat(f)).toContain("when p_draft_gid is null then false else public.lead_queue_cart_alive(p_store_id, p_draft_gid, p_now) end");
+  });
+
+  it("el carrito se busca con la misma subconsulta y las mismas fechas de la 0369", () => {
+    const flat = (s: string) => s.replace(/\s+/g, " ");
+    const old = flat(readFileSync("db/migrations/0369_lead_queue_silence.sql", "utf8"));
+    const oldExists = old.slice(old.indexOf("else exists ("), old.indexOf("end $$;", old.indexOf("else exists (")));
+    const cart = flat(body("lead_queue_cart_alive"));
+    expect(cart).toContain(oldExists.replace("else exists (", "select exists (").trim());
+    expect(cart).toMatch(/language sql stable security invoker/);
+  });
+
+  it("permisos como la 0369: el servidor y la lista sí, anon no", () => {
+    expect(sql).toContain("revoke all on function public.lead_queue_cart_alive(uuid,text,timestamptz) from public, anon;");
+    expect(sql).toContain("grant execute on function public.lead_queue_cart_alive(uuid,text,timestamptz) to authenticated, service_role;");
+    expect(sql).toContain("grant execute on function public.lead_queue_alive(timestamptz,timestamptz,timestamptz,uuid,text,timestamptz) to authenticated, service_role;");
+    // No toca los conteos ni el reparto: la llaman por su nombre.
+    expect(sql).not.toMatch(/function public\.(lead_queue_counts|lead_routing_scope|lead_insights_rollup|queue_alive)\(/);
+  });
+
+  it("la prueba de la base corre después de la de la 0369 y vuelve a aplicar la 0376", () => {
+    const verify = readFileSync("scripts/verify-db.sh", "utf8");
+    expect(verify.indexOf("lead_queue_alive_inline_smoke.sql")).toBeGreaterThan(verify.indexOf("lead_queue_silence_smoke.sql"));
+    const smoke = readFileSync("scripts/sql/lead_queue_alive_inline_smoke.sql", "utf8");
+    expect(smoke.split("\\ir ../../db/migrations/0376_lead_queue_alive_inline.sql")).toHaveLength(3);
+    expect(smoke).toContain("explain (verbose, costs off)");
+  });
+
+  it("el MOM lo dice", () => {
+    const mom = readFileSync("docs/mom/master-pedidos-v1.md", "utf8").replace(/\s+/g, " ");
+    expect(mom).toContain("**El corte sin una función aparte por lead (08-12-2026, 0376; la regla no cambia).**");
+  });
+});
