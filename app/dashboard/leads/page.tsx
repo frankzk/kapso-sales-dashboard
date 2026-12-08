@@ -27,6 +27,7 @@ import type { DistrictCoverageRule } from "@/lib/district-coverage";
 import { EmptyState } from "@/components/ui";
 import { getAdProductMap } from "@/lib/ad-products-access";
 import { resolveAgentNames } from "@/lib/agent-names";
+import { callbackHolders } from "@/lib/lead-callback";
 import { LeadsBoard } from "@/components/leads";
 import { DashboardRouteSkeleton } from "@/components/dashboard-route-skeleton";
 import { getLeadRoutingScope } from "@/lib/lead-routing-access";
@@ -178,7 +179,8 @@ async function LeadsContent({
   // Quién tiene tomado qué. La fila trae `claimed_by` (un id) y la etiqueta
   // «Tomado» sola obligaba a abrir el lead para descubrir a quién preguntarle.
   // Solo se resuelven las reservas vivas: una decena de asesoras, no la cola.
-  const agentNamesPromise = leadsPromise.then((rows) => resolveAgentNames(activeClaimHolders(rows)));
+  // Y a quién devolvió la llamada cada lead (08-12-2026, lib/lead-callback.ts): «Devolvió la llamada a Grace».
+  const agentNamesPromise = leadsPromise.then((rows) => resolveAgentNames([...activeClaimHolders(rows), ...callbackHolders(rows)]));
   // La «Lista negra» (MOM §25.3): UNA lectura para los celulares de la página,
   // de las dos listas, con el cliente de servicio (los celulares de la
   // automática no se leen desde el navegador): solo dice sí o no —con su

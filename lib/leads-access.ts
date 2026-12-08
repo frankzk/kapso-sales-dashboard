@@ -39,6 +39,7 @@ import type { DistrictCoverageRule } from "@/lib/district-coverage";
 import type { PedidoPrevio } from "@/lib/pedido-duplicado";
 import { sortHandoffWithPendingVouchers } from "@/lib/pending-voucher";
 import { noteQueueAliveError, withQueueAlive } from "@/lib/lead-queue-silence";
+import { LEAD_CALLBACK_VIEW_TITLE, callbackSinceIso } from "@/lib/lead-callback";
 import {
   countExtraPendingVoucherLeads,
   loadPendingVoucherLeads,
@@ -52,13 +53,16 @@ import {
   type AnomalyRow,
 } from "@/lib/ingest-anomalies";
 
-export type LeadView = "por_llamar" | "handoff" | "yape" | "seguimientos" | "ganados" | "perdidos";
+export type LeadView = "por_llamar" | "handoff" | "yape" | "seguimientos" | "devolvieron" | "ganados" | "perdidos";
 
 export const LEAD_VIEWS: { key: LeadView; label: string }[] = [
   { key: "por_llamar", label: "Por llamar" },
   { key: "handoff", label: "⚡ Atender ahora" },
   { key: "yape", label: "🔥 Yape/Shalom" },
   { key: "seguimientos", label: "Seguimientos" },
+  // Owner, 08-12-2026 (lib/lead-callback.ts): quienes devolvieron la llamada en los últimos 7 días, aunque ya se
+  // hayan atendido. Sin reparto, como Ganados y Perdidos.
+  { key: "devolvieron", label: LEAD_CALLBACK_VIEW_TITLE },
   { key: "ganados", label: "Ganados" },
   { key: "perdidos", label: "Perdidos" },
 ];
@@ -127,6 +131,10 @@ const LEAD_BOARD_SELECT = [
   "ctwa_clid",
   "wa_phone_number_id",
   "last_inbound_at",
+  // «Devolvieron la llamada» (0372, lib/lead-callback.ts): cuándo, a quién y cuántas veces.
+  "callback_at",
+  "callback_user_id",
+  "callback_count",
   "claimed_by",
   "claimed_at",
   // La versión de cada lead (la sube `leads_touch` en cada cambio): con ella la
@@ -150,6 +158,9 @@ const COLUMNAS_CON_MIGRACION_PENDIENTE = new Set([
   "last_product_handle",
   "cart_product_handle",
   "cart_count_48h", // 0207: sin ella la cola se ordena como antes, sin el factor
+  "callback_at", // 0372: sin ellas la fila no dice a quién devolvió la llamada
+  "callback_user_id",
+  "callback_count",
 ]);
 const LEAD_BOARD_SELECT_LEGACY = LEAD_BOARD_SELECT.split(",")
   .filter((c) => !COLUMNAS_CON_MIGRACION_PENDIENTE.has(c))
@@ -255,6 +266,13 @@ export async function getStoreLeadsRead(
           .order("next_followup_at", { ascending: true })
           .order("id", { ascending: true });
         break;
+      case "devolvieron":
+        // Los últimos LEAD_CALLBACK_DAYS días, el más reciente primero, atendidos o no (0372).
+        q = q
+          .gte("callback_at", callbackSinceIso(Date.now()))
+          .order("callback_at", { ascending: false })
+          .order("id", { ascending: true });
+        break;
       case "ganados":
         q = q
           .eq("category", "won")
@@ -282,7 +300,7 @@ export async function getStoreLeadsRead(
   early?.catch(() => undefined);
   const routing = await routingRead;
 
-  if (limit !== null && (!routing.enabled || view === "ganados" || view === "perdidos")) {
+  if (limit !== null && (!routing.enabled || view === "ganados" || view === "perdidos" || view === "devolvieron")) {
     // «Atender ahora»: los pagos por validar se leen a la par de la vista.
     const pendingIndex = view === "handoff" ? loadPendingVouchers(sb, storeIds) : null;
     let res = await buildQuery().limit(limit);
@@ -298,7 +316,8 @@ export async function getStoreLeadsRead(
   // «Por llamar» ordena solo por `id`: se drena por clave (`id > último`).
   // Las demás vistas ordenan por otra columna y siguen con rangos.
   const { rows: all, capped } = await (early ?? drainAll());
-  let visible = filterRoutedLeads(all, routing);
+  // «Devolvieron la llamada» es un segmento para mirar: el reparto no lo recorta.
+  let visible = view === "devolvieron" ? all : filterRoutedLeads(all, routing);
   if (view === "handoff") visible = filterRoutedLeads(await withPendingVoucherLeads(sb, storeIds, visible, LEAD_BOARD_SELECT, await loadPendingVouchers(sb, storeIds)), routing);
   const sorted = view === "por_llamar" ? sortPorLlamar(visible) : visible;
   return { rows: limit === null ? sorted : sorted.slice(0, limit), capped };
@@ -344,7 +363,8 @@ export { sortPorLlamar };
 // ── La recarga parcial de «Por llamar» (28-11-2026; lib/leads-delta.ts) ──────
 
 /** Lo poco que la recarga parcial lee de TODA la cola: la versión y lo que alimenta los mapas laterales. */
-export const LEAD_VERSION_SELECT = "id,updated_at,store_id,phone,ad_id,wa_phone_number_id,claimed_by,claimed_at";
+// `callback_user_id` y `callback_at` (0372): a quién devolvió la llamada entra en el mapa de nombres (lib/lead-callback.ts).
+export const LEAD_VERSION_SELECT = "id,updated_at,store_id,phone,ad_id,wa_phone_number_id,claimed_by,claimed_at,callback_user_id,callback_at";
 
 export interface LeadVersionRow {
   id: string;
@@ -355,6 +375,8 @@ export interface LeadVersionRow {
   wa_phone_number_id: string | null;
   claimed_by: string | null;
   claimed_at: string | null;
+  callback_user_id?: string | null;
+  callback_at?: string | null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1028,10 +1050,28 @@ const ZERO_COUNTS: LeadCounts = {
   handoff: 0,
   yape: 0,
   seguimientos: 0,
+  devolvieron: 0,
   ganados: 0,
   perdidos: 0,
   sin_llamar: 0,
 };
+
+/**
+ * Cuántos devolvieron la llamada en los últimos LEAD_CALLBACK_DAYS días (0372). Aparte del RPC de la cola para no
+ * tocar su función SQL; sin la columna (o si falla) cuenta 0 y la cola sigue igual.
+ */
+async function countCallbacks(sb: Awaited<ReturnType<typeof createServerSupabase>>, storeIds: StoreScope): Promise<number> {
+  try {
+    const { count, error } = await sb
+      .from("leads")
+      .select("id", { count: "exact", head: true })
+      .in("store_id", storeIds)
+      .gte("callback_at", callbackSinceIso(Date.now()));
+    return error ? 0 : count ?? 0;
+  } catch {
+    return 0;
+  }
+}
 
 /**
  * Conteos y firma de la cola para el alcance actual.
@@ -1056,6 +1096,7 @@ export async function getLeadQueueSnapshot(
   const routing = await (routingRead ?? getLeadRoutingScope(storeIds));
   if (routing.enabled && routing.counts) {
     const sb = await createServerSupabase();
+    const callbacksPromise = countCallbacks(sb, storeIds);
     const index = await loadPendingVouchers(sb, storeIds);
     const extras = filterRoutedLeads(await loadPendingVoucherLeads<LeadRow>(sb, storeIds, index ?? new Map(), LEAD_BOARD_SELECT), routing)
       .filter(l => !(l.needs_attention && l.handoff_at && l.handoff_at >= handoffFreshCutoffIso()));
@@ -1064,13 +1105,19 @@ export async function getLeadQueueSnapshot(
     // que hace que un cambio fuera de ella —un handoff sobre un lead ganado, un
     // ganado editado, la tienda sin bloques— recargue en ≤ QUIET_REFRESH_MS y no
     // a los 5 min del refresco forzado. No quitarlo (revisión de la 0312).
-    return { counts: { ...routing.counts, handoff: routing.counts.handoff + extras.length }, signature: `routing:${routing.signature}:cv:${extras.map(l => l.id).sort().join(",")}` };
+    const devolvieron = await callbacksPromise;
+    return {
+      counts: { ...routing.counts, handoff: routing.counts.handoff + extras.length, devolvieron },
+      // Sin la cuenta de «Devolvieron la llamada»: el minuto de la firma del reparto ya recarga en ≤ 1 min.
+      signature: `routing:${routing.signature}:cv:${extras.map(l => l.id).sort().join(",")}`,
+    };
   }
   const sb = await createServerSupabase();
   const nowIso = new Date().toISOString();
 
   // A la par de los conteos por tienda: ver `pendingVoucherHandoffExtra` abajo.
   const vouchersPromise = pendingVoucherHandoffExtra(sb, storeIds);
+  const callbacksPromise = countCallbacks(sb, storeIds);
   const perStore = await Promise.all(
     // Orden fijo: la firma es una comparación de cadenas, y con las tiendas en
     // otro orden parecería que cambió algo en cada recarga.
@@ -1093,6 +1140,7 @@ export async function getLeadQueueSnapshot(
             handoff: n("handoff"),
             yape: n("yape"),
             seguimientos: n("seguimientos"),
+            devolvieron: 0, // se cuenta aparte, para todas las tiendas juntas (countCallbacks)
             ganados: n("ganados"),
             perdidos: n("perdidos"),
             sin_llamar: n("sin_llamar"),
@@ -1123,6 +1171,7 @@ export async function getLeadQueueSnapshot(
   // alguien valida y el lead sale.
   const vouchers = await vouchersPromise;
   counts.handoff += vouchers.extra;
+  counts.devolvieron = await callbacksPromise;
   return {
     counts,
     signature: perStore.map((p) => p.signature).join("|") + (vouchers.signature ? `|cv:${vouchers.signature}` : ""),
@@ -1167,6 +1216,7 @@ async function legacyLeadCounts(
     handoff: handoff.count ?? 0,
     yape: yape.count ?? 0,
     seguimientos: seguimientos.count ?? 0,
+    devolvieron: 0, // countCallbacks, en quien llama
     ganados: ganados.count ?? 0,
     perdidos: perdidos.count ?? 0,
     sin_llamar: sinLlamar.count ?? 0,

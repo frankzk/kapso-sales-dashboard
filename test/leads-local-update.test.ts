@@ -6,7 +6,7 @@ import type { LeadRow } from "@/lib/types";
 const now = Date.parse("2026-10-01T19:00:00Z");
 const lead = { id: "a", store_id: "store-a", category: "open", status: "nuevo", needs_attention: true,
   handoff_at: new Date(now - 1000).toISOString(), next_followup_at: null } as LeadRow;
-const counts = { por_llamar: 6830, sin_llamar: 3000, handoff: 5, yape: 8, seguimientos: 20, ganados: 100, perdidos: 200 };
+const counts = { por_llamar: 6830, sin_llamar: 3000, handoff: 5, yape: 8, seguimientos: 20, devolvieron: 3, ganados: 100, perdidos: 200 };
 
 describe("confirmed call reconciliation", () => {
   it("moves a new lead to follow-up without changing other stores or mutating the original", () => {

@@ -311,7 +311,8 @@ describe("«Por llamar» en tramos: lo que no puede cambiar sin querer", () => {
     // El reparto se espera siempre antes de devolver algo: si falla, falla la función.
     expect(src.indexOf("const routing = await routingRead;")).toBeGreaterThan(src.indexOf("const early = limit === null ? drainAll() : null;"));
     expect(src).toContain("const { rows: all, capped } = await (early ?? drainAll());");
-    expect(src).toContain("let visible = filterRoutedLeads(all, routing);");
+    // «Devolvieron la llamada» (0372) es un segmento para mirar: el reparto no lo recorta.
+    expect(src).toContain('let visible = view === "devolvieron" ? all : filterRoutedLeads(all, routing);');
   });
 
   it("el tope se avisa en la pantalla y en la línea de carga", () => {
@@ -368,6 +369,8 @@ describe("getLeadQueueSnapshot", () => {
       handoff: 1,
       yape: 3,
       seguimientos: 12,
+      // «Devolvieron la llamada» se cuenta aparte (0372); sin lectura, 0.
+      devolvieron: 0,
       ganados: 240,
       perdidos: 88,
       sin_llamar: 1250,
@@ -417,12 +420,17 @@ describe("getLeadQueueSnapshot", () => {
       }),
       from: () => {
         const query: Record<string, unknown> = {};
+        let callbacks = false;
         for (const method of ["select", "eq", "in", "neq", "gte", "lte", "not", "is", "or"]) {
-          query[method] = vi.fn(() => query);
+          query[method] = vi.fn((col?: unknown) => {
+            if (method === "gte" && col === "callback_at") callbacks = true;
+            return query;
+          });
         }
-        // El `await` de la consulta: cada una devuelve su conteo, en orden.
+        // El `await` de la consulta: cada una devuelve su conteo, en orden. «Devolvieron la llamada» (0372) va
+        // aparte y no gasta un turno.
         query.then = (resolve: (value: { count: number }) => unknown) =>
-          Promise.resolve({ count: counts[call++] ?? 0 }).then(resolve);
+          Promise.resolve({ count: callbacks ? 4 : counts[call++] ?? 0 }).then(resolve);
         return query;
       },
     });
@@ -431,6 +439,7 @@ describe("getLeadQueueSnapshot", () => {
 
     expect(snapshot.counts.por_llamar).toBe(1295);
     expect(snapshot.counts.sin_llamar).toBe(1250);
+    expect(snapshot.counts.devolvieron).toBe(4);
     expect(snapshot.signature.startsWith("legacy:")).toBe(true);
   });
 });

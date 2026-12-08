@@ -2968,6 +2968,52 @@ nada instalado, y Kapta solo hace salidas.
     bitácora del aviso dice «sin lead con ese número». La entrante sigue sin
     ligarse a la fila de `anura_calls` (sin migración).
 
+  **«Devolvieron la llamada» (owner, 08-12-2026).** La chapa la veían todas
+  igual, sin saber a quién buscaba la clienta, y se iba en cuanto alguien
+  gestionaba el lead (owner: «cómo se hace para que el leads le salga a quien
+  llamó que esta persona está volviendo a llamar y que quede, digamos, en un
+  segmento»; a la propuesta de aviso a la asesora, segmento en Leads y
+  etiqueta en Kapso, «ambas»). Ahora, cuando la entrante es **perdida**
+  (lib/lead-callback.ts; migración 0372):
+  - El lead guarda **cuándo** devolvió la llamada (`callback_at`, la hora de
+    fin de la entrante), **cuántas veces** (`callback_count`) y **a quién
+    buscaba** (`callback_user_id`): la última asesora que la llamó desde
+    Kapta con Anura (`anura_calls` del lead, salientes, hasta esa hora); si
+    no hay, la última que registró una llamada en su historial
+    (`lead_calls`, `call`). Si tampoco, nadie. Se guarda aparte de «Atender
+    ahora»: si falla, lo de arriba queda igual. También en el lead que espera
+    su Yape (conserva su motivo, pero la devolución cuenta).
+  - **La fila lo dice según quién mira**: a esa asesora, «Te devolvió la
+    llamada»; a las demás, «Devolvió la llamada a Grace»; sin asesora,
+    «Devolvió la llamada». Con más de una, «(3 veces)». Roja mientras sigue
+    en «Atender ahora» (24 horas, la misma regla de antes); ya atendida, gris
+    y solo en la pestaña.
+  - **Pestaña «Devolvieron la llamada»** (chip junto a Seguimientos, Ganados
+    y Perdidos): los leads con `callback_at` en los últimos **7 días**, el más
+    reciente primero, **aunque ya se hayan atendido**. Es un segmento para
+    mirar: el reparto por bloques no lo recorta. Su contador se cuenta aparte
+    del RPC de la cola (`countCallbacks`).
+  - **Aviso flotante a esa asesora** en cualquier pantalla de Kapta, en la
+    misma pila y la misma vuelta de 15 s que «Tu cliente respondió»
+    (`listAdvisorAlerts`): «Te devolvió la llamada · {nombre} llamó a la
+    central hace 4 min y nadie contestó», con «Abrir lead» (abre el lead en
+    «Atender ahora») y «Más tarde». Suena una vez. Sale mientras el lead sigue
+    en «Atender ahora» por la llamada perdida y la llamada es de las últimas
+    **2 horas**.
+  - **Etiqueta en Kapso**: si el lead tiene el número de WhatsApp de la
+    tienda (`wa_phone_number_id`), después de responder a Anura Kapta lee el
+    contacto de la clienta en Kapso y le agrega la etiqueta
+    **`devolvio_llamada`** en `metadata.tags`, sin borrar las que tenía ni el
+    resto de sus datos (si ya la tiene, no escribe). Con la clave de Kapso de
+    la tienda; sin clave, se salta. Sin reintentos y con tope de 4 s por
+    pedido: si Kapso falla, el lead ya quedó marcado y Anura recibe 200. Lo
+    que pasó queda en el registro del servidor, sin el número. Sirve para
+    armar campañas en Kapso con esa etiqueta (siempre dentro de las reglas de
+    Meta: plantillas aprobadas a quienes aceptaron recibirlas).
+  - La migración rellena lo que ya estaba en el historial (las notas
+    «Llamada perdida…» de los últimos 30 días): cuántas, la última y a quién.
+    No cambia ningún otro dato.
+
   Cada aviso queda en una bitácora (`anura_webhook_events`): aplicado,
   repetido, ignorado o error, con los teléfonos enmascarados. Guarda 30 días y
   la ve solo quien administra, en Ajustes.

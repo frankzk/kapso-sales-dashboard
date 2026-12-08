@@ -743,4 +743,6 @@
 \ir migrations/0370_meta_campaign_products.sql
 \echo 'Applying 0371_social_reply_moderation.sql'
 \ir migrations/0371_social_reply_moderation.sql
+\echo 'Applying 0372_lead_callbacks.sql'
+\ir migrations/0372_lead_callbacks.sql
 \echo 'Done.'

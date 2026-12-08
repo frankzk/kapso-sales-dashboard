@@ -131,7 +131,8 @@ import {
   type ReplyTemplate,
 } from "@/lib/wa-reply-templates";
 import { getAccessibleStores, getCurrentUser, getWaNumbers } from "@/lib/access";
-import type { AdvisorAlerts, AdvisorYapeAlert } from "@/lib/advisor-alerts";
+import { MISSED_CALL_ALERT_HOURS, type AdvisorAlerts, type AdvisorYapeAlert, type MissedCallAlert } from "@/lib/advisor-alerts";
+import { ANURA_MISSED_CALL_HANDOFF } from "@/lib/anura/inbound-lead";
 import { getLeadsInsights, type LeadsInsights } from "@/lib/leads-insights";
 import { drawerConversationIds } from "@/lib/lead-drawer";
 import {
@@ -928,13 +929,43 @@ export async function listYapeAlerts(): Promise<YapeAlert[]> {
  */
 export async function listAdvisorAlerts(): Promise<AdvisorAlerts> {
   const ctx = await advisorAlertContext();
-  if (!ctx) return { yape: [], callbacks: [] };
+  if (!ctx) return { yape: [], callbacks: [], missedCalls: [] };
   const nowMs = Date.now();
-  const [yape, callbacks] = await Promise.all([
+  const [yape, callbacks, missedCalls] = await Promise.all([
     yapeAlertsFor(ctx.userId, ctx.stores.map((s) => s.id), nowMs).catch(() => null),
     ctx.stores.length ? callbackReturnsForUser(ctx.userId, ctx.stores, nowMs).catch(() => null) : Promise.resolve([]),
+    ctx.stores.length ? missedCallAlertsFor(ctx.userId, ctx.stores.map((s) => s.id), nowMs).catch(() => null) : Promise.resolve([]),
   ]);
-  return { yape, callbacks };
+  return { yape, callbacks, missedCalls };
+}
+
+/**
+ * «Te devolvió la llamada» (owner, 08-12-2026, lib/lead-callback.ts): los leads que esta asesora llamó, cuya clienta
+ * devolvió la llamada a la central en las últimas `MISSED_CALL_ALERT_HOURS` horas sin que nadie contestara, y que
+ * siguen en «Atender ahora» por eso. Usa el índice de `callback_at` (0372); sin la columna, nada.
+ */
+async function missedCallAlertsFor(userId: string, storeIds: string[], nowMs: number): Promise<MissedCallAlert[]> {
+  const since = new Date(nowMs - MISSED_CALL_ALERT_HOURS * 3_600_000).toISOString();
+  const { data, error } = await createAdminSupabase()
+    .from("leads")
+    .select("id,store_id,name,phone,wa_id,callback_at,callback_count,handoff_context")
+    .in("store_id", storeIds)
+    .gte("callback_at", since)
+    .eq("callback_user_id", userId)
+    .eq("needs_attention", true)
+    .eq("handoff_reason", ANURA_MISSED_CALL_HANDOFF)
+    .order("callback_at", { ascending: false })
+    .limit(10);
+  if (error || !data) return [];
+  return (data as Record<string, unknown>[]).map((l) => ({
+    id: l.id as string,
+    storeId: l.store_id as string,
+    name: (l.name as string | null) ?? null,
+    phone: (l.phone as string | null) ?? (l.wa_id as string | null) ?? null,
+    calledAt: l.callback_at as string,
+    context: (l.handoff_context as string | null) ?? null,
+    count: Number(l.callback_count ?? 1) || 1,
+  }));
 }
 
 /**

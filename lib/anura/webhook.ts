@@ -44,6 +44,9 @@ import {
   missedCallHandoffContext,
   pickInboundLeads,
 } from "@/lib/anura/inbound-lead";
+import { LEAD_CALLBACK_KAPSO_TAG, pickCallbackAdvisor } from "@/lib/lead-callback";
+import { addKapsoContactTag } from "@/lib/kapso";
+import { decryptOrNull } from "@/lib/crypto";
 
 /** El cuerpo de un aviso es pequeño; más que esto no es de Anura. */
 export const ANURA_WEBHOOK_MAX_BYTES = 32 * 1024;
@@ -79,6 +82,21 @@ interface Processed {
   detail: string;
   callId: string | null;
   recording?: { callId: string; url: string };
+  /** Contactos de Kapso a etiquetar con `devolvio_llamada` después de responder (owner, 08-12-2026). */
+  kapsoTags?: KapsoTagJob[];
+}
+
+/** Un contacto de WhatsApp a etiquetar en Kapso: la tienda (su clave), el número de la tienda y el de la clienta. */
+export interface KapsoTagJob {
+  storeId: string;
+  phoneNumberId: string;
+  waId: string;
+}
+
+/** Lo que dejó una entrante en Leads: el texto para la bitácora y los contactos a etiquetar. */
+export interface InboundLeadOutcome {
+  detail: string;
+  kapsoTags: KapsoTagJob[];
 }
 
 function bearer(header: string | null | undefined): string | null {
@@ -176,9 +194,12 @@ async function applyToRow(
     }
     if (!t) return { outcome: "repetido", detail: "Sin cambio: aviso repetido o fuera de orden.", callId: row.id };
     let detail = `${row.status} → ${t.status}`;
+    let kapsoTags: KapsoTagJob[] = [];
     if (t.final) {
       if (updated.direction === "in") {
-        detail += await recordInboundOnLead(admin, updated, ev, now);
+        const inbound = await recordInboundOnLead(admin, updated, ev, now);
+        detail += inbound.detail;
+        kapsoTags = inbound.kapsoTags;
       } else if (updated.mode === "lead") {
         const factError = await recordAnuraLeadFact(admin, updated, now);
         if (factError) detail += ` (historial del lead: ${factError.slice(0, 120)})`;
@@ -192,6 +213,7 @@ async function applyToRow(
       detail,
       callId: row.id,
       ...(t.final && ev.recordingUrl && updated.recording_status === "pendiente" ? { recording: { callId: row.id, url: ev.recordingUrl } } : {}),
+      ...(kapsoTags.length ? { kapsoTags } : {}),
     };
   }
   return { outcome: "error", detail: "La llamada cambió tres veces mientras se aplicaba el aviso.", callId: row.id };
@@ -202,26 +224,29 @@ async function applyToRow(
  *
  * Busca el lead por el número que llamó (`ev.calling`, que solo se lee aquí: la fila lo guarda enmascarado) en las
  * tiendas de la organización. Deja el hecho en su historial y, si nadie contestó, lo sube a «Atender ahora» sin
- * cambiarle el estado. El final llega una sola vez por llamada (el rango solo sube), así que el hecho no se repite.
- * Nunca lanza: devuelve lo que pasó para la bitácora del aviso.
+ * cambiarle el estado y guarda que devolvió la llamada y a quién (lib/lead-callback.ts). El final llega una sola vez
+ * por llamada (el rango solo sube), así que el hecho no se repite. Nunca lanza: devuelve lo que pasó para la bitácora
+ * del aviso y los contactos de Kapso a etiquetar después de responder.
  */
-export async function recordInboundOnLead(admin: SupabaseClient, row: AnuraCallRow, ev: AnuraEvent, now: Date): Promise<string> {
-  if (row.direction !== "in" || (row.status !== "perdida" && row.status !== "contestada")) return "";
+export async function recordInboundOnLead(admin: SupabaseClient, row: AnuraCallRow, ev: AnuraEvent, now: Date): Promise<InboundLeadOutcome> {
+  const out = (detail: string, kapsoTags: KapsoTagJob[] = []): InboundLeadOutcome => ({ detail, kapsoTags });
+  if (row.direction !== "in" || (row.status !== "perdida" && row.status !== "contestada")) return out("");
   try {
     const phone = inboundLeadPhone(ev.calling);
-    if (!phone) return " · sin número para buscar el lead";
+    if (!phone) return out(" · sin número para buscar el lead");
     const { data: stores, error: storesError } = await admin.from("stores").select("id,timezone").eq("org_id", row.org_id);
-    if (storesError) return ` · lead: ${storesError.message.slice(0, 100)}`;
+    if (storesError) return out(` · lead: ${storesError.message.slice(0, 100)}`);
     const tzByStore = new Map(((stores ?? []) as { id: string; timezone: string | null }[]).map((s) => [s.id, s.timezone || "America/Lima"]));
-    if (!tzByStore.size) return " · sin tiendas en la organización";
+    if (!tzByStore.size) return out(" · sin tiendas en la organización");
     const { data: leads, error: leadsError } = await admin
       .from("leads")
-      .select("id,store_id,status,last_interaction_at")
+      .select("id,store_id,status,last_interaction_at,wa_phone_number_id")
       .in("store_id", [...tzByStore.keys()])
       .eq("phone", phone);
-    if (leadsError) return ` · lead: ${leadsError.message.slice(0, 100)}`;
-    const picks = pickInboundLeads((leads ?? []) as { id: string; store_id: string; status: string | null; last_interaction_at: string | null }[], now.getTime());
-    if (!picks.length) return " · sin lead con ese número";
+    if (leadsError) return out(` · lead: ${leadsError.message.slice(0, 100)}`);
+    type Pick = { id: string; store_id: string; status: string | null; last_interaction_at: string | null; wa_phone_number_id: string | null };
+    const picks = pickInboundLeads((leads ?? []) as Pick[], now.getTime());
+    if (!picks.length) return out(" · sin lead con ese número");
 
     const nowIso = now.toISOString();
     const at = row.ended_at ?? nowIso;
@@ -237,8 +262,8 @@ export async function recordInboundOnLead(admin: SupabaseClient, row: AnuraCallR
         note,
       })),
     );
-    if (factError) return ` · historial del lead: ${factError.message.slice(0, 100)}`;
-    if (row.status !== "perdida") return ` · en el historial de ${picks.length} lead${picks.length === 1 ? "" : "s"}`;
+    if (factError) return out(` · historial del lead: ${factError.message.slice(0, 100)}`);
+    if (row.status !== "perdida") return out(` · en el historial de ${picks.length} lead${picks.length === 1 ? "" : "s"}`);
 
     // «Atender ahora», por el mismo camino que el bot cuando deriva. Sin tocar el estado. El lead que espera la
     // validación de su Yape conserva su motivo (la pestaña Yape lo lee de ahí): solo se le deja la nota.
@@ -257,9 +282,94 @@ export async function recordInboundOnLead(admin: SupabaseClient, row: AnuraCallR
         .eq("id", l.id);
       if (!error) raised += 1;
     }
-    return ` · ${raised} lead${raised === 1 ? "" : "s"} a «Atender ahora»`;
+    let detail = ` · ${raised} lead${raised === 1 ? "" : "s"} a «Atender ahora»`;
+    detail += await recordCallbacks(admin, picks, at);
+    const kapsoTags = picks
+      .filter((l) => !!l.wa_phone_number_id)
+      .map((l) => ({ storeId: l.store_id, phoneNumberId: l.wa_phone_number_id!, waId: phone }));
+    if (kapsoTags.length) detail += ` · etiqueta Kapso en cola (${kapsoTags.length})`;
+    return out(detail, kapsoTags);
   } catch (err) {
-    return ` · lead: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`;
+    return out(` · lead: ${(err instanceof Error ? err.message : String(err)).slice(0, 100)}`);
+  }
+}
+
+/**
+ * «Devolvieron la llamada» (owner, 08-12-2026, lib/lead-callback.ts): cuándo, cuántas veces y a quién. Va aparte de
+ * «Atender ahora» para que, si sus columnas (0372) faltan o algo falla, lo de arriba quede igual. Nunca lanza.
+ */
+async function recordCallbacks(admin: SupabaseClient, picks: readonly { id: string }[], at: string): Promise<string> {
+  try {
+    const ids = picks.map((l) => l.id);
+    const { data: prev, error: prevError } = await admin.from("leads").select("id,callback_count").in("id", ids);
+    if (prevError) return ` · devolvió la llamada: ${prevError.message.slice(0, 80)}`;
+    const countById = new Map(((prev ?? []) as { id: string; callback_count: number | null }[]).map((r) => [r.id, r.callback_count ?? 0]));
+    let named = 0;
+    for (const id of ids) {
+      const [{ data: anura }, { data: calls }] = await Promise.all([
+        admin
+          .from("anura_calls")
+          .select("user_id,requested_at")
+          .eq("lead_id", id)
+          .eq("direction", "out")
+          .not("user_id", "is", null)
+          .lte("requested_at", at)
+          .order("requested_at", { ascending: false })
+          .limit(1),
+        admin
+          .from("lead_calls")
+          .select("vendedora,occurred_at")
+          .eq("lead_id", id)
+          .eq("kind", "call")
+          .not("vendedora", "is", null)
+          .lte("occurred_at", at)
+          .order("occurred_at", { ascending: false })
+          .limit(1),
+      ]);
+      const userId = pickCallbackAdvisor({
+        at,
+        anura: (anura ?? []) as { user_id: string | null; requested_at: string | null }[],
+        calls: (calls ?? []) as { vendedora: string | null; occurred_at: string | null }[],
+      });
+      const { error } = await admin
+        .from("leads")
+        .update({ callback_at: at, callback_user_id: userId, callback_count: (countById.get(id) ?? 0) + 1 })
+        .eq("id", id);
+      if (error) return ` · devolvió la llamada: ${error.message.slice(0, 80)}`;
+      if (userId) named += 1;
+    }
+    return ` · devolvió la llamada (${named} con asesora)`;
+  } catch (err) {
+    return ` · devolvió la llamada: ${(err instanceof Error ? err.message : String(err)).slice(0, 80)}`;
+  }
+}
+
+/**
+ * La etiqueta `devolvio_llamada` en el contacto de WhatsApp de Kapso, después de responder a Anura. Con la clave de
+ * Kapso de la tienda del lead; sin clave, se salta. Lo que pasó queda en el registro del servidor, sin el número.
+ */
+async function tagKapsoContacts(admin: SupabaseClient, jobs: readonly KapsoTagJob[], deps: AnuraWebhookDeps): Promise<void> {
+  const keyByStore = new Map<string, string | null>();
+  for (const job of jobs) {
+    let apiKey = keyByStore.get(job.storeId);
+    if (apiKey === undefined) {
+      const { data } = await admin.from("stores").select("kapso_api_key_enc").eq("id", job.storeId).maybeSingle();
+      try {
+        apiKey = decryptOrNull((data as { kapso_api_key_enc?: string | null } | null)?.kapso_api_key_enc ?? null, deps.key);
+      } catch {
+        apiKey = null;
+      }
+      keyByStore.set(job.storeId, apiKey);
+    }
+    if (!apiKey) {
+      console.info("[anura] etiqueta Kapso: la tienda no tiene clave de Kapso", JSON.stringify({ storeId: job.storeId }));
+      continue;
+    }
+    const r = await addKapsoContactTag({ apiKey, fetchImpl: deps.fetchImpl }, job.phoneNumberId, job.waId, LEAD_CALLBACK_KAPSO_TAG);
+    console.info(
+      "[anura] etiqueta Kapso",
+      JSON.stringify({ storeId: job.storeId, tag: LEAD_CALLBACK_KAPSO_TAG, ...(r.ok ? { ok: true, changed: r.changed } : { ok: false, status: r.status ?? null, error: r.error.slice(0, 160) }) }),
+    );
   }
 }
 
@@ -314,12 +424,13 @@ async function createInbound(admin: SupabaseClient, orgId: string, ev: AnuraEven
   }
   const row = ((data ?? []) as unknown as AnuraCallRow[])[0];
   // Llegó directo el final (sin START ni TALK): también va a la ficha del lead.
-  const leadDetail = t.final && row ? await recordInboundOnLead(admin, row, ev, now) : "";
+  const inbound: InboundLeadOutcome = t.final && row ? await recordInboundOnLead(admin, row, ev, now) : { detail: "", kapsoTags: [] };
   return {
     outcome: "aplicado",
-    detail: `Entrante: ${t.status}${leadDetail}`,
+    detail: `Entrante: ${t.status}${inbound.detail}`,
     callId: row?.id ?? null,
     ...(withRecording && row ? { recording: { callId: row.id, url: ev.recordingUrl! } } : {}),
+    ...(inbound.kapsoTags.length ? { kapsoTags: inbound.kapsoTags } : {}),
   };
 }
 
@@ -416,6 +527,7 @@ export async function handleAnuraWebhook(input: AnuraWebhookInput, deps: AnuraWe
         });
       }
     }
+    if (processed.kapsoTags?.length) await tagKapsoContacts(admin, processed.kapsoTags, deps).catch(() => {});
     if (ev?.hook === "END") await pruneAnuraEvents(admin, orgId, now).catch(() => {});
   };
   if (deps.defer) deps.defer(() => work().catch(() => {}));

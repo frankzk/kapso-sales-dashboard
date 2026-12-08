@@ -57,7 +57,8 @@ describe("la cola y la página están cableadas", () => {
   const page = readFileSync(resolve(process.cwd(), "app/dashboard/leads/page.tsx"), "utf8");
 
   it("la página resuelve solo a quienes tienen reserva viva y se lo pasa al tablero", () => {
-    expect(page).toContain("resolveAgentNames(activeClaimHolders(rows))");
+    // Y a quién devolvió la llamada cada lead (08-12-2026, lib/lead-callback.ts).
+    expect(page).toContain("resolveAgentNames([...activeClaimHolders(rows), ...callbackHolders(rows)])");
     expect(page).toContain("agentNames={agentNames}");
   });
 

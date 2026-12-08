@@ -11,6 +11,7 @@
 import { getAdNames, getWaNumbers } from "@/lib/access";
 import { getAdProductMap } from "@/lib/ad-products-access";
 import { resolveAgentNames } from "@/lib/agent-names";
+import { callbackHolders } from "@/lib/lead-callback";
 import { createAdminSupabase } from "@/lib/db";
 import { loadOpenerCatalogs, leadCatalogVersion, withProductOpeners } from "@/lib/lead-products-server";
 import { routingLabel } from "@/lib/lead-routing";
@@ -53,7 +54,7 @@ import type { LeadRow, ListaNegraRowMark, StoreSummary } from "@/lib/types";
  * versión ligera de cada lead (`LEAD_VERSION_SELECT`). Si una ficha cambió
  * durante la lectura sin tocar nada de esto, sus mapas siguen valiendo.
  */
-const LEAD_MAP_INPUTS = ["store_id", "phone", "ad_id", "wa_phone_number_id", "claimed_by", "claimed_at"] as const;
+const LEAD_MAP_INPUTS = ["store_id", "phone", "ad_id", "wa_phone_number_id", "claimed_by", "claimed_at", "callback_user_id", "callback_at"] as const;
 
 /** Quién falla primero manda: el motivo viaja como código, nunca el error. */
 class DeltaRefused extends Error {
@@ -155,7 +156,7 @@ async function readDeltaAttempt(
       load.timed("anuncios", getAdNames(visible.map((r) => r.ad_id))),
       load.timed("numeros", getWaNumbers(visible.map((r) => r.wa_phone_number_id))),
       load.timed("productosAnuncio", getAdProductMap(scope, visible.map((r) => r.ad_id))),
-      load.timed("asesoras", resolveAgentNames(activeClaimHolders(visible))),
+      load.timed("asesoras", resolveAgentNames([...activeClaimHolders(visible), ...callbackHolders(visible)])),
     ]);
 
     // Un catálogo distinto cambiaría el producto de leads que no cambiaron: la cola entera.

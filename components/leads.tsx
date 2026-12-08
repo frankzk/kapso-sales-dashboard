@@ -142,7 +142,7 @@ import { VentaTelefonica } from "@/components/venta-telefonica";
 import type { LeadDrawerProps, LeadDrawerUpdate } from "@/components/leads-drawer";
 import { reportClientPerformanceMetric, reportLeadsBoardData } from "@/lib/client-performance";
 import { unpackRows, type PackedRows } from "@/lib/packed-rows";
-import { ANURA_MISSED_CALL_BADGE, showsMissedCallBadge } from "@/lib/anura/inbound-lead";
+import { callbackBadge } from "@/lib/lead-callback";
 
 const LeadsInsightsPanel = dynamic(
   () => import("@/components/leads-insights").then((module) => module.LeadsInsightsPanel),
@@ -268,8 +268,10 @@ function fmtDateShort(value: string | null | undefined): string {
 
 // Las vistas que no son la cola (DESIGN.md › Leads): chips con su contador en
 // la primera fila, siempre a la vista.
-const REVIEW_VIEWS: { key: "seguimientos" | "ganados" | "perdidos"; label: string }[] = [
+const REVIEW_VIEWS: { key: "seguimientos" | "devolvieron" | "ganados" | "perdidos"; label: string }[] = [
   { key: "seguimientos", label: "Seguimientos" },
+  // Owner, 08-12-2026 (lib/lead-callback.ts): llamaron a la central en los últimos 7 días y nadie contestó.
+  { key: "devolvieron", label: "Devolvieron la llamada" },
   { key: "ganados", label: "Ganados" },
   { key: "perdidos", label: "Perdidos" },
 ];
@@ -279,6 +281,7 @@ const VIEW_TITLE: Record<LeadView, string> = {
   handoff: "Atender ahora",
   yape: "Yape / Shalom",
   seguimientos: "Seguimientos",
+  devolvieron: "Devolvieron la llamada",
   ganados: "Ganados",
   perdidos: "Perdidos",
 };
@@ -2555,12 +2558,24 @@ export function LeadsBoard({
                     </Badge>
                   )}
                   {mine && <Badge tone="brand">Tu siguiente</Badge>}
-                  {/* Llamó a la central y nadie contestó (owner, 02-12-2026, lib/anura/inbound-lead.ts). */}
-                  {showsMissedCallBadge(lead, now) && (
-                    <Badge tone="crit" title={lead.handoff_context ?? "Llamó a la central de Anura y nadie contestó"}>
-                      {ANURA_MISSED_CALL_BADGE}
-                    </Badge>
-                  )}
+                  {/* Llamó a la central y nadie contestó (owner, 02-12-2026, lib/anura/inbound-lead.ts): a quien la
+                      llamó, «Te devolvió la llamada»; a las demás, a quién (08-12-2026, lib/lead-callback.ts). */}
+                  {(() => {
+                    const cb = callbackBadge(lead, {
+                      nowMs: now,
+                      currentUserId,
+                      names: agentNames ?? {},
+                      inView: view === "devolvieron",
+                      context: lead.handoff_context,
+                    });
+                    if (!cb) return null;
+                    return (
+                      <Badge tone={cb.pending ? "crit" : "neutral"} title={cb.title}>
+                        <IconPhone aria-hidden className="size-3 shrink-0" />
+                        {cb.label}
+                      </Badge>
+                    );
+                  })()}
                   {locked && (
                     <Badge tone="info" title={lockedBy ? `${lockedBy} está atendiendo este lead` : "Tomado por otra vendedora"}>
                       <IconLock className="mr-1 size-3" aria-hidden />

@@ -85,6 +85,28 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 08-12-2026 · Leads: «Devolvieron la llamada», aviso a la asesora y etiqueta en Kapso (0372, MOM §8.7)
+
+**Migración 0372_lead_callbacks: ya aplicada en producción (08-12-2026), antes de publicar el código** (la lista de Leads la lee; rellenó 24 leads: Kenku 20, Aurela 4, todos con asesora). Columnas nuevas en
+`leads`: `callback_at`, `callback_user_id` (→ `auth.users`, `on delete set null`) y `callback_count` (0 por defecto), el
+índice parcial `leads_callback_idx` y el relleno desde las notas «Llamada perdida…» de los últimos 30 días.
+
+- Llamada perdida de Anura: el lead guarda cuándo devolvió la llamada, cuántas veces y a quién buscaba (la última
+  asesora que la llamó con Anura; si no, la última llamada de su historial).
+- Leads: chip «Devolvieron la llamada» (7 días, sin reparto); la chapa dice «Te devolvió la llamada» a esa asesora y
+  «Devolvió la llamada a {nombre}» a las demás.
+- Aviso flotante a esa asesora en la pila de «Tu cliente respondió» (2 h, mientras siga en «Atender ahora»).
+- Kapso: después de responder a Anura, el contacto de WhatsApp gana la etiqueta `devolvio_llamada` (`metadata.tags`,
+  GET y PATCH al proxy de Meta de Kapso con la clave de la tienda). Best effort: si falla, nada se rompe.
+
+Verificar en producción:
+1. `select count(*) filter (where callback_at is not null) from leads;` da los leads del relleno.
+2. En Leads, el chip «Devolvieron la llamada» muestra esos leads y la chapa nombra a la asesora.
+3. Tras la próxima llamada perdida: la bitácora de Anura (`anura_webhook_events.detail`) dice «devolvió la llamada
+   (N con asesora)» y, si el lead tiene número de WhatsApp, «etiqueta Kapso en cola»; el registro de Vercel muestra
+   `[anura] etiqueta Kapso` con `ok`. Confirmar en el panel de Kapso que el contacto tiene `devolvio_llamada` y que
+   las campañas permiten filtrar por esa etiqueta.
+
 ### 07-12-2026 · Redes: ocultar quejas (con privado), copias y respuestas (0371, MOM §25.4)
 
 **Migración 0371_social_reply_moderation: ya aplicada en producción (07-12-2026).**
