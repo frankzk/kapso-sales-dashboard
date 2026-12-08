@@ -71,11 +71,19 @@ export interface CpaStoreInput {
   sales: { from: string; to: string };
   /** `cpaWindow(sales, último día completo)`. */
   window: { from: string; to: string } | null;
-  /** El gasto de Meta de esos días, por anuncio (o por cualquier corte), con su moneda. */
-  spend: readonly { currency: string | null; spend: number }[];
+  /** El gasto de Meta de esos días, por anuncio (o por cualquier corte), con su moneda. Con `adId`, el CPA por producto lo reparte (§17.8). */
+  spend: readonly { adId?: string | null; currency: string | null; spend: number }[];
 }
 
 export type StoreCpaState = "ok" | "sin_meta" | "sin_sync" | "sin_dias";
+
+/** Si la tienda entra al CPA: con Meta, con la última sincronización leída y con algún día completo. */
+export function cpaStoreState(input: Pick<CpaStoreInput, "sync" | "window">): StoreCpaState {
+  if (!input.sync) return "sin_meta";
+  if (input.sync.status === "error" || !input.sync.lastRunAt) return "sin_sync";
+  if (!input.window) return "sin_dias";
+  return "ok";
+}
 
 export interface StoreCpa {
   storeId: string;
@@ -132,9 +140,8 @@ export function periodCpa(inputs: readonly CpaStoreInput[], originRows: readonly
       cpa: null,
       partial: input.sync?.status === "partial",
     };
-    if (!input.sync) return { ...base, state: "sin_meta" as const };
-    if (input.sync.status === "error" || !input.sync.lastRunAt) return { ...base, state: "sin_sync" as const };
-    if (!input.window) return { ...base, state: "sin_dias" as const };
+    const state = cpaStoreState(input);
+    if (state !== "ok" || !input.window) return { ...base, state };
     const w = input.window;
     const byCurrency = new Map<string, number>();
     for (const row of input.spend) {

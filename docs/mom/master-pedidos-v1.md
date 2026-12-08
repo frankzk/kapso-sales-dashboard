@@ -2968,6 +2968,52 @@ nada instalado, y Kapta solo hace salidas.
     bitácora del aviso dice «sin lead con ese número». La entrante sigue sin
     ligarse a la fila de `anura_calls` (sin migración).
 
+  **«Devolvieron la llamada» (owner, 08-12-2026).** La chapa la veían todas
+  igual, sin saber a quién buscaba la clienta, y se iba en cuanto alguien
+  gestionaba el lead (owner: «cómo se hace para que el leads le salga a quien
+  llamó que esta persona está volviendo a llamar y que quede, digamos, en un
+  segmento»; a la propuesta de aviso a la asesora, segmento en Leads y
+  etiqueta en Kapso, «ambas»). Ahora, cuando la entrante es **perdida**
+  (lib/lead-callback.ts; migración 0372):
+  - El lead guarda **cuándo** devolvió la llamada (`callback_at`, la hora de
+    fin de la entrante), **cuántas veces** (`callback_count`) y **a quién
+    buscaba** (`callback_user_id`): la última asesora que la llamó desde
+    Kapta con Anura (`anura_calls` del lead, salientes, hasta esa hora); si
+    no hay, la última que registró una llamada en su historial
+    (`lead_calls`, `call`). Si tampoco, nadie. Se guarda aparte de «Atender
+    ahora»: si falla, lo de arriba queda igual. También en el lead que espera
+    su Yape (conserva su motivo, pero la devolución cuenta).
+  - **La fila lo dice según quién mira**: a esa asesora, «Te devolvió la
+    llamada»; a las demás, «Devolvió la llamada a Grace»; sin asesora,
+    «Devolvió la llamada». Con más de una, «(3 veces)». Roja mientras sigue
+    en «Atender ahora» (24 horas, la misma regla de antes); ya atendida, gris
+    y solo en la pestaña.
+  - **Pestaña «Devolvieron la llamada»** (chip junto a Seguimientos, Ganados
+    y Perdidos): los leads con `callback_at` en los últimos **7 días**, el más
+    reciente primero, **aunque ya se hayan atendido**. Es un segmento para
+    mirar: el reparto por bloques no lo recorta. Su contador se cuenta aparte
+    del RPC de la cola (`countCallbacks`).
+  - **Aviso flotante a esa asesora** en cualquier pantalla de Kapta, en la
+    misma pila y la misma vuelta de 15 s que «Tu cliente respondió»
+    (`listAdvisorAlerts`): «Te devolvió la llamada · {nombre} llamó a la
+    central hace 4 min y nadie contestó», con «Abrir lead» (abre el lead en
+    «Atender ahora») y «Más tarde». Suena una vez. Sale mientras el lead sigue
+    en «Atender ahora» por la llamada perdida y la llamada es de las últimas
+    **2 horas**.
+  - **Etiqueta en Kapso**: si el lead tiene el número de WhatsApp de la
+    tienda (`wa_phone_number_id`), después de responder a Anura Kapta lee el
+    contacto de la clienta en Kapso y le agrega la etiqueta
+    **`devolvio_llamada`** en `metadata.tags`, sin borrar las que tenía ni el
+    resto de sus datos (si ya la tiene, no escribe). Con la clave de Kapso de
+    la tienda; sin clave, se salta. Sin reintentos y con tope de 4 s por
+    pedido: si Kapso falla, el lead ya quedó marcado y Anura recibe 200. Lo
+    que pasó queda en el registro del servidor, sin el número. Sirve para
+    armar campañas en Kapso con esa etiqueta (siempre dentro de las reglas de
+    Meta: plantillas aprobadas a quienes aceptaron recibirlas).
+  - La migración rellena lo que ya estaba en el historial (las notas
+    «Llamada perdida…» de los últimos 30 días): cuántas, la última y a quién.
+    No cambia ningún otro dato.
+
   Cada aviso queda en una bitácora (`anura_webhook_events`): aplicado,
   repetido, ignorado o error, con los teléfonos enmascarados. Guarda 30 días y
   la ve solo quien administra, en Ajustes.
@@ -17230,6 +17276,76 @@ tienen un problema. Solo lectura; no se guarda.
 
 Pruebas: `test/periodo-cpa.test.ts` y `test/meta-marketing.test.ts`.
 
+### 17.8 CPA por producto: qué escalar (owner, 07-12-2026)
+
+El owner preguntó «¿cómo sacamos CPA por producto? ¿debo asignar manualmente
+campaña con cada producto? para saber qué escalar», y dio su regla: «no tomo la
+decisión en base al margen, sino en base a la división entre el CPA / Ticket
+promedio: si está debajo de 16 % escalo, si no mantengo o si es muy alto,
+reduzco». «Muy alto» es mayor a 19 % (owner, 07-12-2026).
+
+**Dónde se ve.** En el Consolidado y en la página de cada tienda, grupo «Por
+canal y origen», la celda «CPA por producto» («N para escalar»). Su panel tiene
+dos partes: «Por producto» (la tabla para decidir) y «Producto de cada
+campaña» (confirmar a qué producto va cada campaña).
+
+**El producto de cada gasto.** El gasto de Meta viene por anuncio
+(`meta_ad_insights_daily`). Cada anuncio toma su producto así, en este orden:
+
+1. El puesto en el propio ANUNCIO (`meta_ads.promoted_*`, «Anuncios de Meta»).
+   Manda siempre: es la excepción dentro de una campaña (p. ej. el conjunto
+   «b12» dentro de «CBO R-alpha»).
+2. El que una persona CONFIRMÓ para su CAMPAÑA (`meta_campaign_products`,
+   migración 0370; quién y cuándo). Solo reparte el gasto; no etiqueta leads
+   (eso sigue en `ad_product_declarations`).
+3. Ninguno: ese gasto queda en «Sin producto», con su monto. No se reparte.
+
+**La sugerencia.** Kapta mira los pedidos atribuidos a cada campaña en el
+periodo (los de sus leads y los web por su `utm`, sin cancelados): con 10 o más
+y el mismo producto en el 80 % o más, lo sugiere. La sugerencia NO cuenta hasta
+que alguien la confirma (uno por uno o «Confirmar las N sugeridas»). Sin
+sugerencia, se elige el producto de una lista de los vendidos. Cambiar o quitar
+se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
+`leads.map_ads`; quien no lo tiene ve la tabla sin los botones.
+
+**Cómo se calcula** (`lib/producto-cpa.ts`):
+
+- **Días, moneda y tiendas:** los mismos del CPA del periodo (§17.7): solo los
+  días con el gasto completo, el día local de la tienda, los dólares a soles a
+  3.75, y solo las tiendas cuyo CPA del periodo se muestra.
+- **Pedidos del producto:** TODOS los de la tienda en esos días que lo llevan,
+  sin cancelados (la misma base que el CPA del periodo). Un producto son las
+  líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1).
+- **Un regalo no cuenta.** Una línea con precio 0 en un pedido que sí vale algo
+  no hace que el pedido «lleve» ese producto, ni para sus pedidos ni para
+  sugerir el de una campaña. Una línea sin precio sí cuenta (no se sabe que sea
+  regalo); un pedido entero en 0 cuenta para todos sus productos.
+- **Ventas del producto:** el neto del pedido (total − reembolsado) repartido
+  por el valor de sus líneas.
+- **Ticket** = ventas ÷ pedidos. **CPA** = gasto ÷ pedidos. **CPA ÷ ticket** =
+  gasto ÷ ventas del producto.
+- **Decisión:** CPA ÷ ticket debajo del 16 %, «Escalar»; mayor a 19 %,
+  «Reducir»; del 16 % al 19 % (los dos incluidos), «Mantener». Sin ventas, no
+  hay decisión. La celda dice cuántos productos van a cada una.
+- **CPA atribuido** (solo de referencia): gasto ÷ los pedidos que llegaron por
+  esos anuncios y llevan el producto. Sale más alto: no ve la venta que el
+  anuncio empujó por otro lado.
+
+**Gasto sin confirmar que parece de un producto.** Si una campaña sin confirmar
+tiene 5 o más pedidos atribuidos y el 80 % o más llevan un producto que ya
+tiene fila, la fila lo avisa («+ S/ 592 de 1 campaña sin confirmar que parece
+suya»): su CPA puede quedarse corto. Y la decisión solo se da si ese gasto no
+la puede cambiar: más gasto solo sube el CPA ÷ ticket, así que «Reducir» se da
+igual; «Escalar» y «Mantener», solo si sumándole ese gasto la decisión sigue
+siendo la misma. Si no, dice «Confirma sus campañas» en vez de decidir.
+
+**Sin la 0370** el panel lo avisa y calcula solo con el producto puesto en cada
+anuncio; no se puede confirmar. Si las ventas del periodo no se pudieron leer
+enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
+
+Pruebas: `test/producto-cpa.test.ts` (y `test/consolidado-origen.test.ts` para
+el lugar de la celda).
+
 ## 18. Implementación incremental
 
 ### Fase 1 — Fundaciones
@@ -18867,7 +18983,10 @@ sobre la de Meta; Kenku se conectó primero. Se construye por fases: **1)**
 recibir, guardar y responder; **2)** reparto (reserva de 10 minutos como Leads)
 y «Pasar a WhatsApp»; **3)** respuestas automáticas. Hasta el 28-11-2026 los
 comentarios negativos quedaban visibles; desde ese día (fase 5, opción B del
-owner) **Kapta oculta solo los insultos y el spam; las quejas nunca**.
+owner) Kapta ocultaba solo los insultos y el spam. **Desde el 07-12-2026 Kapta
+oculta los insultos, el spam y las quejas**, también en las respuestas dentro
+de un comentario y las copias de una misma persona; a la queja se le escribe
+solo por privado.
 
 **Fase 1: recibir, guardar y responder.**
 
@@ -18891,7 +19010,12 @@ owner) **Kapta oculta solo los insultos y el spam; las quejas nunca**.
   responder y cuánto espera la más antigua; en cada fila, lo que lleva
   esperando (en tono de atención desde 1 hora) y, en un mensaje directo, «Más
   de 24 h» o «Sin ventana». El hilo abierto muestra el post o anuncio del
-  comentario, los mensajes (quién respondió: la asesora, «Respuesta
+  comentario con «Ver en Facebook / Instagram» (`socialPostUrl`): el
+  `permalink` que manda Zernio y, si no lo manda (un anuncio, una publicación
+  oscura: el 07-12-2026 faltaba en 594 de 701 comentarios de Facebook), en
+  Facebook se arma desde el id del post, `{página}_{post}` →
+  `facebook.com/{página}/posts/{post}` (owner, 07-12-2026: «¿cómo consigo el
+  link a la publicación?»); en Instagram el id no lleva a un enlace. Luego, los mensajes (quién respondió: la asesora, «Respuesta
   automática» o «Desde Meta») y la respuesta: Ctrl + Enter envía, y
   «Marcar resuelta» pasa a la siguiente de la lista. Se refresca cada 20
   segundos.
@@ -19042,18 +19166,52 @@ ocultar comentarios negativos en los posts?», opción B: automático; «intente
 en las publicaciones oscuras; 0358).**
 
 - **Qué se oculta solo.** Con las respuestas automáticas encendidas, la IA
-  clasifica cada comentario principal (`moderacion`): **insulto** (groserías o
-  ataques a la tienda, a una persona o a un grupo) y **spam** (publicidad ajena,
-  enlaces o números de terceros, estafas, cadenas) se **ocultan** en la red y no
-  se responden; una **queja**, aunque sea dura, **nunca** se oculta: se responde
-  (disculpa y WhatsApp). Ante la duda entre queja e insulto, es queja.
+  clasifica cada comentario (`moderacion`): **insulto** (groserías o ataques a
+  la tienda, a una persona o a un grupo) y **spam** (publicidad ajena, enlaces o
+  números de terceros, estafas de terceros, cadenas) se **ocultan** en la red y
+  no se responden. Hasta el 07-12-2026 una **queja** nunca se ocultaba: se
+  respondía en público y por privado.
+- **Quejas, copias y respuestas (owner, 07-12-2026).** En un anuncio de Kenku
+  con 62 comentarios solo 2 estaban ocultos: una persona pegó **34 veces** el
+  mismo aviso («me llegó cápsulas negras… polvo… estafadores») como respuesta a
+  otros clientes, y las quejas («es estafa», «es mentira», «no sirve») seguían
+  visibles. El owner eligió:
+  - **Queja** (reclama, acusa a la tienda de estafa, mentira o engaño, dice que
+    no sirve o que le llegó mal, o advierte a otros; acusar a la tienda NO es
+    spam): **se oculta** y se le escribe **solo por privado** (disculpa y
+    WhatsApp, `hideRootAndMaybePrivate`), si el privado aún se puede (uno solo,
+    7 días); nunca en público. Ante la duda entre queja e insulto, es queja.
+  - **Las respuestas dentro de un comentario también se revisan**
+    (`moderateIncomingReply`): insulto, spam o queja se ocultan **sin
+    responder** (el privado es del comentario principal). En «Responder
+    pendientes con IA», si lo último de la clienta es una respuesta, se oculta
+    esa respuesta y no el comentario principal.
+  - **Copias** (`lib/social-moderation.ts`): **casi el mismo texto 3 veces o
+    más de la misma persona en 7 días** (mismas palabras en un 75 % del texto
+    más corto, 6 palabras o más; las copias solo cambian el nombre de a quién
+    responden) se ocultan **todas**, motivo «Repetido», aunque sea una queja. Las
+    ya ocultas cuentan para llegar a 3.
+  - **«Revisar comentarios anteriores»** (Respuestas automáticas, permiso
+    «Tiendas»): la regla nueva sobre lo de los **últimos 30 días** de las tiendas
+    encendidas: copias, comentarios principales y respuestas sin clasificar,
+    20 por llamada a la IA. **Solo oculta**: no responde ni manda privados. Corta
+    a los 4 minutos y dice cuánto quedó («quedan N: aprieta otra vez»).
+  - **0371.** `social_messages.hidden_at`, `hidden_reason`, `hidden_by`,
+    `hide_error` (oculto en la red, principal o respuesta), `moderation` en el
+    mensaje y en el hilo (null = sin revisar) y
+    `social_threads.replies_hidden_at` (el chip «Ocultos» también muestra los
+    hilos con una respuesta oculta). Al ocultar respuestas, si lo último visible
+    lo dijo la tienda, el hilo sale de «Por responder» (`settleAfterHide`).
 - **Oculto** = solo lo ven quien lo escribió y los administradores de la página
   (Zernio `POST /v1/inbox/comments/{postId}/{commentId}/hide`; se deshace con
   `DELETE …/hide`). El hilo pasa a «Resueltas» con la chapa «Oculto · Insulto» o
   «Oculto · Spam» (`hidden_at`, `hidden_reason`, `hidden_by` null = la IA) y
   aparece el chip **«Ocultos»** para que una asesora los revise.
 - **A mano.** En cada comentario, «Ocultar» (pide confirmar) y «Mostrar»
-  (`setSocialCommentHidden`, `hidden_reason = a_mano`).
+  (`setSocialCommentHidden`, `hidden_reason = a_mano`). Desde el 07-12-2026,
+  también en cada respuesta de una clienta dentro del hilo
+  (`setSocialReplyHidden`): la respuesta oculta se ve en gris con su chapa
+  («Oculto · Queja», «Oculto · Repetido»…).
 - **Publicaciones oscuras de anuncios.** Zernio no documenta si se pueden
   ocultar; se intenta con la publicación del comentario. Si la red no lo acepta,
   el hilo queda abierto con «No se pudo ocultar» y el error (`hide_error`) para
@@ -19080,7 +19238,10 @@ avisos y plazos de Meta, puro), `lib/zernio-signature.ts`,
 `lib/social-inbox-store.ts`, `lib/social-send.ts` (el envío, manual o
 automático), `lib/social-auto.ts` y `lib/social-auto-server.ts`,
 `app/api/webhooks/zernio/route.ts`, `app/dashboard/leads/redes/` y
-`components/social-inbox.tsx`. Pruebas: `test/social-inbox.test.ts`.
+`components/social-inbox.tsx`, `lib/social-moderation.ts` y
+`lib/social-moderation-server.ts` (quejas, copias y respuestas). Pruebas:
+`test/social-inbox.test.ts`, `test/social-ai.test.ts` y
+`test/social-moderation.test.ts`.
 
 ## 26. Costo de producto (COGS)
 
@@ -22495,9 +22656,11 @@ la guía automática y Repro Lima se quedaban sin guía. Reglas:
 `X-GF-Event-Id` único en `gf_webhook_events`) solo dispara una relectura de `GET /v1/orders/{guía}`; se aplica el estado
 actual con las mismas guardas que Aliclik (precedencia, intento fallido, sello único de devolución, preparación y
 custodia monotónicas). El cron `gf-reconcile` (cada 20 min) relee las guías vivas y resuelve las intenciones huérfanas.
-Desde el 03-12-2026 las relee de a 4, empezando por las que llevan más tiempo sin cambiar, y deja de empezar lecturas
-nuevas a los 200 s: con 666 guías vivas, leerlas de a una pasaba sus 5 minutos y Vercel la cortaba en cada vuelta
-(lo que no alcanza va primero en la siguiente). No crea guías: eso es `gf-auto-guide`.
+Desde el 03-12-2026 empieza por las que llevan más tiempo sin cambiar y deja de empezar lecturas nuevas a los 200 s:
+con 666 guías vivas, leerlas todas pasaba sus 5 minutos y Vercel la cortaba en cada vuelta (lo que no alcanza va primero
+en la siguiente). Las relee **de a una** (07-12-2026): de a 4, con 840 guías vivas, llenaba la base de GF en cada pasada
+(:00, :20, :40) y las pantallas de GF respondían «La base está ocupada»; de a una lee lo mismo por pasada (~150) sin
+atorar a GF. No crea guías: eso es `gf-auto-guide`.
 
 | GF | Salida en Kapta |
 | --- | --- |

@@ -45,7 +45,7 @@ describe("Por llamar incluye reintentos sin borrar la gestión", () => {
   it("confirmed call removes retry from queue counts without changing historical rows",()=>{
     const before=retry as LeadRow;
     expect(leadMembership(before).sin_llamar).toBe(1);
-    const counts={por_llamar:1,handoff:0,yape:0,seguimientos:0,ganados:0,perdidos:0,sin_llamar:1};
+    const counts={por_llamar:1,handoff:0,yape:0,seguimientos:0,devolvieron:0,ganados:0,perdidos:0,sin_llamar:1};
     expect(patchLeadCounts(counts,before,{call_queue_ready:false,call_attempt_count:2}).sin_llamar).toBe(0);
     expect(before.status).toBe("no_responde");
   });

@@ -37358,3 +37358,179 @@ grant execute on function public.lead_routing_scope(uuid,uuid[],uuid) to service
 alter function public.lead_routing_scope(uuid, uuid[], uuid) set work_mem = '32MB';
 comment on function public.lead_routing_scope(uuid,uuid[],uuid) is
   'Alcance del reparto de Leads por bloques (MOM «Bloques por asesora»; 0295, 0299, 0312). Desde la 0322 la reserva por cita se suelta 2 h después de la cita o cuando la clienta vuelve a escribir; desde la 0351 ese mensaje la devuelve 10 minutos a quien agendó; desde la 0359 coordinación puede reasignar la cita o soltarla; desde la 0369 los conteos de Por llamar y Sin llamar no cuentan a los leads callados hace más de 96 días.';
+
+-- ---- 0370 ----
+-- ============================================================================
+-- 0370_meta_campaign_products.sql — Qué producto vende cada campaña de Meta,
+-- confirmado por una persona, para el «CPA por producto» (MOM §17.8).
+--
+-- POR QUÉ. El owner (06-12-2026): «¿cómo sacamos CPA por producto? ¿debo
+-- asignar manualmente campaña con cada producto? para saber qué escalar». El
+-- gasto de Meta viene por anuncio y campaña, nunca por producto. Para repartirlo
+-- hay que saber qué producto vende cada campaña. Asignarlo a mano, anuncio por
+-- anuncio, no escala: Kenku Perú tiene decenas de campañas vivas.
+--
+-- CÓMO. Kapta SUGIERE el producto de la campaña a partir de sus propios
+-- pedidos atribuidos (los de sus leads y los de la web con su `utm_id`): si
+-- casi todos llevan el mismo producto, ese es. La sugerencia NO cuenta hasta
+-- que una persona la confirma (un clic). Esta tabla guarda solo lo confirmado.
+-- Es la misma regla del MOM para los anuncios: el producto no se deduce del
+-- nombre ni se da por bueno sin firma.
+--
+-- QUÉ NO ES. No etiqueta leads: el producto de un lead sigue saliendo de
+-- `ad_product_declarations` (0142). Esta tabla solo sirve para repartir el
+-- gasto de Meta entre productos. Un anuncio con su propio producto
+-- (`meta_ads.promoted_*`, 0071/0163) manda sobre la campaña: así se cubre el
+-- conjunto «b12» dentro de la campaña «CBO R-alpha».
+--
+-- `product_name` + `skus` es la misma forma que `meta_ads.promoted_*`: el
+-- nombre como se vende y, si se conocen, sus SKU. Una fila por campaña y
+-- tienda; cambiar de producto sobrescribe (queda quién y cuándo).
+--
+-- Solo crea la tabla: no toca pedidos, anuncios ni gasto. Se puede correr dos
+-- veces.
+-- ============================================================================
+
+create table if not exists meta_campaign_products (
+  store_id      uuid not null references stores(id) on delete cascade,
+  campaign_id   text not null,
+  product_name  text not null,
+  skus          text[] not null default '{}',
+  confirmed_by  uuid references auth.users(id) on delete set null,
+  confirmed_at  timestamptz not null default now(),
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  primary key (store_id, campaign_id),
+  check (length(trim(campaign_id)) > 0),
+  check (length(trim(product_name)) > 0)
+);
+
+comment on table meta_campaign_products is
+  'Producto que vende cada campana de Meta, confirmado por una persona. Solo reparte el gasto en el CPA por producto (MOM 17.8); no etiqueta leads.';
+comment on column meta_campaign_products.skus is
+  'SKU del producto en mayusculas, si se conocen. Vacio = se reconoce por el nombre.';
+
+drop trigger if exists meta_campaign_products_touch on meta_campaign_products;
+create trigger meta_campaign_products_touch before update on meta_campaign_products
+  for each row execute function public.touch_updated_at();
+
+alter table meta_campaign_products enable row level security;
+
+drop policy if exists meta_campaign_products_select on meta_campaign_products;
+create policy meta_campaign_products_select on meta_campaign_products
+  for select to authenticated using (store_id in (select auth_store_ids()));
+
+drop policy if exists meta_campaign_products_write on meta_campaign_products;
+create policy meta_campaign_products_write on meta_campaign_products
+  for all to authenticated
+  using (store_id in (select id from stores where org_id in (select auth_admin_org_ids())))
+  with check (store_id in (select id from stores where org_id in (select auth_admin_org_ids())));
+
+-- ---- 0371 ----
+-- ============================================================================
+-- 0371_social_reply_moderation.sql — ocultar quejas, copias y respuestas en
+-- Leads → Redes (owner, 07-12-2026; MOM §25.4 fase 5).
+--
+-- POR QUÉ. En un anuncio de Kenku con 62 comentarios solo 2 estaban ocultos:
+-- (1) una persona pegó 34 veces el mismo aviso («me llegó cápsulas negras…
+-- estafadores») como RESPUESTA a otros clientes, y las respuestas nunca se
+-- revisaban; (2) las quejas («es estafa», «es mentira») no se ocultaban por la
+-- regla del 28-11. El owner eligió: las respuestas también se revisan; casi el
+-- mismo texto 3 veces o más de la misma persona se oculta todo («repetido»);
+-- una queja se oculta y se le escribe solo por privado.
+--
+--   * social_messages.hidden_at / hidden_reason / hidden_by / hide_error: el
+--     comentario (principal o respuesta) oculto en la red. Para el principal
+--     se llenan junto con los de social_threads.
+--   * social_messages.moderation y social_threads.moderation: cómo lo
+--     clasificó la IA («ok», «queja», «insulto», «spam»); null = sin revisar.
+--     «Revisar comentarios anteriores» solo pasa por los null.
+--   * social_threads.replies_hidden_at: la última vez que se ocultó una
+--     respuesta del hilo (el chip «Ocultos» también lo muestra).
+--   * Índice para buscar las copias de una persona en su tienda.
+--
+-- Columnas nuevas y nulas: no cambia datos. Correrla otra vez no cambia nada.
+-- ============================================================================
+
+alter table social_messages add column if not exists hidden_at     timestamptz;
+alter table social_messages add column if not exists hidden_reason text;
+alter table social_messages add column if not exists hidden_by     uuid references auth.users(id) on delete set null;
+alter table social_messages add column if not exists hide_error    text;
+alter table social_messages add column if not exists moderation    text;
+
+alter table social_threads add column if not exists moderation        text;
+alter table social_threads add column if not exists replies_hidden_at timestamptz;
+
+create index if not exists social_messages_author_comments_idx
+  on social_messages (store_id, author_id, occurred_at desc)
+  where direction = 'in' and channel = 'comment_public' and author_id is not null;
+
+-- ---- 0372 ----
+-- ============================================================================
+-- 0372_lead_callbacks.sql — «Devolvieron la llamada» en Leads (owner,
+-- 08-12-2026; MOM «Las llamadas que entran, en la ficha del lead»).
+--
+-- POR QUÉ. Cuando una clienta devuelve la llamada a la central y nadie
+-- contesta, el lead ya sube a «Atender ahora» con «Te devolvió la llamada»
+-- (0361). Pero la chapa la veían todas igual, sin saber a quién buscaba la
+-- clienta, y desaparecía en cuanto alguien gestionaba el lead. El owner pidió
+-- («ambas»): que la asesora que la llamó lo vea como suyo, que las demás sepan
+-- de quién es, y un segmento para ver a quienes devolvieron la llamada aunque
+-- ya se hayan atendido.
+--
+--   * leads.callback_at: la última vez que la clienta devolvió la llamada y
+--     nadie contestó. No se borra al atenderla: la pestaña «Devolvieron la
+--     llamada» muestra los últimos 7 días.
+--   * leads.callback_user_id: la asesora a la que devolvía la llamada (la
+--     última que la llamó desde Kapta con Anura antes de ese momento; si no,
+--     la última que registró una llamada en su historial). Null = no se sabe.
+--   * leads.callback_count: cuántas veces devolvió la llamada.
+--   * Índice para la pestaña (por tienda, la más reciente primero).
+--
+-- Columnas nuevas: no cambia ningún dato existente. El relleno solo llena las
+-- columnas nuevas con lo que ya está en el historial (las notas «Llamada
+-- perdida…» de los últimos 30 días). Correrla otra vez da lo mismo.
+-- ============================================================================
+
+alter table leads add column if not exists callback_at      timestamptz;
+alter table leads add column if not exists callback_user_id uuid references auth.users(id) on delete set null;
+alter table leads add column if not exists callback_count   integer not null default 0;
+
+create index if not exists leads_callback_idx
+  on leads (store_id, callback_at desc)
+  where callback_at is not null;
+
+-- Relleno: lo que ya quedó en el historial desde que Kapta registra las
+-- entrantes de Anura (02-12-2026).
+with missed as (
+  select lead_id, count(*)::int as n, max(occurred_at) as last_at
+  from lead_calls
+  where kind = 'system'
+    and note like 'Llamada perdida:%'
+    and occurred_at >= now() - interval '30 days'
+  group by lead_id
+),
+who as (
+  select
+    m.lead_id,
+    m.n,
+    m.last_at,
+    coalesce(
+      (select a.user_id from anura_calls a
+        where a.lead_id = m.lead_id and a.direction = 'out' and a.user_id is not null
+          and a.requested_at <= m.last_at
+        order by a.requested_at desc limit 1),
+      (select c.vendedora from lead_calls c
+        where c.lead_id = m.lead_id and c.kind = 'call' and c.vendedora is not null
+          and c.occurred_at <= m.last_at
+        order by c.occurred_at desc limit 1)
+    ) as user_id
+  from missed m
+)
+update leads l
+set callback_at      = w.last_at,
+    callback_count   = w.n,
+    callback_user_id = w.user_id
+from who w
+where l.id = w.lead_id
+  and (l.callback_at is null or l.callback_at < w.last_at);

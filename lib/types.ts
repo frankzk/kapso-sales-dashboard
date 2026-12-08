@@ -264,6 +264,12 @@ export interface LeadRow {
   handoff_reason: string | null;
   handoff_context: string | null;
   handoff_at: string | null;
+  /** 0372: la última vez que devolvió la llamada y nadie contestó (lib/lead-callback.ts). */
+  callback_at?: string | null;
+  /** 0372: la asesora a la que devolvía la llamada (la última que la llamó). */
+  callback_user_id?: string | null;
+  /** 0372: cuántas veces devolvió la llamada. */
+  callback_count?: number | null;
   category: string; // won | hot | open | lost
   status: string;
   needs_attention: boolean;

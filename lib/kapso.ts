@@ -18,6 +18,7 @@ import { normalizePhone } from "@/lib/phone";
 import { leadProductHandle } from "@/lib/leads";
 import { mentionsKnownPlace } from "@/lib/lead-coverage";
 import { parseWebLocation, type WebLocation } from "@/lib/web-location";
+import { withContactTag } from "@/lib/lead-callback";
 
 export interface KapsoClientOpts {
   apiKey: string;
@@ -283,6 +284,61 @@ async function postWhatsappMessage(
   }
   const id = json?.messages?.[0]?.id;
   return { ok: true, id: typeof id === "string" ? id : null };
+}
+
+export type KapsoContactTagResult =
+  | { ok: true; changed: boolean }
+  | { ok: false; error: string; status?: number };
+
+/** Tope de cada pedido a Kapso al etiquetar un contacto: corre después de responder a Anura, pero no debe colgarse. */
+export const KAPSO_CONTACT_TAG_TIMEOUT_MS = 4_000;
+
+/**
+ * Agrega una etiqueta al contacto de WhatsApp en Kapso (`metadata.tags`), sin borrar las que ya tiene ni el resto
+ * de sus metadatos: lee el contacto (`GET {origin}/meta/whatsapp/v24.0/{phoneNumberId}/contacts/{waId}`) y, si le
+ * falta, lo escribe con la lista unida (`PATCH` al mismo camino). `waId` = el número con código de país (51…).
+ * Nunca lanza; sin reintentos (lo llama un aviso de Anura, best effort). Owner, 08-12-2026: «Devolvieron la llamada».
+ */
+export async function addKapsoContactTag(
+  opts: KapsoClientOpts,
+  phoneNumberId: string,
+  waId: string,
+  tag: string,
+  timeoutMs = KAPSO_CONTACT_TAG_TIMEOUT_MS,
+): Promise<KapsoContactTagResult> {
+  const digits = waId.replace(/\D/g, "");
+  if (!digits || !phoneNumberId) return { ok: false, error: "sin número" };
+  const origin = new URL(baseFor(opts)).origin;
+  const url = `${origin}/meta/whatsapp/v24.0/${encodeURIComponent(phoneNumberId)}/contacts/${encodeURIComponent(digits)}`;
+  const doFetch = opts.fetchImpl ?? fetch;
+  const headers = { "X-API-Key": opts.apiKey, Accept: "application/json" };
+  const call = async (init: RequestInit): Promise<{ res: Response | null; json: any; error?: string }> => {
+    try {
+      const res = await doFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      const raw = typeof res.text === "function" ? await res.text().catch(() => "") : "";
+      let json: any = null;
+      try {
+        json = raw ? JSON.parse(raw) : null;
+      } catch {
+        json = null;
+      }
+      return { res, json };
+    } catch (e: any) {
+      return { res: null, json: null, error: e?.name === "TimeoutError" ? "Kapso no respondió a tiempo" : e?.message ?? "error de red" };
+    }
+  };
+
+  const got = await call({ method: "GET", headers });
+  if (!got.res) return { ok: false, error: got.error ?? "error de red" };
+  if (!got.res.ok) return { ok: false, status: got.res.status, error: kapsoSendFailure(got.json).message ?? `HTTP ${got.res.status}` };
+  const contact = got.json?.data && typeof got.json.data === "object" ? got.json.data : got.json;
+  const { changed, metadata } = withContactTag(contact?.metadata, tag);
+  if (!changed) return { ok: true, changed: false };
+
+  const put = await call({ method: "PATCH", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ metadata }) });
+  if (!put.res) return { ok: false, error: put.error ?? "error de red" };
+  if (!put.res.ok) return { ok: false, status: put.res.status, error: kapsoSendFailure(put.json).message ?? `HTTP ${put.res.status}` };
+  return { ok: true, changed: true };
 }
 
 /**

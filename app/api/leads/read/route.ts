@@ -39,7 +39,7 @@ const schemas = {
     catalogs: z.record(uuid, z.string().max(40)).refine((value) => Object.keys(value).length <= 100),
   }).strict()]),
   searchLeads: z.tuple([scope, z.string().max(200)]),
-  loadLeadsForAudience: z.tuple([scope, z.enum(["por_llamar", "handoff", "yape", "seguimientos", "ganados", "perdidos"])]),
+  loadLeadsForAudience: z.tuple([scope, z.enum(["por_llamar", "handoff", "yape", "seguimientos", "devolvieron", "ganados", "perdidos"])]),
   listLeadTemplates: lead,
   listQuickReplies: lead,
   loadLeadConversation: z.tuple([uuid, z.string().max(200).nullish(), z.boolean().optional(), z.boolean().optional()]),

@@ -12,11 +12,14 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 const NOTES_PER_RUN = 120;
 // Desde el 03-12-2026 (666 guías GF vivas) la pasada leía las guías de a una y se pasaba de sus 5 minutos en cada
-// vuelta: Vercel la cortaba y el paso 4 no llegaba a correr. Ahora lee de a `GF_CONCURRENCY` (una carga suave para la
-// API de GF: 4 lecturas a la vez cada 20 minutos), empieza por las guías que llevan más tiempo sin cambiar, y deja de
-// empezar lecturas nuevas pasado `STATES_BUDGET_MS`: lo que no alcance va primero en la siguiente pasada. Los
-// webhooks de GF siguen siendo la vía principal; esto es la red de seguridad.
-const GF_CONCURRENCY = 4;
+// vuelta: Vercel la cortaba y el paso 4 no llegaba a correr. Desde entonces empieza por las guías que llevan más tiempo
+// sin cambiar y deja de empezar lecturas nuevas pasado `STATES_BUDGET_MS`: lo que no alcance va primero en la siguiente
+// pasada. Los webhooks de GF siguen siendo la vía principal; esto es la red de seguridad.
+// De a UNA otra vez desde el 07-12-2026: con 840 guías vivas, 4 lecturas a la vez durante los 200 s llenaban la base de
+// GF en cada pasada (:00, :20, :40). Cada lectura subía de ~1,2 s a ~6 s y las pantallas de GF (cotejo, escaneo, Reparto,
+// Finanzas) respondían «La base está ocupada» (503) tras 5 s de espera: 29 de los 35 de ese día cayeron en esos minutos.
+// De a una se leen tantas guías por pasada como de a 4 (~150; GF ya no se atora) y la carga para GF es una lectura a la vez.
+const GF_CONCURRENCY = 1;
 const STATES_BUDGET_MS = 200_000;
 const LIVE_GUIDES_PER_RUN = 1000;
 
@@ -24,7 +27,7 @@ const LIVE_GUIDES_PER_RUN = 1000;
 //  1. HUÉRFANOS: intenciones 'pending' (timeout al crear). Se busca la guía por external_id; si existe se vincula
 //     reintentando la creación con la MISMA Idempotency-Key (GF devuelve la misma guía). Si GF no la tiene, se marca
 //     fallida para que se pueda volver a crear.
-//  2. ESTADOS: relee las guías GF vivas y aplica el estado actual, por si se perdió un webhook (de a 4, las que llevan
+//  2. ESTADOS: relee las guías GF vivas y aplica el estado actual, por si se perdió un webhook (de a una, las que llevan
 //     más tiempo sin cambiar primero, con tope de tiempo; ver `STATES_BUDGET_MS`).
 //  3. NOTAS: con la misma lectura, si la nota del pedido ya no es la que tiene GF, se la manda (owner, 20-11-2026: la nota
 //     sale en el rótulo de GF y a veces se escribe después de la guía automática).

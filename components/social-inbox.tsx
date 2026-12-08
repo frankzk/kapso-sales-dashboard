@@ -18,6 +18,8 @@ import {
   suggestSocialReply,
   answerSocialThreadWithAi,
   setSocialCommentHidden,
+  setSocialReplyHidden,
+  reviewRecentSocialComments,
   answerPendingSocialWithAi,
   syncZernioInbox,
   type SocialAutoSettingsView,
@@ -28,7 +30,7 @@ import { Switch } from "@/components/settings-ui";
 import { IconAlert, IconArrowLeft, IconArrowUpRight, IconBot, IconChat, IconCheck, IconClock, IconImage, IconLock, IconRepeat, IconSearch, IconUndo, IconWhatsApp } from "@/components/icons";
 import { cn } from "@/components/ui";
 import { chatbyDayLabel, chatbyLimaDay, chatbyLimaTime } from "@/lib/chatby-conversation";
-import { dmReplyMode, privateReplyAllowed, socialKindLabel, socialPlatformLabel } from "@/lib/social-inbox";
+import { dmReplyMode, privateReplyAllowed, socialKindLabel, socialPlatformLabel, socialPostUrl } from "@/lib/social-inbox";
 import { hiddenReasonLabel, isMetaSystemNotice } from "@/lib/social-ai";
 
 export interface SocialThreadView {
@@ -37,6 +39,12 @@ export interface SocialThreadView {
   account_id: string;
   platform: string;
   kind: "dm" | "comment";
+  /** Facebook: `{página}_{post}`; arma el enlace cuando Zernio no manda el `permalink`. */
+  post_id?: string | null;
+  /** El id del comentario principal: un mensaje con otro id es una respuesta dentro del hilo. */
+  external_id?: string | null;
+  /** La última vez que se ocultó una respuesta del hilo (0371): también sale en «Ocultos». */
+  replies_hidden_at?: string | null;
   post_text: string | null;
   post_permalink: string | null;
   post_image_url: string | null;
@@ -83,7 +91,7 @@ function isPending(t: SocialThreadView): boolean {
 
 function matchesStatus(t: SocialThreadView, status: StatusFilter): boolean {
   if (status === "todas") return true;
-  if (status === "ocultos") return Boolean(t.hidden_at);
+  if (status === "ocultos") return Boolean(t.hidden_at || t.replies_hidden_at);
   return status === "pendientes" ? isPending(t) : status === "cerrados" ? t.status === "cerrado" : t.status !== "cerrado";
 }
 
@@ -168,7 +176,7 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
     todos: threads.filter((t) => t.status !== "cerrado").length,
     cerrados: threads.filter((t) => t.status === "cerrado").length,
     todas: threads.length,
-    ocultos: threads.filter((t) => t.hidden_at).length,
+    ocultos: threads.filter((t) => t.hidden_at || t.replies_hidden_at).length,
   }), [threads]);
   // Cada fila de chips cuenta lo que quedaría con los otros filtros puestos.
   const facet = useMemo(() => {
@@ -207,7 +215,7 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
       const parts = [
         `${r.respondidas} respondidas`,
         r.fueraDeVentana ? `${r.fueraDeVentana} mensajes de más de 24 h quedan para las asesoras (Meta solo deja escribir a una persona: usa «Sugerir con IA» y envía)` : null,
-        r.ocultas ? `${r.ocultas} comentarios ocultados (insultos o spam)` : null,
+        r.ocultas ? `${r.ocultas} comentarios ocultados (insultos, spam o quejas; a la queja se le escribe por privado)` : null,
         r.omitidas ? `${r.omitidas} sin responder (solo emojis o etiquetas)` : null,
         r.tomadas ? `${r.tomadas} las está atendiendo una asesora` : null,
         r.fallidas ? `${r.fallidas} no se pudieron enviar` : null,
@@ -294,7 +302,7 @@ export function SocialInbox({ threads, accounts, stores, canManage, configured, 
         <ChoiceChip label="Resueltas" count={counts.cerrados} active={status === "cerrados"} onClick={() => setStatus("cerrados")} />
         <ChoiceChip label="Todas" count={counts.todas} active={status === "todas"} onClick={() => setStatus("todas")} title="Todas las conversaciones: abiertas y resueltas" />
         {counts.ocultos > 0 && (
-          <ChoiceChip label="Ocultos" count={counts.ocultos} active={status === "ocultos"} onClick={() => setStatus("ocultos")} title="Comentarios ocultados por la IA (insultos y spam) o a mano: revísalos" />
+          <ChoiceChip label="Ocultos" count={counts.ocultos} active={status === "ocultos"} onClick={() => setStatus("ocultos")} title="Comentarios o respuestas ocultados por la IA (insultos, spam, quejas y copias) o a mano: revísalos" />
         )}
         <span aria-hidden className="mx-1 hidden h-5 w-px bg-line-strong sm:block" />
         <ChoiceChip label="Facebook" count={facet.facebook} active={net === "facebook"} onClick={() => setNet((v) => (v === "facebook" ? null : "facebook"))} />
@@ -469,6 +477,20 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
     else { setLoadError(null); setMessages(res.messages); }
   }, [thread.id]);
 
+  // Ocultar o mostrar una respuesta suelta dentro del hilo (owner, 07-12-2026).
+  const [hidingId, setHidingId] = useState<string | null>(null);
+  async function toggleReplyHidden(m: SocialMessageView) {
+    const hide = !m.hiddenAt;
+    if (hide && !window.confirm("¿Ocultar esta respuesta? Solo la verán quien la escribió y los administradores de la página.")) return;
+    setHidingId(m.id);
+    setFeedback(null);
+    const res = await setSocialReplyHidden(thread.id, m.id, hide);
+    setHidingId(null);
+    setFeedback(res.ok ? { ok: true, text: res.notice ?? "Listo." } : { ok: false, text: res.error });
+    await load();
+    onChanged();
+  }
+
   // Se vuelve a leer cuando el hilo cambia (llegó algo nuevo por el webhook).
   useEffect(() => { void load(); }, [load, thread.last_message_at]);
   // Lo último está abajo, como en el chat de Leads: el hilo abre ahí.
@@ -575,7 +597,8 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
   const statusBadge = thread.status === "cerrado"
     ? <Badge>Resuelta</Badge>
     : isPending(thread) ? <Badge tone="warn">Por responder</Badge> : <Badge tone="ok">Respondida</Badge>;
-  const showPost = thread.kind === "comment" && Boolean(thread.post_text || thread.post_image_url || thread.post_permalink);
+  const postUrl = thread.kind === "comment" ? socialPostUrl(thread) : null;
+  const showPost = thread.kind === "comment" && Boolean(thread.post_text || thread.post_image_url || postUrl);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -619,8 +642,8 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
           <div className="min-w-0 flex-1 text-[13px] leading-5">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="font-medium text-ink-900">{thread.ad_id ? "Comentó en un anuncio" : "Comentó en una publicación"}</span>
-              {thread.post_permalink && (
-                <a href={thread.post_permalink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand-700 hover:underline">
+              {postUrl && (
+                <a href={postUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-brand-700 hover:underline">
                   Ver en {socialPlatformLabel(thread.platform)} <IconArrowUpRight aria-hidden className="size-3.5" />
                 </a>
               )}
@@ -657,7 +680,12 @@ function ThreadPanel({ thread, storeName, whatsapp, aiReady, onBack, onChanged, 
                   <span className="rounded-md bg-white px-2 py-0.5 text-xs font-medium text-ink-600 shadow-control ring-1 ring-line">{chatbyDayLabel(day)}</span>
                 </li>
               )}
-              <MessageBubble m={m} />
+              <MessageBubble
+                m={m}
+                isReply={thread.kind === "comment" && Boolean(m.externalId && thread.external_id && m.externalId !== thread.external_id)}
+                busy={hidingId === m.id}
+                onToggleHidden={toggleReplyHidden}
+              />
             </Fragment>
           );
         })}
@@ -772,7 +800,13 @@ function ModeOption({ label, active, onClick, disabled, title }: { label: string
   );
 }
 
-function MessageBubble({ m }: { m: SocialMessageView }) {
+function MessageBubble({ m, isReply = false, busy = false, onToggleHidden }: {
+  m: SocialMessageView;
+  /** Una respuesta de una clienta dentro del hilo (no el comentario principal): se puede ocultar sola. */
+  isReply?: boolean;
+  busy?: boolean;
+  onToggleHidden?: (m: SocialMessageView) => void;
+}) {
   if (m.direction === "in" && isMetaSystemNotice(m.text)) {
     // Un aviso de Meta, no un mensaje de la clienta.
     return (
@@ -787,18 +821,37 @@ function MessageBubble({ m }: { m: SocialMessageView }) {
     : m.authorName ?? "Cliente";
   const label = m.channel === "comment_private" ? "por privado" : m.channel === "comment_public" ? "en público" : null;
   const failed = m.status === "fallo";
+  const canHide = !out && isReply && m.channel === "comment_public" && Boolean(onToggleHidden);
   return (
     <li className={cn("flex", out ? "justify-end" : "justify-start")}>
       <div
         className={cn(
           "max-w-[85%] rounded-lg px-3 py-2 text-[13px] leading-5 text-ink-900",
-          failed ? "bg-crit-wash ring-1 ring-inset ring-crit-bg" : out ? "bg-line" : "bg-white shadow-control ring-1 ring-line",
+          failed ? "bg-crit-wash ring-1 ring-inset ring-crit-bg" : out ? "bg-line" : m.hiddenAt ? "bg-wash ring-1 ring-inset ring-line" : "bg-white shadow-control ring-1 ring-line",
         )}
       >
         <p className="mb-0.5 flex flex-wrap items-center gap-x-1 text-xs font-medium text-ink-500">
           {m.via === "auto" && <IconBot aria-hidden className="size-3.5" />}
           {who}{label ? ` · ${label}` : ""}
+          {!out && m.hiddenAt && <Badge title="Solo lo ven quien lo escribió y la página">Oculto · {hiddenReasonLabel(m.hiddenReason)}</Badge>}
+          {canHide && (
+            <button
+              type="button"
+              onClick={() => onToggleHidden?.(m)}
+              disabled={busy}
+              className="ml-1 rounded px-1 font-medium text-brand-700 hover:underline disabled:opacity-50 pointer-coarse:min-h-11"
+              title={m.hiddenAt ? "Que la respuesta se vea otra vez" : "Ocultar solo esta respuesta: la verán quien la escribió y la página"}
+            >
+              {busy ? "…" : m.hiddenAt ? "Mostrar" : "Ocultar"}
+            </button>
+          )}
         </p>
+        {!out && m.hideError && !m.hiddenAt && (
+          <p className="mb-0.5 flex items-center gap-1.5 text-xs font-semibold text-crit-fg">
+            <IconAlert aria-hidden className="size-3.5" />
+            No se pudo ocultar: {m.hideError}
+          </p>
+        )}
         {failed && (
           <p className="mb-0.5 flex items-center gap-1.5 text-xs font-semibold text-crit-fg">
             <IconAlert aria-hidden className="size-3.5" />
@@ -897,10 +950,57 @@ function AutoRepliesPanel({ settings, storeName, aiReady, onClose }: { settings:
         </p>
         <p>Si falta el producto o el precio, el privado sale sin ellos: nunca con un precio inventado.</p>
       </div>
+      <ReviewOldComments />
       <div className="mt-5 divide-y divide-line border-t border-line">
         {settings.map((s) => <AutoStoreForm key={s.storeId} initial={s} name={storeName.get(s.storeId) ?? "Tienda"} />)}
       </div>
     </SidePanel>
+  );
+}
+
+/**
+ * Qué se oculta solo y «Revisar comentarios anteriores» (owner, 07-12-2026): la
+ * regla nueva sobre lo que llegó antes. Solo oculta; no responde.
+ */
+function ReviewOldComments() {
+  const [pending, start] = useTransition();
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const router = useRouter();
+  function run() {
+    if (!window.confirm("Kapta va a revisar los comentarios y respuestas de los últimos 30 días de las tiendas con respuestas automáticas encendidas, y va a ocultar en Facebook e Instagram las copias, los insultos, el spam y las quejas. No responde a nadie. Puede tardar unos minutos. ¿Seguimos?")) return;
+    setMsg(null);
+    start(async () => {
+      const res = await reviewRecentSocialComments();
+      if (!res.ok) { setMsg({ ok: false, text: res.error }); return; }
+      const r = res.result;
+      const hidden = r.ocultos.queja + r.ocultos.insulto + r.ocultos.spam + r.ocultos.repetido;
+      const parts = [
+        `${hidden} ocultos`,
+        r.ocultos.repetido ? `${r.ocultos.repetido} copias` : null,
+        r.ocultos.queja ? `${r.ocultos.queja} quejas` : null,
+        r.ocultos.insulto ? `${r.ocultos.insulto} insultos` : null,
+        r.ocultos.spam ? `${r.ocultos.spam} spam` : null,
+        `${r.revisados} revisados por la IA`,
+        r.fallidos ? `${r.fallidos} que la red no dejó ocultar` : null,
+        r.quedan ? `quedan ${r.quedan}: aprieta otra vez` : null,
+      ].filter(Boolean);
+      setMsg({ ok: r.fallidos === 0, text: parts.join(" · ") });
+      router.refresh();
+    });
+  }
+  return (
+    <section className="mt-5 space-y-2 border-t border-line pt-5 text-[13px] leading-5 text-ink-600" aria-labelledby="ocultar-title">
+      <h3 id="ocultar-title" className="text-sm font-semibold text-ink-900">Qué se oculta solo</h3>
+      <p>
+        Encendidas, se ocultan los <span className="font-medium text-ink-900">insultos</span>, el <span className="font-medium text-ink-900">spam</span> y las <span className="font-medium text-ink-900">quejas</span>,
+        en el comentario y en las respuestas dentro de él. A una queja no se le responde en público: se le escribe por privado con la disculpa y el WhatsApp.
+        Si una persona pega casi el mismo texto 3 veces o más, se ocultan todas sus copias. Oculto = solo lo ven quien lo escribió y la página.
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <OpsButton size="sm" onClick={run} disabled={pending}>{pending ? "Revisando…" : "Revisar comentarios anteriores"}</OpsButton>
+        {msg && <span role="status" className={cn("text-xs font-medium", msg.ok ? "text-ok-fg" : "text-crit-fg")}>{msg.text}</span>}
+      </div>
+    </section>
   );
 }
 

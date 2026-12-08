@@ -214,7 +214,8 @@ describe("el aviso de Anura", () => {
 
 describe("la pantalla y el MOM", () => {
   it("la fila lleva la chapa y la ficha el título", () => {
-    expect(read("components/leads.tsx")).toContain("showsMissedCallBadge(lead, now)");
+    // Desde el 08-12-2026 la chapa dice a quién buscaba (lib/lead-callback.ts); la regla roja es la misma.
+    expect(read("components/leads.tsx")).toContain("const cb = callbackBadge(lead, {");
     expect(read("components/leads-drawer.tsx")).toContain("ANURA_MISSED_CALL_TITLE");
   });
 

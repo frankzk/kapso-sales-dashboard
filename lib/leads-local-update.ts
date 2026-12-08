@@ -1,6 +1,7 @@
 import type { LeadCounts, LeadView } from "./leads-access";
 import type { LeadRow } from "./types";
 import { isInCallQueue } from "./lead-call-queue";
+import { inCallbackView } from "./lead-callback";
 
 /** Same membership predicates as getStoreLeads / lead_queue_counts (0059).
  * Only used to reconcile a confirmed write; periodic reads remain authoritative. */
@@ -17,6 +18,7 @@ export function leadMembership(lead: LeadRow, now = Date.now()): LeadCounts {
     ),
     yape: Number(lead.status === "yape_por_verificar"),
     seguimientos: Number(!!lead.next_followup_at && Date.parse(lead.next_followup_at) <= now),
+    devolvieron: Number(inCallbackView(lead, now)),
     ganados: Number(lead.category === "won"),
     perdidos: Number(lead.category === "lost"),
     sin_llamar: Number(callable && isInCallQueue(lead)),

@@ -72,7 +72,7 @@ export type ClientPerformanceMetric = {
 
 const DELTA_REASONS = new Set<string>(LEADS_DELTA_REASONS);
 const DELTA_MAP_NAMES = new Set<string>(LEADS_HASH_NAMES);
-const DELTA_COUNT_NAMES = new Set(["por_llamar", "sin_llamar", "handoff", "yape", "seguimientos", "ganados", "perdidos"]);
+const DELTA_COUNT_NAMES = new Set(["por_llamar", "sin_llamar", "handoff", "yape", "seguimientos", "devolvieron", "ganados", "perdidos"]);
 
 /** Un booleano, `undefined` si no vino; `null` si vino mal. */
 function optionalBoolean(value: unknown): boolean | undefined | null {

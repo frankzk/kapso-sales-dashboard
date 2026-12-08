@@ -36,7 +36,8 @@ describe("restricted lists and counters use the same server scope", () => {
   });
   it("returns the same scoped totals to page load and live polling", async () => {
     const snapshot = await getLeadQueueSnapshot(["a"]);
-    expect(snapshot.counts).toEqual(counts);
+    // «Devolvieron la llamada» (0372) se cuenta aparte del reparto; aquí la lectura no trae nada.
+    expect(snapshot.counts).toEqual({ ...counts, devolvieron: 0 });
     expect(snapshot.signature).toContain("routing:v2");
   });
   it("keeps the scope signature's trailing minute, so changes outside the open/hot queue still reload within the quiet window", async () => {

@@ -531,6 +531,7 @@ describe("el tablero cuenta todas las ventas y lo dice", () => {
 
   it("«Conversión por fuente» abre «Por canal y origen», justo después de «Canal de cierre» (§17.4.2)", () => {
     expect(dash).toContain('cells: [ventasDia, storeCell, productos, canal]');
-    expect(dash).toContain('cells: [conversionFuente, anuncios, tendencia]');
+    // «CPA por producto» (§17.8) va junto a «Anuncios de Meta», cuando se muestra.
+    expect(dash).toContain('cells: [conversionFuente, anuncios, ...(cpaProducto ? [cpaProducto] : []), tendencia]');
   });
 });

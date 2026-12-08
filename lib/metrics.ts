@@ -1177,11 +1177,12 @@ export interface CampaignOrderDetail {
   timeToOrderHours: number | null;
 }
 
-function compactCampaignText(value: string | null | undefined): string {
+export function compactCampaignText(value: string | null | undefined): string {
   return (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function campaignLineMatches(title: string, sku: string | null, product: string | null, skus: string[]): boolean {
+/** ¿Esta línea es el producto declarado? Por SKU si se conocen; si no, por el nombre. También lo usa el CPA por producto (lib/producto-cpa.ts). */
+export function campaignLineMatches(title: string, sku: string | null, product: string | null, skus: string[]): boolean {
   const normalizedSku = (sku ?? "").trim().toUpperCase();
   if (skus.length) return !!normalizedSku && skus.includes(normalizedSku);
   const expected = compactCampaignText(product);

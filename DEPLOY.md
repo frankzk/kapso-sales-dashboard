@@ -85,6 +85,115 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 08-12-2026 · Leads: «Devolvieron la llamada», aviso a la asesora y etiqueta en Kapso (0372, MOM §8.7)
+
+**Migración 0372_lead_callbacks: ya aplicada en producción (08-12-2026), antes de publicar el código** (la lista de Leads la lee; rellenó 24 leads: Kenku 20, Aurela 4, todos con asesora). Columnas nuevas en
+`leads`: `callback_at`, `callback_user_id` (→ `auth.users`, `on delete set null`) y `callback_count` (0 por defecto), el
+índice parcial `leads_callback_idx` y el relleno desde las notas «Llamada perdida…» de los últimos 30 días.
+
+- Llamada perdida de Anura: el lead guarda cuándo devolvió la llamada, cuántas veces y a quién buscaba (la última
+  asesora que la llamó con Anura; si no, la última llamada de su historial).
+- Leads: chip «Devolvieron la llamada» (7 días, sin reparto); la chapa dice «Te devolvió la llamada» a esa asesora y
+  «Devolvió la llamada a {nombre}» a las demás.
+- Aviso flotante a esa asesora en la pila de «Tu cliente respondió» (2 h, mientras siga en «Atender ahora»).
+- Kapso: después de responder a Anura, el contacto de WhatsApp gana la etiqueta `devolvio_llamada` (`metadata.tags`,
+  GET y PATCH al proxy de Meta de Kapso con la clave de la tienda). Best effort: si falla, nada se rompe.
+
+Verificar en producción:
+1. `select count(*) filter (where callback_at is not null) from leads;` da los leads del relleno.
+2. En Leads, el chip «Devolvieron la llamada» muestra esos leads y la chapa nombra a la asesora.
+3. Tras la próxima llamada perdida: la bitácora de Anura (`anura_webhook_events.detail`) dice «devolvió la llamada
+   (N con asesora)» y, si el lead tiene número de WhatsApp, «etiqueta Kapso en cola»; el registro de Vercel muestra
+   `[anura] etiqueta Kapso` con `ok`. Confirmar en el panel de Kapso que el contacto tiene `devolvio_llamada` y que
+   las campañas permiten filtrar por esa etiqueta.
+
+### 07-12-2026 · Redes: ocultar quejas (con privado), copias y respuestas (0371, MOM §25.4)
+
+**Migración 0371_social_reply_moderation: ya aplicada en producción (07-12-2026).**
+Columnas nuevas y nulas en `social_messages` (`hidden_at`, `hidden_reason`,
+`hidden_by`, `hide_error`, `moderation`) y `social_threads` (`moderation`,
+`replies_hidden_at`), y el índice `social_messages_author_comments_idx`.
+
+- Una **queja** en un comentario se oculta y se le escribe solo por privado
+  (antes se respondía en público y quedaba visible).
+- Las **respuestas** dentro de un comentario se revisan: insulto, spam o queja
+  se ocultan.
+- **Copias**: casi el mismo texto 3 veces o más de la misma persona en 7 días →
+  se ocultan todas («Repetido»).
+- «Ocultar» / «Mostrar» en cada respuesta; el chip «Ocultos» incluye los hilos
+  con una respuesta oculta.
+- «Revisar comentarios anteriores» (Respuestas automáticas): aplica la regla a
+  los últimos 30 días; solo oculta.
+- Verificar: Leads → Redes → Respuestas automáticas → «Revisar comentarios
+  anteriores»; el anuncio `100085105942984/posts/1148517861328401` debe quedar
+  con las 34 copias del aviso «cápsulas negras» y las quejas ocultas.
+
+### 07-12-2026 · Redes: «Ver en Facebook» también en los comentarios de anuncios (MOM §25.4)
+
+- Sin migración. Zernio no manda el `permalink` del post en los comentarios de
+  anuncios (publicaciones oscuras): a 594 de 701 comentarios de Facebook les
+  faltaba y el hilo no mostraba de qué publicación eran. Ahora el enlace se arma
+  desde `social_threads.post_id` (`{página}_{post}` →
+  `facebook.com/{página}/posts/{post}`) con `socialPostUrl`
+  (`lib/social-inbox.ts`). Instagram sin `permalink` sigue sin enlace.
+- Verificar: Leads → Redes → un comentario de Facebook sin texto del post →
+  arriba de los mensajes, «Comentó en una publicación · Ver en Facebook».
+
+### 07-12-2026 · Consolidado: «CPA por producto» y el producto confirmado de cada campaña de Meta (0370, MOM §17.8)
+
+**Migración `0370_meta_campaign_products.sql`: ya aplicada en producción (07-12-2026), antes del código.** Se aplicó con
+el nombre provisional `0369_meta_campaign_products` (así queda en `supabase_migrations.schema_migrations`), que chocó con
+la `0369_lead_queue_silence` de Leads entrada directo en `main`; el contenido es el mismo e idempotente, así que correr
+`db/apply.sql` otra vez no cambia nada. Crea
+`meta_campaign_products` (tienda, campaña, producto, SKU, quién y cuándo lo confirmó), con RLS: la lee quien ve la
+tienda y la escriben los admins de su organización; el servidor escribe con el cliente admin después de comprobar el
+permiso `leads.map_ads`. Aditiva: solo rehace sus propias políticas (`drop policy if exists`), no toca otras tablas ni
+datos y se puede correr otra vez. Sin ella, la celda funciona
+igual pero solo cuenta el producto puesto en cada anuncio, avisa «Falta aplicar la migración 0370» y no deja confirmar.
+
+Sin variables, crons ni permisos nuevos (usa `leads.map_ads`, el mismo de «Anuncios de Meta»). Lee lo mismo que el CPA
+del periodo (§17.7) y las ventas del periodo con sus líneas.
+
+- **Celda «CPA por producto»** en «Por canal y origen» (Consolidado y página de tienda): «N para escalar». Por producto:
+  gasto, pedidos de la tienda que lo llevan, ticket, CPA, CPA ÷ ticket y la decisión (debajo del 16 %, «Escalar»; más
+  del 19 %, «Reducir»; entre los dos, «Mantener»), más el CPA atribuido de referencia.
+- **«Producto de cada campaña»:** Kapta sugiere el producto de cada campaña con sus pedidos atribuidos (10 o más y el
+  mismo en el 80 %); no cuenta hasta confirmarlo («Confirmar las N sugeridas» o uno por uno). Al desplegar no hay
+  ninguna confirmada: casi todo el gasto sale en «Sin producto» hasta que alguien confirme.
+
+Verificar:
+1. Que la 0370 está: `select count(*) from meta_campaign_products;` → 0, y
+   `select polname from pg_policy where polrelid = 'meta_campaign_products'::regclass;` → sus dos políticas.
+2. Kenku Perú, del 8 nov al 6 dic: «Producto de cada campaña» propone 28 de 62 campañas. «Confirmar las 28
+   sugeridas» deja cerca del 91 % del gasto con producto (S/ 153,951 de S/ 169,395, medido el 07-12) y la fila
+   «SUPER HUMAN Ethiopian Black Seed Oil» con CPA ÷ ticket cerca del 10.8 % («Escalar») y «Cayenne Pepper» cerca del
+   24.3 % («Reducir»).
+3. Con un rol sin `leads.map_ads` se ve la tabla sin botones.
+4. «Quitar» una campaña devuelve su gasto a «Sin producto».
+
+**Marcha atrás.** Revertir el commit: la celda desaparece. La tabla puede quedarse (nadie más la lee) o borrarse con
+`drop table public.meta_campaign_products;`.
+
+### 06-12-2026 · Consolidado: «Gasto en Meta» y «CPA del periodo», y el estado de las cuentas de Meta en Ajustes (sin migración, MOM §17.7)
+
+Sin migración, sin variables y sin crons nuevos. Lee lo que ya está en producción: `meta_ad_performance`,
+`ventas_por_origen` (0268) y la última sincronización de Meta (05:15 de Lima).
+
+- **Cabecera de «Ventas del periodo»:** «Gasto en Meta» y «CPA del periodo». El gasto de todas las cuentas guardadas de
+  la tienda (las de dólares, a S/ 3.75) entre todos sus pedidos, solo hasta el último día con el gasto completo; cuando
+  corta, lo dice («hasta el 5 dic»). En el Consolidado, además, «Gasto Meta» y «CPA» por tienda.
+- **Ajustes › Meta Ads, «Estado de las cuentas»:** al abrir Ajustes se le pregunta a Meta, con el token de la tienda, el
+  estado de cada cuenta guardada, y se cruza con su gasto de 30 días. Solo lectura; no guarda nada.
+- Llega junto con los cambios de diseño de Leads y de los modales de guía, que son solo de apariencia.
+
+Verificar después de publicar:
+
+1. Kenku Perú, del 1 al 4 de diciembre: «CPA del periodo» cerca de S/ 37.5 (S/ 29.545 de gasto entre 787 pedidos, medido
+   el 06-12). Noviembre: cerca de S/ 28.4.
+2. Con «Hoy» elegido no hay CPA y la cifra dice por qué.
+3. Ajustes de Kenku Perú: salen las 11 cuentas, cada una con su estado y su gasto de 30 días, primero las que tienen un
+   problema. «Actualizar» vuelve a preguntar a Meta.
+
 ### 06-12-2026 · «Email marketing» como fuente del lead (0368, MOM §17.4.2)
 
 **Migración `0368_conversion_fuente_email.sql`: ya aplicada en producción (06-12-2026), antes del código.** Solo

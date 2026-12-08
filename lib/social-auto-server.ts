@@ -15,7 +15,8 @@ import { withWooAuthFallback } from "@/lib/woocommerce-intake";
 import { zernioConfigured } from "@/lib/zernio";
 import { generateSocialAiReply, socialAiConfigured, storeCatalog } from "@/lib/social-ai-server";
 import { isMetaSystemNotice, isPersonUnavailable, isUnreachableError, shouldHide, type SocialAiReply } from "@/lib/social-ai";
-import { hideThreadComment } from "@/lib/social-hide";
+import { hideReplyComment, hideThreadComment } from "@/lib/social-hide";
+import { hideCopiesFor, moderateIncomingReply, saveRootModeration } from "@/lib/social-moderation-server";
 
 export async function loadAutoSettings(admin: SupabaseClient, storeId: string): Promise<SocialAutoSettings | null> {
   const { data } = await admin.from("social_auto_settings").select("enabled,comment_keywords,public_text,private_text,dm_text").eq("store_id", storeId).maybeSingle();
@@ -77,12 +78,19 @@ const BULK_PAUSE_MS = 2_000;
  */
 export async function runSocialAutoReplies(admin: SupabaseClient, ev: NormalizedEvent, threadId: string | null): Promise<string[]> {
   if (!threadId || ev.kind === "account" || !zernioConfigured()) return [];
-  if (ev.kind === "comment" && (ev.comment.isOwn || ev.comment.id !== ev.comment.threadId)) return [];
+  if (ev.kind === "comment" && ev.comment.isOwn) return [];
   if (ev.kind === "dm" && ev.message.direction !== "in") return [];
   const thread = await loadThread(admin, threadId);
   if (!thread?.store_id) return [];
   const settings = await loadAutoSettings(admin, thread.store_id);
   if (!settings?.enabled) return [];
+  if (ev.kind === "comment") {
+    // Una respuesta dentro de un hilo: se revisa (copias, insulto, spam, queja) y no se responde (owner, 07-12-2026).
+    if (ev.comment.id !== ev.comment.threadId) return moderateIncomingReply(admin, thread, ev.comment);
+    // Casi el mismo texto 3 veces o más de la misma persona: se ocultan todas y no se responde.
+    const copies = await hideCopiesFor(admin, thread.store_id, ev.comment.authorId, ev.comment.text);
+    if (copies.hidden > 0) return ["oculto:repetido"];
+  }
   const phone = await storeWhatsappPhone(admin, thread.store_id);
 
   if (socialAiConfigured()) {
@@ -96,6 +104,29 @@ export type AutoThread = SendableThread & {
   ad_id: string | null; participant_name: string | null; private_reply_at: string | null; post_text: string | null;
   platform: string; claimed_by: string | null; claimed_at: string | null;
 };
+
+/**
+ * Insulto, spam o queja en el comentario principal: se oculta. A la queja se le
+ * escribe por privado (disculpa y WhatsApp) si todavía se puede; nunca en
+ * público (owner, 07-12-2026). Devuelve qué hizo.
+ */
+async function hideRootAndMaybePrivate(admin: SupabaseClient, thread: AutoThread, reply: SocialAiReply, privateKey: string): Promise<string[]> {
+  const done: string[] = [];
+  const m = reply.moderation;
+  if (!shouldHide(m)) return done;
+  const h = await hideThreadComment(admin, thread, m, null);
+  if (h.ok) done.push("oculto");
+  if (m === "queja" && reply.privateText) {
+    const { data: firstIn } = await admin.from("social_messages").select("occurred_at").eq("thread_id", thread.id)
+      .eq("direction", "in").order("occurred_at").limit(1).maybeSingle();
+    const commentAt = (firstIn as { occurred_at: string } | null)?.occurred_at ?? null;
+    if (privateReplyAllowed({ kind: "comment", private_reply_at: thread.private_reply_at }, commentAt)) {
+      const r = await sendSocial(admin, thread, { text: reply.privateText, mode: "private", userId: null, via: "auto", idempotencyKey: privateKey });
+      if (r.ok) done.push("privado");
+    }
+  }
+  return done;
+}
 
 async function loadThread(admin: SupabaseClient, threadId: string): Promise<AutoThread | null> {
   const { data } = await admin.from("social_threads")
@@ -197,12 +228,12 @@ async function runAi(admin: SupabaseClient, ev: Exclude<NormalizedEvent, { kind:
   if (draft === "sin_turno") return [];
   const reply = draft;
   if (!reply) return null;
+  if (thread.kind === "comment" && reply.moderation) await saveRootModeration(admin, thread, reply.moderation);
+  // Insulto o spam: se oculta y no se responde (28-11-2026). Queja: se oculta y solo el privado (07-12-2026).
+  if (ev.kind === "comment" && thread.kind === "comment" && shouldHide(reply.moderation)) {
+    return hideRootAndMaybePrivate(admin, thread, reply, `ai:priv:${ev.comment.id}`);
+  }
   if (reply.skip) {
-    // Insulto o spam en un comentario: se oculta (owner, 28-11-2026, opción B). Una queja nunca.
-    if (thread.kind === "comment" && shouldHide(reply.moderation)) {
-      const h = await hideThreadComment(admin, thread, reply.moderation as "insulto" | "spam", null);
-      return h.ok ? ["oculto"] : [];
-    }
     await resolveSkipped(admin, thread.id);
     return [];
   }
@@ -307,18 +338,29 @@ export async function answerOneWithAi(admin: SupabaseClient, threadId: string, a
   if (!phones.has(thread.store_id)) phones.set(thread.store_id, await storeWhatsappPhone(admin, thread.store_id));
   const draft = await draftAiReply(admin, thread, phones.get(thread.store_id) ?? null);
   if (draft === "sin_turno") return { outcome: "omitida" };
-  if (draft?.skip) {
-    if (thread.kind === "comment" && shouldHide(draft.moderation)) {
-      const h = await hideThreadComment(admin, thread, draft.moderation as "insulto" | "spam", null);
+  const { data: lastIn } = await admin.from("social_messages").select("id,external_id,occurred_at").eq("thread_id", thread.id)
+    .eq("direction", "in").order("occurred_at", { ascending: false }).limit(1).maybeSingle();
+  const last = lastIn as { id: string; external_id: string | null; occurred_at: string } | null;
+  if (draft && thread.kind === "comment" && shouldHide(draft.moderation)) {
+    const m = draft.moderation;
+    // Lo clasificado es lo último de la clienta: si es una respuesta dentro del hilo, se oculta esa (sin privado).
+    if (last && last.external_id && last.external_id !== thread.external_id) {
+      await admin.from("social_messages").update({ moderation: m }).eq("id", last.id);
+      const h = await hideReplyComment(admin, thread, { id: last.id, external_id: last.external_id }, m, null);
       return h.ok ? { outcome: "oculta" } : { outcome: "fallida", error: h.error };
     }
+    await saveRootModeration(admin, thread, m);
+    const done = await hideRootAndMaybePrivate(admin, thread, draft, `ai:priv:${thread.external_id}`);
+    return done.includes("oculto") ? { outcome: "oculta" } : { outcome: "fallida", error: "La red no dejó ocultar el comentario." };
+  }
+  if (draft && thread.kind === "comment" && draft.moderation && (!last?.external_id || last.external_id === thread.external_id)) {
+    await saveRootModeration(admin, thread, draft.moderation);
+  }
+  if (draft?.skip) {
     await resolveSkipped(admin, thread.id);
     return { outcome: "omitida" };
   }
   if (!draft) return { outcome: "fallida", error: "La IA no pudo responder ahora." };
-  const { data: lastIn } = await admin.from("social_messages").select("external_id,occurred_at").eq("thread_id", thread.id)
-    .eq("direction", "in").order("occurred_at", { ascending: false }).limit(1).maybeSingle();
-  const last = lastIn as { external_id: string | null; occurred_at: string } | null;
   let sent = false;
   let error: string | undefined;
   if (thread.kind === "comment") {
