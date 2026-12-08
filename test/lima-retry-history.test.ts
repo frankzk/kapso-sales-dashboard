@@ -63,8 +63,9 @@ describe("la variante de cada «Aprobar»", () => {
     expect(retryEventVariant({ attempt: 2, of: 3, transport: "AUTOECOM", failed: failed("alexis", "no_contesta") })).toBe("alexis_autoecom:no_contesta");
     expect(retryEventVariant({ attempt: 2, of: 3, transport: "AUTOECOM", failed: failed("urpi", "otro") })).toBe("urpi_autoecom:otro");
     expect(retryEventVariant({ attempt: 3, of: 3, transport: "ALIDRIVER", failed: failed("autoecom", "no_estaba") })).toBe("autoecom_alidriver_3:no_estaba");
-    expect(retryEventVariant({ attempt: 2, of: 2, transport: "ALIDRIVER", failed: failed("autoecom", "otro") })).toBe("autoecom_alidriver_2:otro");
-    // Toda variante que salga es una de las doce del panel.
+    // La cadena de dos por ALIDRIVER ya no es un paso (08-12-2026: sale por GF Courier).
+    expect(retryEventVariant({ attempt: 2, of: 2, transport: "ALIDRIVER", failed: failed("autoecom", "otro") })).toBeNull();
+    // Toda variante que salga es una de las quince del panel.
     for (const variant of RETRY_VARIANTS) expect(retryEventVariant({ variant })).toBe(variant);
   });
 
@@ -91,17 +92,17 @@ describe("cómo terminó la guía y la clase de la variante", () => {
 
   it("cuenta por variante; sin variante no cuenta", () => {
     const history = buildRetryHistory([
-      { variant: "autoecom_alidriver_2:otro", deliveryStatus: "anulado" },
-      { variant: "autoecom_alidriver_2:otro", deliveryStatus: "entregado" },
-      { variant: "autoecom_alidriver_2:otro", deliveryStatus: "en_ruta" },
+      { variant: "autoecom_alidriver_3:otro", deliveryStatus: "anulado" },
+      { variant: "autoecom_alidriver_3:otro", deliveryStatus: "entregado" },
+      { variant: "autoecom_alidriver_3:otro", deliveryStatus: "en_ruta" },
       { variant: "alexis_autoecom:no_contesta", deliveryStatus: "entregado" },
       { variant: null, deliveryStatus: "entregado" },
     ]);
     expect(history).toEqual({
-      "autoecom_alidriver_2:otro": { delivered: 1, failed: 1, open: 1 },
+      "autoecom_alidriver_3:otro": { delivered: 1, failed: 1, open: 1 },
       "alexis_autoecom:no_contesta": { delivered: 1, failed: 0, open: 0 },
     });
-    expect(retryHistoryClosed(history["autoecom_alidriver_2:otro"])).toBe(2);
+    expect(retryHistoryClosed(history["autoecom_alidriver_3:otro"])).toBe(2);
   });
 
   it("los umbrales: 5 cerradas para decir algo, 30 % o más suele, menos de 15 % casi no", () => {
@@ -181,15 +182,19 @@ describe("la lectura del historial", () => {
     const failed = chainFailureText({ carrier: "autoecom", reason: "otro", at: "2026-11-10T17:00:00Z" });
     const { admin, calls } = fakeAdmin({
       order_events: [
-        approved("o1", { of: 2, transport: "ALIDRIVER", guide: "AL-2", failed }),
+        approved("o1", { of: 3, transport: "ALIDRIVER", guide: "AL-2", failed }),
         approved("o2", { variant: "alexis_autoecom:no_contesta", auto: true, transport: "AUTOECOM", guide: "al-3" }),
         // Sin código de guía, de otra tienda, de otro tipo y de hace más de 90 días: fuera.
-        approved("o3", { of: 2, transport: "ALIDRIVER", guide: null, failed }),
+        approved("o3", { of: 3, transport: "ALIDRIVER", guide: null, failed }),
         approved("o4", { variant: "alexis_autoecom:otro", guide: "AL-4" }, "2026-11-20T15:00:00Z", "s9"),
         { ...approved("o5", { variant: "alexis_autoecom:otro", guide: "AL-5" }), kind: "lima_retry_dismissed" },
         approved("o6", { variant: "alexis_autoecom:otro", guide: "AL-6" }, "2026-08-01T15:00:00Z"),
         // Su guía ya no está en Kapta: no se cuenta.
         approved("o7", { variant: "alexis_autoecom:otro", guide: "AL-7" }),
+        // AUTOECOM → GF Courier (08-12-2026): su guía es de GF.
+        approved("o8", { variant: "autoecom_gfcourier:no_contesta", auto: true, transport: "GF Courier", guide: "GF-8" }),
+        approved("o9", { variant: "autoecom_gfcourier:no_contesta", auto: true, transport: "GF Courier", guide: "GF-9" }),
+        approved("o10", { variant: "autoecom_gfcourier:no_contesta", auto: true, transport: "GF Courier", guide: "GF-10" }),
       ],
       shipments: [
         // El primer intento del mismo pedido, entregado en otra guía: no es el reintento.
@@ -199,16 +204,21 @@ describe("la lectura del historial", () => {
         guide("o2", "GF-1", "entregado", { courier: "gf_courier" }),
         guide("o4", "AL-4", "entregado"),
         guide("o6", "AL-6", "entregado"),
+        // GF deja «pendiente» la guía con incidencia: cuenta como no entregada. Reprogramada, sigue en camino.
+        guide("o8", "GF-8", "pendiente", { courier: "gf_courier", reported_status: "INCIDENT:NO_ANSWER" }),
+        guide("o9", "GF-9", "entregado", { courier: "gf_courier", reported_status: "DELIVERED" }),
+        guide("o10", "GF-10", "pendiente", { courier: "gf_courier", reported_status: "INCIDENT:RESCHEDULE_REQUESTED" }),
       ],
     });
     expect(await loadRetryHistory(admin, ["s1"], NOW)).toEqual({
-      "autoecom_alidriver_2:otro": { delivered: 0, failed: 1, open: 0 },
+      "autoecom_alidriver_3:otro": { delivered: 0, failed: 1, open: 0 },
       "alexis_autoecom:no_contesta": { delivered: 0, failed: 0, open: 1 },
+      "autoecom_gfcourier:no_contesta": { delivered: 1, failed: 1, open: 1 },
     });
-    // Los hechos, por tienda, tipo y fecha; las guías, solo de Aliclik.
+    // Los hechos, por tienda, tipo y fecha; las guías, de Aliclik y de GF Courier.
     expect(calls[0]).toMatchObject({ table: "order_events" });
     expect(calls[0]!.filters).toEqual([["in", "store_id", ["s1"]], ["eq", "kind", "lima_retry_approved"], ["gte", "occurred_at", "2026-09-07T15:00:00.000Z"]]);
-    expect(calls.at(-1)!.filters.find(([, column]) => column === "courier")).toEqual(["eq", "courier", "aliclik"]);
+    expect(calls.at(-1)!.filters.find(([, column]) => column === "courier")).toEqual(["in", "courier", ["aliclik", "gf_courier"]]);
   });
 
   it("sin tiendas o sin reintentos no lee guías; una lectura que falla lanza", async () => {
@@ -221,10 +231,10 @@ describe("la lectura del historial", () => {
   });
 
   it("lee más de una página de hechos", async () => {
-    const events = Array.from({ length: 620 }, (_, i) => approved(`o${i}`, { variant: "autoecom_alidriver_2:otro", guide: `AL-${i}` }));
+    const events = Array.from({ length: 620 }, (_, i) => approved(`o${i}`, { variant: "autoecom_alidriver_3:otro", guide: `AL-${i}` }));
     const shipments = events.map((e, i) => guide(e.order_id, `AL-${i}`, i % 10 === 0 ? "entregado" : "anulado"));
     const history = await loadRetryHistory(fakeAdmin({ order_events: events, shipments }).admin, ["s1"], NOW);
-    expect(history).toEqual({ "autoecom_alidriver_2:otro": { delivered: 62, failed: 558, open: 0 } });
+    expect(history).toEqual({ "autoecom_alidriver_3:otro": { delivered: 62, failed: 558, open: 0 } });
   });
 });
 

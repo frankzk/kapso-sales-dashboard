@@ -18,10 +18,10 @@ import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { approveLimaRetry, RETRY_TRANSPORT_LABEL } from "@/lib/lima-retry-approve";
 import { retryApproveNoLocation } from "@/lib/lima-retry-auto";
-import { locateRetryOrder, retryGeocodeKeyForStore } from "@/lib/lima-retry-location";
+import { locateRetryOrder, retryGeocodeKeyForStore, type RetryCoordinate } from "@/lib/lima-retry-location";
 import { env } from "@/lib/env";
 import { loadReproFacts, retryChainOf } from "@/lib/repro-lima-access";
-import { CHAIN_EVENT_KINDS } from "@/lib/lima-retry-chain";
+import { CHAIN_EVENT_KINDS, chainNextIsAliclik, type ChainNext } from "@/lib/lima-retry-chain";
 import { limaTodayKey } from "@/lib/shipments";
 import { AGENT_LOCATION_CLASS_INLINE } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
@@ -40,13 +40,20 @@ export interface RetryActionState {
 
 const TRANSPORT_LABEL = RETRY_TRANSPORT_LABEL;
 
-/** Quién pide, con sesión; sin el permiso, el motivo. */
-async function gate(createGuide: boolean): Promise<{ userId: string } | { error: string }> {
+/**
+ * Quién pide, con sesión; sin el permiso, el motivo. `createGuide`: el courier
+ * de la guía que se crearía. AUTOECOM → GF Courier (08-12-2026) pide el permiso
+ * de GF, como el botón de la Mesa de ruta.
+ */
+async function gate(createGuide: ChainNext | null): Promise<{ userId: string } | { error: string }> {
   const perms = await getMasterPermissions();
   if (!perms.can("repro_lima.retries") && !perms.can("repro_lima.manage")) {
     return { error: "Tu rol no permite los reintentos de Aliclik en Lima." };
   }
-  if (createGuide && !perms.can("aliclik.create_guide")) {
+  if (createGuide === "gf_courier" && !perms.can("gf_courier.create_guide")) {
+    return { error: "Tu rol no permite crear guías de GF Courier." };
+  }
+  if (createGuide && createGuide !== "gf_courier" && !perms.can("aliclik.create_guide")) {
     return { error: "Tu rol no permite crear guías de Aliclik." };
   }
   const sb = await createServerSupabase();
@@ -83,16 +90,23 @@ async function readChain(orderId: string) {
  * Automatizaciones está encendido y la medición de Lima cumple B («mismo
  * candado»), como la pasada (`locateRetryOrder`). Si no, dice por qué y no
  * cotiza.
+ *
+ * AUTOECOM → GF Courier (08-12-2026): si AUTOECOM abrió la cadena, crea la guía
+ * de GF Courier por el camino del botón de la Mesa de ruta (`createGfGuideFor`),
+ * con el permiso de GF y sin buscar la coordenada.
  */
 export async function approveAliclikRetry(orderId: string): Promise<RetryActionState> {
-  const who = await gate(true);
-  if ("error" in who) return { error: who.error };
+  const allowed = await gate(null);
+  if ("error" in allowed) return { error: allowed.error };
   const read = await readChain(orderId);
   if ("error" in read) return { error: read.error };
   const { row, admin, facts, chain } = read;
   if (!chain || facts.retryChain.state !== "siguiente") {
     return { error: "Este pedido ya no está en la cadena (se entregó, se acordó otra cosa en Repro Lima o venció). Recarga la lista.", done: true };
   }
+  // El permiso de crear es el del courier que toca: Aliclik o GF Courier.
+  const who = await gate(chain.next);
+  if ("error" in who) return { error: who.error };
   // Aliclik todavía tiene abierta la guía que falló: no se crea otra encima (06-12-2026).
   if (chain.aliclikOpen) {
     return { error: "Aliclik todavía no cierra la guía que falló y no deja crear otra encima. El reintento se aprueba cuando la cierre; si no puede esperar, pásalo «A Repro Lima» y reprográmalo con otro courier." };
@@ -102,12 +116,16 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
     return { error: "El intento falló hoy: el reintento sale otro día. Apruébalo desde mañana." };
   }
 
-  const chatbyApiKey = env.chatbyApiKey();
-  const where = await locateRetryOrder(admin, row, await retryGeocodeKeyForStore(admin, row.store_id), {
-    chatby: chatbyApiKey ? { apiKey: chatbyApiKey } : null,
-  });
-  if ("miss" in where.located) return { error: retryApproveNoLocation(where.located.miss) };
-  const coordinate = where.located.coordinate;
+  // GF Courier no exige la coordenada (08-12-2026): solo Aliclik la busca.
+  let coordinate: RetryCoordinate | null = null;
+  if (chainNextIsAliclik(chain.next)) {
+    const chatbyApiKey = env.chatbyApiKey();
+    const where = await locateRetryOrder(admin, row, await retryGeocodeKeyForStore(admin, row.store_id), {
+      chatby: chatbyApiKey ? { apiKey: chatbyApiKey } : null,
+    });
+    if ("miss" in where.located) return { error: retryApproveNoLocation(where.located.miss) };
+    coordinate = where.located.coordinate;
+  }
   const result = await approveLimaRetry({
     admin, row, chain, raw: facts.retryChain, actor: { userId: who.userId }, ...(coordinate ? { coordinate } : {}),
   });
@@ -116,12 +134,20 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
     case "sin_transporte":
       // Decisión del owner (03-11-2026): el núcleo ya dejó el hecho; el pedido pasa a Repro Lima.
       for (const path of PATHS) revalidatePath(path);
-      return { error: `Aliclik no ofrece ${transport} para esta dirección. El pedido pasa a Repro Lima.`, done: true };
+      return {
+        error: chain.next === "gf_courier"
+          ? "GF Courier no cubre esta dirección. El pedido pasa a Repro Lima."
+          : `Aliclik no ofrece ${transport} para esta dirección. El pedido pasa a Repro Lima.`,
+        done: true,
+      };
     case "no_seleccionable":
       return { error: result.reason ?? `${transport} no se puede agendar ahora. Vuelve a aprobar más tarde.` };
     case "creada":
       for (const path of PATHS) revalidatePath(path);
-      return { notice: `Guía con ${transport} creada${result.guide ? `: ${result.guide}` : ""}.${result.coordinateNote ? ` ${result.coordinateNote}` : ""}`, done: true };
+      return {
+        notice: `Guía con ${transport} creada${result.guide ? `: ${result.guide}` : ""}.${result.coordinateNote ? ` ${result.coordinateNote}` : ""}${result.note ? ` ${result.note}` : ""}`,
+        done: true,
+      };
     case "simulada":
       // Sin `dry` no ocurre; si ocurriera, nada se creó.
       return { error: "No se creó la guía. Vuelve a aprobar." };
@@ -140,7 +166,7 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
  * guía: después se aprueba como cualquier otro (o lo toma la pasada).
  */
 export async function applyAgentLocation(orderId: string): Promise<RetryActionState> {
-  const who = await gate(false);
+  const who = await gate(null);
   if ("error" in who) return { error: who.error };
   const read = await readChain(orderId);
   if ("error" in read) return { error: read.error };
@@ -180,7 +206,7 @@ export async function dismissAliclikRetry(orderId: string, reason: string): Prom
   const why = reason.trim();
   if (why.length < 3) return { error: "Escribe por qué pasa a Repro Lima." };
   if (why.length > 500) return { error: "El motivo es demasiado largo (máx. 500)." };
-  const who = await gate(false);
+  const who = await gate(null);
   if ("error" in who) return { error: who.error };
   const read = await readChain(orderId);
   if ("error" in read) return { error: read.error };

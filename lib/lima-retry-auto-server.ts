@@ -55,7 +55,7 @@ import { telegramTarget } from "@/lib/aliclik-scheduled-server";
 import { escapeHtml, sendTelegramToAll } from "@/lib/telegram";
 import { allCourierRows, courierRowsByIds } from "@/lib/courier-flow";
 import { loadReproFacts, retryChainOf, type ReproFacts } from "@/lib/repro-lima-access";
-import { CHAIN_EVENT_KINDS } from "@/lib/lima-retry-chain";
+import { CHAIN_EVENT_KINDS, chainNextIsAliclik } from "@/lib/lima-retry-chain";
 import { askRetryLocation } from "@/lib/lima-retry-chatby-ask-server";
 import { retryAskModeFrom, type RetryAskMode } from "@/lib/lima-retry-chatby-ask";
 import { locateRetryOrder, retryGeocodeKey, type RetryCoordinate, type RetryLocated } from "@/lib/lima-retry-location";
@@ -80,6 +80,8 @@ import {
   retryRecheck,
   RETRY_NIGHT_STEPS,
   type RetryStep,
+  retryVariantCourier,
+  retryVariantIsGf,
   retryVariantLabel,
   retryVariantOf,
   type RetryGeocodeMiss,
@@ -208,17 +210,19 @@ export function retryFailureTelegram(input: {
   const reason = input.error.length > ALERT_REASON_MAX ? `${input.error.slice(0, ALERT_REASON_MAX - 1)}…` : input.error;
   const who = [input.customerName, input.place].filter(Boolean).join(" · ");
   const kind = retryFailureKind(input);
+  // «Aliclik» o «GF Courier»: quien crea la guía de la variante (08-12-2026).
+  const courier = retryVariantCourier(input.variant);
   const title = {
-    sin_vincular: "reintento Aliclik automático creado en Aliclik pero sin guardar en Kapta",
-    incierto: "reintento Aliclik automático sin respuesta: revisar si se creó",
-    bloqueo_kapta: "reintento Aliclik automático bloqueado por Kapta: pasó a Repro Lima",
-    fallo: "reintento Aliclik automático no creado",
+    sin_vincular: `reintento ${courier} automático creado en ${courier} pero sin guardar en Kapta`,
+    incierto: `reintento ${courier} automático sin respuesta: revisar si se creó`,
+    bloqueo_kapta: `reintento ${courier} automático bloqueado por Kapta: pasó a Repro Lima`,
+    fallo: `reintento ${courier} automático no creado`,
   }[kind];
   // Lo que hay que hacer. Con la guía ya en Aliclik, crearla «a mano» sería
   // un segundo pedido real: se vincula o se revisa, nunca se crea otra vez.
   const action = {
-    sin_vincular: `La guía ${input.guide ?? ""} ya existe en Aliclik: vincúlala o revísala a mano desde la ficha del pedido. No la crees otra vez:`,
-    incierto: "Revisa en Aliclik antes de crearla otra vez:",
+    sin_vincular: `La guía ${input.guide ?? ""} ya existe en ${courier}: vincúlala o revísala a mano desde la ficha del pedido. No la crees otra vez:`,
+    incierto: `Revisa en ${courier} antes de crearla otra vez:`,
     bloqueo_kapta: "No se reintenta: la tienda lo atiende en Repro Lima como siempre.",
     fallo: "Créala a mano desde Repro Lima o pásalo a Repro Lima:",
   }[kind];
@@ -244,6 +248,12 @@ export function retryFailureKind(input: {
   return input.kaptaBlock ? "bloqueo_kapta" : "fallo";
 }
 
+/** La nota del hecho, con el courier de la variante: Aliclik o GF Courier (08-12-2026). Pura. */
+function failureNote(kind: ReturnType<typeof retryFailureKind>, variant: RetryVariant): string {
+  const note = FAILURE_NOTE[kind];
+  return retryVariantIsGf(variant) ? note.replaceAll("Aliclik", "GF Courier") : note;
+}
+
 const FAILURE_NOTE: Record<ReturnType<typeof retryFailureKind>, string> = {
   sin_vincular:
     "Aliclik creó la guía del reintento automático, pero Kapta no pudo guardarla. Vincúlala o revísala a mano desde la ficha; no la crees otra vez.",
@@ -258,11 +268,13 @@ export function retryResultDetail(result: RetryApproveResult): string | null {
     case "simulada":
       return result.detail;
     case "sin_transporte":
-      return `Aliclik no ofrece ${result.transport} para esta dirección: pasa a Repro Lima.`;
+      return result.transport === RETRY_TRANSPORT_LABEL.gf_courier
+        ? "GF Courier no cubre esta dirección: pasa a Repro Lima."
+        : `Aliclik no ofrece ${result.transport} para esta dirección: pasa a Repro Lima.`;
     case "no_seleccionable":
       return result.reason ?? `${result.transport} no se puede agendar ahora.`;
     case "creada":
-      return result.coordinateNote ?? null;
+      return result.coordinateNote ?? result.note ?? null;
     default:
       // Si una regla de Kapta lo sacó de la cadena, lo agrega la pasada, y
       // solo cuando el hecho de «A Repro Lima» quedó escrito.
@@ -317,10 +329,10 @@ async function recordFailure(
     occurred_at: new Date().toISOString(),
     actor: null,
     source: "system",
-    courier: "aliclik",
+    courier: retryVariantIsGf(variant) ? "gf_courier" : "aliclik",
     ...(extra.guide ? { guide_code: extra.guide } : {}),
     reason: error.slice(0, 2000),
-    note: FAILURE_NOTE[retryFailureKind({ outcome, ...extra })],
+    note: failureNote(retryFailureKind({ outcome, ...extra }), variant),
     payload: {
       date: today, variant, outcome, telegram,
       ...(extra.guide ? { guide: extra.guide } : {}),
@@ -647,6 +659,8 @@ export async function runLimaRetryAuto(
   }
   const steps: readonly RetryStep[] | null = night ? RETRY_NIGHT_STEPS : null;
   const writeOk = env.aliclikWriteEnabled();
+  // «AUTOECOM → GF Courier» crea en GF (08-12-2026): su llave es la de GF.
+  const gfWriteOk = env.gfCourierWriteEnabled();
 
   // Las posiciones de cada organización: sin renglón, apagada.
   let variantsQuery = admin.from("lima_retry_auto_variants").select("org_id,variant,mode");
@@ -683,8 +697,13 @@ export async function runLimaRetryAuto(
   // `*`: sin la 0324, `chatby_ask_mode` no viene y es Apagado.
   const askModeByOrg = new Map<string, RetryAskMode>(settings.map((s) => [s.org_id, retryAskModeFrom(s.chatby_ask_mode)]));
 
-  if (!preview && !writeOk && orgModes.some(({ modes }) => Object.values(modes).includes("activo"))) {
+  const activeOn = (gf: boolean) => orgModes.some(({ modes }) =>
+    (Object.entries(modes) as [RetryVariant, RetryMode][]).some(([variant, mode]) => mode === "activo" && retryVariantIsGf(variant) === gf));
+  if (!preview && !writeOk && activeOn(false)) {
     errors.push("ALICLIK_WRITE_ENABLED está apagado: las variantes activas no crean nada (la simulación sí corre).");
+  }
+  if (!preview && !gfWriteOk && activeOn(true)) {
+    errors.push("GF_COURIER_WRITE_ENABLED está apagado: «AUTOECOM → GF Courier» en Activo no crea nada (la simulación sí corre).");
   }
 
   const scopes = new Map<string, AliclikReadScope | string>();
@@ -700,7 +719,11 @@ export async function runLimaRetryAuto(
   };
 
   // El núcleo de «Aprobar», como sistema; sin scope de la tienda no se cotiza.
+  // GF Courier (08-12-2026) no cotiza en Aliclik: no necesita scope.
   const runCore = async (c: Candidate, dry: boolean, coordinate: RetryCoordinate | null): Promise<RetryApproveResult> => {
+    if (!chainNextIsAliclik(c.chain.next)) {
+      return approveLimaRetry({ admin, row: c.row, chain: c.chain, raw: c.raw, actor: { system: true, variant: c.variant }, today, dry });
+    }
     const scope = await scopeOf(c.row.store_id);
     if (typeof scope === "string") {
       return { outcome: "fallo", stage: "contexto", transport: RETRY_TRANSPORT_LABEL[c.chain.next], error: scope };
@@ -727,6 +750,8 @@ export async function runLimaRetryAuto(
   const chatbyApiKey = opts.noGeocode ? "" : env.chatbyApiKey();
   const chatbyRead = chatbyApiKey ? { apiKey: chatbyApiKey } : null;
   const locate = async (c: Candidate, geocodeKey: string | null): Promise<RetryLocated> => {
+    // GF Courier no exige la coordenada (08-12-2026): se crea con la del pedido, o sin ella.
+    if (!chainNextIsAliclik(c.chain.next)) return { coordinate: null };
     const seen = located.get(c.row.order_id);
     if (seen) return seen;
     // La misma regla que «Aprobar» (`locateRetryOrder`): el pin del pedido, el
@@ -850,7 +875,8 @@ export async function runLimaRetryAuto(
         }
 
         // --- Activo: candado, persona, tope, salud de Aliclik y creación. --
-        if (mode !== "activo" || !writeOk) continue;
+        // La llave global es la del courier que crea: Aliclik, o GF Courier (08-12-2026).
+        if (mode !== "activo" || !(chainNextIsAliclik(chain.next) ? writeOk : gfWriteOk)) continue;
         if (c.unsaved) {
           // No se toma ni cuenta para el tope: Aliclik ya tiene (o puede
           // tener) su guía. El aviso salió el día que pasó; aquí se informa.
@@ -906,10 +932,12 @@ export async function runLimaRetryAuto(
             continue;
           }
           // La salud es de la organización (un token Aliclik): se lee una vez por tienda.
-          if (!waiting.has(row.store_id)) {
+          // No frena a GF Courier, que no pasa por Aliclik (08-12-2026).
+          const aliclikNext = chainNextIsAliclik(chain.next);
+          if (aliclikNext && !waiting.has(row.store_id)) {
             waiting.set(row.store_id, waitForAliclik(await loadAliclikHealthState(admin as never, row.store_id), limaHour));
           }
-          if (waiting.get(row.store_id)) {
+          if (aliclikNext && waiting.get(row.store_id)) {
             item.outcome = "esperando_aliclik";
             item.detail = "Aliclik está fallando: se reintenta en la pasada siguiente.";
             await finish();

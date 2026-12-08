@@ -85,7 +85,7 @@ describe("el paso, la pasada de la noche y cuándo espera", () => {
     const chain = limaRetryChain([gfCourierIncidentAttempt(gfGuide())!], lima("2026-12-08", "20:00"));
     expect(retryStepOf(chain)).toBe("gfcourier_autoecom");
     expect(retryVariantOf(chain)).toBe("gfcourier_autoecom:no_contesta");
-    expect(RETRY_STEPS.map((step) => step.key)).toEqual(["alexis_autoecom", "urpi_autoecom", "gfcourier_autoecom", "autoecom_alidriver_3", "autoecom_alidriver_2"]);
+    expect(RETRY_STEPS.map((step) => step.key)).toEqual(["alexis_autoecom", "urpi_autoecom", "gfcourier_autoecom", "autoecom_alidriver_3", "autoecom_gfcourier"]);
   });
 
   it("la pasada de la noche corre de 19:30 a 23:59 y solo hace GF Courier → AUTOECOM", () => {

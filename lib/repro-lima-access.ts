@@ -25,7 +25,7 @@ import { allCourierRows, allCourierRowsCounted, COURIER_ROWS_WIDE_BATCH, courier
 import { limaClock, sameDayCutoffLabel } from "@/lib/grupo-gf-courier";
 import { limaDay } from "@/lib/dispatch-day";
 import { guideFailedAt } from "@/lib/reproprovincia";
-import { aliclikAttemptStillOpen, chainFailureText, chainReadyOn, type ChainNext } from "@/lib/lima-retry-chain";
+import { aliclikAttemptStillOpen, chainFailureText, chainNextIsAliclik, chainReadyOn, type ChainNext } from "@/lib/lima-retry-chain";
 import { retryVariantOf, type RetryVariant } from "@/lib/lima-retry-auto";
 import type { RetryHistory } from "@/lib/lima-retry-history";
 import { loadRetryHistory } from "@/lib/lima-retry-history-access";
@@ -520,7 +520,9 @@ export function retryChainOf(
   const otherLive = gf && f.otherLiveBesidesGfIncident !== undefined ? f.otherLiveBesidesGfIncident : f.otherLiveCourier;
   if (otherLive) return null;
   // Aliclik todavía no cierra la guía que falló: el reintento (otra guía de Aliclik) espera.
-  const aliclikOpen = aliclikAttemptStillOpen(chain.failed, f.failedOutput);
+  // GF Courier no espera (08-12-2026): no es una segunda guía de Aliclik, y la
+  // que falló ya no es una salida activa (`otherCourierBlocksGf`).
+  const aliclikOpen = chainNextIsAliclik(chain.next) && aliclikAttemptStillOpen(chain.failed, f.failedOutput);
   return {
     attempt: chain.attempt,
     of: chain.of,

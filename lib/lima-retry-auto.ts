@@ -21,7 +21,9 @@ import {
   CHAIN_REASONS,
   GF_INCIDENT_CUTOFF_LABEL,
   GF_INCIDENT_CUTOFF_MINUTE,
+  CHAIN_NEXT_LABEL,
   chainLimaDay,
+  chainNextIsAliclik,
   type ChainCarrier,
   type ChainReason,
   type LimaRetryChain,
@@ -50,9 +52,12 @@ export const RETRY_STEPS = [
     hint: "Último intento de la cadena que empezó con Alexis, Urpi o GF Courier: falló AUTOECOM y sale por ALIDRIVER.",
   },
   {
-    key: "autoecom_alidriver_2",
-    label: "AUTOECOM → ALIDRIVER (cadena de dos)",
-    hint: "AUTOECOM fue el primer intento y falló: el segundo y último sale por ALIDRIVER.",
+    // Era «AUTOECOM → ALIDRIVER (cadena de dos)» hasta el 08-12-2026 (owner): en
+    // Lima, ALIDRIVER entregó 8 de 102 guías desde noviembre. Sus renglones
+    // viejos (`autoecom_alidriver_2:*`) quedan en la base y ya no se leen.
+    key: "autoecom_gfcourier",
+    label: "AUTOECOM → GF Courier (cadena de dos)",
+    hint: "AUTOECOM fue el primer intento y falló: el segundo y último sale por GF Courier, que no pide la coordenada.",
   },
 ] as const;
 
@@ -224,8 +229,9 @@ export function retryAutoWait(input: {
 
 /**
  * El paso de la cadena que toca, o null si la cadena no sigue. Lo decide el
- * intento que falló: Alexis, Urpi o GF Courier → AUTOECOM; AUTOECOM → ALIDRIVER, de tres si
- * la cadena empezó antes de AUTOECOM y de dos si empezó en AUTOECOM. Pura.
+ * intento que falló: Alexis, Urpi o GF Courier → AUTOECOM; AUTOECOM → ALIDRIVER
+ * si la cadena empezó antes de AUTOECOM (de tres), y AUTOECOM → GF Courier si
+ * empezó en AUTOECOM (de dos, desde el 08-12-2026). Pura.
  */
 export function retryStepOf(chain: LimaRetryChain): RetryStep | null {
   if (chain.state !== "siguiente") return null;
@@ -237,7 +243,28 @@ export function retryStepOf(chain: LimaRetryChain): RetryStep | null {
     return null;
   }
   if (carrier !== "autoecom") return null;
-  return chain.of === 3 ? "autoecom_alidriver_3" : "autoecom_alidriver_2";
+  if (chain.next === "gf_courier") return chain.of === 2 ? "autoecom_gfcourier" : null;
+  return chain.of === 3 ? "autoecom_alidriver_3" : null;
+}
+
+/** Los pasos que crean la guía en GF Courier y no en Aliclik (08-12-2026). */
+export const RETRY_GF_STEPS: readonly RetryStep[] = ["autoecom_gfcourier"];
+
+/** ¿Esta variante crea la guía en GF Courier? Pura. */
+export function retryVariantIsGf(variant: RetryVariant): boolean {
+  return RETRY_GF_STEPS.includes(variant.split(":")[0] as RetryStep);
+}
+
+/** «Aliclik» o «GF Courier»: el courier que crea la guía de la variante, para los avisos. Pura. */
+export function retryVariantCourier(variant: RetryVariant): string {
+  return retryVariantIsGf(variant) ? "GF Courier" : "Aliclik";
+}
+
+/** La pregunta antes de poner una variante en Activo: qué courier crea y a qué horas. Pura. */
+export function retryActivateConfirmText(variant: RetryVariant): string {
+  const step = variant.split(":")[0] as RetryStep;
+  const when = RETRY_NIGHT_STEPS.includes(step) ? "entre 8:00 a. m. y 2:00 p. m., y desde las 7:30 p. m." : "entre 8:00 a. m. y 2:00 p. m.";
+  return `¿Poner en Activo «${retryVariantLabel(variant)}»? Kapta creará guías de ${retryVariantCourier(variant)} de verdad, sin que nadie las apruebe, ${when}`;
 }
 
 /** La variante de una cadena que sigue: el paso y el motivo del intento que falló. Pura. */
@@ -396,7 +423,11 @@ export function retryHeldDetail(unsaved: { status: string; orderNumber: string |
 
 /** El motivo de la salida adicional de Lima que lleva la guía automática. Pura. */
 export function autoRetryMotive(chain: Extract<LimaRetryChain, { state: "siguiente" }>, failedText: string): string {
-  return `Reintento Aliclik ${chain.attempt} de ${chain.of} automático (regla encendida en Automatizaciones). ${failedText}.`;
+  // El de Aliclik no cambia: lo lleva la salida adicional de la guía. GF Courier dice el suyo (08-12-2026).
+  const who = chainNextIsAliclik(chain.next)
+    ? `Reintento Aliclik ${chain.attempt} de ${chain.of}`
+    : `Reintento ${chain.attempt} de ${chain.of} por ${CHAIN_NEXT_LABEL[chain.next]}`;
+  return `${who} automático (regla encendida en Automatizaciones). ${failedText}.`;
 }
 
 // ---------------------------------------------------------------------------

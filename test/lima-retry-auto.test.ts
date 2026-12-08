@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   /** El día de Lima de la pasada (`limaTodayKey`). */
   today: "2026-11-04",
   write: true,
+  /** GF_COURIER_WRITE_ENABLED (AUTOECOM → GF Courier, 08-12-2026). */
+  gfWrite: true,
   health: { quote: "ok", create: "ok" },
   facts: new Map<string, Row>(),
   core: [] as Row[],
@@ -42,7 +44,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/env", () => ({
-  env: { aliclikWriteEnabled: () => h.write, siteUrl: () => "https://kapta.test", googleGeocodingApiKey: () => h.key, chatbyApiKey: () => "" },
+  env: { aliclikWriteEnabled: () => h.write, gfCourierWriteEnabled: () => h.gfWrite, siteUrl: () => "https://kapta.test", googleGeocodingApiKey: () => h.key, chatbyApiKey: () => "" },
 }));
 vi.mock("@/lib/geocode-google-server", () => ({
   geocodeOrderAddress: async (_admin: unknown, order: Row, opts: Row) => {
@@ -92,7 +94,7 @@ vi.mock("@/lib/lima-retry-chatby-ask-server", () => ({
   },
 }));
 vi.mock("@/lib/lima-retry-approve", () => ({
-  RETRY_TRANSPORT_LABEL: { autoecom: "AUTOECOM", alidriver: "ALIDRIVER" },
+  RETRY_TRANSPORT_LABEL: { autoecom: "AUTOECOM", alidriver: "ALIDRIVER", gf_courier: "GF Courier" },
   approveLimaRetry: async (input: Row) => {
     h.core.push(input);
     return h.coreResult(input);
@@ -128,7 +130,7 @@ import { LIMA_RETRY_AUTO_FAILED, retryFailureKind, retryFailureTelegram, retryRe
 // ---------------------------------------------------------------------------
 
 const failed = (carrier: string, reason: string | null = "no_contesta", at = "2026-10-30T17:00:00Z") => ({ carrier, reason, at });
-const next = (carrier: string, nextHop: "autoecom" | "alidriver", of = 3, reason: string | null = "no_contesta", at?: string) => ({
+const next = (carrier: string, nextHop: "autoecom" | "alidriver" | "gf_courier", of = 3, reason: string | null = "no_contesta", at?: string) => ({
   state: "siguiente" as const, attempt: of === 3 && nextHop === "alidriver" ? 3 : 2, of, next: nextHop,
   failed: failed(carrier, reason, at) as never, startedAt: "2026-10-29T17:00:00Z",
 });
@@ -140,7 +142,9 @@ describe("la variante es el paso de la cadena por el motivo del intento que fall
     expect(retryVariantOf(next("alexis", "autoecom"))).toBe("alexis_autoecom:no_contesta");
     expect(retryVariantOf(next("urpi", "autoecom", 3, "no_estaba"))).toBe("urpi_autoecom:no_estaba");
     expect(retryVariantOf(next("autoecom", "alidriver", 3, "otro"))).toBe("autoecom_alidriver_3:otro");
-    expect(retryVariantOf(next("autoecom", "alidriver", 2))).toBe("autoecom_alidriver_2:no_contesta");
+    // Desde el 08-12-2026 la cadena de dos sigue por GF Courier, no por ALIDRIVER.
+    expect(retryVariantOf(next("autoecom", "gf_courier", 2))).toBe("autoecom_gfcourier:no_contesta");
+    expect(retryVariantOf(next("autoecom", "alidriver", 2))).toBeNull();
   });
 
   it("lo que no es un paso de la cadena no tiene variante", () => {
@@ -330,6 +334,7 @@ function seed(mode: "apagado" | "simulacion" | "activo", orders: Row[], extra: R
 beforeEach(() => {
   h.today = "2026-11-04";
   h.write = true;
+  h.gfWrite = true;
   h.health = { quote: "ok", create: "ok" };
   h.facts = new Map();
   h.core = [];
@@ -1227,5 +1232,64 @@ describe("el ?dry=1 del cron no busca en Google", () => {
     const report = await runLimaRetryAuto(seed("simulacion", [noPin("a")], settings).admin, { now: LATE, preview: true, noGeocode: true });
     expect(h.geocoded).toEqual([]);
     expect(report.orgs[0]!.items[0]).toMatchObject({ outcome: "sin_ubicacion" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// AUTOECOM → GF Courier (owner, 08-12-2026; MOM §9.5)
+// ---------------------------------------------------------------------------
+
+describe("AUTOECOM → GF Courier: la cadena de dos sale por GF", () => {
+  const GF_VARIANT = "autoecom_gfcourier:no_contesta";
+  /** AUTOECOM abrió la cadena y falló el 30-10; el pedido no trae coordenada (WooCommerce). */
+  const gfOrder = (id: string) => {
+    const row = order(id, "2026-10-30T17:00:00Z", "alexis", { row: { latitude: null, longitude: null } });
+    h.facts.get(id)!.retryChain = next("autoecom", "gf_courier", 2, "no_contesta", "2026-10-30T17:00:00Z");
+    return row;
+  };
+  const gfSeed = (mode: "simulacion" | "activo", orders: Row[]) =>
+    seed(mode, orders, { lima_retry_auto_variants: [{ org_id: ORG, variant: GF_VARIANT, mode }] });
+
+  it("Activo crea por GF sin coordenada, sin mirar la salud de Aliclik y aunque Aliclik no pueda escribir", async () => {
+    h.write = false;
+    h.health = { quote: "fallos", create: "fallos" };
+    h.coreResult = () => ({ outcome: "creada", transport: "GF Courier", guide: "GF-77" });
+    const { admin, db } = gfSeed("activo", [gfOrder("g")]);
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
+    expect(report.orgs[0]!.items).toEqual([expect.objectContaining({ orderId: "g", variant: GF_VARIANT, outcome: "creada", transport: "GF Courier", guide: "GF-77" })]);
+    expect(h.core).toEqual([expect.objectContaining({ dry: false, actor: { system: true, variant: GF_VARIANT } })]);
+    expect(h.core[0]!.coordinate).toBeUndefined();
+    expect(h.geocoded).toEqual([]);
+    expect(report.error ?? "").not.toContain("ALICLIK_WRITE_ENABLED");
+    expect(db.lima_retry_auto_log).toEqual([expect.objectContaining({ mode: "activo", outcome: "creada", transport: "GF Courier", guide_code: "GF-77" })]);
+  });
+
+  it("sin GF_COURIER_WRITE_ENABLED, Activo no crea y lo dice", async () => {
+    h.gfWrite = false;
+    const { admin, db } = gfSeed("activo", [gfOrder("g")]);
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
+    expect(report.error).toContain("GF_COURIER_WRITE_ENABLED");
+    expect(h.core).toEqual([]);
+    expect(db.lima_retry_auto_log).toEqual([]);
+  });
+
+  it("Simulación pregunta sin crear, también sin coordenada", async () => {
+    h.coreResult = (input) => ({ outcome: input.dry ? "simulada" : "creada", transport: "GF Courier", detail: "GF Courier · cobrar S/ 99.00 · Miraflores" });
+    const { admin, db } = gfSeed("simulacion", [gfOrder("g")]);
+    await runLimaRetryAuto(admin, { now: OPEN_HOUR });
+    expect(h.core.map((c) => c.dry)).toEqual([true]);
+    expect(db.lima_retry_auto_log).toEqual([expect.objectContaining({ mode: "simulacion", outcome: "simulada", detail: "GF Courier · cobrar S/ 99.00 · Miraflores" })]);
+    expect(db.order_events).toEqual([]);
+  });
+
+  it("el aviso de un fallo dice GF Courier, no Aliclik", () => {
+    const text = retryFailureTelegram({
+      storeName: "Tienda", orderName: "#KP1", customerName: "Ana", place: "Miraflores",
+      variant: GF_VARIANT, outcome: "fallo", error: "GF rechazó la guía.", url: "https://kapta.test/x",
+    });
+    expect(text).toContain("reintento GF Courier automático no creado");
+    expect(text).not.toContain("Aliclik");
+    expect(retryResultDetail({ outcome: "sin_transporte", transport: "GF Courier" })).toBe("GF Courier no cubre esta dirección: pasa a Repro Lima.");
+    expect(retryResultDetail({ outcome: "sin_transporte", transport: "AUTOECOM" })).toBe("Aliclik no ofrece AUTOECOM para esta dirección: pasa a Repro Lima.");
   });
 });
