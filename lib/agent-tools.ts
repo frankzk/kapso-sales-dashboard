@@ -639,6 +639,8 @@ export function agentTranscript(messages: readonly ConversationMessage[], limit:
       autor: m.dir === "inbound" ? "cliente" : "tienda",
       texto: m.text || null,
       ...(m.mediaKind ? { adjunto: m.mediaKind } : {}),
+      // La ubicación que mandó por WhatsApp (08-12-2026): antes llegaba como un mensaje vacío.
+      ...(m.location ? { ubicacion: { latitud: m.location.lat, longitud: m.location.lng } } : {}),
       ...(m.templateName ? { plantilla: m.templateName } : {}),
     }));
 }

@@ -58,7 +58,7 @@ import { loadReproFacts, retryChainOf, type ReproFacts } from "@/lib/repro-lima-
 import { CHAIN_EVENT_KINDS, chainNextIsAliclik } from "@/lib/lima-retry-chain";
 import { askRetryLocation } from "@/lib/lima-retry-chatby-ask-server";
 import { retryAskModeFrom, type RetryAskMode } from "@/lib/lima-retry-chatby-ask";
-import { locateRetryOrder, retryGeocodeKey, type RetryCoordinate, type RetryLocated } from "@/lib/lima-retry-location";
+import { locateRetryOrder, retryGeocodeKey, retryKapsoReader, type RetryCoordinate, type RetryKapsoRead, type RetryLocated } from "@/lib/lima-retry-location";
 import { unsavedAliclikIntent, type CreationIntent } from "@/lib/aliclik-intent-release";
 import type { ReproOrderRow } from "@/lib/repro-lima-program";
 import { claimView } from "@/lib/repro-lima";
@@ -634,7 +634,7 @@ async function geocodeKeyFor(admin: SupabaseClient, orgId: string, errors: strin
  */
 export async function runLimaRetryAuto(
   admin: SupabaseClient,
-  opts: { now?: Date; orgId?: string; preview?: boolean; noGeocode?: boolean } = {},
+  opts: { now?: Date; orgId?: string; preview?: boolean; noGeocode?: boolean; kapso?: RetryKapsoRead | null } = {},
 ): Promise<LimaRetryAutoReport> {
   const started = Date.now();
   const now = opts.now ?? new Date();
@@ -749,6 +749,8 @@ export async function runLimaRetryAuto(
   // conversación de Chatby, sin mandarle nada. Sin clave, se sigue con Google.
   const chatbyApiKey = opts.noGeocode ? "" : env.chatbyApiKey();
   const chatbyRead = chatbyApiKey ? { apiKey: chatbyApiKey } : null;
+  // Y la que mandó en Kapso (08-12-2026), con la clave de cada tienda. Como Chatby, no en el `?dry=1`.
+  const kapsoRead = opts.noGeocode ? null : opts.kapso ?? retryKapsoReader(admin);
   const locate = async (c: Candidate, geocodeKey: string | null): Promise<RetryLocated> => {
     // GF Courier no exige la coordenada (08-12-2026): se crea con la del pedido, o sin ella.
     if (!chainNextIsAliclik(c.chain.next)) return { coordinate: null };
@@ -758,7 +760,7 @@ export async function runLimaRetryAuto(
     // que mandó por WhatsApp o el edificio en Google con el candado; el cupo se
     // corta para toda la pasada. El tope de tiempo de arriba también corta las
     // lecturas de Chatby (5 s como mucho cada una).
-    const where = await locateRetryOrder(admin, c.row, geocodeKey, { quotaHit: report.geocode.quotaHit, chatby: chatbyRead });
+    const where = await locateRetryOrder(admin, c.row, geocodeKey, { quotaHit: report.geocode.quotaHit, chatby: chatbyRead, kapso: kapsoRead });
     if (where.lookedUp) report.geocode.lookups += 1;
     if (where.quotaHit) report.geocode.quotaHit = true;
     // Un error o el cupo se vuelven a probar en la pasada siguiente, no en esta.

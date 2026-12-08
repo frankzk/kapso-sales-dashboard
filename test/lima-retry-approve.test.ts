@@ -56,6 +56,7 @@ vi.mock("@/lib/lima-retry-location", () => ({
     return "k";
   },
   locateRetryOrder: async () => ({ located: h.located, lookedUp: false, quotaHit: false }),
+  retryKapsoReader: () => ({ key: async () => null }),
 }));
 vi.mock("@/lib/agent-location-access", () => ({
   loadAgentLocationSuggestions: async (_admin: unknown, ids: string[]) => {

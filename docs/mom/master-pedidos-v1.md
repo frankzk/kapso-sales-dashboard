@@ -6128,6 +6128,36 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     fallando es «sin pin»: sigue Google, con su candado. La guía guarda el
     punto (como la de Google) y el reintento siguiente lo toma como pin del
     pedido.
+  - **La que mandó por WhatsApp en Kapso (owner, 08-12-2026).** Caso
+    #AUR902411 (Aurela): «Av. Las Flores, Paradero 21», sin número ni GPS, y
+    GF Courier no contestó. El owner: «necesito que consigas el GPS, pedirla
+    por whatsapp no es opcion, al menos que ya la haya proporcionado por esa
+    via en chatby o kapso». Las tiendas que venden por el bot de Kapso no usan
+    Chatby, y la búsqueda de arriba nunca miraba Kapso: un pin que la clienta
+    sí mandó no se usaba y el pedido quedaba «Sin ubicación».
+    - **La búsqueda va en este orden:** el pedido, Chatby, Kapso y, al final,
+      Google (`locateRetryOrder`).
+    - **Kapso** (`kapsoRetryPin`): con la clave de Kapso de la tienda
+      (`getStoreCreds`, en el servidor), las conversaciones de ese teléfono que
+      siguieron activas desde 3 días antes del pedido (hasta tres: Kapso parte
+      el chat por ventanas). La misma regla que Chatby (`chatbyGuidePin`): el
+      **último pin de la clienta** desde 3 días antes de la compra, y no si
+      otro pedido de ese celular se creó entre este y ese pin. Los mensajes de
+      la tienda no cuentan. **Sin mandarle nada.**
+    - **Qué es un pin** (`kapsoMessageLocation`, `lib/kapso.ts`): un mensaje
+      de ubicación de WhatsApp o una coordenada escrita (un enlace de Maps con
+      la coordenada), solo dentro del Perú.
+    - **Lo que queda:** `coordinate_source: kapso` en `lima_retry_approved`,
+      «Con la ubicación que mandó la clienta por WhatsApp (Kapso)» en el log,
+      y la guía rotulada «ubicación de WhatsApp». Desde el mismo día, la de
+      Chatby también queda rotulada así; antes decía «dirección ubicada en
+      Google».
+    - **Sin clave, sin conversación o con Kapso fallando** es «sin pin» y sigue
+      Google. No corre en el `?dry=1` del cron, como Chatby.
+    - **El agente también la ve:** `leer_conversacion` (§42.3) ahora trae
+      `ubicacion` (latitud y longitud) en el mensaje que la tiene. Antes ese
+      mensaje le llegaba vacío.
+    - Pruebas: `test/lima-retry-kapso-pin.test.ts`.
   - **Si no mandó ninguna, Kapta se la pide por WhatsApp** (owner, 08-11-2026;
     0324; `lib/lima-retry-chatby-ask.ts`). Interruptor «Pedir la ubicación por
     WhatsApp» en Automatizaciones (`lima_retry_auto_settings.chatby_ask_mode`,
@@ -30475,7 +30505,7 @@ con un interruptor Apagado / Simulación / Activo y frenos que pone Kapta
 | `buscar_pedidos` | `pedidos.leer` | Hasta 20 pedidos (10 si no se dice) por número, teléfono (sus últimos 9 dígitos), nombre del cliente o guía (también la de Swayp), del último movimiento más reciente al más antiguo, con tienda, total, estado, etapa y subetapa. |
 | `listar_pedidos` | `pedidos.leer` | Los pedidos de una etapa del Master, por páginas de hasta 50 con el total, filtrados por subetapa, cobertura, tienda y lo que dijo la clienta en Chatby (§42.10). |
 | `obtener_pedido` | `pedidos.leer` | Productos y cantidades, importes y moneda, forma y estado de pago, entrega (modalidad, cobertura, destino y dirección), estado del Master (etapa y subetapa con su nombre de pantalla, motivos, courier, fechas de despacho, entrega y devolución), hasta 20 guías y los últimos 10 movimientos. |
-| `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**. Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
+| `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026. Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
 
 Lo que vale para todas (`lib/agent-tools.ts`):

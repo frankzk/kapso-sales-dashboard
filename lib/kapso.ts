@@ -19,6 +19,7 @@ import { leadProductHandle } from "@/lib/leads";
 import { mentionsKnownPlace } from "@/lib/lead-coverage";
 import { parseWebLocation, type WebLocation } from "@/lib/web-location";
 import { withContactTag } from "@/lib/lead-callback";
+import { coordinateInText, inPeru } from "@/lib/chatby-conversation";
 
 export interface KapsoClientOpts {
   apiKey: string;
@@ -722,6 +723,27 @@ function msgText(m: any): string {
   return typeof t === "string" ? t : "";
 }
 
+function coordinateNumber(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * La ubicación que trae un mensaje de Kapso (owner, 08-12-2026: «al menos que ya
+ * la haya proporcionado por esa via en chatby o kapso»): la de un mensaje de
+ * ubicación de WhatsApp (`location.latitude` / `location.longitude`, también
+ * dentro de `message` o de `kapso`) o una coordenada escrita, como un enlace de
+ * Google Maps con `?q=-12.12,-77.03` (`coordinateInText`, la misma regla que
+ * Chatby). Solo un punto del Perú. Null si no trae ninguna. Pura.
+ */
+export function kapsoMessageLocation(m: any): { lat: number; lng: number } | null {
+  const loc = m?.location ?? m?.message?.location ?? m?.kapso?.location ?? m?.kapso?.message_type_data?.location ?? null;
+  const lat = coordinateNumber(loc?.latitude ?? loc?.lat);
+  const lng = coordinateNumber(loc?.longitude ?? loc?.lng ?? loc?.long);
+  if (lat !== null && lng !== null && inPeru(lat, lng)) return { lat, lng };
+  return coordinateInText(msgText(m));
+}
+
 export interface ParsedMsg {
   t: number;
   dir: "inbound" | "outbound";
@@ -799,6 +821,8 @@ export interface ConversationMessage {
   mediaKind: MediaKind | null;
   mediaUrl: string | null; // Kapso stored URL — fetch via the authenticated proxy
   status: string | null; // WhatsApp delivery status (sent/delivered/read/failed) — outbound
+  /** La ubicación que trae el mensaje (`kapsoMessageLocation`), si trae una del Perú (08-12-2026). */
+  location?: { lat: number; lng: number };
   templateName?: string | null; // template (HSM) name, when this is a template send
   templateParams?: string[]; // template body params (e.g. [nombre, producto])
 }
@@ -818,6 +842,7 @@ export function parseConversationMessages(rawMsgs: any[]): ConversationMessage[]
       const caption = msgCaption(m);
       const status = m?.kapso?.status ?? m?.status;
       const tpl = msgTemplate(m);
+      const location = kapsoMessageLocation(m);
       return {
         id: m?.id != null ? String(m.id) : null,
         dir: msgDirection(m) ?? "inbound",
@@ -826,6 +851,7 @@ export function parseConversationMessages(rawMsgs: any[]): ConversationMessage[]
         mediaKind: msgMediaKind(m),
         mediaUrl: msgMediaUrl(m),
         status: typeof status === "string" ? status : null,
+        ...(location ? { location } : {}),
         ...(tpl?.name ? { templateName: tpl.name } : {}),
         ...(tpl?.params.length ? { templateParams: tpl.params } : {}),
       };
