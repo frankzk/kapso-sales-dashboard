@@ -51,7 +51,8 @@ import {
   type AutomationEntry,
   type AutomationGroup,
 } from "@/lib/automations-catalog";
-import type { AutomationsOrgView, OrgSwitchView, RetryChatbyAskView, RetryGeocodeView, RetryLogView, StoreSwitchView } from "@/lib/automations-access";
+import { agentQueueTodayText } from "@/lib/agent-location-requests";
+import type { AutomationsOrgView, OrgSwitchView, RetryAgentView, RetryChatbyAskView, RetryGeocodeView, RetryLogView, StoreSwitchView } from "@/lib/automations-access";
 import type { ApproxReportRow, ChatbyApproxView } from "@/lib/chatby-approx-server";
 import type { ChatbyAskModeView } from "@/lib/chatby-auto-ask-server";
 import type { GfAutoGuideView, GfAutoLogView } from "@/lib/gf-auto-guide-server";
@@ -104,6 +105,8 @@ import {
   setLimaCourierAutoMode,
   runLimaCourierAutoNow,
   setOrgAutomation,
+  setRetryAgentAsk,
+  setRetryAgentLocation,
   setRetryChatbyAsk,
   setRetryDailyCap,
   setRetryGeocode,
@@ -479,6 +482,8 @@ function RetryGroup({ org, writable }: { org: AutomationsOrgView; writable: bool
       <GeocodeSection orgId={org.orgId} view={retry.geocode} writable={writable && retry.available} />
 
       <WhatsappLocationSection orgId={org.orgId} view={retry.chatbyAsk} writable={writable && retry.available} />
+
+      <AgentLocationSection orgId={org.orgId} view={retry.agent} writable={writable && retry.available} />
 
       <SimulateSection orgId={org.orgId} canEdit={canEdit} />
 
@@ -2047,6 +2052,147 @@ function WhatsappLocationSection({ orgId, view, writable }: { orgId: string; vie
           <div className="mt-1.5">
             <RowStatus pending={pending} status={status} blocked={blocked} />
           </div>
+        </div>
+      </div>
+    </SettingsSection>
+  );
+}
+
+// ── La ubicación del agente de IA en los reintentos de Lima (0377) ───────────
+
+/**
+ * «Usar la ubicación del agente» (Apagado / Simulación / Activo) y «Pedirle la
+ * ubicación a Grok» (encendido / apagado), que guardan al cambiar (owner,
+ * 08-12-2026: «ambos puede ser?» y «puede ser con precisión de hasta 300m?»).
+ */
+function AgentLocationSection({ orgId, view, writable }: { orgId: string; view: RetryAgentView; writable: boolean }) {
+  const id = useId();
+  const [mode, setMode] = useState<ApproxMode>(view.mode);
+  useEffect(() => setMode(view.mode), [view.mode]);
+  const [modePending, setModePending] = useState(false);
+  const [modeStatus, setModeStatus] = useState<Status>(null);
+  const [ask, setAsk] = useState(view.askEnabled);
+  useEffect(() => setAsk(view.askEnabled), [view.askEnabled]);
+  const [askStatus, setAskStatus] = useState<Status>(null);
+  const [askPending, startAsk] = useTransition();
+  const [, startTransition] = useTransition();
+  const canEdit = writable && view.available;
+  const notInstalled = "Aún no está instalado en la base de datos (0377): funciona como Apagado.";
+  const missingKeys = view.askMissing.length ? `Faltan ${view.askMissing.join(" y ")} en Vercel.` : null;
+  const queueText = agentQueueTodayText(view.today);
+
+  const changeMode = (next: ApproxMode): boolean => {
+    if (!canEdit || modePending || next === mode) return false;
+    if (
+      next === "activo" &&
+      !window.confirm(
+        "¿Poner en Activo «Usar la ubicación del agente»? Cuando un reintento de Lima no tenga ubicación y el agente de IA haya localizado el domicilio a 300 m o menos, Kapta cotizará y creará la guía de Aliclik con ese punto, sin que una persona lo mire.",
+      )
+    ) {
+      return false;
+    }
+    setModePending(true);
+    setModeStatus(null);
+    startTransition(async () => {
+      try {
+        const result = await setRetryAgentLocation(orgId, next);
+        if (!result.error) setMode(next);
+        setModeStatus(statusOf(result));
+      } catch {
+        setModeStatus({ kind: "error", text: NETWORK_ERROR });
+      } finally {
+        setModePending(false);
+      }
+    });
+    return true;
+  };
+
+  const toggleAsk = (next: boolean) => {
+    if (askPending) return;
+    if (
+      next &&
+      !window.confirm(
+        "¿Pedirle la ubicación a Grok? Cuando un reintento de Lima quede sin ubicación, Kapta le pedirá a Grok por la API de xAI que la busque (hasta 40 pedidos por día; cada uno se cobra en tu cuenta de xAI). Grok solo lee el pedido y su conversación y deja su propuesta: no le escribe a la clienta.",
+      )
+    ) {
+      return;
+    }
+    setAskStatus(null);
+    startAsk(async () => {
+      try {
+        const result = await setRetryAgentAsk(orgId, next);
+        if (!result.error) setAsk(next);
+        setAskStatus(statusOf(result));
+      } catch {
+        setAskStatus({ kind: "error", text: NETWORK_ERROR });
+      }
+    });
+  };
+
+  return (
+    <SettingsSection
+      id="retry-agente"
+      title="Ubicación del agente de IA"
+      badge={!view.available ? <Badge tone="warn">No instalado</Badge> : <Badge>{APPROX_MODE_LABEL[mode]}</Badge>}
+      description={
+        <>
+          <p>
+            Si la clienta no mandó su ubicación por WhatsApp, el agente de IA (Grok) la busca: lee el pedido y la conversación, ubica la dirección y
+            deja su propuesta en el pedido, con la clase y a cuántos metros cree que está la puerta.
+          </p>
+          <p>
+            Sin persona solo vale un «Domicilio localizado» a 300 m o menos: en la última medición, 43 de 48 quedaron a 300 m o menos del pin real.
+            Las demás propuestas siguen siendo una sugerencia en Repro Lima («Usar esta ubicación»).
+          </p>
+        </>
+      }
+    >
+      <div className={CARD}>
+        <div className={ROW}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+            <div className="min-w-0 sm:flex-1">
+              <p id={`${id}-mode`} className="text-sm font-semibold leading-5 text-ink-900">
+                Usar la ubicación del agente
+              </p>
+              <p className={cn(HELP, "mt-0.5 max-w-[68ch]")}>
+                Después de WhatsApp y antes de Google. En Activo, la pasada y «Aprobar» cotizan con el domicilio que localizó el agente y la guía queda
+                rotulada «domicilio localizado por el agente de IA». En Simulación, «Hoy y ayer» dice con cuál lo habría cotizado.
+              </p>
+            </div>
+            <ModeControl value={mode} label="Usar la ubicación del agente" disabled={!canEdit} pending={modePending} onChange={changeMode} />
+          </div>
+          <div className="mt-1.5">
+            <RowStatus pending={modePending} status={modeStatus} blocked={!view.available ? notInstalled : null} />
+          </div>
+        </div>
+        <div className={cn(ROW, "border-t border-line")}>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <p id={`${id}-ask`} className="text-sm font-semibold leading-5 text-ink-900">
+                Pedirle la ubicación a Grok
+              </p>
+              <p id={`${id}-ask-desc`} className={cn(HELP, "mt-0.5 max-w-[68ch]")}>
+                Cuando un reintento queda «Sin ubicación», Kapta se la pide a Grok por la API de xAI unos minutos después (una vez cada 3 días por
+                pedido, hasta 40 por día). Apagado, la rutina de Grok igual puede leer esos pedidos con «pedidos_sin_ubicacion» en el conector.
+              </p>
+            </div>
+            <LiveSwitch
+              checked={ask}
+              disabled={!canEdit || (!ask && !!missingKeys)}
+              pending={askPending}
+              onChange={toggleAsk}
+              labelledBy={`${id}-ask`}
+              describedBy={`${id}-ask-desc`}
+            />
+          </div>
+          <div className="mt-1.5">
+            <RowStatus
+              pending={askPending}
+              status={askStatus}
+              blocked={!view.available ? notInstalled : missingKeys ? (ask ? `Está encendido, pero no se pide nada: ${missingKeys}` : missingKeys) : null}
+            />
+          </div>
+          {queueText && <p className={cn(HELP, "mt-1.5")}>{queueText}</p>}
         </div>
       </div>
     </SettingsSection>

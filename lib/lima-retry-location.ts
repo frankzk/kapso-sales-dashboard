@@ -28,6 +28,12 @@ import "server-only";
 // tienen Chatby, y su pin nunca se usaba. La misma regla: su último pin desde
 // 3 días antes del pedido, en sus conversaciones de Kapso de ese teléfono, y no
 // si otro pedido suyo se creó entre este y ese pin. Sin escribirle nada.
+//
+// Y el DOMICILIO QUE LOCALIZÓ EL AGENTE DE IA (owner, 08-12-2026: «puede ser
+// con precisión de hasta 300m?»): después de WhatsApp y antes de Google, solo
+// un «Domicilio localizado» que el agente declaró a 300 m o menos
+// (`agentLocationAutoUsable`) y solo con «Usar la ubicación del agente» en
+// Activo. En Simulación no se usa: se dice que se habría usado (`agentWould`).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
@@ -38,12 +44,14 @@ import { fetchConversationTranscript, listConversationsByPhone, mergeTranscripts
 import { CHATBY_PIN_MAX_DAYS_BEFORE_ORDER, chatbyGuidePin } from "@/lib/chatby-autoconfirm";
 import type { RetryGeocodeMiss } from "@/lib/lima-retry-auto";
 import { RETRY_ASK_PURPOSE } from "@/lib/lima-retry-chatby-ask";
+import { agentLocationAutoUsable, type AgentLocationSuggestion } from "@/lib/agent-location";
+import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
 
 /**
  * La coordenada con la que se cotiza y se crea cuando no es la del pedido: la
  * que mandó la clienta por WhatsApp (`chatby`) o la del edificio en Google.
  */
-export type RetryCoordinate = { value: string; source: "google" | "chatby" | "kapso" };
+export type RetryCoordinate = { value: string; source: "google" | "chatby" | "kapso" | "agente" };
 /** @deprecated nombre anterior de `RetryCoordinate`. */
 export type GoogleCoordinate = RetryCoordinate;
 
@@ -89,6 +97,34 @@ export function retryKapsoReader(admin: SupabaseClient): RetryKapsoRead {
 
 /** Cuántas conversaciones de Kapso del teléfono se leen como mucho (Kapso parte el chat por ventanas). */
 const KAPSO_PIN_MAX_CONVERSATIONS = 3;
+
+/**
+ * Usar el domicilio que localizó el agente de IA (0377,
+ * `lima_retry_auto_settings.agent_location_mode`): en Activo se cotiza con él;
+ * en Simulación solo se dice. `load` lee la propuesta del pedido (por omisión,
+ * `loadAgentLocationSuggestions`).
+ */
+export interface RetryAgentRead {
+  mode: "simulacion" | "activo";
+  load?: (orderId: string) => Promise<AgentLocationSuggestion | null>;
+}
+
+/** El modo guardado, como lo usa la búsqueda: null si está apagado. Pura. */
+export function retryAgentModeFrom(value: unknown): RetryAgentRead["mode"] | null {
+  return value === "simulacion" || value === "activo" ? value : null;
+}
+
+/** La propuesta del agente que sirve sin persona, o null; lo que falla es «sin propuesta». */
+async function agentRetryPoint(admin: SupabaseClient, row: RetryLocationRow, agent: RetryAgentRead): Promise<AgentLocationSuggestion | null> {
+  try {
+    const suggestion = agent.load
+      ? await agent.load(row.order_id)
+      : (await loadAgentLocationSuggestions(admin, [row.order_id])).get(row.order_id) ?? null;
+    return agentLocationAutoUsable(suggestion) ? suggestion : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Lo que `locateRetryOrder` necesita del pedido. */
 export interface RetryLocationRow {
@@ -137,6 +173,20 @@ export async function retryGeocodeKeyForStore(admin: SupabaseClient, storeId: st
   const { data: settings, error } = await admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle();
   if (error || (settings as { geocode_enabled?: boolean } | null)?.geocode_enabled !== true) return null;
   return (await retryGeocodeKey(admin, orgId)).key;
+}
+
+/**
+ * «Usar la ubicación del agente» para «Aprobar» de un pedido (0377): solo en
+ * Activo, como la pasada en Activo. Apagado, en Simulación, sin fila, sin la
+ * 0377 o sin poder leerlo: null.
+ */
+export async function retryAgentReadForStore(admin: SupabaseClient, storeId: string): Promise<RetryAgentRead | null> {
+  const { data: store } = await admin.from("stores").select("org_id").eq("id", storeId).maybeSingle();
+  const orgId = (store as { org_id?: string | null } | null)?.org_id ?? null;
+  if (!orgId) return null;
+  const { data: settings, error } = await admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle();
+  if (error) return null;
+  return retryAgentModeFrom((settings as { agent_location_mode?: string } | null)?.agent_location_mode) === "activo" ? { mode: "activo" } : null;
 }
 
 /**
@@ -237,9 +287,10 @@ export async function locateRetryOrder(
   admin: SupabaseClient,
   row: RetryLocationRow,
   geocodeKey: string | null,
-  opts: { quotaHit?: boolean; chatby?: RetryChatbyRead | null; kapso?: RetryKapsoRead | null } = {},
-): Promise<{ located: RetryLocated; lookedUp: boolean; quotaHit: boolean }> {
-  const done = (located: RetryLocated, lookedUp = false, quotaHit = false) => ({ located, lookedUp, quotaHit });
+  opts: { quotaHit?: boolean; chatby?: RetryChatbyRead | null; kapso?: RetryKapsoRead | null; agent?: RetryAgentRead | null } = {},
+): Promise<{ located: RetryLocated; lookedUp: boolean; quotaHit: boolean; agentWould?: AgentLocationSuggestion }> {
+  let agentWould: AgentLocationSuggestion | undefined;
+  const done = (located: RetryLocated, lookedUp = false, quotaHit = false) => ({ located, lookedUp, quotaHit, ...(agentWould ? { agentWould } : {}) });
   if (row.latitude != null && row.longitude != null) {
     let google: boolean;
     try {
@@ -255,6 +306,12 @@ export async function locateRetryOrder(
   // La que mandó por WhatsApp en Kapso (08-12-2026), antes de Google.
   const kapsoPin = await kapsoRetryPin(admin, row, opts.kapso);
   if (kapsoPin) return done({ coordinate: { value: kapsoPin, source: "kapso" } });
+  // El domicilio que localizó el agente de IA, a 300 m o menos (08-12-2026), antes de Google.
+  if (opts.agent) {
+    const point = await agentRetryPoint(admin, row, opts.agent);
+    if (point && opts.agent.mode === "activo") return done({ coordinate: { value: `${point.lat}, ${point.lng}`, source: "agente" } });
+    if (point) agentWould = point;
+  }
   if (!geocodeKey || row.coverage !== "lima") return done({ miss: "apagado" });
   if (opts.quotaHit) return done({ miss: "sin_cupo" });
   try {

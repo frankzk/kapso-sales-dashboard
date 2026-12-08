@@ -709,6 +709,10 @@ export const RETRY_CAP_EVENT = "lima_retry_cap";
 export const RETRY_GEOCODE_EVENT = "lima_retry_geocode";
 /** «Pedir la ubicación por WhatsApp» de los reintentos de Lima (0324). */
 export const RETRY_CHATBY_ASK_EVENT = "lima_retry_chatby_ask";
+/** «Usar la ubicación del agente» de los reintentos de Lima (0377, owner 08-12-2026). */
+export const RETRY_AGENT_LOCATION_EVENT = "lima_retry_agent_location";
+/** «Pedirle la ubicación a Grok» de los reintentos de Lima (0377, owner 08-12-2026). */
+export const RETRY_AGENT_ASK_EVENT = "lima_retry_agent_ask";
 export function retryVariantEventKey(variant: string): string {
   return `${RETRY_EVENT_PREFIX}${variant}`;
 }
@@ -753,6 +757,8 @@ export function automationEventLabel(key: string): string {
   if (key === RETRY_CAP_EVENT) return "Reintentos Aliclik · tope del día";
   if (key === RETRY_GEOCODE_EVENT) return "Reintentos Aliclik · ubicación por dirección (Google)";
   if (key === RETRY_CHATBY_ASK_EVENT) return "Reintentos Aliclik · pedir la ubicación por WhatsApp";
+  if (key === RETRY_AGENT_LOCATION_EVENT) return "Reintentos Aliclik · usar la ubicación del agente de IA";
+  if (key === RETRY_AGENT_ASK_EVENT) return "Reintentos Aliclik · pedirle la ubicación a Grok";
   if (key.startsWith(RETRY_EVENT_PREFIX)) {
     const variant = key.slice(RETRY_EVENT_PREFIX.length);
     return isRetryVariant(variant) ? `Reintentos Aliclik · ${retryVariantLabel(variant)}` : "Reintentos Aliclik";

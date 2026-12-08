@@ -50,6 +50,10 @@ import { loadGfAutoGuideView, type GfAutoGuideView } from "@/lib/gf-auto-guide-s
 import { loadLimaCourierAutoView, type LimaCourierAutoView } from "@/lib/lima-courier-auto-server";
 import { loadRetryHistory } from "@/lib/lima-retry-history-access";
 import type { RetryHistory } from "@/lib/lima-retry-history";
+import { isApproxMode, type ApproxMode } from "@/lib/geocode-approx";
+import { agentAskMissingKeys } from "@/lib/grok-location-request-server";
+import { isAgentRequestsMigrationMissing } from "@/lib/agent-location-requests-server";
+import type { AgentLocationRequestStatus } from "@/lib/agent-location-requests";
 import { parsePrepaySimulationSummary, type PrepayMode, type PrepaySimulationSummary } from "@/lib/prepay-list";
 import {
   GEOCODE_KEY_MISSING,
@@ -88,11 +92,28 @@ export interface RetryView {
   log: RetryLogView[];
   geocode: RetryGeocodeView;
   chatbyAsk: RetryChatbyAskView;
+  /** El agente de IA en los reintentos (0377, owner 08-12-2026). */
+  agent: RetryAgentView;
   /**
    * Cuánto entregó cada variante en los últimos 90 días (lib/lima-retry-history.ts),
    * junto a su interruptor (owner, 08-12-2026). Null si no se pudo leer.
    */
   history: RetryHistory | null;
+}
+
+/**
+ * «Usar la ubicación del agente» y «Pedirle la ubicación a Grok» (0377, owner
+ * 08-12-2026), y cómo va hoy la cola del agente.
+ */
+export interface RetryAgentView {
+  /** Falso si la 0377 aún no está: los controles se bloquean y todo es Apagado. */
+  available: boolean;
+  mode: ApproxMode;
+  askEnabled: boolean;
+  /** Las claves que faltan en el entorno para pedírsela a Grok (XAI_API_KEY, KAPTA_AGENT_TOKEN). */
+  askMissing: string[];
+  /** Los pedidos que entraron hoy en la cola del agente, por estado; null si no se pudo leer. */
+  today: Record<AgentLocationRequestStatus, number> | null;
 }
 
 /** «Pedir la ubicación por WhatsApp» de los reintentos (0324, owner 08-11-2026). */
@@ -415,6 +436,7 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
     log: [],
     geocode: noGeocode(null),
     chatbyAsk: { available: false, mode: "apagado", keyPresent: !!env.chatbyApiKey() },
+    agent: { available: false, mode: "apagado", askEnabled: false, askMissing: agentAskMissingKeys(), today: null },
     history: null,
   };
   // El historial de las tiendas de la organización, como la bandeja de Repro Lima. Si falla, el panel sigue sin él.
@@ -423,7 +445,7 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
     if (error) return null;
     return loadRetryHistory(admin as never, ((data ?? []) as { id: string }[]).map((s) => s.id));
   })().catch(() => null);
-  const [variantsRes, settingsRes, logRes, runRes] = await Promise.all([
+  const [variantsRes, settingsRes, logRes, runRes, agentRes] = await Promise.all([
     admin.from("lima_retry_auto_variants").select("variant,mode").eq("org_id", orgId),
     // `*`: sin la 0308, `geocode_enabled` no viene y el interruptor se bloquea.
     admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle(),
@@ -441,6 +463,8 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
       .eq("coverage", "lima")
       .order("created_at", { ascending: false })
       .limit(1),
+    // La cola del agente de hoy (0377); sin la tabla, el control se bloquea.
+    admin.from("agent_location_requests").select("status").eq("org_id", orgId).eq("lima_day", today).limit(1000),
   ]);
   if ([variantsRes.error, settingsRes.error, logRes.error].some(isMissingTable)) {
     return { ...empty, error: "Los reintentos automáticos aún no están instalados en la base de datos." };
@@ -486,7 +510,9 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
   const countedToday = log.filter((r) => r.day === "hoy" && r.mode === "activo" && r.outcome && RETRY_OUTCOMES_COUNTED.includes(r.outcome)).length;
 
   // La ubicación por dirección: el interruptor y la última medición de Lima.
-  const settings = settingsRes.data as { daily_cap?: number; geocode_enabled?: boolean; chatby_ask_mode?: string } | null;
+  const settings = settingsRes.data as {
+    daily_cap?: number; geocode_enabled?: boolean; chatby_ask_mode?: string; agent_location_mode?: string; agent_ask_enabled?: boolean;
+  } | null;
   let geocode: RetryGeocodeView;
   const installed = (settings ? "geocode_enabled" in settings : true) && !isMissingTable(runRes.error);
   if (!installed) geocode = noGeocode(null);
@@ -526,7 +552,31 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
       mode: retryAskModeFrom(settings?.chatby_ask_mode),
       keyPresent: !!env.chatbyApiKey(),
     },
+    agent: retryAgentView(settings, agentRes),
     history: await historyRead,
+  };
+}
+
+/** «Usar la ubicación del agente», «Pedirle la ubicación a Grok» y la cola de hoy. */
+function retryAgentView(
+  settings: { agent_location_mode?: string; agent_ask_enabled?: boolean } | null,
+  queue: { data: unknown; error: { code?: string; message?: string } | null },
+): RetryAgentView {
+  // Sin fila no se sabe si la 0377 está: se deja cambiar y la escritura lo dice.
+  const available = (settings ? "agent_location_mode" in settings : true) && !isAgentRequestsMigrationMissing(queue.error);
+  let today: RetryAgentView["today"] = null;
+  if (!queue.error) {
+    today = { pendiente: 0, enviada: 0, respondida: 0, fallo: 0 };
+    for (const row of (queue.data ?? []) as { status: string }[]) {
+      if (row.status in today) today[row.status as AgentLocationRequestStatus] += 1;
+    }
+  }
+  return {
+    available,
+    mode: available && isApproxMode(settings?.agent_location_mode) ? settings!.agent_location_mode as ApproxMode : "apagado",
+    askEnabled: available && settings?.agent_ask_enabled === true,
+    askMissing: agentAskMissingKeys(),
+    today: available ? today : null,
   };
 }
 

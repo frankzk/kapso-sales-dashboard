@@ -37,7 +37,9 @@ export type GuideGpsSource =
   /** La coordenada del pedido salió de una guía anterior del mismo pedido. */
   | "pedido_guia"
   /** La guía se creó en el portal de Aliclik y se vinculó (o entró por su reporte). */
-  | "portal";
+  | "portal"
+  /** El domicilio que localizó el agente de IA (Grok), a 300 m o menos (08-12-2026, MOM §9.5). */
+  | "agente";
 
 export const GUIDE_GPS_SOURCES: readonly GuideGpsSource[] = [
   "persona",
@@ -49,6 +51,7 @@ export const GUIDE_GPS_SOURCES: readonly GuideGpsSource[] = [
   "pedido_manual",
   "pedido_guia",
   "portal",
+  "agente",
 ];
 
 export interface GuideGps {
@@ -128,6 +131,8 @@ export function gpsSourceLabel(gps: Pick<GuideGps, "source" | "fromOrderName">):
       return "coordenada de una guía anterior del pedido";
     case "portal":
       return "cargado en el portal de Aliclik";
+    case "agente":
+      return "domicilio localizado por el agente de IA";
     default:
       return null;
   }

@@ -82,6 +82,7 @@ describe("§42 Conector para agentes de IA", () => {
       "obtener_pedido",
       "leer_conversacion",
       "consultar_politicas",
+      "pedidos_sin_ubicacion",
       "agregar_nota",
       "proponer_ubicacion",
       "enviar_whatsapp",

@@ -27,6 +27,15 @@
 //     (`agent_actions.details.ubicacion`). Las notas anteriores, escritas a
 //     mano por su rutina, se leen del texto.
 //
+// SIN PERSONA, SOLO «DOMICILIO LOCALIZADO» A 300 M O MENOS (owner, 08-12-2026:
+// «puede ser con precisión de hasta 300m?»). El agente declara su precisión
+// (`precision_m`: a cuántos metros como mucho está la puerta de ese punto) y
+// los reintentos de Lima usan su punto sin persona solo si es un domicilio
+// localizado de 300 m o menos, y solo con «Usar la ubicación del agente» en
+// Activo (`agentLocationAutoUsable`). En la medición del 08-12-2026, «Domicilio
+// localizado» quedó a 300 m o menos del pin real en 43 de 48. Lo demás sigue
+// siendo una sugerencia.
+//
 // Pura: sin base ni red. La lectura está en lib/agent-location-access.ts.
 
 export const AGENT_LOCATION_CLASSES = [
@@ -69,6 +78,8 @@ export interface AgentLocation {
   /** Sin punto en «no localizado», o si la nota no trae uno legible. */
   lat: number | null;
   lng: number | null;
+  /** A cuántos metros como mucho está la puerta, según el agente; null si no lo dijo (08-12-2026). */
+  precisionM?: number | null;
 }
 
 export interface AgentLocationSuggestion {
@@ -77,6 +88,32 @@ export interface AgentLocationSuggestion {
   lng: number;
   /** Cuándo la dejó el agente (ISO). */
   at: string;
+  /** La precisión que declaró el agente, en metros; null si no la dijo. */
+  precisionM?: number | null;
+}
+
+/** Hasta cuántos metros vale el punto del agente sin persona (owner, 08-12-2026). */
+export const AGENT_AUTO_MAX_METERS = 300;
+/** La precisión que se acepta del agente: un entero de 1 a 5000 m. */
+export const AGENT_PRECISION_RANGE = [1, 5000] as const;
+
+function precisionOf(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(n) && n >= AGENT_PRECISION_RANGE[0] && n <= AGENT_PRECISION_RANGE[1] ? Math.round(n) : null;
+}
+
+/** La precisión solo si el agente la dijo: sin ella, el dato queda como antes del 08-12-2026. */
+function withPrecision(precisionM: number | null | undefined): { precisionM?: number } {
+  return precisionM != null ? { precisionM } : {};
+}
+
+/**
+ * ¿Los reintentos pueden usar este punto sin persona? Solo un «Domicilio
+ * localizado» que el agente declaró a 300 m o menos (owner, 08-12-2026). Sin
+ * precisión declarada, no. Pura.
+ */
+export function agentLocationAutoUsable(s: Pick<AgentLocationSuggestion, "clase" | "precisionM"> | null | undefined): boolean {
+  return !!s && s.clase === "domicilio_localizado" && s.precisionM != null && s.precisionM <= AGENT_AUTO_MAX_METERS;
 }
 
 /** El Perú, con margen: fuera de esto la coordenada es un error de tipeo. */
@@ -124,7 +161,8 @@ export function parseAgentLocationNote(body: string | null | undefined): AgentLo
   const pair = (labelled ? PAIR.exec(text.slice(labelled.index)) : null) ?? PAIR.exec(text);
   const lat = pair ? Number(pair[1]) : null;
   const lng = pair ? Number(pair[2]) : null;
-  return agentCoordinateOk(lat, lng) ? { clase, lat, lng: lng as number } : { clase, lat: null, lng: null };
+  const precisionM = precisionOf(/precisi[oó]n\s*:\s*(?:unos\s*|~\s*)?(\d{1,4})\s*m\b/i.exec(text)?.[1]);
+  return agentCoordinateOk(lat, lng) ? { clase, lat, lng: lng as number, ...withPrecision(precisionM) } : { clase, lat: null, lng: null };
 }
 
 /**
@@ -132,9 +170,12 @@ export function parseAgentLocationNote(body: string | null | undefined): AgentLo
  * está (`details.ubicacion`), y si no, lo que diga el texto. Pura.
  */
 export function agentLocationOf(row: { body?: string | null; details?: Record<string, unknown> | null }): AgentLocation | null {
-  const data = row.details?.[AGENT_LOCATION_DETAILS_KEY] as { clase?: unknown; lat?: unknown; lng?: unknown } | undefined;
+  const data = row.details?.[AGENT_LOCATION_DETAILS_KEY] as { clase?: unknown; lat?: unknown; lng?: unknown; precision_m?: unknown } | undefined;
   if (data && isClass(data.clase)) {
-    return agentCoordinateOk(data.lat, data.lng) ? { clase: data.clase, lat: data.lat, lng: data.lng as number } : { clase: data.clase, lat: null, lng: null };
+    const precisionM = precisionOf(data.precision_m);
+    return agentCoordinateOk(data.lat, data.lng)
+      ? { clase: data.clase, lat: data.lat, lng: data.lng as number, ...withPrecision(precisionM) }
+      : { clase: data.clase, lat: null, lng: null };
   }
   return parseAgentLocationNote(row.body);
 }
@@ -155,7 +196,7 @@ export function agentLocationSuggestion(
   }
   if (!latest || !AGENT_LOCATION_USABLE.includes(latest.location.clase)) return null;
   const { clase, lat, lng } = latest.location;
-  return lat !== null && lng !== null ? { clase, lat, lng, at: latest.at } : null;
+  return lat !== null && lng !== null ? { clase, lat, lng, at: latest.at, ...withPrecision(latest.location.precisionM) } : null;
 }
 
 const round6 = (n: number) => Number(n.toFixed(6));
@@ -170,6 +211,8 @@ export function agentLocationNoteBody(input: {
   lng?: number | null;
   fuente: string;
   pendiente?: string | null;
+  /** A cuántos metros como mucho está la puerta (08-12-2026). */
+  precisionM?: number | null;
   /** El día de Lima, YYYY-MM-DD. */
   today: string;
 }): string {
@@ -177,6 +220,8 @@ export function agentLocationNoteBody(input: {
   const sentence = (text: string) => text.trim().replace(/[.\s]+$/, "");
   const parts = [`Ubicación (revisión ${date}): ${AGENT_LOCATION_CLASS_INLINE[input.clase]}.`];
   if (agentCoordinateOk(input.lat, input.lng)) parts.push(`Coordenadas: ${round6(input.lat)}, ${round6(input.lng as number)}.`);
+  const precisionM = precisionOf(input.precisionM);
+  if (precisionM !== null && agentCoordinateOk(input.lat, input.lng)) parts.push(`Precisión: unos ${precisionM} m.`);
   parts.push(`Fuente: ${sentence(input.fuente)}.`);
   if (input.pendiente?.trim()) parts.push(`Pendiente: ${sentence(input.pendiente)}.`);
   parts.push(input.clase === "gps_cliente" ? "Lo mandó la clienta; falta que una persona lo confirme." : "No es confirmación del cliente.");
@@ -184,9 +229,13 @@ export function agentLocationNoteBody(input: {
 }
 
 /** El dato que guarda la herramienta junto a la nota. Pura. */
-export function agentLocationDetails(input: { clase: AgentLocationClass; lat?: number | null; lng?: number | null; fuente: string }): Record<string, unknown> {
-  const point = agentCoordinateOk(input.lat, input.lng) ? { lat: round6(input.lat), lng: round6(input.lng as number) } : {};
-  return { [AGENT_LOCATION_DETAILS_KEY]: { clase: input.clase, ...point, fuente: input.fuente.trim().slice(0, 200) } };
+export function agentLocationDetails(input: { clase: AgentLocationClass; lat?: number | null; lng?: number | null; fuente: string; precisionM?: number | null }): Record<string, unknown> {
+  const located = agentCoordinateOk(input.lat, input.lng);
+  const point = located ? { lat: round6(input.lat as number), lng: round6(input.lng as number) } : {};
+  const precisionM = located ? precisionOf(input.precisionM) : null;
+  return {
+    [AGENT_LOCATION_DETAILS_KEY]: { clase: input.clase, ...point, ...(precisionM !== null ? { precision_m: precisionM } : {}), fuente: input.fuente.trim().slice(0, 200) },
+  };
 }
 
 /** El punto en Google Maps, para mirarlo antes de aceptarlo. Pura. */

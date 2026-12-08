@@ -121,6 +121,20 @@ export function agentVisibleStoreIds(args: {
 const DENIED: AgentAuthOutcome = { ok: false, status: 401, code: "no_autorizado", message: "No autorizado." };
 
 /**
+ * El token de la cabecera `Authorization`: «Bearer kagt_…», como lo manda
+ * Grok Bot. La API de xAI pone en la cabecera lo que va en el campo
+ * `authorization` de la herramienta MCP (MOM §42.5 y §42.13): según cómo lo
+ * arme, llega con un «Bearer» de más («Bearer Bearer kagt_…») o sin ninguno
+ * («kagt_…»). Las tres valen: lo que decide es que el token exista. Pura.
+ */
+export function agentBearerToken(header: string | null | undefined): string | null {
+  const text = (header ?? "").trim();
+  const bare = /^(?:bearer\s+){0,2}(\S+)$/i.exec(text);
+  const token = bare?.[1] ?? null;
+  return token && token.startsWith(AGENT_TOKEN_PREFIX) ? token : bearerToken(header);
+}
+
+/**
  * La puerta de `/api/mcp`. Sin token, con uno que no existe, revocado o
  * vencido: 401 «No autorizado.», sin decir cuál. Un token válido cuyo creador ya
  * no ve ninguna de sus tiendas: 403, para que quien lo configuró sepa que hay que
@@ -131,7 +145,7 @@ export async function authenticateAgent(
   authorization: string | null | undefined,
   now: Date = new Date(),
 ): Promise<AgentAuthOutcome> {
-  const token = bearerToken(authorization);
+  const token = agentBearerToken(authorization);
   if (!token || !token.startsWith(AGENT_TOKEN_PREFIX) || token.length > 200) return DENIED;
 
   const { data, error } = await admin

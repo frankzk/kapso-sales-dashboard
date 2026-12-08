@@ -85,9 +85,44 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 08-12-2026 · Reintentos de Lima: la ubicación del agente de IA y pedírsela a Grok (0377, MOM §9.5, §42.11 y §42.13)
+
+**Migración 0377_agent_location_requests: ya aplicada en producción (08-12-2026), antes del código.** Agrega a
+`lima_retry_auto_settings` `agent_location_mode` (`apagado` / `simulacion` / `activo`, nace `apagado`) y
+`agent_ask_enabled` (nace `false`), y crea la cola `agent_location_requests` (una fila por pedido y día de Lima; lectura
+por RLS de las tiendas del usuario, escritura solo del servicio). Aditiva: no toca datos y se puede correr otra vez. Sin
+ella, los dos controles nuevos quedan bloqueados y todo funciona como hoy.
+
+- **«Usar la ubicación del agente»:** en Activo, la pasada y «Aprobar» cotizan con el «Domicilio localizado» que el agente
+  declaró a 300 m o menos (después de WhatsApp, antes de Google). En Simulación, «Hoy y ayer» dice con cuál lo habría
+  cotizado.
+- **La cola:** lo que queda «Sin ubicación» entra en `agent_location_requests` (una vez cada 3 días por pedido) y la
+  rutina de Grok la lee con la herramienta nueva `pedidos_sin_ubicacion`.
+- **«Pedirle la ubicación a Grok»:** el cron nuevo `/api/cron/agent-location` (`45,55 0,2,13-18 * * *`, con
+  `CRON_SECRET`, solo en producción) le manda a Grok por la API de xAI hasta 4 pedidos por pasada y 40 por día.
+- `proponer_ubicacion` acepta `precision_m`; `/api/mcp` acepta el token también sin «Bearer» o con uno de más.
+
+Variables nuevas en Vercel (Production), solo para «Pedirle la ubicación a Grok»:
+- `XAI_API_KEY`: la clave de la API de xAI (console.x.ai);
+- `KAPTA_AGENT_TOKEN`: un token `kagt_…` creado en Automatizaciones → Conector de IA, con `pedidos.leer`,
+  `conversaciones.leer` y `pedidos.nota`, y las tiendas cuyos pedidos debe ubicar;
+- `XAI_LOCATION_MODEL`, opcional; por defecto `grok-4.3`. Si xAI dice que el modelo no existe, el error sale en el panel
+  y en la fila de la cola: poner aquí el nombre que muestre la consola de xAI.
+
+En la rutina de Grok (lo hace el owner): «empieza por `pedidos_sin_ubicacion`» y «pasa `precision_m` en
+`proponer_ubicacion`».
+
+Verificar:
+1. `select agent_location_mode, agent_ask_enabled from lima_retry_auto_settings;` devuelve `apagado` y `false`.
+2. En Automatizaciones → Reintentos Aliclik en Lima aparece «Ubicación del agente de IA» con los dos controles.
+3. Con «Usar la ubicación del agente» en Simulación, el siguiente «Sin ubicación» de «Hoy y ayer» dice «Se le pidió la
+   ubicación al agente de IA.» y la fila aparece en `agent_location_requests`.
+4. Con las claves y «Pedirle la ubicación a Grok» encendido, tras el cron la fila pasa a `respondida` y el pedido tiene
+   una nota «Ubicación (revisión …)» del agente; o a `fallo` con el porqué.
+
 ### 08-12-2026 · Reintentos de Lima: «Se cayó el pedido» aparte y lo que entregó cada variante (0376, MOM §9.5 y §40)
 
-**Migración 0376_lima_retry_pedido_caido_variant: aplicar en producción, antes del código.** Rehace el check
+**Migración 0376_lima_retry_pedido_caido_variant: ya aplicada en producción (08-12-2026), antes del código.** Rehace el check
 `lima_retry_auto_variants_variant_check` para admitir `gfcourier_autoecom:pedido_caido`. No toca datos y se puede correr
 otra vez. Sin ella, el panel no guarda el interruptor nuevo.
 

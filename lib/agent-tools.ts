@@ -34,9 +34,12 @@ import type { ChatbyConversation, ChatbyMessage } from "@/lib/chatby-conversatio
 import type { AgentActions, AgentOrderRef } from "@/lib/agent-actions-flow";
 import { POLICIES_FOR_AGENT_MAX, agentWrittenPolicy, policiesInForce, type StorePolicyRow } from "@/lib/store-policies";
 import {
-  AGENT_LAT_RANGE, AGENT_LNG_RANGE, AGENT_LOCATION_CLASSES, agentCoordinateOk, agentLocationDetails, agentLocationNoteBody,
+  AGENT_AUTO_MAX_METERS, AGENT_LAT_RANGE, AGENT_LNG_RANGE, AGENT_LOCATION_CLASSES, AGENT_PRECISION_RANGE, agentCoordinateOk, agentLocationDetails,
+  agentLocationNoteBody,
 } from "@/lib/agent-location";
 import { limaDateKey } from "@/lib/aliclik-geo";
+import { loadAgentLocationQueue, type AgentLocationQueueItem } from "@/lib/agent-location-requests-server";
+import { AGENT_LOCATION_REQUEST_LABEL } from "@/lib/agent-location-requests";
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -854,6 +857,72 @@ const consultarPoliticas: AgentTool<typeof policiesInput> = {
 };
 
 // ---------------------------------------------------------------------------
+// pedidos_sin_ubicacion (MOM §42.13, 08-12-2026; 0377)
+// ---------------------------------------------------------------------------
+//
+// La cola de pedidos cuyo reintento de Lima quedó «Sin ubicación» y a los que
+// Kapta le pide la ubicación al agente (owner: «ambos puede ser?»). Kapta se
+// la manda a Grok por la API (`agent_ask_enabled`), y la rutina de Grok la lee
+// aquí. Sale de la lista cuando el agente deja su propuesta con
+// `proponer_ubicacion`, de la clase que sea.
+
+export const QUEUE_PAGE_MAX = 30;
+
+/** Un pedido de la cola, como lo ve el agente. PURA. */
+export function agentQueueResult(item: AgentLocationQueueItem, stores: readonly AgentStore[]) {
+  return {
+    pedido: item.request.order_name,
+    tienda: storeName(stores, item.request.store_id),
+    distrito: textOrNull(item.district),
+    provincia: textOrNull(item.province),
+    direccion: textOrNull(item.address),
+    pedida_el: item.request.requested_at,
+    estado: AGENT_LOCATION_REQUEST_LABEL[item.request.status] ?? item.request.status,
+  };
+}
+
+const queueInput = z.object({
+  tienda: searchInput.shape.tienda,
+  limite: z.number().int().min(1).max(QUEUE_PAGE_MAX).optional().describe(`Cuántos pedidos como máximo (1 a ${QUEUE_PAGE_MAX}; 10 si no se dice).`),
+}).strict();
+
+const pedidosSinUbicacion: AgentTool<typeof queueInput> = {
+  name: "pedidos_sin_ubicacion",
+  title: "Pedidos a los que les falta la ubicación",
+  description:
+    "Los pedidos cuyo reintento de Lima quedó «Sin ubicación» y para los que Kapta te pide la ubicación de entrega, del más antiguo al más nuevo, " +
+    "con su distrito y dirección. Para cada uno: lee el pedido (`obtener_pedido`) y su conversación (`leer_conversacion`), búscalo en mapas y " +
+    "llama UNA vez a `proponer_ubicacion` con la clase honesta y `precision_m`; con eso sale de la lista. Solo lectura.",
+  scope: "pedidos.leer",
+  input: queueInput,
+  async run(ctx, args, deps) {
+    let stores = ctx.stores;
+    if (args.tienda) {
+      const pick = pickAgentStore(ctx.stores, args.tienda);
+      if (!pick.ok) return fail("tienda_desconocida", pick.message);
+      stores = [pick.store];
+    }
+    let loaded: Awaited<ReturnType<typeof loadAgentLocationQueue>>;
+    try {
+      loaded = await loadAgentLocationQueue(deps.admin, { today: limaDateKey(deps.now), storeIds: stores.map((s) => s.id), limit: args.limite ?? 10 });
+    } catch {
+      return fail("base_no_disponible", "No se pudo leer la lista ahora. Reintenta en unos segundos.");
+    }
+    if (loaded.error) return fail("base_no_disponible", "No se pudo leer la lista ahora. Reintenta en unos segundos.");
+    const pedidos = loaded.items.map((item) => agentQueueResult(item, ctx.stores));
+    return {
+      ok: true,
+      storeId: stores.length === 1 ? stores[0]!.id : null,
+      data: {
+        pedidos,
+        cantidad: pedidos.length,
+        ...(pedidos.length ? {} : { nota: "No hay pedidos esperando su ubicación." }),
+      },
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Las de escritura (MOM §42.9, parte 3; 0323)
 // ---------------------------------------------------------------------------
 
@@ -915,6 +984,10 @@ const locationInput = z.object({
   latitud: z.number().min(AGENT_LAT_RANGE[0]).max(AGENT_LAT_RANGE[1]).optional().describe("Latitud en grados decimales (el Perú es negativa: -12.0464)."),
   longitud: z.number().min(AGENT_LNG_RANGE[0]).max(AGENT_LNG_RANGE[1]).optional().describe("Longitud en grados decimales (el Perú es negativa: -77.0428)."),
   fuente: z.string().min(3).max(200).describe("De dónde salió el punto y qué lo sustenta (por ejemplo «OpenStreetMap, lote 12 de la Mz C» o «ubicación enviada por la clienta»). Sin datos personales."),
+  precision_m: z.number().int().min(AGENT_PRECISION_RANGE[0]).max(AGENT_PRECISION_RANGE[1]).optional().describe(
+    "A cuántos metros, como mucho, está la puerta de la clienta de este punto, según tu evidencia (sé honesto: un edificio con número, 20–50 m; una manzana, 100–200 m; una avenida o un mercado, 300 m o más). " +
+      `Los reintentos de Kapta usan sin persona solo un «domicilio_localizado» de ${AGENT_AUTO_MAX_METERS} m o menos.`,
+  ),
   pendiente: z.string().max(400).optional().describe("Lo que falta para estar seguros, si algo falta."),
   origen: origenField,
 }).strict();
@@ -938,9 +1011,9 @@ const proponerUbicacion: AgentTool<typeof locationInput> = {
     }
     const point = located ? { lat: args.latitud, lng: args.longitud } : {};
     return deps.actions.note(ctx, order, {
-      text: agentLocationNoteBody({ clase: args.clase, ...point, fuente: args.fuente, pendiente: args.pendiente, today: limaDateKey(deps.now) }),
+      text: agentLocationNoteBody({ clase: args.clase, ...point, fuente: args.fuente, pendiente: args.pendiente, precisionM: args.precision_m, today: limaDateKey(deps.now) }),
       origin: args.origen,
-      details: agentLocationDetails({ clase: args.clase, ...point, fuente: args.fuente }),
+      details: agentLocationDetails({ clase: args.clase, ...point, fuente: args.fuente, precisionM: args.precision_m }),
     });
   },
 };
@@ -1009,6 +1082,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   obtenerPedido as unknown as AgentTool,
   leerConversacion as unknown as AgentTool,
   consultarPoliticas as unknown as AgentTool,
+  pedidosSinUbicacion as unknown as AgentTool,
   agregarNota as unknown as AgentTool,
   proponerUbicacion as unknown as AgentTool,
   enviarWhatsapp as unknown as AgentTool,

@@ -469,7 +469,7 @@ export function autoRetryMotive(chain: Extract<LimaRetryChain, { state: "siguien
 // deja `lima_retry_auto_failed` y no saca el pedido de la cadena.
 
 /** De dónde salió la coordenada con la que se cotiza el reintento. */
-export type RetryCoordinateSource = "pedido" | "google" | "chatby" | "kapso";
+export type RetryCoordinateSource = "pedido" | "google" | "chatby" | "kapso" | "agente";
 
 /** Lo que queda en el detalle del log cuando la coordenada vino de Google (como Chatby). */
 export const RETRY_GOOGLE_COORDINATE_NOTE = "ubicación por dirección (Google, edificio)";
@@ -480,10 +480,43 @@ export const RETRY_CHATBY_COORDINATE_NOTE = "ubicación que mandó la clienta po
 /** Y cuando la mandó por WhatsApp en Kapso (08-12-2026). */
 export const RETRY_KAPSO_COORDINATE_NOTE = "ubicación que mandó la clienta por WhatsApp (Kapso)";
 
+/**
+ * Y cuando es el domicilio que localizó el agente de IA, a 300 m o menos
+ * (owner, 08-12-2026: «puede ser con precisión de hasta 300m?»).
+ */
+export const RETRY_AGENT_COORDINATE_NOTE = "ubicación del domicilio que localizó el agente de IA (300 m o menos)";
+
 /** La nota de la coordenada que no es la del pedido. */
-export function retryCoordinateNote(source: "google" | "chatby" | "kapso"): string {
+export function retryCoordinateNote(source: Exclude<RetryCoordinateSource, "pedido">): string {
+  if (source === "agente") return RETRY_AGENT_COORDINATE_NOTE;
   if (source === "kapso") return RETRY_KAPSO_COORDINATE_NOTE;
   return source === "chatby" ? RETRY_CHATBY_COORDINATE_NOTE : RETRY_GOOGLE_COORDINATE_NOTE;
+}
+
+/**
+ * Lo que dice el log en Simulación de «Usar la ubicación del agente» (0377):
+ * el agente tiene un domicilio localizado a 300 m o menos y en Activo se
+ * cotizaría con él. Pura.
+ */
+export function retryAgentWouldDetail(precisionM: number | null | undefined): string {
+  const near = precisionM != null ? ` (a unos ${precisionM} m)` : "";
+  return `En Activo, «Usar la ubicación del agente» lo cotizaría con el domicilio que localizó el agente de IA${near}.`;
+}
+
+/** Lo que dice el log cuando el pedido entra (o ya estaba) en la cola del agente (0377). Pura. */
+export function retryAgentRequestDetail(outcome: "pedida" | "ya_pedida" | "pediria"): string {
+  if (outcome === "pediria") return "Se le pediría la ubicación al agente de IA.";
+  return outcome === "pedida" ? "Se le pidió la ubicación al agente de IA." : "La ubicación ya se le pidió al agente de IA.";
+}
+
+/**
+ * Cómo queda rotulado el GPS de la guía (lib/guide-gps.ts) según de dónde salió
+ * la coordenada que no es la del pedido: Google, el agente de IA o WhatsApp
+ * (Chatby o Kapso). Pura.
+ */
+export function retryGpsSource(source: Exclude<RetryCoordinateSource, "pedido">): "google" | "agente" | "whatsapp" {
+  if (source === "google") return "google";
+  return source === "agente" ? "agente" : "whatsapp";
 }
 
 /** Por qué no se buscó o no sirvió la ubicación por dirección. */
@@ -556,7 +589,9 @@ export function retryLocationMissing(
   if (preview.needsCoordinate) return retryNoLocationDetail("apagado");
   if (preview.pinSinCorroborar && source !== "pedido") {
     const why = preview.pinSinCorroborar.trim().replace(/\.$/, "");
-    const what = source === "chatby" || source === "kapso" ? "La ubicación que mandó por WhatsApp" : "La ubicación por dirección (Google)";
+    const what = source === "chatby" || source === "kapso"
+      ? "La ubicación que mandó por WhatsApp"
+      : source === "agente" ? "El domicilio que localizó el agente de IA" : "La ubicación por dirección (Google)";
     return `${what} no la respalda el pedido: ${why}. Pon la ubicación de la clienta en la ficha del pedido («Corregir ubicación») y apruébalo en Repro Lima.`;
   }
   return null;

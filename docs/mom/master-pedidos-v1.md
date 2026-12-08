@@ -6158,6 +6158,40 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
       `ubicacion` (latitud y longitud) en el mensaje que la tiene. Antes ese
       mensaje le llegaba vacío.
     - Pruebas: `test/lima-retry-kapso-pin.test.ts`.
+  - **El domicilio que localizó el agente de IA (owner, 08-12-2026; 0377).**
+    Para #AUR902411 el owner propuso: «se me ocurre que se pueda mandar un
+    webhook o solicitud a mi agente de grok y el nos devuelva la ubicacion»;
+    a las dos formas, «ambos puede ser?», y a usar sin persona su «Domicilio
+    localizado», «puede ser con precisión de hasta 300m?».
+    - **La búsqueda va en este orden:** el pedido, Chatby, Kapso, **el
+      agente** y, al final, Google (`locateRetryOrder`).
+    - **Qué punto del agente vale** (`agentLocationAutoUsable`): su última
+      propuesta del pedido (§42.11), solo si es «Domicilio localizado» y el
+      agente declaró que la puerta está a **300 m o menos** (`precision_m`).
+      Sin precisión declarada, o de otra clase, no: sigue Google. En la
+      medición del 08-12-2026, «Domicilio localizado» quedó a 300 m o menos del
+      pin real en 43 de 48.
+    - **Interruptor «Usar la ubicación del agente»**
+      (`lima_retry_auto_settings.agent_location_mode`, por organización:
+      Apagado / Simulación / Activo; nace **Apagado**). En **Activo**, la
+      pasada y «Aprobar» cotizan y crean con ese punto: `coordinate_source:
+      agente` en `lima_retry_approved`, «Con la ubicación del domicilio que
+      localizó el agente de IA (300 m o menos)» en el log y la guía rotulada «domicilio
+      localizado por el agente de IA» (`payload.gps.source: agente`). En
+      **Simulación** no se usa: «Hoy y ayer» añade «En Activo, «Usar la
+      ubicación del agente» lo cotizaría con el domicilio que localizó el
+      agente de IA (a unos N m).». «Aprobar» lo usa solo en Activo. Si el
+      pedido no respalda el punto (`pinSinCorroborar`, §10), queda
+      `sin_ubicacion` con «El domicilio que localizó el agente de IA no la
+      respalda el pedido…».
+    - **La cola del agente** (`agent_location_requests`): un reintento que
+      queda «Sin ubicación» entra en la cola si «Usar la ubicación del
+      agente» no está Apagado o «Pedirle la ubicación a Grok» está encendido;
+      una vez cada 3 días de Lima por pedido, no con un error de la búsqueda
+      ni en el `?dry=1`. «Hoy y ayer» dice «Se le pidió la ubicación al
+      agente de IA.» (o «ya se le pidió»); «Simular ahora», «Se le pediría…».
+      Cómo se la pide Kapta a Grok y cómo la lee la rutina: §42.13.
+    - Pruebas: `test/agent-location-requests.test.ts`.
   - **Si no mandó ninguna, Kapta se la pide por WhatsApp** (owner, 08-11-2026;
     0324; `lib/lima-retry-chatby-ask.ts`). Interruptor «Pedir la ubicación por
     WhatsApp» en Automatizaciones (`lima_retry_auto_settings.chatby_ask_mode`,
@@ -29644,6 +29678,14 @@ Vercel— y algunas no tenían interruptor.
     WhatsApp a clientas: Activo pide confirmación. Fuera de Apagado hace falta
     `CHATBY_API_KEY`; sin la 0324 la fila se bloquea. El historial lo guarda
     como `lima_retry_chatby_ask`.
+  - **Ubicación del agente de IA** (§9.5 y §42.13, 08-12-2026; 0377,
+    `#retry-agente`): «Usar la ubicación del agente» con Apagado / Simulación /
+    Activo (`agent_location_mode`, `setRetryAgentLocation`; Activo pide
+    confirmación) y «Pedirle la ubicación a Grok» encendido / apagado
+    (`agent_ask_enabled`, `setRetryAgentAsk`; encender pide confirmación y las
+    claves `XAI_API_KEY` y `KAPTA_AGENT_TOKEN`), con cómo va la cola de hoy.
+    Sin la 0377 las dos filas se bloquean. El historial los guarda como
+    `lima_retry_agent_location` y `lima_retry_agent_ask`.
   - **La regla de la lista a mano** (§41.2, 0309): **retirada** por el owner el
     09-11-2026. Ya no tiene controles en el panel (ni la posición ni «Simular
     ahora»); su código queda dormido y `setPrepayAutoMode` solo deja apagarla.
@@ -29728,7 +29770,8 @@ Vercel— y algunas no tenían interruptor.
 Migraciones `0306_automations_panel.sql`, `0308_lima_retry_geocode.sql`,
 `0316_chatby_approx_location.sql`, `0317_history_guide_auto.sql` y
 `0318_chatby_auto_ask.sql`; la de «Pedir la ubicación por WhatsApp» de los
-reintentos es `0324_lima_retry_chatby_ask.sql`; la de «Pago solo online» es
+reintentos es `0324_lima_retry_chatby_ask.sql`; la de la «Ubicación del agente de IA» es
+`0377_agent_location_requests.sql`; la de «Pago solo online» es
 `0326_pago_solo_online.sql`. La de la «Guía GF automática» es `0345_gf_auto_guide.sql`, con sus pruebas en
 `test/gf-auto-guide.test.ts`.
 Pruebas: `test/automations-catalog.test.ts`, `test/lima-retry-auto.test.ts`,
@@ -30507,6 +30550,7 @@ con un interruptor Apagado / Simulación / Activo y frenos que pone Kapta
 | `obtener_pedido` | `pedidos.leer` | Productos y cantidades, importes y moneda, forma y estado de pago, entrega (modalidad, cobertura, destino y dirección), estado del Master (etapa y subetapa con su nombre de pantalla, motivos, courier, fechas de despacho, entrega y devolución), hasta 20 guías y los últimos 10 movimientos. |
 | `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026. Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
+| `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos cuyo reintento de Lima quedó «Sin ubicación» y para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
 
 Lo que vale para todas (`lib/agent-tools.ts`):
 
@@ -30837,9 +30881,13 @@ B»). Otros 135 puntos eran idénticos al pin del pedido y no se contaron.
 - **Clases:** `domicilio_localizado`, `gps_cliente`, `manzana`, `calle_sector`,
   `referencia_publica` y `no_localizado`. **Solo las dos primeras se ofrecen**
   como ubicación (`AGENT_LOCATION_USABLE`).
-- **Es una sugerencia, nunca automática.** No escribe la ubicación del pedido:
-  una persona mira el punto en Maps y lo acepta (§9.5, «Usar esta ubicación»).
-  La pasada automática de los reintentos no la usa.
+- **Es una sugerencia.** No escribe la ubicación del pedido: una persona mira
+  el punto en Maps y lo acepta (§9.5, «Usar esta ubicación»). **Salvo un
+  «Domicilio localizado» a 300 m o menos** (owner, 08-12-2026: «puede ser con
+  precisión de hasta 300m?»): con «Usar la ubicación del agente» en Activo, los
+  reintentos de Lima cotizan y crean con él sin persona (§9.5,
+  `agentLocationAutoUsable`). Las demás clases, y un domicilio sin precisión
+  declarada o de más de 300 m, siguen siendo solo sugerencia.
 - **Manda la última nota de ubicación del pedido** (`agentLocationSuggestion`):
   si la revisión más reciente dice «no localizado» o una clase que no se
   ofrece, no hay sugerencia aunque una anterior dijera «domicilio».
@@ -30847,7 +30895,11 @@ B»). Otros 135 puntos eran idénticos al pin del pedido y no se contaron.
   −68,5): fuera de eso es un error de tipeo y no hay punto.
 
 **`proponer_ubicacion`.** El agente entrega la clase, la latitud, la longitud,
-la fuente y lo que falta. Kapta guarda el dato en `agent_actions.details.ubicacion`
+la fuente, lo que falta y, desde el 08-12-2026, la **precisión** (`precision_m`,
+de 1 a 5.000: a cuántos metros como mucho está la puerta de ese punto, según su
+evidencia). La nota la dice («Precisión: unos 40 m.») y el dato la guarda
+(`details.ubicacion.precision_m`); en las notas escritas a mano se lee del
+texto. Kapta guarda el dato en `agent_actions.details.ubicacion`
 y escribe la nota con el formato que ya usaba la rutina («Ubicación (revisión
 06-12-2026): domicilio localizado. Coordenadas: … Fuente: … No es confirmación
 del cliente.»), por el camino de `agregar_nota`: mismo permiso (`pedidos.nota`),
@@ -30860,7 +30912,9 @@ texto (`parseAgentLocationNote`): la clase, por cómo empieza la nota; el punto,
 el que sigue a «Coordenadas:» o, si no, el primero del texto.
 
 **Ajuste en la rutina de Grok (lo hace el owner):** «Cuando revises la ubicación
-de un pedido, déjala con `proponer_ubicacion` en vez de `agregar_nota`».
+de un pedido, déjala con `proponer_ubicacion` en vez de `agregar_nota`», y desde
+el 08-12-2026, «con `precision_m`», y «empieza por los de `pedidos_sin_ubicacion`»
+(§42.13).
 
 Pruebas: `test/agent-location.test.ts`.
 
@@ -30909,6 +30963,69 @@ clave de Google vive en el servidor: la medición tiene que correr en Kapta.
   coinciden es otra decisión del owner.
 
 Pruebas: `test/grok-google-measure.test.ts`.
+
+### 42.13 Kapta le pide la ubicación al agente (08-12-2026; 0377)
+
+**Por qué.** #AUR902411 (Aurela) quedó «Sin ubicación»: sin GPS, sin número
+en la dirección y sin pin de WhatsApp en Chatby ni en Kapso. Pedírsela a la
+clienta no es opción para el owner. El agente (Grok) ya revisa ubicaciones con
+su rutina, pero no sabía cuáles le faltaban a los reintentos. El owner: «se me
+ocurre que se pueda mandar un webhook o solicitud a mi agente de grok y el nos
+devuelva la ubicacion»; a «A (Kapta llama a Grok) o B (la rutina lee una
+lista)», «ambos puede ser?».
+
+**La cola** (`agent_location_requests`, `lib/agent-location-requests.ts`): la
+llena la pasada de los reintentos con lo que queda «Sin ubicación» (§9.5), una
+fila por pedido y día de Lima, y no otra vez en 3 días. Estados de la fila (no
+del pedido): **pendiente** (nadie la tomó), **enviada** (Kapta se la mandó a
+Grok), **respondida** (el agente dejó una propuesta de ubicación **después** de
+pedirla, de cualquier clase: «no localizado» también responde) y **fallo** (la
+API no respondió o Grok no propuso nada).
+
+**B. La rutina la lee.** `pedidos_sin_ubicacion` (§42.3, permiso
+`pedidos.leer`) devuelve la cola abierta de las tiendas del token, sin los que
+el agente ya respondió. Con `proponer_ubicacion` el pedido sale de la lista.
+
+**A. Kapta se la pide a Grok.** Interruptor «Pedirle la ubicación a Grok»
+(`lima_retry_auto_settings.agent_ask_enabled`, por organización; nace
+**apagado**; encenderlo pide las dos claves). El cron `/api/cron/agent-location`
+(10 y 20 minutos después de cada pasada de los reintentos, solo en producción;
+`lib/grok-location-request-server.ts`):
+
+- Da por respondidas las pedidas con propuesta (de todas las organizaciones,
+  también las que solo usa la rutina).
+- En las organizaciones encendidas, toma hasta **4 por pasada** (pendientes, o
+  con fallo y menos de **2 intentos**), con un tope de **40 por día de Lima**
+  y organización, y llama a `POST https://api.x.ai/v1/responses` con el
+  modelo `XAI_LOCATION_MODEL` (por omisión `grok-4.3`), la clave `XAI_API_KEY`
+  y dos herramientas: el conector de Kapta (`{"type": "mcp"}` a `/api/mcp`, con
+  el token `KAPTA_AGENT_TOKEN` en `authorization` y solo `obtener_pedido`,
+  `leer_conversacion` y `proponer_ubicacion`) y la búsqueda web. Espera hasta
+  110 s.
+- La fila se toma (**enviada**) antes de llamar, para que otra pasada no la
+  mande otra vez. Si al volver hay propuesta, **respondida**; si no, **fallo**
+  con el porqué («Grok respondió sin proponer la ubicación.» o el error de
+  xAI, sin claves).
+- Kapta **no lee la respuesta de Grok**: lo que cuenta es la nota que dejó con
+  `proponer_ubicacion` (origen «rutina»), con los frenos de siempre (§42.9). El
+  token solo puede lo que el owner le dio: leer pedidos y conversaciones y
+  dejar notas. No le escribe a la clienta ni crea guías.
+- **El token por la API:** según cómo arme la cabecera, xAI manda el token con
+  un «Bearer» de más o sin ninguno; `/api/mcp` acepta las tres formas
+  (`agentBearerToken`). Lo que decide es que el token exista.
+
+**El panel** (Automatizaciones → Reintentos Aliclik en Lima → «Ubicación del
+agente de IA»): «Usar la ubicación del agente» (Apagado / Simulación / Activo,
+§9.5), «Pedirle la ubicación a Grok» (encendido / apagado; con las claves que
+faltan, si faltan) y cómo va la cola de hoy. Cada cambio queda en «Últimos
+cambios».
+
+**Lo que hace el owner:** crear la clave de la API de xAI y un token del
+conector con `pedidos.leer`, `conversaciones.leer` y `pedidos.nota`
+(Automatizaciones → Agente de IA), y ponerlos en Vercel como `XAI_API_KEY` y
+`KAPTA_AGENT_TOKEN`.
+
+Pruebas: `test/agent-location-requests.test.ts`.
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 

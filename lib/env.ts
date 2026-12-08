@@ -177,6 +177,13 @@ export const env = {
   aliclikWriteEnabled: () => process.env.ALICLIK_WRITE_ENABLED === "true",
   // --- GF Courier por API (MOM §29.17). Dos llaves, como Aliclik: esta y stores.gf_courier_enabled. ---
   gfCourierWriteEnabled: () => process.env.GF_COURIER_WRITE_ENABLED === "true",
+  // --- Pedirle la ubicación al agente de IA (Grok) por la API de xAI (MOM §42.13, 0377). ---
+  //     XAI_API_KEY: la clave de la API de xAI. KAPTA_AGENT_TOKEN: un token `kagt_` del
+  //     conector (Automatizaciones › Agente de IA) con pedidos.leer, conversaciones.leer y
+  //     pedidos.nota, con el que Grok entra a Kapta. XAI_LOCATION_MODEL: el modelo (opcional).
+  xaiApiKey: () => process.env.XAI_API_KEY?.trim() || null,
+  kaptaAgentToken: () => process.env.KAPTA_AGENT_TOKEN?.trim() || null,
+  xaiLocationModel: () => process.env.XAI_LOCATION_MODEL?.trim() || "grok-4.3",
   //     Por dónde salen las peticiones a Aliclik.
   //
   //     `edge` ES EL VALOR POR DEFECTO, y no es una preferencia: la salida

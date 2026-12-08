@@ -247,6 +247,9 @@ function fakeDb(seed: Record<string, Row[]>) {
     q.neq = (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return q; };
     q.in = (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return q; };
     q.is = (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return q; };
+    q.gte = (c: string, v: string) => { filters.push((r) => String(r[c]) >= v); return q; };
+    q.ilike = (c: string, v: string) => { const re = new RegExp(`^${v.replace(/%/g, ".*")}$`, "i"); filters.push((r) => re.test(String(r[c] ?? ""))); return q; };
+    q.limit = () => q;
     q.order = () => q;
     q.range = (a: number, b: number) => { range = [a, b]; return q; };
     q.update = (v: any) => { op = "update"; value = v; return q; };
@@ -1291,5 +1294,82 @@ describe("AUTOECOM → GF Courier: la cadena de dos sale por GF", () => {
     expect(text).not.toContain("Aliclik");
     expect(retryResultDetail({ outcome: "sin_transporte", transport: "GF Courier" })).toBe("GF Courier no cubre esta dirección: pasa a Repro Lima.");
     expect(retryResultDetail({ outcome: "sin_transporte", transport: "AUTOECOM" })).toBe("Aliclik no ofrece AUTOECOM para esta dirección: pasa a Repro Lima.");
+  });
+});
+
+describe("el agente de IA en la pasada (0377, owner 08-12-2026)", () => {
+  const withAgent = (mode: string, ask = false) => ({
+    lima_retry_auto_settings: [{ org_id: ORG, daily_cap: 5, agent_location_mode: mode, agent_ask_enabled: ask }],
+  });
+  const HOUSE = { clase: "domicilio_localizado" as const, lat: -12.0915, lng: -77.0242, at: "2026-11-03T12:00:00Z", precisionM: 40 };
+
+  it("Activo: cotiza y crea con el domicilio que localizó el agente a 300 m o menos, antes de Google", async () => {
+    h.key = "k";
+    h.latest = MEETS_B;
+    const { admin, db } = seed("activo", [noPin("a")], {
+      lima_retry_auto_settings: [{ org_id: ORG, daily_cap: 5, geocode_enabled: true, agent_location_mode: "activo" }],
+    });
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR, agentLoad: async () => HOUSE });
+    expect(h.core[0]).toMatchObject({ dry: false, coordinate: { value: "-12.0915, -77.0242", source: "agente" } });
+    expect(h.geocoded).toEqual([]);
+    expect(report.agentLocation).toEqual({ requested: 0, used: 1, simulated: 0 });
+    expect(db.agent_location_requests ?? []).toEqual([]);
+  });
+
+  it("Simulación: no lo usa, lo dice en «Hoy y ayer» y pone el pedido en la cola del agente una sola vez", async () => {
+    const { admin, db } = seed("activo", [noPin("a")], withAgent("simulacion"));
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR, agentLoad: async () => HOUSE });
+    expect(h.core).toEqual([]);
+    const detail = db.lima_retry_auto_log![0]!.detail as string;
+    expect(detail).toContain("Se le pidió la ubicación al agente de IA.");
+    expect(detail).toContain("En Activo, «Usar la ubicación del agente» lo cotizaría con el domicilio que localizó el agente de IA (a unos 40 m).");
+    expect(db.agent_location_requests).toEqual([expect.objectContaining({ org_id: ORG, store_id: "s1", order_id: "a", order_name: "#a", lima_day: "2026-11-04" })]);
+    expect(report.agentLocation).toEqual({ requested: 1, used: 0, simulated: 1 });
+    // La pasada siguiente no lo pide otra vez.
+    await runLimaRetryAuto(admin, { now: OPEN_HOUR, agentLoad: async () => HOUSE });
+    expect(db.agent_location_requests).toHaveLength(1);
+    expect(db.lima_retry_auto_log![0]!.detail).toContain("La ubicación ya se le pidió al agente de IA.");
+  });
+
+  it("un domicilio a más de 300 m, sin precisión o de otra clase no se usa: queda «Sin ubicación» y se le pide", async () => {
+    for (const s of [{ ...HOUSE, precisionM: 400 }, { ...HOUSE, precisionM: undefined }, { ...HOUSE, clase: "gps_cliente" as const }]) {
+      h.core = [];
+      const { admin, db } = seed("activo", [noPin("a")], withAgent("activo"));
+      await runLimaRetryAuto(admin, { now: OPEN_HOUR, agentLoad: async () => s });
+      expect(h.core).toEqual([]);
+      expect(db.lima_retry_auto_log![0]).toMatchObject({ outcome: "sin_ubicacion" });
+      expect(db.agent_location_requests).toHaveLength(1);
+    }
+  });
+
+  it("la cola se llena con «Pedirle la ubicación a Grok» aunque el uso esté apagado; con todo apagado o sin la 0377, no", async () => {
+    const asked = seed("activo", [noPin("a")], withAgent("apagado", true));
+    await runLimaRetryAuto(asked.admin, { now: OPEN_HOUR });
+    expect(asked.db.agent_location_requests).toHaveLength(1);
+    const off = seed("activo", [noPin("a")], withAgent("apagado", false));
+    await runLimaRetryAuto(off.admin, { now: OPEN_HOUR });
+    expect(off.db.agent_location_requests ?? []).toEqual([]);
+    const old = seed("activo", [noPin("a")]);
+    await runLimaRetryAuto(old.admin, { now: OPEN_HOUR });
+    expect(old.db.agent_location_requests ?? []).toEqual([]);
+    expect(old.db.lima_retry_auto_log![0]!.detail).not.toContain("agente");
+  });
+
+  it("«Simular ahora» dice que se le pediría y no escribe la cola; el ?dry=1 ni eso", async () => {
+    const prev = seed("apagado", [noPin("a")], withAgent("simulacion"));
+    const report = await runLimaRetryAuto(prev.admin, { now: LATE, orgId: ORG, preview: true, agentLoad: async () => null });
+    expect(report.orgs[0]!.items[0]!.detail).toContain("Se le pediría la ubicación al agente de IA.");
+    expect(prev.db.agent_location_requests ?? []).toEqual([]);
+    const dry = seed("activo", [noPin("a")], withAgent("simulacion"));
+    const run = await runLimaRetryAuto(dry.admin, { now: LATE, orgId: ORG, preview: true, noGeocode: true, agentLoad: async () => null });
+    expect(run.orgs[0]!.items[0]!.detail).not.toContain("agente");
+  });
+
+  it("si no se puede escribir la cola, el reintento sigue «Sin ubicación» y el error queda en el reporte", async () => {
+    const { admin, db, ctl } = seed("activo", [noPin("a")], withAgent("simulacion"));
+    ctl.fail = (table, op) => (table === "agent_location_requests" && op === "insert" ? "sin permiso" : null);
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR, agentLoad: async () => null });
+    expect(db.lima_retry_auto_log![0]).toMatchObject({ outcome: "sin_ubicacion" });
+    expect(report.error).toContain("No se pudo pedir la ubicación de #a al agente: sin permiso");
   });
 });

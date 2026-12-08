@@ -42,7 +42,7 @@ vi.mock("@/lib/kapso", async (importOriginal) => {
 
 import { kapsoMessageLocation, parseConversationMessages } from "@/lib/kapso";
 import { kapsoPinMessages, kapsoRetryPin, locateRetryOrder } from "@/lib/lima-retry-location";
-import { retryCoordinateNote, retryLocationMissing } from "@/lib/lima-retry-auto";
+import { retryCoordinateNote, retryGpsSource, retryLocationMissing } from "@/lib/lima-retry-auto";
 import { agentTranscript } from "@/lib/agent-tools";
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
@@ -172,7 +172,10 @@ describe("la pasada, «Aprobar» y el MOM", () => {
     expect(read("lib/lima-retry-location.ts")).toContain('.then(({ getStoreCreds }) => getStoreCreds(storeId, admin))');
   });
   it("la guía queda rotulada «ubicación de WhatsApp», no «Google»", () => {
-    expect(read("lib/lima-retry-approve.ts")).toContain('{ source: external?.source === "google" ? "google" : "whatsapp" }');
+    expect(read("lib/lima-retry-approve.ts")).toContain("{ source: retryGpsSource(external!.source) }");
+    expect(retryGpsSource("kapso")).toBe("whatsapp");
+    expect(retryGpsSource("chatby")).toBe("whatsapp");
+    expect(retryGpsSource("google")).toBe("google");
   });
   it("el MOM cita al owner y dice la regla", () => {
     const mom = flat(read("docs/mom/master-pedidos-v1.md"));
