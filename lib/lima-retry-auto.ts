@@ -469,7 +469,7 @@ export function autoRetryMotive(chain: Extract<LimaRetryChain, { state: "siguien
 // deja `lima_retry_auto_failed` y no saca el pedido de la cadena.
 
 /** De dónde salió la coordenada con la que se cotiza el reintento. */
-export type RetryCoordinateSource = "pedido" | "google" | "chatby";
+export type RetryCoordinateSource = "pedido" | "google" | "chatby" | "kapso";
 
 /** Lo que queda en el detalle del log cuando la coordenada vino de Google (como Chatby). */
 export const RETRY_GOOGLE_COORDINATE_NOTE = "ubicación por dirección (Google, edificio)";
@@ -477,8 +477,12 @@ export const RETRY_GOOGLE_COORDINATE_NOTE = "ubicación por dirección (Google, 
 /** Lo mismo cuando es la ubicación que la clienta ya mandó por WhatsApp (08-11-2026). */
 export const RETRY_CHATBY_COORDINATE_NOTE = "ubicación que mandó la clienta por WhatsApp";
 
+/** Y cuando la mandó por WhatsApp en Kapso (08-12-2026). */
+export const RETRY_KAPSO_COORDINATE_NOTE = "ubicación que mandó la clienta por WhatsApp (Kapso)";
+
 /** La nota de la coordenada que no es la del pedido. */
-export function retryCoordinateNote(source: "google" | "chatby"): string {
+export function retryCoordinateNote(source: "google" | "chatby" | "kapso"): string {
+  if (source === "kapso") return RETRY_KAPSO_COORDINATE_NOTE;
   return source === "chatby" ? RETRY_CHATBY_COORDINATE_NOTE : RETRY_GOOGLE_COORDINATE_NOTE;
 }
 
@@ -552,7 +556,7 @@ export function retryLocationMissing(
   if (preview.needsCoordinate) return retryNoLocationDetail("apagado");
   if (preview.pinSinCorroborar && source !== "pedido") {
     const why = preview.pinSinCorroborar.trim().replace(/\.$/, "");
-    const what = source === "chatby" ? "La ubicación que mandó por WhatsApp" : "La ubicación por dirección (Google)";
+    const what = source === "chatby" || source === "kapso" ? "La ubicación que mandó por WhatsApp" : "La ubicación por dirección (Google)";
     return `${what} no la respalda el pedido: ${why}. Pon la ubicación de la clienta en la ficha del pedido («Corregir ubicación») y apruébalo en Repro Lima.`;
   }
   return null;

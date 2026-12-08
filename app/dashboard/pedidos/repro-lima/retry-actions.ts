@@ -18,7 +18,7 @@ import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { approveLimaRetry, RETRY_TRANSPORT_LABEL } from "@/lib/lima-retry-approve";
 import { retryApproveNoLocation } from "@/lib/lima-retry-auto";
-import { locateRetryOrder, retryGeocodeKeyForStore, type RetryCoordinate } from "@/lib/lima-retry-location";
+import { locateRetryOrder, retryGeocodeKeyForStore, retryKapsoReader, type RetryCoordinate } from "@/lib/lima-retry-location";
 import { env } from "@/lib/env";
 import { loadReproFacts, retryChainOf } from "@/lib/repro-lima-access";
 import { CHAIN_EVENT_KINDS, chainNextIsAliclik, type ChainNext } from "@/lib/lima-retry-chain";
@@ -122,6 +122,8 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
     const chatbyApiKey = env.chatbyApiKey();
     const where = await locateRetryOrder(admin, row, await retryGeocodeKeyForStore(admin, row.store_id), {
       chatby: chatbyApiKey ? { apiKey: chatbyApiKey } : null,
+      // La que mandó por WhatsApp en Kapso (08-12-2026), como la pasada.
+      kapso: retryKapsoReader(admin),
     });
     if ("miss" in where.located) return { error: retryApproveNoLocation(where.located.miss) };
     coordinate = where.located.coordinate;

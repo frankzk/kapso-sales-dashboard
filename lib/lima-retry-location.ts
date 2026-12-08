@@ -21,12 +21,20 @@ import "server-only";
 // no se usa. Salvo que Kapta le haya pedido la ubicación PARA ESTE pedido
 // (0324, «Pedir la ubicación por WhatsApp») y el pin llegó después: ese pin es
 // la respuesta, el mensaje nombra el pedido.
+//
+// Y la que mandó por WhatsApp en KAPSO (owner, 08-12-2026: «pedirla por
+// whatsapp no es opcion, al menos que ya la haya proporcionado por esa via en
+// chatby o kapso»): las tiendas que venden por el bot de Kapso (Aurela) no
+// tienen Chatby, y su pin nunca se usaba. La misma regla: su último pin desde
+// 3 días antes del pedido, en sus conversaciones de Kapso de ese teléfono, y no
+// si otro pedido suyo se creó entre este y ese pin. Sin escribirle nada.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { geocodeLimaGate } from "@/lib/geocode-google";
 import { geocodeOrderAddress, googlePinnedOrderIds, latestGeocodeLimaRun } from "@/lib/geocode-google-server";
 import { fetchChatbyConversation } from "@/lib/chatby-api";
+import { fetchConversationTranscript, listConversationsByPhone, mergeTranscripts, type ConversationMessage } from "@/lib/kapso";
 import { CHATBY_PIN_MAX_DAYS_BEFORE_ORDER, chatbyGuidePin } from "@/lib/chatby-autoconfirm";
 import type { RetryGeocodeMiss } from "@/lib/lima-retry-auto";
 import { RETRY_ASK_PURPOSE } from "@/lib/lima-retry-chatby-ask";
@@ -35,7 +43,7 @@ import { RETRY_ASK_PURPOSE } from "@/lib/lima-retry-chatby-ask";
  * La coordenada con la que se cotiza y se crea cuando no es la del pedido: la
  * que mandó la clienta por WhatsApp (`chatby`) o la del edificio en Google.
  */
-export type RetryCoordinate = { value: string; source: "google" | "chatby" };
+export type RetryCoordinate = { value: string; source: "google" | "chatby" | "kapso" };
 /** @deprecated nombre anterior de `RetryCoordinate`. */
 export type GoogleCoordinate = RetryCoordinate;
 
@@ -47,6 +55,40 @@ export interface RetryChatbyRead {
   apiKey: string;
   fetchImpl?: typeof fetch;
 }
+
+/**
+ * Leer las conversaciones de Kapso de la clienta: la clave de Kapso de la tienda
+ * del pedido (`getStoreCreds`), o null si no tiene. Sin esto no se lee Kapso.
+ */
+export interface RetryKapsoRead {
+  key: (storeId: string) => Promise<string | null>;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * El lector de Kapso de verdad: la clave de cada tienda con `getStoreCreds`
+ * (descifrada en el servidor), una vez por tienda. Se importa al usarla: este
+ * archivo lo cargan pruebas que no traen las credenciales.
+ */
+export function retryKapsoReader(admin: SupabaseClient): RetryKapsoRead {
+  const keys = new Map<string, Promise<string | null>>();
+  return {
+    key: (storeId) => {
+      let key = keys.get(storeId);
+      if (!key) {
+        key = import("@/lib/ingest")
+          .then(({ getStoreCreds }) => getStoreCreds(storeId, admin))
+          .then((creds) => creds?.kapso_api_key ?? null)
+          .catch(() => null);
+        keys.set(storeId, key);
+      }
+      return key;
+    },
+  };
+}
+
+/** Cuántas conversaciones de Kapso del teléfono se leen como mucho (Kapso parte el chat por ventanas). */
+const KAPSO_PIN_MAX_CONVERSATIONS = 3;
 
 /** Lo que `locateRetryOrder` necesita del pedido. */
 export interface RetryLocationRow {
@@ -122,6 +164,60 @@ export async function chatbyRetryPin(admin: SupabaseClient, row: RetryLocationRo
   }
 }
 
+/**
+ * Los mensajes de Kapso en la forma que lee `chatbyGuidePin`: los de la clienta
+ * son «cliente» y los de la tienda no cuentan. Pura.
+ */
+export function kapsoPinMessages(messages: readonly ConversationMessage[]): { kind: "cliente" | "equipo"; location: { lat: number; lng: number } | null; at: string }[] {
+  return [...messages]
+    .sort((a, b) => a.t - b.t)
+    .map((m) => ({ kind: m.dir === "inbound" ? "cliente" as const : "equipo" as const, location: m.location ?? null, at: new Date(m.t).toISOString() }));
+}
+
+/**
+ * El pin que la clienta ya mandó por WhatsApp en Kapso para este pedido, como
+ * «lat, lng», o null (08-12-2026). Lee sus conversaciones de Kapso de ese
+ * teléfono que siguieron activas desde 3 días antes del pedido (hasta
+ * `KAPSO_PIN_MAX_CONVERSATIONS`) y aplica la regla de Chatby
+ * (`chatbyGuidePin`): su último pin, desde 3 días antes del pedido. No vale si
+ * otro pedido del mismo celular se creó entre este y ese pin (más 3 días).
+ * Nunca lanza: lo que falla es «sin pin» y sigue Google.
+ */
+export async function kapsoRetryPin(admin: SupabaseClient, row: RetryLocationRow, kapso: RetryKapsoRead | null | undefined): Promise<string | null> {
+  if (!kapso || !row.customer_phone || !row.order_created_at) return null;
+  const created = Date.parse(row.order_created_at);
+  if (!Number.isFinite(created)) return null;
+  try {
+    const apiKey = await kapso.key(row.store_id);
+    if (!apiKey) return null;
+    const opts = { apiKey, ...(kapso.fetchImpl ? { fetchImpl: kapso.fetchImpl } : {}) };
+    const since = created - CHATBY_PIN_MAX_DAYS_BEFORE_ORDER * 86_400_000;
+    const conversations = (await listConversationsByPhone(opts, row.customer_phone))
+      .filter((c) => {
+        const last = Date.parse(String(c.last_active_at ?? c.updated_at ?? c.created_at ?? ""));
+        return !Number.isFinite(last) || last >= since;
+      })
+      .slice(0, KAPSO_PIN_MAX_CONVERSATIONS);
+    if (!conversations.length) return null;
+    const transcripts = await Promise.all(conversations.map((c) => fetchConversationTranscript(opts, String(c.id), 2).catch(() => [])));
+    const pin = chatbyGuidePin(kapsoPinMessages(mergeTranscripts(transcripts)), row.order_created_at);
+    if (!pin) return null;
+    return (await pinOfOtherOrder(admin, row, pin.at)) ? null : pin.coordinate;
+  } catch {
+    return null;
+  }
+}
+
+/** ¿Otro pedido del mismo celular se creó entre este y ese pin (más 3 días)? Entonces el pin puede ser del otro. */
+async function pinOfOtherOrder(admin: SupabaseClient, row: RetryLocationRow, pinAt: string): Promise<boolean> {
+  const until = new Date(Date.parse(pinAt) + CHATBY_PIN_MAX_DAYS_BEFORE_ORDER * 86_400_000).toISOString();
+  const { data, error } = await admin.from("order_master").select("order_id")
+    .eq("customer_phone", row.customer_phone!).neq("order_id", row.order_id)
+    .gt("order_created_at", row.order_created_at!).lte("order_created_at", until).limit(1);
+  if (error) return true;
+  return (data ?? []).length > 0;
+}
+
 /** ¿Kapta le pidió la ubicación para este pedido antes de ese pin? (0324) */
 async function askedBefore(admin: SupabaseClient, orderId: string, pinAt: string): Promise<boolean> {
   const { data, error } = await admin.from("order_events").select("occurred_at,payload")
@@ -141,7 +237,7 @@ export async function locateRetryOrder(
   admin: SupabaseClient,
   row: RetryLocationRow,
   geocodeKey: string | null,
-  opts: { quotaHit?: boolean; chatby?: RetryChatbyRead | null } = {},
+  opts: { quotaHit?: boolean; chatby?: RetryChatbyRead | null; kapso?: RetryKapsoRead | null } = {},
 ): Promise<{ located: RetryLocated; lookedUp: boolean; quotaHit: boolean }> {
   const done = (located: RetryLocated, lookedUp = false, quotaHit = false) => ({ located, lookedUp, quotaHit });
   if (row.latitude != null && row.longitude != null) {
@@ -156,6 +252,9 @@ export async function locateRetryOrder(
   }
   const whatsapp = await chatbyRetryPin(admin, row, opts.chatby);
   if (whatsapp) return done({ coordinate: { value: whatsapp, source: "chatby" } });
+  // La que mandó por WhatsApp en Kapso (08-12-2026), antes de Google.
+  const kapsoPin = await kapsoRetryPin(admin, row, opts.kapso);
+  if (kapsoPin) return done({ coordinate: { value: kapsoPin, source: "kapso" } });
   if (!geocodeKey || row.coverage !== "lima") return done({ miss: "apagado" });
   if (opts.quotaHit) return done({ miss: "sin_cupo" });
   try {
