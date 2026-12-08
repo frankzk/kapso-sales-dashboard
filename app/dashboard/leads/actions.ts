@@ -23,6 +23,7 @@ import {
   type LeadCounts,
   getLeadWithCalls,
   getStoreLeads,
+  historyAsksShopify,
   type CustomerHistory,
   type LeadView,
   type PriorOrder,
@@ -435,20 +436,33 @@ export async function loadLeadDeliveryCoverage(
 }
 
 /**
- * `stores.woo_site_url` (0274): el sitio con el que «Pedidos anteriores» enlaza
- * un pedido de WooCommerce (MOM §38.12). No es secreto. Se lee aparte porque
- * `getStoreCreds` no lee nada de WooCommerce (38.11). Sin la columna, sin fila
- * o si la lectura falla, null: ese pedido queda sin enlace, nunca con el de
- * Shopify.
+ * `stores.woo_site_url` y `stores.platform` (0274), en una sola lectura chica.
+ *
+ *   · `wooSiteUrl`: el sitio con el que «Pedidos anteriores» enlaza un pedido de
+ *     WooCommerce (MOM §38.12). No es secreto. Se lee aparte porque
+ *     `getStoreCreds` no lee nada de WooCommerce (38.11). Sin la columna, sin
+ *     fila o si la lectura falla, null: ese pedido queda sin enlace, nunca con
+ *     el de Shopify.
+ *   · `platform`: dónde crea la tienda sus pedidos. En una de WooCommerce la
+ *     ficha no le pregunta a Shopify por los pedidos anteriores
+ *     (`historyAsksShopify`, 08-12-2026). Null si no se pudo leer: entonces se
+ *     pregunta, como antes.
  */
-async function storeWooSiteUrl(admin: SupabaseClient, storeId: string): Promise<string | null> {
+async function storeHistoryFacts(
+  admin: SupabaseClient,
+  storeId: string,
+): Promise<{ wooSiteUrl: string | null; platform: string | null }> {
   try {
-    const { data, error } = await admin.from("stores").select("woo_site_url").eq("id", storeId).maybeSingle();
-    if (error) return null;
-    const url = (data as { woo_site_url?: unknown } | null)?.woo_site_url;
-    return typeof url === "string" && url.trim() ? url.trim() : null;
+    const { data, error } = await admin.from("stores").select("woo_site_url,platform").eq("id", storeId).maybeSingle();
+    if (error) return { wooSiteUrl: null, platform: null };
+    const row = data as { woo_site_url?: unknown; platform?: unknown } | null;
+    const url = row?.woo_site_url;
+    return {
+      wooSiteUrl: typeof url === "string" && url.trim() ? url.trim() : null,
+      platform: typeof row?.platform === "string" ? row.platform : null,
+    };
   } catch {
-    return null;
+    return { wooSiteUrl: null, platform: null };
   }
 }
 
@@ -467,7 +481,7 @@ async function loadLeadCustomerHistoryTimed(leadId: string, timing: LeadReadTimi
   const ctx = await timing.time("authorize", () => authorizeLead(leadId));
   if (!ctx) return { error: "Sin acceso a este lead." };
   const admin = createAdminSupabase();
-  const [leadRes, creds, wooSiteUrl] = await Promise.all([
+  const [leadRes, creds, storeFacts] = await Promise.all([
     timing.time("db.lead", () => admin
       .from("leads")
       .select("phone,order_id,source,cart_summary,kapso_conversation_id,draft_order_gid")
@@ -475,8 +489,9 @@ async function loadLeadCustomerHistoryTimed(leadId: string, timing: LeadReadTimi
       .maybeSingle()),
     timing.time("db.credentials", () => getStoreCreds(ctx.storeId, admin)),
     // Una lectura chica de `stores`, junto a las credenciales: no es una etapa aparte.
-    storeWooSiteUrl(admin, ctx.storeId),
+    storeHistoryFacts(admin, ctx.storeId),
   ]);
+  const wooSiteUrl = storeFacts.wooSiteUrl;
   const lead = leadRes.data as {
     phone: string | null;
     order_id: string | null;
@@ -506,7 +521,10 @@ async function loadLeadCustomerHistoryTimed(leadId: string, timing: LeadReadTimi
     customerHistory.carts = carts;
     customerHistory.knownAddresses = knownAddresses;
   }
-  if (customerHistory && lead.phone && creds?.shopify_token) {
+  // Solo en una tienda que no crea sus pedidos en WooCommerce (MOM §38.12,
+  // 08-12-2026): allí el token viejo de Shopify contesta 403 y la lista local ya
+  // trae sus pedidos de Shopify.
+  if (customerHistory && lead.phone && creds?.shopify_token && historyAsksShopify(storeFacts.platform, creds.shopify_token)) {
     try {
       const shopOrders = await timing.time("shopify.history", () => getCustomerRecentOrders(
         { domain: creds.shopify_domain, token: creds.shopify_token!, fetchImpl: timing.fetch("shopify") },

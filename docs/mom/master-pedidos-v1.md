@@ -27755,7 +27755,14 @@ es un borrador de Shopify.
   enlaza a su tienda y la flechita la nombra. Cuando Shopify contesta con los
   pedidos del cliente, esa lista sigue mandando, pero se le suman los locales
   de WooCommerce (`mergePriorOrders`): antes los tapaba. Desde el 25-10-2026 se suman
-  también los del historial de Shopify que no trajo (§37.7).
+  también los del historial de Shopify que no trajo (§37.7). **Desde el
+  08-12-2026, en una tienda que crea sus pedidos en WooCommerce
+  (`stores.platform = 'woocommerce'`) la ficha no le pregunta a Shopify**
+  (`historyAsksShopify`): el token que quedó de antes contestaba 403 en casi
+  todas las fichas (1.050 de 1.064 lecturas medidas), con ~0,25–0,3 s de espera
+  para nada. La lista es la local, que ya trae sus pedidos de Shopify (los de
+  `orders` y el historial importado, §37.7). Si la tienda no se pudo leer, se
+  pregunta como antes. En una tienda de Shopify no cambia nada.
 - **Envíos, el cajón:** un pedido de WooCommerce no se le pide a Shopify (ni
   la dirección en vivo ni el borrador por gid); «Obtenido de …», «Productos de
   …», «Revisa el destino… la dirección de … es …» y el aviso de corregir la

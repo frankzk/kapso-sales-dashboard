@@ -744,6 +744,21 @@ export interface CustomerHistory {
 const PRIOR_ORDER_COLUMNS = "id, shopify_order_id, name, created_at, total_amount, total_refunded, line_items";
 
 /**
+ * ¿«Pedidos anteriores» le pregunta en vivo a Shopify? (MOM §38.12, 08-12-2026)
+ * Solo si hay token de Shopify y la tienda no crea sus pedidos en WooCommerce
+ * (`stores.platform`). En una tienda de WooCommerce el token que quedó de antes
+ * contesta 403 casi siempre (~0,25–0,3 s por ficha, para nada), y la lista local
+ * ya trae sus pedidos de Shopify: los de `orders` y el historial importado
+ * (§37.7). Plataforma desconocida (la lectura falló): se pregunta, como antes.
+ */
+export function historyAsksShopify(
+  platform: string | null | undefined,
+  shopifyToken: string | null | undefined,
+): boolean {
+  return Boolean(shopifyToken) && platform !== "woocommerce";
+}
+
+/**
  * Prior purchase history for a phone — powers the "cliente recurrente" pill, the
  * "Pedidos anteriores" list, and the current order's Shopify name in the drawer.
  * RLS-scoped (only stores the caller may access). Excludes the lead's own order
