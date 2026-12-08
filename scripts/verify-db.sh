@@ -396,6 +396,9 @@ echo "  ✅ la cita reasignada es de la nueva asesora (cola y toma puntual), con
 echo "▶ Los leads que ya no vuelven salen de «Por llamar» (0369): 96 días desde la medianoche de Lima, carrito y cita como excepciones, solo esos dos conteos y dos veces es una"
 $PSQL -f "$ROOT/scripts/sql/lead_queue_silence_smoke.sql"
 echo "  ✅ escribió o apareció hace poco, carrito reciente, cita desde hoy o sin fechas siguen; callado, carrito viejo o cita vencida salen; el borde exacto; Yape, Ganados y Seguimientos no cambian; sin SET, sin anon y con el work_mem de la 0362"
+echo "▶ El corte de 96 días sin una función aparte por lead (0376): la misma regla que la 0369, incrustada en cada consulta"
+$PSQL -f "$ROOT/scripts/sql/lead_queue_alive_inline_smoke.sql"
+echo "  ✅ lead por lead y en los conteos dice lo mismo que la 0369; el plan ya no llama a lead_queue_alive y solo busca el carrito en la última rama; sin SET, sin anon y dos veces es una"
 echo "▶ Productividad por sección (0333): autor, fecha, alcance, resultados, sin duplicados técnicos ni atribución por etapa actual"
 $PSQL -f "$ROOT/scripts/sql/operations_productivity_smoke.sql"
 

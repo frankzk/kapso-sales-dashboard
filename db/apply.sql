@@ -771,4 +771,6 @@
 \ir migrations/0384_dashboard_conversation_summary.sql
 \echo 'Applying 0385_dashboard_conversation_summary_join.sql'
 \ir migrations/0385_dashboard_conversation_summary_join.sql
+\echo 'Applying 0386_lead_queue_alive_inline.sql'
+\ir migrations/0386_lead_queue_alive_inline.sql
 \echo 'Done.'

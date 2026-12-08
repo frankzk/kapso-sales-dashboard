@@ -499,6 +499,31 @@ Verificar:
    incluye `gfcourier_autoecom:pedido_caido`.
 2. En Automatizaciones → Reintentos de Lima, debajo de «GF Courier → AUTOECOM» aparece «· Se cayó el pedido», y cada
    posición tiene su línea de lo entregado.
+### 08-12-2026 · Leads: el corte de 96 días sin una función aparte por lead (0376, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+Decisión del owner («si» a la propuesta de la revisión del 08-12). **Migración `0386_lead_queue_alive_inline.sql`
+(en producción `0376_lead_queue_alive_inline`): ya aplicada el 08-12-2026.** El archivo quedó en una rama sin fusionar
+y entra al repositorio el 16-12-2026 con número libre (0376 ya era otra aquí). Se puede correr dos veces; no borra ni cambia
+datos. **La regla no cambia**: mismos leads en «Por llamar» y en los conteos.
+
+- Medido el 08-12 (registros y la base, solo lectura): desde el corte de la 0369 el servidor de Leads tardaba ~1 s más
+  en cada carga entera (~2,5 → ~3,6 s) y en cada recarga parcial (~1,1 → ~2,7 s). El reparto pasó de ~0,65 a ~2,1 s y
+  las versiones de la cola de ~0,55 a ~1,65 s. Causa: `lead_queue_alive` buscaba el carrito con una subconsulta y
+  Postgres no podía incrustarla; la ejecutaba aparte por cada lead (~19.000 veces por lectura).
+- La 0376 deja las preguntas de fechas en una sola expresión que se incrusta y pasa la búsqueda del carrito a
+  `lead_queue_cart_alive`, que solo corre para el lead callado que tiene un carrito (~1.800). Con la consulta de las
+  versiones escrita así: 351 ms → 143 ms en la base (sin el corte, 64 ms).
+- `queue_alive`, `lead_queue_counts`, `lead_insights_rollup` y `lead_routing_scope` no se tocan: llaman a
+  `lead_queue_alive` por su nombre y se aceleran solas.
+
+Verificar después de aplicar la 0376:
+
+1. `explain (verbose, costs off) select count(*) from leads l where public.queue_alive(l);` — el filtro es un
+   `CASE WHEN …` con `ELSE lead_queue_cart_alive(…)` y ya no dice `lead_queue_alive(`.
+2. `select count(*) filter (where public.queue_alive(l)) en_cola, count(*) abiertos from leads l where category in
+   ('open','hot') and status <> 'yape_por_verificar';` — el mismo `en_cola` que antes de aplicarla (el 08-12: 16.122).
+3. En los registros, `[leads] carga` y `[leads-parcial] carga`: `reparto` (hoy ~2,1 s) y `versiones` (hoy ~1,65 s)
+   bajan hacia lo de antes del corte (~0,65 s y ~0,55 s), y con ellos el total de la carga entera y de la parcial.
 
 ### 08-12-2026 · Reintentos de Lima: «AUTOECOM → GF Courier (cadena de dos)» (0375, MOM §9.5)
 
