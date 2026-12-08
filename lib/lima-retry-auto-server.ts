@@ -75,8 +75,11 @@ import {
   retryHeldDetail,
   retryNoLocationDetail,
   retryKaptaBlockReason,
+  retryNightPassOpen,
   retryPassOpen,
   retryRecheck,
+  RETRY_NIGHT_STEPS,
+  type RetryStep,
   retryVariantLabel,
   retryVariantOf,
   type RetryGeocodeMiss,
@@ -435,7 +438,7 @@ async function recheckCandidate(
     orders: [row as unknown as ReproOrderRow],
   })).get(row.order_id);
   const open = facts?.open && facts.open.episode_key === facts.episode.key ? facts.open : null;
-  const chain = facts ? retryChainOf(facts, open, today) : null;
+  const chain = facts ? retryChainOf(facts, open, today, at) : null;
   const saved = modeRes.data as { mode?: string } | null;
   const mode = retryModes(saved?.mode ? [{ variant: c.variant, mode: saved.mode }] : [])[c.variant];
   const decision = retryRecheck({
@@ -498,7 +501,13 @@ async function claimActive(
   return { id: rows[0]?.id ?? null };
 }
 
-/** Los pedidos de la organización en «Por reprogramar Lima» con un reintento listo hoy. */
+/**
+ * Los pedidos de la organización con un reintento listo hoy: los de «Por
+ * reprogramar Lima» y, desde el 08-12-2026, los En curso de Lima cuya guía de
+ * GF Courier reportó la incidencia (siguen En curso: GF todavía tiene la guía).
+ * `steps`, si viene, acota a esos pasos: la pasada de la noche solo hace «GF
+ * Courier → AUTOECOM».
+ */
 async function candidatesOf(
   admin: SupabaseClient,
   storeIds: string[],
@@ -506,19 +515,39 @@ async function candidatesOf(
   today: string,
   now: Date,
   preview: boolean,
+  steps: readonly RetryStep[] | null = null,
 ): Promise<{ candidates: Candidate[]; waiting: LimaRetryAutoOrgReport["waiting"] }> {
-  // Por páginas: nunca confiar en una sola de 1000 filas.
-  const rows = (await courierRowsByIds(storeIds, async (chunk) => ({
+  type Page = PromiseLike<{ data: OrderMasterRow[] | null; error: { message: string } | null }>;
+  const onlyGf = steps !== null && steps.every((step) => step === "gfcourier_autoecom");
+  const inStage = onlyGf
+    ? { data: [] as OrderMasterRow[] }
+    : await courierRowsByIds(storeIds, async (chunk) => ({
+        // Por páginas: nunca confiar en una sola de 1000 filas.
+        data: await allCourierRows<OrderMasterRow>((from, to) => admin
+          .from("order_master")
+          .select("*")
+          .in("store_id", chunk)
+          .eq("macro_stage", "en_curso")
+          .eq("macro_substage", "por_reprogramar_lima")
+          .order("order_id")
+          .range(from, to) as unknown as Page),
+        error: null,
+      }));
+  const gfIncident = await courierRowsByIds(storeIds, async (chunk) => ({
     data: await allCourierRows<OrderMasterRow>((from, to) => admin
       .from("order_master")
       .select("*")
       .in("store_id", chunk)
       .eq("macro_stage", "en_curso")
-      .eq("macro_substage", "por_reprogramar_lima")
+      .eq("coverage", "lima")
+      .eq("current_courier", "gf_courier")
+      .neq("macro_substage", "por_reprogramar_lima")
       .order("order_id")
-      .range(from, to) as unknown as PromiseLike<{ data: OrderMasterRow[] | null; error: { message: string } | null }>),
+      .range(from, to) as unknown as Page),
     error: null,
-  }))).data;
+  }));
+  const seen = new Set<string>();
+  const rows = [...inStage.data, ...gfIncident.data].filter((row) => (seen.has(row.order_id) ? false : (seen.add(row.order_id), true)));
   if (!rows.length) return { candidates: [], waiting: [] };
   const facts = await loadReproFacts(admin as never, rows.map((row) => row.order_id), {
     orders: rows as unknown as ReproOrderRow[],
@@ -529,11 +558,12 @@ async function candidatesOf(
     const f = facts.get(row.order_id);
     if (!f) continue;
     const open = f.open && f.open.episode_key === f.episode.key ? f.open : null;
-    const chain = retryChainOf(f, open, today);
+    const chain = retryChainOf(f, open, today, now);
     if (!chain || f.retryChain.state !== "siguiente") continue;
     const raw = f.retryChain;
     const variant = retryVariantOf(raw);
     if (!variant) continue;
+    if (steps && !steps.includes(variant.split(":")[0] as RetryStep)) continue;
     const mode = modes[variant];
     if (mode === "apagado" && !preview) continue;
     // Aliclik todavía no cierra la guía que falló (06-12-2026): ni se cotiza ni
@@ -550,7 +580,7 @@ async function candidatesOf(
     // Sábado, o antes del tercer día desde el fallo (06-12-2026): la pasada
     // espera. No se cotiza ni se simula: «Habría creado la guía» solo sale de
     // un pedido que Activo sí crearía hoy.
-    const wait = retryAutoWait({ failedAt: raw.failed.at, today });
+    const wait = retryAutoWait({ failedAt: raw.failed.at, today, carrier: raw.failed.carrier, limaMinute: limaMinuteOf(now) });
     if (wait) {
       waiting.push({ orderId: row.order_id, orderName: row.order_name, variant, mode, why: wait.why, from: wait.from, detail: wait.detail });
       continue;
@@ -608,10 +638,14 @@ export async function runLimaRetryAuto(
   };
   const errors: string[] = [];
 
-  if (!preview && !retryPassOpen(limaHour)) {
+  // De 8:00 a 13:59 corren todos los pasos; desde las 19:30, solo «GF Courier
+  // → AUTOECOM» (08-12-2026). La vista previa del panel, todos y a cualquier hora.
+  const night = !preview && !retryPassOpen(limaHour) && retryNightPassOpen(limaMinuteOf(now));
+  if (!preview && !retryPassOpen(limaHour) && !night) {
     report.skipped = "fuera_de_horario";
     return report;
   }
+  const steps: readonly RetryStep[] | null = night ? RETRY_NIGHT_STEPS : null;
   const writeOk = env.aliclikWriteEnabled();
 
   // Las posiciones de cada organización: sin renglón, apagada.
@@ -742,7 +776,7 @@ export async function runLimaRetryAuto(
         .from("stores").select("id").eq("org_id", orgId).eq("status", "active");
       if (storesError) throw new Error(`No se pudieron leer las tiendas: ${storesError.message}`);
       const storeIds = ((stores ?? []) as { id: string }[]).map((s) => s.id);
-      const listed = storeIds.length ? await candidatesOf(admin, storeIds, modes, today, now, preview) : { candidates: [], waiting: [] };
+      const listed = storeIds.length ? await candidatesOf(admin, storeIds, modes, today, now, preview, steps) : { candidates: [], waiting: [] };
       const candidates = listed.candidates;
       org.waiting = listed.waiting;
 
@@ -982,4 +1016,10 @@ export async function runLimaRetryAuto(
 
   report.error = errors.length ? errors.join(" · ") : null;
   return report;
+}
+
+/** El minuto del día en Lima («19:30» → 1170). */
+function limaMinuteOf(now: Date): number {
+  const [h, m] = limaTimeHHMM(now).split(":").map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
 }

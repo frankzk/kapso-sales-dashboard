@@ -42,6 +42,8 @@ import { replacedOutputIds } from "@/lib/gf-replaced-output";
 import {
   aliclikCarrier,
   aliclikChainReason,
+  gfCourierChainReason,
+  gfCourierIncidentAttempt,
   isChainRider,
   stopChainReason,
   limaRetryChain,
@@ -263,6 +265,13 @@ export interface ReproFacts {
   retryAdmission: boolean;
   /** Otra guía viva de otro courier (`otra_salida_viva`), o null. */
   otherLiveCourier: string | null;
+  /**
+   * Lo mismo sin contar la guía de GF Courier con incidencia (08-12-2026): esa
+   * es el intento que falló de «GF Courier → AUTOECOM», no otra salida.
+   */
+  otherLiveBesidesGfIncident: string | null;
+  /** El pedido está En curso (cualquier subetapa): ahí sigue el de GF Courier con incidencia. */
+  enCurso: boolean;
   /** El pedido ya salió con Grupo GF alguna vez. */
   hadPropio: boolean;
   /** «Sacar con salida nueva» con la caja propia todavía con el motorizado (E18). */
@@ -316,11 +325,20 @@ function chainAttempts(
     attempts.push({ carrier: isChainRider(stop.riderName) ? "alexis" : "otro", reason: stopChainReason(stop.outcome_reason, stop.note), at });
   }
   for (const output of outputs) {
+    // GF Courier con incidencia: falló aunque GF todavía tenga la guía (08-12-2026).
+    const gfIncident = gfCourierIncidentAttempt(output);
+    if (gfIncident) {
+      attempts.push(gfIncident);
+      continue;
+    }
     if (sameCourier(output.courier, "propio") || !guideFailedAfterDispatchLima(output)) continue;
     const at = output.dispatched_at ?? output.updated_at;
     if (!at) continue;
     const courier = (output.courier ?? "").trim().toLowerCase();
-    if (courier === "aliclik") {
+    if (courier === "gf_courier") {
+      // Anulada o devuelta después de salir: la incidencia ya no está en el estado; cuenta como «otro».
+      attempts.push({ carrier: "gf_courier", reason: gfCourierChainReason(output.reported_status) ?? "otro", at });
+    } else if (courier === "aliclik") {
       attempts.push({ carrier: aliclikCarrier(output.aliclik_transport_name), reason: aliclikChainReason(output.reported_status, output.aliclik_sub_status), at });
     } else if (courier === "urpi") {
       attempts.push({ carrier: "urpi", reason: urpiChainReason(urpiLast?.result_code, urpiLast?.reason), at });
@@ -633,6 +651,8 @@ export async function loadReproFacts(
       box,
       retryAdmission: isRetryAdmission(order?.macro_stage, order?.macro_substage, order?.operational_status),
       otherLiveCourier: otherLiveCourierOf(outputs, replaced),
+      otherLiveBesidesGfIncident: otherLiveCourierOf(outputs.filter((output) => !gfCourierIncidentAttempt(output)), replaced),
+      enCurso: order?.macro_stage === "en_curso",
       hadPropio: outputs.some((output) => sameCourier(output.courier, "propio")),
       ownReplace: ownLive && ownBox && order
         ? {

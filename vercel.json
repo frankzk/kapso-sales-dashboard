@@ -30,7 +30,7 @@
     },
     {
       "path": "/api/cron/lima-retry-auto",
-      "schedule": "23 13-18 * * *"
+      "schedule": "35 0,2,13-18 * * *"
     },
     {
       "path": "/api/cron/chatby-autoconfirm",
