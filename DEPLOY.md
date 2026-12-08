@@ -87,7 +87,7 @@ Verificar:
 
 ### 08-12-2026 · Reintentos de Lima: la ubicación del agente de IA y pedírsela a Grok (0377, MOM §9.5, §42.11 y §42.13)
 
-**Migración 0377_agent_location_requests: aplicar en producción, antes del código.** Agrega a
+**Migración 0377_agent_location_requests: ya aplicada en producción (08-12-2026), antes del código.** Agrega a
 `lima_retry_auto_settings` `agent_location_mode` (`apagado` / `simulacion` / `activo`, nace `apagado`) y
 `agent_ask_enabled` (nace `false`), y crea la cola `agent_location_requests` (una fila por pedido y día de Lima; lectura
 por RLS de las tiendas del usuario, escritura solo del servicio). Aditiva: no toca datos y se puede correr otra vez. Sin
