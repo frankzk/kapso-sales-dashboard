@@ -10192,6 +10192,26 @@ la mitad de veces.
   sus valores (~7 MB por tienda en vez de ~11). El navegador rearma los mismos
   leads, campo por campo, antes de filtrar o contar: no cambia ninguna regla,
   ni qué sale, ni su orden. Pruebas: `test/packed-rows.test.ts`.
+- **La lista no lleva lo que no muestra (08-12-2026, owner: «si, haz la 1 y la
+  2»).** Medido el 08-12 con la cola «Todas» (~15.700 leads): ya como filas, la
+  carga entera pesaba ~16,3 MB (~3,7 MB comprimidos) y tardaba 3,5–6,5 s solo en
+  bajar. Tres cosas viajaban sin que la lista las usara:
+  - **El id del clic del anuncio** (`ctwa_clid`, ~1,5 MB, casi nada
+    comprimible): sale del select de la lista (`LEAD_BOARD_SELECT`). La ficha lo
+    sigue mostrando («id … · clic …»): al abrirse lee la fila completa
+    (`getLeadWithCalls`, `select *`).
+  - **El id del mensaje de WhatsApp de cada señal de producto** (`message_id`
+    de `entry_product` e `interest_product`, ~0,5 MB): no viaja en la lista.
+  - **El texto de la consulta al pasar el mouse** (`evidence`): en la lista se
+    corta en 120 caracteres con «…» (`LEAD_LIST_EVIDENCE_CHARS`). El mensaje
+    completo está en la conversación de la ficha. Es lo único que cambia a la
+    vista.
+  Todo se recorta DESPUÉS de reconocer el producto, en el servidor: aclarar una
+  consulta ambigua necesita el texto entero (`clarifyAmbiguousProduct`). La
+  página y la recarga parcial mandan las filas con la misma forma
+  (`leadListRow`), así que la huella y la comparación no cambian. No cambia
+  ninguna regla, ni qué leads salen, ni su orden, ni el producto de cada uno.
+  Pruebas: `test/leads-list-row.test.ts`.
 - **Recargas que solo traen lo que cambió, primero en sombra (28-11-2026,
   owner: «si no hay riesgos, haz todo»).** 9 de cada 10 lecturas de la cola eran
   las recargas automáticas de cada 5 minutos, y cada una bajaba la cola entera
@@ -27918,7 +27938,14 @@ es un borrador de Shopify.
   enlaza a su tienda y la flechita la nombra. Cuando Shopify contesta con los
   pedidos del cliente, esa lista sigue mandando, pero se le suman los locales
   de WooCommerce (`mergePriorOrders`): antes los tapaba. Desde el 25-10-2026 se suman
-  también los del historial de Shopify que no trajo (§37.7).
+  también los del historial de Shopify que no trajo (§37.7). **Desde el
+  08-12-2026, en una tienda que crea sus pedidos en WooCommerce
+  (`stores.platform = 'woocommerce'`) la ficha no le pregunta a Shopify**
+  (`historyAsksShopify`): el token que quedó de antes contestaba 403 en casi
+  todas las fichas (1.050 de 1.064 lecturas medidas), con ~0,25–0,3 s de espera
+  para nada. La lista es la local, que ya trae sus pedidos de Shopify (los de
+  `orders` y el historial importado, §37.7). Si la tienda no se pudo leer, se
+  pregunta como antes. En una tienda de Shopify no cambia nada.
 - **Envíos, el cajón:** un pedido de WooCommerce no se le pide a Shopify (ni
   la dirección en vivo ni el borrador por gid); «Obtenido de …», «Productos de
   …», «Revisa el destino… la dirección de … es …» y el aviso de corregir la

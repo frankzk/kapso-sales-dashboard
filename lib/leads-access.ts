@@ -128,7 +128,9 @@ const LEAD_BOARD_SELECT = [
   "source",
   "ad_id",
   "ad_headline",
-  "ctwa_clid",
+  // Sin `ctwa_clid` (08-12-2026): el id del clic del anuncio pesaba 1,5 MB en la
+  // cola y la lista no lo muestra. La ficha lo lee de la fila completa
+  // (`getLeadWithCalls`, select *).
   "wa_phone_number_id",
   "last_inbound_at",
   // «Devolvieron la llamada» (0372, lib/lead-callback.ts): cuándo, a quién y cuántas veces.
@@ -764,6 +766,21 @@ export interface CustomerHistory {
 }
 
 const PRIOR_ORDER_COLUMNS = "id, shopify_order_id, name, created_at, total_amount, total_refunded, line_items";
+
+/**
+ * ¿«Pedidos anteriores» le pregunta en vivo a Shopify? (MOM §38.12, 08-12-2026)
+ * Solo si hay token de Shopify y la tienda no crea sus pedidos en WooCommerce
+ * (`stores.platform`). En una tienda de WooCommerce el token que quedó de antes
+ * contesta 403 casi siempre (~0,25–0,3 s por ficha, para nada), y la lista local
+ * ya trae sus pedidos de Shopify: los de `orders` y el historial importado
+ * (§37.7). Plataforma desconocida (la lectura falló): se pregunta, como antes.
+ */
+export function historyAsksShopify(
+  platform: string | null | undefined,
+  shopifyToken: string | null | undefined,
+): boolean {
+  return Boolean(shopifyToken) && platform !== "woocommerce";
+}
 
 /**
  * Prior purchase history for a phone — powers the "cliente recurrente" pill, the

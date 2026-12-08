@@ -211,3 +211,34 @@ describe("MOM §37.7 y la regla del archivo", () => {
     expect(read("components/leads-next.tsx")).toContain("del historial de Shopify");
   });
 });
+
+describe("MOM §38.12 (08-12-2026): una tienda de WooCommerce no le pregunta a Shopify", () => {
+  it("solo se pregunta con token y si la tienda no es de WooCommerce", async () => {
+    const { historyAsksShopify } = await import("@/lib/leads-access");
+    expect(historyAsksShopify("woocommerce", "shpat_x")).toBe(false);
+    expect(historyAsksShopify("shopify", "shpat_x")).toBe(true);
+    // Si la tienda no se pudo leer, se pregunta como antes.
+    expect(historyAsksShopify(null, "shpat_x")).toBe(true);
+    expect(historyAsksShopify(undefined, "shpat_x")).toBe(true);
+    // Sin token no hay a quién preguntar.
+    expect(historyAsksShopify("shopify", null)).toBe(false);
+    expect(historyAsksShopify("shopify", "")).toBe(false);
+  });
+
+  it("la ficha lee la plataforma junto al sitio y la usa antes de llamar a Shopify", () => {
+    const actions = read("app/dashboard/leads/actions.ts").replace(/\s+/g, " ");
+    expect(actions).toContain('admin.from("stores").select("woo_site_url,platform")');
+    expect(actions).toContain(
+      "if (customerHistory && lead.phone && creds?.shopify_token && historyAsksShopify(storeFacts.platform, creds.shopify_token)) {",
+    );
+    // La lectura de la plataforma va en el mismo Promise.all: no agrega una espera.
+    const loader = actions.slice(actions.indexOf("async function loadLeadCustomerHistoryTimed"));
+    expect(loader.indexOf("storeHistoryFacts(admin, ctx.storeId)")).toBeLessThan(loader.indexOf("]);"));
+  });
+
+  it("el MOM documenta la regla", () => {
+    const mom = read("docs/mom/master-pedidos-v1.md");
+    expect(mom).toContain("en una tienda que crea sus pedidos en WooCommerce");
+    expect(mom).toContain("la ficha no le pregunta a Shopify**");
+  });
+});

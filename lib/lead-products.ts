@@ -151,6 +151,48 @@ export function clarifyAmbiguousProduct(signal: LeadProductSignal | null | undef
   return found?.handle ? found : signal;
 }
 
+/**
+ * LA SEÑAL COMO VIAJA EN LA LISTA DE LEADS (08-12-2026, «Por llamar» más liviana).
+ *
+ * La lista solo usa de cada señal el producto (`handle`, `title`), de dónde salió
+ * (`source`), cuándo (`at`) y el texto que sale al pasar el mouse (`evidence`).
+ * El id del mensaje de WhatsApp (`message_id`, ~0,5 MB en la cola, casi nada
+ * comprimible) no lo lee nadie en el navegador: se queda fuera. El texto se
+ * corta en `LEAD_LIST_EVIDENCE_CHARS` caracteres con «…»; el mensaje completo
+ * está en la conversación de la ficha.
+ *
+ * Se aplica DESPUÉS de reconocer el producto (`withProductOpeners`): aclarar una
+ * señal ambigua necesita el texto entero (`clarifyAmbiguousProduct`), y eso
+ * pasa siempre en el servidor. Sin señal, igual.
+ */
+export const LEAD_LIST_EVIDENCE_CHARS = 120;
+
+export function listProductSignal<S extends LeadProductSignal | null | undefined>(signal: S): S {
+  if (!signal) return signal;
+  // Sin `message_id` como campo, no como `undefined`: así no viaja ni su nombre.
+  const { message_id: _messageId, evidence, ...rest } = signal as LeadProductSignal;
+  const text = typeof evidence === "string" ? evidence : "";
+  let shown = text;
+  if (text.length > LEAD_LIST_EVIDENCE_CHARS) {
+    let cut = text.slice(0, LEAD_LIST_EVIDENCE_CHARS - 1);
+    // Nunca medio emoji: si el corte cae en un par sustituto, se quita la mitad.
+    if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+    shown = `${cut.trimEnd()}…`;
+  }
+  return { ...rest, evidence: shown } as S;
+}
+
+/** La fila de la lista con sus dos señales como viajan (`listProductSignal`). No agrega ni quita campos de la fila. */
+export function leadListRow<T extends { entry_product?: LeadProductSignal | null; interest_product?: LeadProductSignal | null }>(row: T): T {
+  const hasEntry = Object.prototype.hasOwnProperty.call(row, "entry_product");
+  const hasInterest = Object.prototype.hasOwnProperty.call(row, "interest_product");
+  if (!hasEntry && !hasInterest) return row;
+  const out = { ...row };
+  if (hasEntry) out.entry_product = listProductSignal(row.entry_product);
+  if (hasInterest) out.interest_product = listProductSignal(row.interest_product);
+  return out;
+}
+
 /** One resolver for both facet counts and rows; ambiguous != old interest. */
 export function attributedProductHandle(lead: {
   entry_product?: LeadProductSignal | null; interest_product?: LeadProductSignal | null;

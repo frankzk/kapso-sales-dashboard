@@ -364,8 +364,9 @@ describe("cada enlace a un pedido pasa por orderAdminLink (fuente)", () => {
     expect(leadsAccess).toContain("orderAdminLink({ platform, shopifyOrderId: r.shopify_order_id, shopDomain, wooSiteUrl })");
     expect(leadsAccess).not.toContain("shopifyOrderAdminUrl");
     const actions = flat(read("app/dashboard/leads/actions.ts"));
-    expect(actions).toContain("storeWooSiteUrl(admin, ctx.storeId),");
-    expect(actions).toContain('admin.from("stores").select("woo_site_url").eq("id", storeId).maybeSingle();');
+    expect(actions).toContain("storeHistoryFacts(admin, ctx.storeId),");
+    expect(actions).toContain('admin.from("stores").select("woo_site_url,platform").eq("id", storeId).maybeSingle();');
+    expect(actions).toContain("const wooSiteUrl = storeFacts.wooSiteUrl;");
     expect(actions).toContain("customerHistory.recentOrders = mergePriorOrders<PriorOrder>(shopOrders, customerHistory.recentOrders);");
     // getStoreCreds sigue sin leer nada de WooCommerce (38.11).
     expect(read("lib/ingest.ts")).not.toContain("woo_site_url");

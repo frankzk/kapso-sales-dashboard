@@ -222,6 +222,29 @@ la chapa del estado en la ficha dice «Entregado · por validar» con la misma r
 (`limaRiderDelivered`). Solo cambia la etiqueta: el estado general, el filtro «Estado», el Excel y la cola de validación
 del cierre siguen igual.
 
+### 08-12-2026 · Leads: la lista pesa menos y el historial del cliente no espera a Shopify en tiendas de WooCommerce (sin migración, MOM «La lista no lleva lo que no muestra» y §38.12)
+
+Decisión del owner («si, haz la 1 y la 2»). Sin migración, variables ni crons.
+
+- **«Por llamar» más liviana.** La lista ya no lleva el id del clic del anuncio (`ctwa_clid`, ~1,5 MB con «Todas») ni
+  el id del mensaje de cada señal de producto (~0,5 MB), y el texto de la consulta que sale al pasar el mouse va cortado
+  en 120 caracteres con «…». La ficha sigue mostrando el clic (lee la fila completa al abrirse); el mensaje completo
+  está en su conversación. La página y la recarga parcial mandan las filas con la misma forma (`leadListRow`).
+  Medido el 08-12 (solo lectura): la carga entera de «Todas» pesaba ~16,3 MB (~3,7 MB comprimidos); se esperan ~2 MB
+  menos sin comprimir y algo más de 1 MB menos comprimido, porque esos ids casi no se comprimen.
+- **Historial del cliente.** En una tienda que crea sus pedidos en WooCommerce (`stores.platform`), «Pedidos
+  anteriores» ya no le pregunta a Shopify: el token viejo contestaba 403 en 1.050 de 1.064 fichas (~0,25–0,3 s cada
+  una). La lista local ya trae sus pedidos de Shopify. Si la tienda no se puede leer, se pregunta como antes.
+
+Verificar después de publicar:
+
+1. En los registros, `leads:board-data` de «Todas»: `kb` baja de ~16.300 a ~14.300 y `transferKb` de ~3.660 a menos
+   de ~2.600.
+2. En los registros, `leads.read` con `"operation":"history"` ya no trae `"shopify"` en `httpStatuses` ni la etapa
+   `shopify.history`.
+3. En Leads, pasar el mouse por la línea del producto muestra la consulta (cortada si es larga) y la ficha de un lead
+   de anuncio sigue diciendo «id … · clic …».
+
 ### 07-12-2026 · Leads: los leads callados hace más de 96 días salen de «Por llamar» y el tope sube a 30.000 (0369, MOM «Los leads que ya no vuelven salen de Por llamar»)
 
 Decisión del owner («si, haz las dos cosas»). **Migración `0369_lead_queue_silence.sql`: aplicar en Supabase después de
