@@ -85,6 +85,20 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 08-12-2026 · Reintentos de Lima: el panel guarda «GF Courier → AUTOECOM» (0374, MOM §9.5)
+
+**Migración 0374_lima_retry_gf_courier_variant: aplicar en producción.** Rehace el check
+`lima_retry_auto_variants_variant_check` de la 0306 para admitir `gfcourier_autoecom:{no_contesta,no_estaba,otro}`.
+Con #1336 el paso apareció en Automatizaciones → Reintentos de Lima, pero el check viejo rechazaba sus variantes:
+elegir Simulación o Activo decía «No se pudo guardar. Intenta de nuevo.» y la variante seguía Apagado, así que
+la pasada de la noche no hacía nada por GF Courier. No toca datos: las filas de hoy ya cumplen el check viejo,
+que es más estrecho. Correrla otra vez deja el mismo check. El código no cambia.
+
+Verificar:
+1. `select pg_get_constraintdef(oid) from pg_constraint where conname = 'lima_retry_auto_variants_variant_check';`
+   incluye `gfcourier_autoecom`.
+2. En el panel, poner «GF Courier → AUTOECOM · No contesta» en Simulación: guarda sin aviso.
+
 ### 08-12-2026 · Repro Lima: «Gestión del equipo» y «Faltan hoy» en cada paso (0373, MOM §9.5)
 
 **Migración 0373_lima_repro_team: ya aplicada en producción (08-12-2026; en Supabase quedó registrada como «0372_lima_repro_team»).**

@@ -3,7 +3,7 @@
 // recién a ejecutar a partir de las 7:30 de la noche… para poder sacarlo al día
 // siguiente».
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -16,7 +16,7 @@ import {
   gfCourierIncidentAttempt,
   limaRetryChain,
 } from "@/lib/lima-retry-chain";
-import { RETRY_NIGHT_STEPS, RETRY_STEPS, retryAutoWait, retryNightPassOpen, retryStepOf, retryVariantOf } from "@/lib/lima-retry-auto";
+import { RETRY_NIGHT_STEPS, RETRY_STEPS, RETRY_VARIANTS, retryAutoWait, retryNightPassOpen, retryStepOf, retryVariantOf } from "@/lib/lima-retry-auto";
 import { retryChainOf } from "@/lib/repro-lima-access";
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
@@ -136,6 +136,24 @@ describe("Repro Lima: el pedido sigue En curso y su guía GF es la que falló", 
     const alexis = limaRetryChain([{ carrier: "alexis", reason: "no_contesta", at: lima("2026-12-07", "12:00").toISOString() }], lima("2026-12-08", "09:00"));
     expect(retryChainOf(facts({ retryChain: alexis }), null, "2026-12-08")).toBeNull();
     expect(retryChainOf(facts({ retryChain: alexis, inStage: true, otherLiveCourier: null }), null, "2026-12-08")).toMatchObject({ next: "autoecom" });
+  });
+});
+
+describe("la base acepta todas las variantes del panel (0374)", () => {
+  // El 08-12-2026 el check de la 0306 rechazaba `gfcourier_autoecom:*` y el panel decía
+  // «No se pudo guardar». El check que manda es el de la última migración que lo define.
+  it("cada variante cumple el check vigente de `lima_retry_auto_variants.variant`", () => {
+    const dir = resolve(process.cwd(), "db/migrations");
+    const latest = readdirSync(dir)
+      .filter((file) => file.endsWith(".sql"))
+      .sort()
+      .map((file) => read(`db/migrations/${file}`))
+      .filter((sql) => sql.includes("lima_retry_auto_variants") && /variant ~ '/.test(sql))
+      .at(-1)!;
+    const pattern = new RegExp(/variant ~ '([^']+)'/.exec(latest)![1]!);
+    expect(RETRY_VARIANTS.filter((variant) => !pattern.test(variant))).toEqual([]);
+    expect(pattern.test("gfcourier_autoecom:no_contesta")).toBe(true);
+    expect(pattern.test("gfcourier_autoecom:rechazado")).toBe(false);
   });
 });
 
