@@ -17,7 +17,15 @@
 //
 // Pura: sin base ni red. La pasada está en `lib/lima-retry-auto-server.ts`.
 
-import { CHAIN_REASONS, chainLimaDay, type ChainReason, type LimaRetryChain } from "@/lib/lima-retry-chain";
+import {
+  CHAIN_REASONS,
+  GF_INCIDENT_CUTOFF_LABEL,
+  GF_INCIDENT_CUTOFF_MINUTE,
+  chainLimaDay,
+  type ChainCarrier,
+  type ChainReason,
+  type LimaRetryChain,
+} from "@/lib/lima-retry-chain";
 
 /** Los pasos de la cadena, en el orden del panel. */
 export const RETRY_STEPS = [
@@ -32,9 +40,14 @@ export const RETRY_STEPS = [
     hint: "Segundo intento de una cadena de tres: falló Urpi y sale por Aliclik AUTOECOM.",
   },
   {
+    key: "gfcourier_autoecom",
+    label: "GF Courier → AUTOECOM",
+    hint: "Segundo intento de una cadena de tres: GF Courier reportó la incidencia y, desde las 19:30 de ese día, sale por Aliclik AUTOECOM al día siguiente.",
+  },
+  {
     key: "autoecom_alidriver_3",
     label: "AUTOECOM → ALIDRIVER (tercer intento)",
-    hint: "Último intento de la cadena que empezó con Alexis o Urpi: falló AUTOECOM y sale por ALIDRIVER.",
+    hint: "Último intento de la cadena que empezó con Alexis, Urpi o GF Courier: falló AUTOECOM y sale por ALIDRIVER.",
   },
   {
     key: "autoecom_alidriver_2",
@@ -64,7 +77,7 @@ export const RETRY_MODE_LABEL: Record<RetryMode, string> = {
 /** «alexis_autoecom:no_contesta». */
 export type RetryVariant = `${RetryStep}:${ChainReason}`;
 
-/** Las doce variantes: cada paso por cada motivo. */
+/** Las quince variantes: cada paso por cada motivo. */
 export const RETRY_VARIANTS: readonly RetryVariant[] = RETRY_STEPS.flatMap((step) =>
   CHAIN_REASONS.map((reason) => `${step.key}:${reason}` as RetryVariant),
 );
@@ -93,6 +106,18 @@ export const RETRY_LAST_HOUR_LIMA = 13;
 export function retryPassOpen(limaHour: number): boolean {
   return limaHour >= RETRY_FIRST_HOUR_LIMA && limaHour <= RETRY_LAST_HOUR_LIMA;
 }
+
+/**
+ * La pasada de la noche, solo para «GF Courier → AUTOECOM» (owner, 08-12-2026):
+ * desde las 19:30 de Lima, cuando GF ya no entregó ese día, hasta las 23:59.
+ * La guía sale al día siguiente: ya pasó el corte de Aliclik.
+ */
+export function retryNightPassOpen(limaMinute: number): boolean {
+  return limaMinute >= GF_INCIDENT_CUTOFF_MINUTE && limaMinute < 24 * 60;
+}
+
+/** Los pasos que corren en la pasada de la noche. */
+export const RETRY_NIGHT_STEPS: readonly RetryStep[] = ["gfcourier_autoecom"];
 
 // ---------------------------------------------------------------------------
 // Cuándo sale el reintento automático (owner, 06-12-2026)
@@ -144,14 +169,42 @@ function dayLabel(day: string): string {
 }
 
 /**
+ * GF Courier no espera los tres días (owner, 08-12-2026: «para poder sacarlo al
+ * día siguiente»), pero tampoco sale en sábado, el día que casi no entrega: el
+ * sábado no se crea, ni el viernes desde las 19:30 (saldría el sábado). Pura.
+ */
+function gfCourierWait(today: string, limaMinute: number): RetryAutoWait | null {
+  const day = weekday(today);
+  const fridayNight = day === 5 && limaMinute >= GF_INCIDENT_CUTOFF_MINUTE;
+  if (!RETRY_AUTO_SKIP_WEEKDAYS.includes(day) && !fridayNight) return null;
+  let from = addDay(today, 1);
+  for (let i = 0; i < 7 && RETRY_AUTO_SKIP_WEEKDAYS.includes(weekday(from)); i += 1) from = addDay(from, 1);
+  return {
+    why: "sabado",
+    from,
+    detail: fridayNight
+      ? `Viernes desde las ${GF_INCIDENT_CUTOFF_LABEL}: saldría el sábado, así que el automático lo toma el ${dayLabel(from)}.`
+      : `Hoy es sábado: el automático no crea reintentos y lo toma el ${dayLabel(from)}.`,
+  };
+}
+
+/**
  * ¿La pasada automática espera con este pedido? Null: lo toma hoy. Si no, por
  * qué y desde qué día. `failedAt` es cuándo salió el intento que falló
  * (`ChainAttempt.at`) y `today`, el día de Lima. Un `failedAt` ilegible no
  * espera: eso ya lo frena `chainReadyOn`. Pura.
  */
-export function retryAutoWait(input: { failedAt: string; today: string }): RetryAutoWait | null {
+export function retryAutoWait(input: {
+  failedAt: string;
+  today: string;
+  /** Quién falló. GF Courier no espera los tres días: sale al día siguiente (08-12-2026). */
+  carrier?: ChainCarrier;
+  /** El minuto de Lima de la pasada: el viernes desde las 19:30, la de GF saldría el sábado. */
+  limaMinute?: number;
+}): RetryAutoWait | null {
   const failedDay = chainLimaDay(input.failedAt);
   if (!failedDay || !/^\d{4}-\d{2}-\d{2}$/.test(input.today)) return null;
+  if (input.carrier === "gf_courier") return gfCourierWait(input.today, input.limaMinute ?? 0);
   let from = addDay(failedDay, RETRY_AUTO_MIN_DAYS);
   const early = from > input.today;
   if (!early) from = input.today;
@@ -171,7 +224,7 @@ export function retryAutoWait(input: { failedAt: string; today: string }): Retry
 
 /**
  * El paso de la cadena que toca, o null si la cadena no sigue. Lo decide el
- * intento que falló: Alexis o Urpi → AUTOECOM; AUTOECOM → ALIDRIVER, de tres si
+ * intento que falló: Alexis, Urpi o GF Courier → AUTOECOM; AUTOECOM → ALIDRIVER, de tres si
  * la cadena empezó antes de AUTOECOM y de dos si empezó en AUTOECOM. Pura.
  */
 export function retryStepOf(chain: LimaRetryChain): RetryStep | null {
@@ -180,6 +233,7 @@ export function retryStepOf(chain: LimaRetryChain): RetryStep | null {
   if (chain.next === "autoecom") {
     if (carrier === "alexis") return "alexis_autoecom";
     if (carrier === "urpi") return "urpi_autoecom";
+    if (carrier === "gf_courier") return "gfcourier_autoecom";
     return null;
   }
   if (carrier !== "autoecom") return null;

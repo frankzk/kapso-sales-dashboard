@@ -134,8 +134,9 @@ const next = (carrier: string, nextHop: "autoecom" | "alidriver", of = 3, reason
 });
 
 describe("la variante es el paso de la cadena por el motivo del intento que falló", () => {
-  it("las doce, en el orden del panel", () => {
-    expect(RETRY_VARIANTS).toHaveLength(12);
+  it("las quince, en el orden del panel (GF Courier → AUTOECOM desde el 08-12-2026)", () => {
+    expect(RETRY_VARIANTS).toHaveLength(15);
+    expect(retryVariantOf(next("gf_courier", "autoecom", 3, "otro"))).toBe("gfcourier_autoecom:otro");
     expect(retryVariantOf(next("alexis", "autoecom"))).toBe("alexis_autoecom:no_contesta");
     expect(retryVariantOf(next("urpi", "autoecom", 3, "no_estaba"))).toBe("urpi_autoecom:no_estaba");
     expect(retryVariantOf(next("autoecom", "alidriver", 3, "otro"))).toBe("autoecom_alidriver_3:otro");
@@ -599,7 +600,8 @@ describe("la alerta y el cron", () => {
     expect(route).toContain("runLimaRetryAuto(createAdminSupabase(), { preview: dry, noGeocode: dry })");
     expect(route).toContain("export const maxDuration = 300;");
     const vercel = JSON.parse(readFileSync(resolve(process.cwd(), "vercel.json"), "utf8")) as { crons: { path: string; schedule: string }[] };
-    expect(vercel.crons).toContainEqual({ path: "/api/cron/lima-retry-auto", schedule: "23 13-18 * * *" });
+    // 8:35 a 13:35 de Lima, y 19:35 y 21:35 para «GF Courier → AUTOECOM» (08-12-2026).
+    expect(vercel.crons).toContainEqual({ path: "/api/cron/lima-retry-auto", schedule: "35 0,2,13-18 * * *" });
   });
 });
 

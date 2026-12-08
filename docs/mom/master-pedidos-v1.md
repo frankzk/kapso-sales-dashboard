@@ -5820,6 +5820,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
 
 - **La cadena** (`limaRetryChain`, `lib/lima-retry-chain.ts`):
   - **Alexis** (de Grupo GF, solo sus rutas) **o Urpi → AUTOECOM → ALIDRIVER**.
+  - **GF Courier → AUTOECOM → ALIDRIVER** (08-12-2026, abajo «GF Courier →
+    AUTOECOM»).
   - **AUTOECOM → ALIDRIVER**, también cuando AUTOECOM fue el primer intento.
   - Los demás motorizados de Grupo GF, Swayp, Axel y ALIDRIVER como primer
     intento no abren cadena.
@@ -5960,16 +5962,19 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   vez de esperar dos semanas para encender todo junto, el owner enciende cada
   variante desde **Automatizaciones** (§40) cuando la ve segura. Una variante es
   el **paso** de la cadena por el **motivo** del intento que falló
-  (`lib/lima-retry-auto.ts`), doce en total:
-  - Pasos: «Alexis (Grupo GF) → AUTOECOM», «Urpi → AUTOECOM», «AUTOECOM →
-    ALIDRIVER (tercer intento)» y «AUTOECOM → ALIDRIVER (cadena de dos)».
+  (`lib/lima-retry-auto.ts`), quince en total desde el 08-12-2026 (eran doce):
+  - Pasos: «Alexis (Grupo GF) → AUTOECOM», «Urpi → AUTOECOM», «GF Courier →
+    AUTOECOM», «AUTOECOM → ALIDRIVER (tercer intento)» y «AUTOECOM → ALIDRIVER
+    (cadena de dos)».
   - Motivos: «no contesta», «no estaba» y «otro».
   - Cada una con tres posiciones: **Apagado** (la bandeja sigue para aprobar a
     mano), **Simulación** (la pasada dice qué guía habría creado, con su
     transporte, y no crea nada ni deja hechos en el pedido) y **Activo** (la
     pasada crea la guía como «Aprobar», sin persona). Todo nace apagado.
   - **La pasada** (`/api/cron/lima-retry-auto`, `lib/lima-retry-auto-server.ts`)
-    corre a las :23 de 8 a 13 h de Lima, antes del corte de Aliclik. Toma los
+    corre a las :35 de 8 a 13 h de Lima, antes del corte de Aliclik (a las :23
+    hasta el 08-12-2026), y a las 19:35 y 21:35 solo para «GF Courier →
+    AUTOECOM». Toma los
     pedidos de «Por reprogramar Lima» cuya cadena sigue y ya está lista
     (`retryChainOf` + `chainReadyOn`: falló otro día), con las mismas reglas que
     la bandeja: sin acuerdo de la tienda en el episodio, sin anular, sin
@@ -6258,6 +6263,52 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     de 14; AUTOECOM «otro» (Aliclik lo reporta cancelado) → ALIDRIVER 3 de 68;
     tercer intento «otro» → ALIDRIVER 0 de 7. De 259 primeros intentos de
     AUTOECOM que terminaron «otro», 140 acabaron anulados y 11 entregados.
+- **GF Courier → AUTOECOM (owner, 08-12-2026).** #AUR902431 (Aurela) salió
+  con GF Courier, GF reportó «Incidencia: no contesta» y la guía de Aliclik la
+  creó una persona a las 21:18, pegando la coordenada. GF Courier no estaba en
+  la cadena: su incidencia no es un no entregado en el Master (el pedido sigue
+  «En curso», con la guía GF viva y «Novedad del courier» en Repro Lima) y la
+  pasada solo tomaba «Por reprogramar Lima». El owner: «Es más o menos cuando
+  GF la reporta, pero empieza recién a ejecutar a partir de las 7:30 de la
+  noche… como para dar chance a que de repente ya entregó el pedido y eso, ¿no?
+  Entonces, si a partir ya de las 7:30, pues ya, ok, si no responde, asumimos
+  de frente que no va a responder para poder sacarlo al día siguiente».
+  - **El intento** (`gfCourierIncidentAttempt`, `lib/lima-retry-chain.ts`): una
+    guía de GF Courier que salió (`dispatched_at`) y está en incidencia cuenta
+    como intento fallido aunque GF no la haya cerrado. El motivo sale del
+    estado (`gfCourierChainReason`): `INCIDENT:NO_ANSWER` no contesta,
+    `CUSTOMER_ABSENT` no estaba, `OTHER`, `ORDER_DROPPED` (la visita fallida sin
+    motivo) y cualquier otra incidencia «otro»; `REFUSED` rechazo,
+    `RESCHEDULE_REQUESTED` reprogramado, `WRONG_ADDRESS` dirección errada y
+    `NO_CASH` sin dinero no siguen la cadena; `DUPLICATE` y
+    `CANCELLED_BY_STORE` no son una visita. La guía GF anulada o devuelta
+    después de salir también es un intento de GF Courier, con motivo «otro».
+    El instante es el de la salida: GF reparte el mismo día.
+  - **Desde las 19:30** del día en que salió (`chainReadyOn`,
+    `GF_INCIDENT_CUTOFF_MINUTE`): antes, el reintento no está listo, ni para la
+    pasada ni para «Aprobar». Desde esa hora, y cualquier día después.
+  - **Sin esperar los tres días** de abajo: sale al día siguiente. Es decisión
+    del owner aunque los segundos intentos a 1 o 2 días se entregaron menos
+    que a 3 o 4 (AUTOECOM 12 de 34 contra 28 de 54). **Nunca en sábado**: el
+    sábado no se crea, ni el viernes desde las 19:30 (saldría el sábado); lo
+    toma la pasada del domingo.
+  - **Quién entra:** además de «Por reprogramar Lima», los pedidos de Lima En
+    curso cuya salida vigente es GF Courier. La guía GF con incidencia no
+    frena el reintento: es el intento que falló (`otherLiveBesidesGfIncident`);
+    otra salida viva sí. El caso tomado, el acuerdo de Repro Lima y «A Repro
+    Lima» mandan como siempre.
+  - **La pasada de la noche** (`retryNightPassOpen`, de 19:30 a 23:59) solo
+    hace «GF Courier → AUTOECOM»; a la mañana corren todos los pasos. Comparten
+    el tope del día. La guía de Aliclik anula la de GF como siempre (§4,
+    «Decide si otro courier puede salir»).
+  - **Nace apagada** (sus tres variantes no tienen renglón). Se enciende desde
+    Automatizaciones, primero en Simulación.
+  - **Ojo con el tercer intento.** Hasta hoy, si el pedido de GF Courier salía
+    después por AUTOECOM y fallaba, la cadena veía solo AUTOECOM: «AUTOECOM →
+    ALIDRIVER (cadena de dos)». Ahora GF Courier es el primer intento y ese
+    ALIDRIVER es «AUTOECOM → ALIDRIVER (tercer intento)», con su propia
+    posición en el panel.
+  - Pruebas: `test/lima-retry-gf-courier.test.ts`.
 - **Cuándo sale el automático: desde el tercer día y nunca en sábado (owner,
   06-12-2026).** `retryAutoWait` (`lib/lima-retry-auto.ts`).
   - **La regla.** La pasada automática —Activo, Simulación y «Simular

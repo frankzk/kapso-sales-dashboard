@@ -504,12 +504,21 @@ function buildRow(input: {
  * segunda guía para el mismo paquete (#KP203491, 11-11-2026). Pura.
  */
 export function retryChainOf(
-  f: Pick<ReproFacts, "retryChain" | "cancelled" | "inStage" | "box" | "otherLiveCourier"> & { failedOutput?: ReproFacts["failedOutput"] },
+  f: Pick<ReproFacts, "retryChain" | "cancelled" | "inStage" | "box" | "otherLiveCourier"> &
+    Partial<Pick<ReproFacts, "otherLiveBesidesGfIncident" | "enCurso">> & { failedOutput?: ReproFacts["failedOutput"] },
   open: { agreed_on: string | null } | null,
   today: string,
+  now: Date = new Date(),
 ): ReproRow["retryChain"] {
   const chain = f.retryChain;
-  if (chain.state !== "siguiente" || f.cancelled || !f.inStage || open?.agreed_on || f.otherLiveCourier) return null;
+  if (chain.state !== "siguiente" || f.cancelled || open?.agreed_on) return null;
+  // GF Courier con incidencia (08-12-2026): el pedido sigue En curso y su guía
+  // GF sigue viva, porque es el intento que falló; otra salida sí lo frena.
+  const gf = chain.failed.carrier === "gf_courier";
+  if (gf ? !(f.inStage || f.enCurso) : !f.inStage) return null;
+  // `null` es «ninguna otra»: no se cae a `otherLiveCourier`, que nombra a la propia guía GF.
+  const otherLive = gf && f.otherLiveBesidesGfIncident !== undefined ? f.otherLiveBesidesGfIncident : f.otherLiveCourier;
+  if (otherLive) return null;
   // Aliclik todavía no cierra la guía que falló: el reintento (otra guía de Aliclik) espera.
   const aliclikOpen = aliclikAttemptStillOpen(chain.failed, f.failedOutput);
   return {
@@ -519,7 +528,7 @@ export function retryChainOf(
     failedText: chainFailureText(chain.failed),
     variant: retryVariantOf(chain),
     inOffice: f.box.kind === "en_oficina",
-    ready: chainReadyOn(chain.failed, today) && !aliclikOpen,
+    ready: chainReadyOn(chain.failed, today, now) && !aliclikOpen,
     aliclikOpen,
   };
 }

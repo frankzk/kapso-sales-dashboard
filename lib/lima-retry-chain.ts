@@ -9,8 +9,14 @@
 // LA REGLA. Un no entregado de Lima con un motivo de la cadena vuelve a salir
 // por Aliclik, hasta tres intentos:
 //
-//   Alexis (Grupo GF) o Urpi → AUTOECOM → ALIDRIVER
+//   Alexis (Grupo GF), Urpi o GF Courier → AUTOECOM → ALIDRIVER
 //   AUTOECOM → ALIDRIVER
+//
+// GF Courier entra el 08-12-2026 (owner): su incidencia («no contesta», «no
+// estaba», «otro» o «se cayó el pedido») cuenta como intento fallido aunque GF
+// todavía tenga la guía abierta, pero el reintento no se crea antes de las
+// 19:30 del día en que salió: «para dar chance a que de repente ya entregó el
+// pedido». Desde esa hora sale al día siguiente.
 //
 // Entran «no contesta», «no estaba» y «otro». No entran el rechazo en puerta, el
 // reprogramado (tienen su flujo), la dirección errada ni «sin dinero» (necesitan
@@ -58,15 +64,68 @@ export const CHAIN_MAX_DAYS = 10;
 /** El rider de Grupo GF cuyas rutas abren la cadena (owner, 03-11-2026). */
 export const CHAIN_GF_RIDER = "Alexis";
 
-export type ChainCarrier = "alexis" | "urpi" | "autoecom" | "alidriver" | "otro";
+export type ChainCarrier = "alexis" | "urpi" | "gf_courier" | "autoecom" | "alidriver" | "otro";
 
 export const CHAIN_CARRIER_LABEL: Record<ChainCarrier, string> = {
   alexis: "Alexis (Grupo GF)",
   urpi: "Urpi",
+  gf_courier: "GF Courier",
   autoecom: "Aliclik AUTOECOM",
   alidriver: "Aliclik ALIDRIVER",
   otro: "otro courier",
 };
+
+/** Los que abren la cadena de tres (el primer intento). */
+const CHAIN_OPENERS: ReadonlySet<ChainCarrier> = new Set(["alexis", "urpi", "gf_courier"]);
+
+/**
+ * Desde qué hora de Lima del día en que salió la guía de GF Courier su
+ * incidencia deja crear el reintento (owner, 08-12-2026: «a partir de las 7:30
+ * de la noche»). Antes, GF todavía puede entregarlo ese día.
+ */
+export const GF_INCIDENT_CUTOFF_MINUTE = 19 * 60 + 30;
+export const GF_INCIDENT_CUTOFF_LABEL = "19:30";
+
+/**
+ * El motivo de una guía de GF Courier en el vocabulario de la parada, por su
+ * estado (`shipments.reported_status`, «INCIDENT:NO_ANSWER»). Siguen la cadena
+ * «no contesta», «no estaba» y «otro» (también «se cayó el pedido», la visita
+ * fallida sin motivo); el rechazo, el pedido de otra fecha, la dirección y «sin
+ * dinero» tienen su flujo. Null si no es una incidencia ni un rechazo. Pura.
+ */
+export function gfCourierChainReason(reportedStatus: string | null | undefined): string | null {
+  const raw = (reportedStatus ?? "").trim().toUpperCase();
+  if (raw === "REFUSED" || raw.startsWith("REFUSED:")) return "rechazado";
+  if (raw !== "INCIDENT" && !raw.startsWith("INCIDENT:")) return null;
+  const sub = raw.slice("INCIDENT:".length);
+  if (sub === "NO_ANSWER") return "no_contesta";
+  if (sub === "CUSTOMER_ABSENT") return "no_estaba";
+  if (sub === "RESCHEDULE_REQUESTED") return "reprogramado";
+  if (sub === "WRONG_ADDRESS") return "direccion_errada";
+  if (sub === "NO_CASH") return "sin_dinero";
+  // Ni duplicado ni anulado por la tienda son una visita a la puerta.
+  if (sub === "DUPLICATE" || sub === "CANCELLED_BY_STORE") return null;
+  return "otro";
+}
+
+/**
+ * El intento de una guía de GF Courier con incidencia, o null. Cuenta aunque GF
+ * no la haya cerrado (`pendiente`, con la caja en su poder): salió
+ * (`dispatched_at`) y GF reportó la visita fallida. El instante es el de la
+ * salida: GF reparte el mismo día que sale. Pura.
+ */
+export function gfCourierIncidentAttempt(output: {
+  courier?: string | null;
+  reported_status?: string | null;
+  delivery_status?: string | null;
+  dispatched_at?: string | null;
+}): ChainAttempt | null {
+  if ((output.courier ?? "").trim().toLowerCase() !== "gf_courier") return null;
+  if (output.delivery_status === "entregado" || !output.dispatched_at) return null;
+  const reason = gfCourierChainReason(output.reported_status);
+  if (!reason) return null;
+  return { carrier: "gf_courier", reason, at: output.dispatched_at };
+}
 
 /** Un intento fallido, del más viejo al más nuevo da igual: se ordena aquí. */
 export interface ChainAttempt {
@@ -184,11 +243,11 @@ export function limaRetryChain(attempts: readonly ChainAttempt[], now: Date): Li
   }
   const previous = sorted.length > 1 ? sorted.at(-2)! : null;
   let result: { attempt: number; of: number; next: ChainNext; startedAt: string } | null = null;
-  if (last.carrier === "alexis" || last.carrier === "urpi") {
+  if (CHAIN_OPENERS.has(last.carrier)) {
     result = { attempt: 2, of: 3, next: "autoecom", startedAt: last.at };
   } else if (last.carrier === "autoecom") {
-    // Viene de Alexis o Urpi, con motivo de la cadena: es el 3 de 3.
-    const chained = previous && (previous.carrier === "alexis" || previous.carrier === "urpi") && isChainReason(previous.reason);
+    // Viene de Alexis, Urpi o GF Courier, con motivo de la cadena: es el 3 de 3.
+    const chained = previous && CHAIN_OPENERS.has(previous.carrier) && isChainReason(previous.reason);
     result = chained
       ? { attempt: 3, of: 3, next: "alidriver", startedAt: previous!.at }
       : { attempt: 2, of: 2, next: "alidriver", startedAt: last.at };
@@ -227,9 +286,19 @@ function limaDayOf(iso: string): string | null {
  * esperar la devolución para sacar el pedido, solo que se saque un día
  * distinto»). `today` es el día de Lima. Pura.
  */
-export function chainReadyOn(failed: Pick<ChainAttempt, "at">, today: string): boolean {
+export function chainReadyOn(failed: Pick<ChainAttempt, "at"> & { carrier?: ChainCarrier }, today: string, now?: Date): boolean {
   const day = limaDayOf(failed.at);
-  return day !== null && day < today;
+  if (day === null) return false;
+  if (day < today) return true;
+  // GF Courier: el mismo día desde las 19:30, para salir al día siguiente (08-12-2026).
+  return failed.carrier === "gf_courier" && !!now && day === today && limaMinuteOf(now) >= GF_INCIDENT_CUTOFF_MINUTE;
+}
+
+/** El minuto del día en Lima (UTC−5, sin horario de verano). */
+function limaMinuteOf(now: Date): number {
+  const ms = now.getTime() - 5 * 60 * 60 * 1000;
+  const d = new Date(ms);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
 }
 
 /**
