@@ -30688,6 +30688,52 @@ de un pedido, déjala con `proponer_ubicacion` en vez de `agregar_nota`».
 
 Pruebas: `test/agent-location.test.ts`.
 
+### 42.12 Medir Grok + Google en Lima (08-12-2026)
+
+**Por qué.** #AUR902431 (Aurela, Lima) estaba confirmado para salir y la guía
+de Aliclik no podía crearse sola porque el pedido no tenía la coordenada; una
+persona la pegó a mano a las 21:18. En las 3 semanas al 08-12-2026, de unas
+2.340 guías de Aliclik, en 1.962 la coordenada la puso una persona y en 27 la
+mandó la clienta por WhatsApp. Pedirla por WhatsApp (§9.5) no convence al
+owner: «Lo de pedir ubicación por WhatsApp no valdría mucho, hay que buscar la
+ubicación con el Grok Bot dentro de google maps o geo dir maps».
+
+La ubicación de Grok es una sugerencia (§42.11) porque sola no llega al 90 % a
+300 m (criterio B). La propuesta: usarla sin persona solo cuando **Grok y
+Google coinciden** (el edificio de Google, el mismo que ya usan los reintentos,
+a 300 m o menos del punto de Grok). Antes de decidirlo se mide; el owner:
+«si, haz las dos».
+
+**Por qué un botón y no una consulta.** Solo 3 pedidos tenían a la vez el punto
+de Grok, el de Google y el pin real: Google se consulta pedido por pedido
+(`order_geocodes`) y casi nunca se había consultado en los que Grok revisó. La
+clave de Google vive en el servidor: la medición tiene que correr en Kapta.
+
+**El botón.** Automatizaciones → «Usar la ubicación por dirección (Google)» →
+«Medir Grok + Google en Lima» (`measureGrokGoogleLimaNow`,
+`lib/grok-google-measure-server.ts`; la cuenta en `lib/grok-google-measure.ts`):
+
+- **Qué pedidos:** Lima, de las tiendas activas, con un punto de Grok de las
+  clases que se ofrecen (domicilio localizado o GPS de la clienta, la última
+  nota manda) y con el pin real del pedido: el de la tienda o el del courier,
+  no uno puesto a mano en Kapta (podría ser el de Grok copiado) ni el que guardó
+  una guía automática con el punto de Google. No cuenta el punto de Grok que es
+  el mismo pin (a 5 m o menos). Del punto de Grok más reciente al más viejo,
+  hasta 150 por pulsación.
+- **Google:** el edificio, con la misma reja de los reintentos
+  (`geocodeOrderAddress`). Cada pedido consulta Google una vez como mucho: el
+  resultado queda en su caché, y volver a medir no lo vuelve a consultar.
+- **Qué dice:** por clase, a cuánto queda Grok solo del pin; dónde Google da el
+  edificio y a cuánto queda; y la cuenta que decide: de los pedidos en que Grok
+  y Google coinciden, cuántos quedan a 300 m o menos del pin. «Llega al 90 %»
+  con al menos 30 casos que coinciden; con menos, «Pocos casos».
+- **No cambia nada.** No guarda una medición nueva (la de Lima,
+  `geocode_pilot_runs`, la lee el interruptor de Google y esta no es esa) ni
+  usa el punto de Grok en ninguna guía. Si llega al 90 %, usar el punto cuando
+  coinciden es otra decisión del owner.
+
+Pruebas: `test/grok-google-measure.test.ts`.
+
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 
 Decisión del owner (10-11-2026): «En comentarios, dame la opción de subir una
