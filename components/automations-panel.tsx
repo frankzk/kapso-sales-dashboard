@@ -92,6 +92,7 @@ import {
 } from "@/app/dashboard/automatizaciones/actions";
 import {
   measureLimaGeocodeNow,
+  measureGrokGoogleLimaNow,
   setChatbyApproxMode,
   setChatbyAskMode,
   setChatbyHistoryMode,
@@ -107,8 +108,15 @@ import {
   simulateRetriesNow,
   type AutomationActionResult,
   type LimaGeocodeMeasureResult,
+  type GrokGoogleMeasureResult,
   type RetrySimulationResult,
 } from "@/app/dashboard/automatizaciones/actions";
+import {
+  GROK_GOOGLE_CAP,
+  grokGoogleCountText,
+  grokGoogleVerdictText,
+  type GrokGoogleSummary,
+} from "@/lib/grok-google-measure";
 
 type Status = { kind: "ok" | "error"; text: string } | null;
 
@@ -1315,6 +1323,43 @@ const fmtPct = (v: number | null) => (v == null ? "—" : `${v.toLocaleString("e
 const fmtInt = (v: number) => v.toLocaleString("es-PE");
 
 /** Una medición de Lima: solo cuentas, y si deja encender el interruptor. */
+/** El resultado de «Medir Grok + Google en Lima» (MOM §42.12). */
+function GrokGoogleCard({ summary, apiCalls, pending }: { summary: GrokGoogleSummary; apiCalls: number; pending: number }) {
+  const line = (label: string, value: string) => (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+      <dt className="text-[13px] text-ink-700">{label}</dt>
+      <dd className="text-sm font-semibold tabular-nums text-ink-900">{value}</dd>
+    </div>
+  );
+  return (
+    <div className={CARD}>
+      <div className={cn(ROW, "flex flex-wrap items-center justify-between gap-2 border-b border-line py-3")}>
+        <p className="text-[13px] font-medium text-ink-700">Resultado de Grok + Google · {fmtInt(summary.sampled)} pedidos</p>
+        {summary.verdict === "alcanza" ? (
+          <Badge tone="ok">Llega al 90 %</Badge>
+        ) : summary.verdict === "no_alcanza" ? (
+          <Badge tone="warn">No llega al 90 %</Badge>
+        ) : (
+          <Badge>Pocos casos</Badge>
+        )}
+      </div>
+      <dl className={cn(ROW, "space-y-2 py-3")}>
+        {line("Grok y Google coinciden: aciertan", grokGoogleCountText(summary.agree))}
+        {line("Grok solo · domicilio localizado", grokGoogleCountText(summary.grok.domicilio_localizado))}
+        {line("Grok solo · GPS de la clienta", grokGoogleCountText(summary.grok.gps_cliente))}
+        {line(`Google da el edificio (${fmtInt(summary.googleFound)} de ${fmtInt(summary.sampled)})`, grokGoogleCountText(summary.google))}
+      </dl>
+      <div className={cn(ROW, "space-y-1 border-t border-line py-3")}>
+        <p className="text-[13px] text-ink-900">{grokGoogleVerdictText(summary)}</p>
+        <p className={HELP}>
+          Consultas a Google: {fmtInt(apiCalls)} (lo demás salió de la caché).
+          {pending > 0 ? ` Quedan ${fmtInt(pending)} pedidos sin medir: vuelve a medir para sumarlos.` : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function LimaRunCard({ title, summary }: { title: string; summary: GeocodeLimaRunSummary }) {
   const gate = geocodeLimaGate(summary);
   const reasons = (Object.keys(GEOCODE_REASON_LABEL) as GeocodePilotReason[]).filter((r) => (summary.rejections[r] ?? 0) > 0);
@@ -1366,6 +1411,9 @@ function GeocodeSection({ orgId, view, writable }: { orgId: string; view: RetryG
   const [pending, startTransition] = useTransition();
   const [measure, setMeasure] = useState<LimaGeocodeMeasureResult | null>(null);
   const [measuring, startMeasure] = useTransition();
+  // MOM §42.12: ¿Grok y Google, cuando coinciden, aciertan lo suficiente?
+  const [grokMeasure, setGrokMeasure] = useState<GrokGoogleMeasureResult | null>(null);
+  const [grokMeasuring, startGrokMeasure] = useTransition();
   const canEdit = writable && view.available;
   // Apagar se puede siempre; encender, solo con la clave y una medición de Lima que cumpla B.
   const disabled = !canEdit || (!checked && !!view.blocked);
@@ -1494,6 +1542,53 @@ function GeocodeSection({ orgId, view, writable }: { orgId: string; view: RetryG
             </p>
           </div>
         ) : null)}
+
+      {/* MOM §42.12 (owner, 08-12-2026): Grok + Google, antes de decidir si el punto se usa sin persona. */}
+      <div className={CARD}>
+        <div className={cn(ROW, "flex flex-wrap items-center justify-between gap-3 py-3")}>
+          <div className="min-w-0 flex-1 basis-72">
+            <p className="text-sm font-semibold leading-5 text-ink-900">Grok + Google en Lima</p>
+            <p className={cn(HELP, "mt-0.5 max-w-[60ch]")}>
+              Compara el punto que dejó Grok (domicilio localizado o GPS de la clienta) con el edificio de Google y con el pin real del pedido. Mide
+              hasta {GROK_GOOGLE_CAP} pedidos; cada uno consulta Google una vez como mucho, y ninguna si ya estaba en la caché. No cambia nada: solo
+              dice si, cuando los dos coinciden, aciertan el {GEOCODE_CRITERION_B.minShare * 100} % que hace falta.
+            </p>
+          </div>
+          <OpsButton
+            size="sm"
+            disabled={!canEdit || !view.keyPresent || grokMeasuring}
+            onClick={() => {
+              if (!window.confirm(`¿Medir ahora? Kapta consultará en Google hasta ${GROK_GOOGLE_CAP} direcciones de Lima que no estén en la caché.`)) return;
+              setGrokMeasure(null);
+              startGrokMeasure(async () => {
+                try {
+                  setGrokMeasure(await measureGrokGoogleLimaNow(orgId));
+                } catch {
+                  setGrokMeasure({ error: "La medición no respondió: se cortó o se perdió la conexión. Vuelve a intentar." });
+                }
+              });
+            }}
+            className="pointer-coarse:h-11"
+          >
+            {grokMeasuring ? "Midiendo…" : "Medir Grok + Google en Lima"}
+          </OpsButton>
+        </div>
+      </div>
+      <div aria-live="polite" className="space-y-3 empty:hidden">
+        {grokMeasure?.error && (
+          <Banner tone="crit" role="alert">
+            {grokMeasure.error}
+          </Banner>
+        )}
+        {grokMeasure?.notice && (
+          <Banner tone="warn" role="status">
+            {grokMeasure.notice}
+          </Banner>
+        )}
+        {grokMeasure?.summary && (
+          <GrokGoogleCard summary={grokMeasure.summary} apiCalls={grokMeasure.apiCalls ?? 0} pending={grokMeasure.pending ?? 0} />
+        )}
+      </div>
     </SettingsSection>
   );
 }

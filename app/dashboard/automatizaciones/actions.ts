@@ -36,6 +36,8 @@ import { runLimaRetryAuto } from "@/lib/lima-retry-auto-server";
 import { env } from "@/lib/env";
 import { GEOCODE_KEY_MISSING, geocodeLimaGate, type GeocodeLimaRunSummary } from "@/lib/geocode-google";
 import { latestGeocodeLimaRun, runGeocodeLimaMeasure } from "@/lib/geocode-google-server";
+import { runGrokGoogleLimaMeasure } from "@/lib/grok-google-measure-server";
+import type { GrokGoogleSummary } from "@/lib/grok-google-measure";
 import { loadPrepaySettings, runPrepayAutoRule } from "@/lib/prepay-list-server";
 import { PREPAY_LIST_PATH, PREPAY_MODE_LABEL, isPrepayMode, type PrepaySimulationSummary } from "@/lib/prepay-list";
 import { APPROX_MODE_LABEL, isApproxMode } from "@/lib/geocode-approx";
@@ -296,6 +298,44 @@ export async function measureLimaGeocodeNow(orgId: string): Promise<LimaGeocodeM
     return {
       summary: run.summary,
       notice: run.saveError ? "Medido, pero no se pudo guardar: el interruptor no lo verá." : undefined,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { error: `La medición no terminó: ${message}` };
+  }
+}
+
+export interface GrokGoogleMeasureResult extends AutomationActionResult {
+  summary?: GrokGoogleSummary;
+  apiCalls?: number;
+  pending?: number;
+  quotaHit?: boolean;
+}
+
+/**
+ * «Medir Grok + Google en Lima» (MOM §42.12): de los pedidos de Lima con un
+ * punto de Grok y el pin real, cuántas veces Grok y Google (el edificio)
+ * coinciden y, cuando coinciden, cuántas aciertan. No guarda una medición:
+ * solo la caché de Google de cada pedido, la de los reintentos.
+ */
+export async function measureGrokGoogleLimaNow(orgId: string): Promise<GrokGoogleMeasureResult> {
+  const g = await gate(orgId);
+  if ("error" in g) return { error: g.error };
+  const key = env.googleGeocodingApiKey();
+  if (!key) return { error: `${GEOCODE_KEY_MISSING}: no se puede medir.` };
+  const { data: stores, error: storesError } = await g.admin.from("stores").select("id").eq("org_id", orgId).eq("status", "active");
+  if (storesError) return { error: "No se pudieron leer las tiendas. Intenta de nuevo." };
+  const storeIds = ((stores ?? []) as { id: string }[]).map((s) => s.id);
+  if (!storeIds.length) return { error: "La organización no tiene tiendas activas." };
+  try {
+    const run = await runGrokGoogleLimaMeasure(g.admin, { storeIds, key });
+    if (!run.ok) return { error: run.error };
+    return {
+      summary: run.summary,
+      apiCalls: run.apiCalls,
+      pending: run.pending,
+      quotaHit: run.quotaHit,
+      notice: run.quotaHit ? "Google cortó por el cupo del día: la medición quedó con los pedidos que alcanzó." : undefined,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
