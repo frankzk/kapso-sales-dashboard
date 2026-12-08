@@ -27,6 +27,7 @@
 // clic no registra dos llamadas, y si el formulario cambia después de un
 // envío, se estrena otro (E3).
 
+import { reproStepHint } from "@/lib/repro-lima-step-hint";
 import { useCallback, useEffect, useRef, useState, useTransition, type MutableRefObject, type ReactNode } from "react";
 import { cn } from "@/components/ui";
 import { Badge, Banner, CHECKBOX, choiceChipClass, FIELD, OpsButton, OptionTile, Skeleton, opsButtonClass, type BadgeTone } from "@/components/ops-ui";
@@ -912,7 +913,7 @@ export function ReproLimaPanel({
     setFeedback(null);
     if (form === "close") {
       start(async () => {
-        const result = await closeReproCase({ caseId: id, operationId, note: closeNote, confirmOrderName: current.orderName })
+        const result = await closeReproCase({ caseId: id, operationId, note: closeNote, confirmOrderName: current.orderName, fromStep: reproStepHint(current.orderId) })
           .catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }) as RegisterReproCallResult);
         finish(result, advance);
       });
@@ -925,6 +926,8 @@ export function ReproLimaPanel({
       outcome,
       channel,
       note: note.trim() || null,
+      // El paso del tablero de donde sale (0373): «+N resueltos hoy» y programado/reprogramado.
+      fromStep: reproStepHint(current.orderId),
     };
     if (outcome === "llamar_despues" || outcome === "no_contesta") input.nextCallAt = nextCall.kind === "ninguna" ? null : nextCall.iso;
     if (outcome === "confirma") {
@@ -951,7 +954,7 @@ export function ReproLimaPanel({
     setFeedback(null);
     start(async () => {
       const result = await registerReproCall({ caseId: id, operationId, outcome: "no_quiere", channel,
-        note: note.trim(), confirmOrderName: current.orderName, cancelSale: saleCancellation.mode })
+        note: note.trim(), confirmOrderName: current.orderName, cancelSale: saleCancellation.mode, fromStep: reproStepHint(current.orderId) })
         .catch(() => ({ error: "No se pudo confirmar la respuesta. Actualiza el pedido para comprobar si la venta se anuló antes de reintentar." }));
       finish(result, hasNext);
     });

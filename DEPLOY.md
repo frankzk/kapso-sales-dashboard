@@ -85,6 +85,24 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 08-12-2026 · Repro Lima: «Gestión del equipo» y «Faltan hoy» en cada paso (0373, MOM §9.5)
+
+**Migración 0373_lima_repro_team: ya aplicada en producción (08-12-2026; en Supabase quedó registrada como «0372_lima_repro_team»).**
+`lima_repro_calls.from_step` (columna nueva y nula, con su check) y el índice
+`lima_repro_calls_store_time_idx`.
+
+- Arriba de Repro Lima, «Gestión del equipo»: por persona y por periodo (Hoy,
+  Ayer, 7 días, semana, mes, rango), atendidos, programados, reprogramados,
+  anulados, llamar después, no contesta, % resuelto, ritmo por hora y primera y
+  última gestión.
+- Cada paso del trabajo lleva dos mini bloques: «Faltan hoy» (llevarlo a 0) y
+  «Atendidos hoy», y debajo «+N resueltos hoy». Filtran la lista.
+- Cada gestión guarda el paso de donde salió (`from_step`). Las de antes no lo
+  tienen: sus «resueltos» no cuentan y programado/reprogramado sale del caso.
+- Verificar: Repro Lima → «Gestión del equipo» con Hoy; registrar una gestión
+  desde «Atender» y ver que suba su fila, «Atendidos hoy» de su paso y, si salió
+  del paso, «+1 resuelto hoy».
+
 ### 08-12-2026 · Leads: «Devolvieron la llamada», aviso a la asesora y etiqueta en Kapso (0372, MOM §8.7)
 
 **Migración 0372_lead_callbacks: ya aplicada en producción (08-12-2026), antes de publicar el código** (la lista de Leads la lee; rellenó 24 leads: Kenku 20, Aurela 4, todos con asesora). Columnas nuevas en

@@ -8,6 +8,7 @@
 // llamada. Desde el 16-11-2026 se elige también el courier («con un botón ya lo
 // dejamos programados exactamente para un courier»). «Atender» sigue siendo
 // para llamar y registrar la gestión.
+import { reproStepHint } from "@/lib/repro-lima-step-hint";
 import { useRef, useState, useTransition } from "react";
 import { cn } from "@/components/ui";
 import { Banner, FIELD_BOX, OpsButton, choiceChipClass } from "@/components/ops-ui";
@@ -189,6 +190,7 @@ export function AgendarButton({ row, path, today, onDone, size = "sm", suggested
         note: path.kind === "envio" ? note.trim() || null : null,
         courier: path.kind === "acuerdo" ? null : courier,
         operationId: newAgendarOperationId(),
+        fromStep: reproStepHint(row.orderId),
       }).catch((e: unknown): AgendarResult => ({ error: e instanceof Error ? e.message : String(e) }));
       const outcome = agendarOutcome(row.orderName, result, row.orderId);
       if (!outcome.saved) {

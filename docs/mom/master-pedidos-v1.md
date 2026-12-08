@@ -8140,6 +8140,74 @@ de §17.1.1; aquí solo se muestran. Se pide después de cargar la página, para
 frenarla, y si la lectura falla no se muestra nada: el resto de Repro Lima
 sigue igual. En «Reintentos Aliclik» solo (`repro_lima.retries`) no aparece.
 
+#### «Gestión del equipo» y lo que falta hoy en cada paso (owner, 08-12-2026)
+
+**El pedido.** «Me hace falta ver exactamente la gestión de cada persona y la
+productividad en diferentes rangos, como hoy, ayer, últimos 7 días, esta
+semana, este mes, y selección por rango… cuántos atendieron, cuántos
+reprogramaron, cuántos anularon… ponerlo en la parte de arriba para que se vea
+el rendimiento de cada persona y cómo va avanzando durante el día». Y, en cada
+paso: «ahorita hay 114 novedades de atender, cuántos se atendieron hoy día y
+cuántos no se lograron atender… el pendiente de hoy, eso dejarlo en cero», como
+«Fecha pactada» del Master (§ `confirmationQueueBucket`).
+
+**«Gestión del equipo»** (`components/repro-lima-team.tsx`), arriba del «Flujo
+del día»; no aparece con «Reintentos Aliclik» solo.
+
+- **Periodo:** Hoy (por defecto), Ayer, Últimos 7 días, Esta semana (desde el
+  lunes), Este mes (desde el 1) y «Rango» (días de Lima, hasta hoy, 92 como
+  mucho). Lo de hoy se relee cada minuto, al volver a la pestaña y cuando el
+  tablero relee.
+- **Arriba, el equipo:** Atendidos (con el % resuelto), Programados,
+  Reprogramados, Anulados, Llamar después y No contesta, y las gestiones del
+  equipo por hora (un día) o por día (un periodo), con la cifra y el acumulado
+  del día al pasar el puntero. Un pedido que atendieron dos personas cuenta una
+  vez.
+- **Por persona** (la que más atendió primero; cada columna ordena): las mismas
+  columnas, el % resuelto, el ritmo por hora (o por día) en la misma escala para
+  todas, y la primera y última gestión (o los días activos). «Ocultar por
+  persona» lo recuerda el navegador. En el teléfono, una lista.
+- **Cómo se cuenta** (`lib/repro-lima-team.ts`). Lee `lima_repro_calls` con
+  actor del periodo y las ventas anuladas o terminadas (`cancelled_woocommerce`,
+  `woo_sale_ended_pending_return`, `legacy_shopify_sale_cancelled`) de esa
+  persona en pedidos que tuvieron un caso de Repro Lima.
+  - **Atendidos:** pedidos distintos de la persona. Cada uno cuenta **una vez,
+    por lo mejor que logró**: Anulado > Reprogramado > Programado > Llamar
+    después > No contesta. Las cinco columnas suman los atendidos.
+  - **Programado:** la primera fecha del pedido (salió de «Nuevos» o «Sacar a
+    reparto»). **Reprogramado:** una fecha nueva para un pedido que ya tuvo una o
+    un intento (salió de «Novedad del courier», «No entregados», «Llamar
+    después» o «Programados»). Sin el paso guardado (antes del 08-12-2026):
+    reprogramado si el caso es de un fallo de entrega (`episode_key` «s:…») o el
+    pedido ya tenía una fecha acordada en Repro Lima.
+  - **Anulado:** «Desarmar y cerrar» y las ventas anuladas o terminadas. La
+    anulación desde la ficha guarda la llamada «Ya no lo quiere» y el evento:
+    cuenta una sola gestión.
+  - **% resuelto:** con fecha o anulados, sobre los atendidos.
+
+**Los dos mini bloques de cada paso** (`lib/repro-lima-today.ts`), debajo de
+la cifra de los seis pasos del trabajo (no en «Con el courier» ni «Por
+cerrar»):
+
+- **«Faltan hoy»**: le toca hoy y nadie lo hizo; **tiene que quedar en 0**
+  (en 0 se pone verde con ✓). **«Atendidos hoy»**: se atendió hoy y espera su
+  próximo paso. Lo que hoy no tiene tarea no está en ninguno.
+- **Reglas del owner (08-12-2026):** sin gestión hoy, falta. Un «No contesta»
+  sale de «Faltan hoy» y **vuelve a las 2 horas** (o a la hora de reintento que
+  puso la asesora). «Llamar después» entra a «Faltan hoy» **cuando llega su
+  hora**. En «Nuevos», el que ya tiene día y guía no tiene tarea hoy; el que no
+  tiene día, o sale hoy o mañana sin guía, sí. En «Programados» los mini bloques
+  son **«Sin guía hoy»** (salen hoy sin guía ni rótulo) y **«Con guía hoy»**.
+- **«+N resueltos hoy»**: atendidos hoy desde ese paso que ya salieron de él
+  (otro paso, o fuera de la lista: entregado, anulado). Para saberlo, **cada
+  gestión guarda el paso de donde salió** (`lima_repro_calls.from_step`, 0373):
+  el tablero anota el paso de cada pedido que clasifica
+  (`lib/repro-lima-step-hint.ts`) y la ficha, «Desarmar y cerrar» y
+  «Programar» lo mandan al guardar. Si la ficha se abrió sin el tablero, la
+  gestión queda sin paso.
+- Cada mini bloque **filtra la lista** de abajo dentro de su paso (`hoy=faltan`
+  o `hoy=atendidos` en la URL); tocarlo otra vez lo quita.
+
 #### Almacén: «Reintentos por salir» (fase 1, entrega 1c, 13-10-2026)
 
 Decisiones del owner sobre el diseño de la entrega 1c (13-10-2026):

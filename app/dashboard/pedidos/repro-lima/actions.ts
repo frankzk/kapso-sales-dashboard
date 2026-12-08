@@ -53,6 +53,7 @@ import { endWooSalePendingReturn } from "@/app/dashboard/pedidos/woo-sale-return
 import { wooKaptaCancelOperationId } from "@/lib/woo-cancel-server";
 import { legacySaleCancelOperationId } from "@/lib/legacy-sale-cancel-server";
 import { priorOutputsWith, reproBoxAction } from "@/lib/repro-box-action";
+import { isLimaStep } from "@/lib/repro-lima-step-hint";
 import {
   agreementDateProblem,
   faltaSalidaWhy,
@@ -280,6 +281,12 @@ export interface RegisterReproCallInput {
    * ruta, sin venta anulada y sin tocar el programa); si no, se revalida como siempre.
    */
   deferRefresh?: boolean;
+  /**
+   * El paso del tablero en que estaba el pedido (`reproStepHint`, 0373): la
+   * gestión lo guarda para «+N resueltos hoy» y para separar programado de
+   * reprogramado (owner, 08-12-2026).
+   */
+  fromStep?: string | null;
 }
 
 export interface RegisterReproCallResult extends ReproActionResult {
@@ -314,6 +321,8 @@ export async function closeReproCase(input: {
   operationId: string;
   note: string;
   confirmOrderName: string;
+  /** El paso del tablero (0373). */
+  fromStep?: string | null;
 }): Promise<RegisterReproCallResult> {
   const scope = await requireReproLima();
   if ("error" in scope) return { error: scope.error };
@@ -324,6 +333,7 @@ export async function closeReproCase(input: {
     channel: "sin_contacto",
     note: input.note,
     confirmOrderName: input.confirmOrderName,
+    fromStep: input.fromStep,
   });
 }
 
@@ -550,6 +560,11 @@ async function recordCall(scope: ReproScope, input: RegisterReproCallInput): Pro
     if (error && saleNotice) return saleDone(error.message);
     if (error) return error.message === CASE_GONE ? { error: CASE_GONE, claimLost: true } : { error: error.message };
     const recorded = data as { call_id: string; duplicate: boolean };
+    // El paso de donde salió (0373). Nunca frena la gestión: si falla, queda sin paso.
+    if (!recorded.duplicate && isLimaStep(input.fromStep)) {
+      const { error: stepError } = await admin.from("lima_repro_calls").update({ from_step: input.fromStep }).eq("id", recorded.call_id).is("from_step", null);
+      if (stepError) console.warn(`[repro-lima] paso de la gestión ${recorded.call_id}: ${stepError.message}`);
+    }
 
     // Lo que sigue, con hechos releídos después de la RPC (E24), también en
     // un duplicado: la marca y el borrado condicionado lo hacen idempotente.
@@ -1108,6 +1123,8 @@ export async function moveReproAgreement(input: {
   channel: ReproChannel;
   /** Un `crypto.randomUUID()` por pedido: un doble clic no registra dos llamadas. */
   operationId: string;
+  /** El paso del tablero (0373). */
+  fromStep?: string | null;
 }): Promise<RegisterReproCallResult> {
   const scope = await requireReproLima();
   if ("error" in scope) return { error: scope.error };
@@ -1169,6 +1186,7 @@ export async function moveReproAgreement(input: {
         changes,
         expectedBoxAction: decided.action,
         note: `Día cambiado desde la lista de Repro Lima (antes, ${programDayLabel(before)}).`,
+        fromStep: input.fromStep,
       });
     } finally {
       if (!hadClaim) {
@@ -1212,6 +1230,8 @@ export async function programReproWithoutCall(input: {
   courier: string;
   /** Un `crypto.randomUUID()` por pedido: un doble clic no registra dos acuerdos. */
   operationId: string;
+  /** El paso del tablero (0373). */
+  fromStep?: string | null;
 }): Promise<RegisterReproCallResult> {
   const scope = await requireReproLima();
   if ("error" in scope) return { error: scope.error };
@@ -1267,6 +1287,7 @@ export async function programReproWithoutCall(input: {
         changes,
         expectedBoxAction: decided.action,
         note: REPRO_NO_CALL_NOTE,
+        fromStep: input.fromStep,
       });
     } finally {
       if (!hadClaim) {

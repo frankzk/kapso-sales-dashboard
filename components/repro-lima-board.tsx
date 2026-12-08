@@ -16,6 +16,7 @@
 //
 // Lo de adentro del reparto de Grupo GF —«Sale a reparto» y los trabados de sus
 // cajas y motorizados— está en Grupo GF Courier → Despacho del día.
+import { reproStepHint, setReproStepHints } from "@/lib/repro-lima-step-hint";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { cn } from "@/components/ui";
@@ -31,6 +32,8 @@ import { limaClock } from "@/lib/grupo-gf-courier";
 import { programDayLabel } from "@/lib/dispatch-day";
 import { LimaPendingFilters, LimaPendingList, type LimaRowSelection } from "@/components/repro-lima-pending";
 import { ReproLimaBlocks, STEP_TONE, activeStep } from "@/components/repro-lima-blocks";
+import { ReproLimaTeam } from "@/components/repro-lima-team";
+import { dayWorkLabels, isLimaDayFilter, limaDayCounts, limaDayWork, type LimaDayFilter, type LimaTodayMove } from "@/lib/repro-lima-today";
 import { LimaBlockDetails } from "@/components/lima-block-details";
 import { LimaDeliveryScore } from "@/components/lima-delivery";
 import { limaBlockDetails, limaDetailMatches } from "@/lib/lima-block-details";
@@ -127,6 +130,11 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   const stuckParam = searchParams.get("trabado");
   const stuck = retriesOnly ? null : stuckFilter(stuckParam, TEAM_HOMES);
   const moved = retriesOnly ? null : stuckMovedTo(stuckParam, TEAM_HOMES);
+  // «Faltan hoy» / «Atendidos hoy» de un paso (owner, 08-12-2026): viaja por `hoy`, solo con su paso elegido.
+  const dayParam = searchParams.get("hoy");
+  const dayFilter: LimaDayFilter | null = !retriesOnly && !stuck && detailStep && key === detailStep && isLimaDayFilter(dayParam) ? dayParam : null;
+  // Las gestiones de hoy con su paso (las trae «Gestión del equipo»): los «+N resueltos hoy».
+  const [todayMoves, setTodayMoves] = useState<LimaTodayMove[]>([]);
   const [query, setQuery] = useState("");
   const [store, setStore] = useState("");
   const [storeSheet, setStoreSheet] = useState(false);
@@ -198,6 +206,12 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   const heldHere = useSyncExternalStore(subscribeReproLimaClaims, reproLimaHeldClaims, () => NO_CLAIMS);
   const reproRows = useMemo(() => withLocalClaims(data.rows, heldHere), [data.rows, heldHere]);
   const caseById = useMemo(() => new Map(reproRows.map((row) => [row.orderId, row])), [reproRows]);
+  // El paso de cada pedido queda anotado para la ficha y «Programar» (0373, `from_step`).
+  useEffect(() => { setReproStepHints(classes); }, [classes]);
+  const dayCounts = useMemo(
+    () => limaDayCounts({ rows: scoped, classes, cases: caseById, moves: todayMoves, now, storeId: store || null }),
+    [scoped, classes, caseById, todayMoves, now, store],
+  );
   // `loadReproLima` ya ordena los casos (`sortRepro`): No entregados y Llamar después siguen ese orden.
   const caseOrder = useMemo(() => new Map(data.rows.map((row, i) => [row.orderId, i])), [data.rows]);
   const stuckItems = useMemo(
@@ -229,8 +243,11 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
         .filter((row): row is LimaPendingOrder => Boolean(row));
     }
     const ordered = limaBoardRows(scoped, classes, key, caseOrder);
-    return detail ? ordered.filter((row) => { const cls = classes.get(row.orderId); return cls && limaDetailMatches(row, cls, detail); }) : ordered;
-  }, [stuck, stuckItems, scoped, classes, key, caseOrder, detail]);
+    const inDetail = detail ? ordered.filter((row) => { const cls = classes.get(row.orderId); return cls && limaDetailMatches(row, cls, detail); }) : ordered;
+    return dayFilter
+      ? inDetail.filter((row) => { const cls = classes.get(row.orderId); return cls && limaDayWork(cls, caseById.get(row.orderId), now) === dayFilter; })
+      : inDetail;
+  }, [stuck, stuckItems, scoped, classes, key, caseOrder, detail, dayFilter, caseById, now]);
   const sorted = useMemo(() => sortLimaRows(listInFlow, classes, sort), [listInFlow, classes, sort]);
   // La clase del historial de cada reintento (MOM §9.5, owner 06-12-2026): la
   // bandeja «Reintentos Aliclik» se puede filtrar por ella. Sin historial leído
@@ -294,6 +311,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
     const params = new URLSearchParams(searchParams.toString());
     params.delete("trabado");
     params.delete("detalle");
+    params.delete("hoy");
     if (next === "todos" || (next === key && !stuck)) params.delete("atencion");
     else params.set("atencion", next);
     replaceParams(params);
@@ -305,6 +323,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
     const params = new URLSearchParams(searchParams.toString());
     params.set("atencion", step);
     params.delete("detalle");
+    params.delete("hoy");
     if (stuck && key === step) params.delete("trabado");
     else params.set("trabado", "todos");
     replaceParams(params);
@@ -316,8 +335,21 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
     const params = new URLSearchParams(searchParams.toString());
     params.set("atencion", detailStep);
     params.delete("trabado");
+    params.delete("hoy");
     if (next) params.set("detalle", next);
     else params.delete("detalle");
+    replaceParams(params);
+  }
+
+  /** «Faltan hoy» / «Atendidos hoy» de un paso: la lista de ese paso con solo eso; tocarlo otra vez lo quita. */
+  function chooseDay(step: LimaStep, which: LimaDayFilter) {
+    setPicked(new Set());
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("atencion", step);
+    params.delete("trabado");
+    params.delete("detalle");
+    if (dayFilter === which && key === step) params.delete("hoy");
+    else params.set("hoy", which);
     replaceParams(params);
   }
 
@@ -538,6 +570,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
           channel: path.kind === "acuerdo" ? moveChannel : null,
           courier: path.kind === "acuerdo" ? null : moveCourier,
           operationId: newAgendarOperationId(),
+          fromStep: reproStepHint(row.orderId),
         }).catch((e: unknown): AgendarResult => ({ error: e instanceof Error ? e.message : String(e) }));
         const outcome = agendarOutcome(row.orderName, result, row.orderId);
         if (outcome.feedback.mesa) mesa.push(outcome.feedback.mesa);
@@ -577,6 +610,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   const stepCard = key !== "todos" ? boardCard(key, today) : null;
   const listTitle = stuck
     ? stuck !== "todos" ? `Trabados · ${limaStuckRule(stuck).label}` : stepCard ? `Trabados · ${stepCard.label}` : "Trabados"
+    : dayFilter && detailStep ? `${card?.label} · ${dayWorkLabels(detailStep)[dayFilter].label}`
     : detailLabel ? `${card?.label} · ${detailLabel}` : card?.label ?? "Todos los pendientes";
   const flowHelp = stuck
     ? stuck === "todos" ? "Lo del equipo que se quedó quieto más de lo que debería, lo que más lleva primero." : `${limaStuckRule(stuck).hint} Siguiente paso: ${limaStuckRule(stuck).action}`
@@ -588,6 +622,8 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   const emptyText = query.trim()
     ? `Ningún pedido coincide con «${query.trim()}».`
     : stuck ? "No hay pedidos trabados por este motivo con estos filtros."
+      : dayFilter === "faltan" ? "No falta nada hoy en este paso: todo está atendido."
+      : dayFilter === "atendidos" ? "Todavía no se atendió ningún pedido de este paso hoy."
       : detail ? "No hay pedidos con esta característica y los filtros actuales. Elige otra cifra o «Todos los del bloque»."
       : key === "todos" ? "No hay pedidos con estos filtros. Activa otros macroestados o quita la búsqueda." : card?.empty ?? "No hay pedidos con estos filtros.";
   const filtered = Boolean(stuck) || key !== "todos";
@@ -621,7 +657,11 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
           <StatusCard label={LIMA_SUB_FILTERS.reintentos_aliclik.label} value={counts.sub.reintentos_aliclik} hint={LIMA_SUB_FILTERS.reintentos_aliclik.hint} active onClick={() => {}} />
         </div>
       ) : (
+        <>
+        {/* «Gestión del equipo» arriba de todo (owner, 08-12-2026): quién atendió qué y cómo va el día. */}
+        <ReproLimaTeam refreshKey={data.nowIso} onTodayMoves={setTodayMoves} />
         <ReproLimaBlocks
+          day={{ counts: dayCounts, active: dayFilter && detailStep ? { step: detailStep, which: dayFilter } : null, onPick: chooseDay }}
           counts={counts}
           today={today}
           active={key}
@@ -631,6 +671,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
           callsDue={callsDue}
           all={{ active: key === "todos" && !stuck, onPick: () => chooseKey("todos") }}
         />
+        </>
       )}
       {!retriesOnly && !stuck && detailStep ? (
         <LimaBlockDetails label={boardCard(detailStep, today)!.label} total={counts.step[detailStep]} groups={detailGroups} situations={situations} active={detail} onPick={chooseDetail} />
