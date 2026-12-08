@@ -37,7 +37,8 @@ describe("el motivo y el intento de GF Courier", () => {
     expect(gfCourierChainReason("INCIDENT:NO_ANSWER")).toBe("no_contesta");
     expect(gfCourierChainReason("INCIDENT:CUSTOMER_ABSENT")).toBe("no_estaba");
     expect(gfCourierChainReason("INCIDENT:OTHER")).toBe("otro");
-    expect(gfCourierChainReason("INCIDENT:ORDER_DROPPED")).toBe("otro");
+    // «Se cayó el pedido» es su propio motivo desde el 08-12-2026 (era «otro»).
+    expect(gfCourierChainReason("INCIDENT:ORDER_DROPPED")).toBe("pedido_caido");
     expect(gfCourierChainReason("INCIDENT")).toBe("otro");
     expect(gfCourierChainReason("REFUSED")).toBe("rechazado");
     expect(gfCourierChainReason("INCIDENT:RESCHEDULE_REQUESTED")).toBe("reprogramado");
@@ -173,7 +174,7 @@ describe("la pasada y el MOM", () => {
     expect(mom).toContain("**GF Courier → AUTOECOM (owner, 08-12-2026).**");
     expect(mom).toContain("«Es más o menos cuando GF la reporta, pero empieza recién a ejecutar a partir de las 7:30 de la noche… como para dar chance a que de repente ya entregó el pedido y eso, ¿no?");
     expect(mom).toContain("**GF Courier → AUTOECOM → ALIDRIVER** (08-12-2026");
-    expect(mom).toContain("quince en total desde el 08-12-2026 (eran doce)");
+    expect(mom).toContain("dieciséis en total desde el 08-12-2026 (eran doce; quince hasta que «se cayó el pedido» se separó de «otro» ese mismo día)");
     expect(mom).toContain("a las 19:35 y 21:35 solo para «GF Courier → AUTOECOM»");
     expect(mom).toContain("**Ojo con el tercer intento.**");
   });

@@ -5963,12 +5963,14 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   vez de esperar dos semanas para encender todo junto, el owner enciende cada
   variante desde **Automatizaciones** (§40) cuando la ve segura. Una variante es
   el **paso** de la cadena por el **motivo** del intento que falló
-  (`lib/lima-retry-auto.ts`), quince en total desde el 08-12-2026 (eran doce):
+  (`lib/lima-retry-auto.ts`), dieciséis en total desde el 08-12-2026 (eran doce;
+  quince hasta que «se cayó el pedido» se separó de «otro» ese mismo día):
   - Pasos: «Alexis (Grupo GF) → AUTOECOM», «Urpi → AUTOECOM», «GF Courier →
     AUTOECOM», «AUTOECOM → ALIDRIVER (tercer intento)» y «AUTOECOM → GF Courier
     (cadena de dos)», que el 08-12-2026 reemplazó a «AUTOECOM → ALIDRIVER
     (cadena de dos)».
-  - Motivos: «no contesta», «no estaba» y «otro».
+  - Motivos: «no contesta», «no estaba» y «otro»; y, solo en «GF Courier →
+    AUTOECOM», «se cayó el pedido» (abajo, «Cada motivo por separado»).
   - Cada una con tres posiciones: **Apagado** (la bandeja sigue para aprobar a
     mano), **Simulación** (la pasada dice qué guía habría creado, con su
     transporte, y no crea nada ni deja hechos en el pedido) y **Activo** (la
@@ -6279,8 +6281,9 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     guía de GF Courier que salió (`dispatched_at`) y está en incidencia cuenta
     como intento fallido aunque GF no la haya cerrado. El motivo sale del
     estado (`gfCourierChainReason`): `INCIDENT:NO_ANSWER` no contesta,
-    `CUSTOMER_ABSENT` no estaba, `OTHER`, `ORDER_DROPPED` (la visita fallida sin
-    motivo) y cualquier otra incidencia «otro»; `REFUSED` rechazo,
+    `CUSTOMER_ABSENT` no estaba, `ORDER_DROPPED` (la visita fallida sin
+    motivo) «se cayó el pedido» desde el 08-12-2026 (era «otro»), `OTHER` y
+    cualquier otra incidencia «otro»; `REFUSED` rechazo,
     `RESCHEDULE_REQUESTED` reprogramado, `WRONG_ADDRESS` dirección errada y
     `NO_CASH` sin dinero no siguen la cadena; `DUPLICATE` y
     `CANCELLED_BY_STORE` no son una visita. La guía GF anulada o devuelta
@@ -6357,6 +6360,42 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     también las guías de GF Courier; una con incidencia cuenta como no
     entregada, porque GF no la cierra.
   - Pruebas: `test/lima-retry-autoecom-gf.test.ts`.
+- **Cada motivo por separado (owner, 08-12-2026).** El owner: «y no hay más
+  motivos? como para desglosar y medir cada motivo independiende para activar
+  la automatizacion sobre los motivos que realmente funcionan». A las dos
+  propuestas respondió «si».
+  - **Qué se puede desglosar.** «Otro» junta cosas distintas según el
+    courier:
+    - **Aliclik (AUTOECOM, ALIDRIVER): no.** Su API da «CANCEL» sin motivo; en
+      Lima el comentario del rider y el «SUB ESTADO» del Excel vienen vacíos en
+      todas las guías. Lo demás de su estado (`LEFT_IN_WAREHOUSE`, `RETURNED`)
+      dice dónde terminó la caja, no por qué.
+    - **GF Courier: sí.** Su «otro» eran «se cayó el pedido»
+      (`ORDER_DROPPED`), `OTHER`, la guía anulada después de salir y la
+      devuelta.
+    - **Motorizado de Grupo GF:** el motivo lo elige el motorizado; «otro»
+      lleva su nota libre.
+  - **Lo medido** (fallos de Lima de septiembre a noviembre; el intento
+    siguiente, de cualquier courier, en 10 días): AUTOECOM «no contestó» se
+    entregó 4 de 24 (17 %) y AUTOECOM cancelado 7 de 91 (8 %); motorizado de
+    Grupo GF «no contesta» 58 de 455 (13 %), «otro» 18 de 128 (14 %), «no
+    estaba» 1 de 33, «reprogramado» 83 de 368 (23 %) y «rechazado» 0 de 10.
+    GF Courier casi no tenía reintentos: 1 de 8 «no contesta» y 0 de 1 «se
+    cayó el pedido», de 165 y 120 fallos.
+  - **«Se cayó el pedido» es su propio motivo** (`pedido_caido`,
+    `gfCourierChainReason`), solo de GF Courier, y por eso solo «GF Courier →
+    AUTOECOM» tiene ese interruptor: una variante más,
+    `gfcourier_autoecom:pedido_caido`, que nace apagada (0376). En el panel va
+    en su propia fila, debajo del paso; las columnas siguen siendo «no
+    contesta», «no estaba» y «otro». Sigue la cadena igual que «otro».
+  - **Lo que entregó cada variante, junto a su interruptor.** Debajo de cada
+    posición, Automatizaciones dice «Entregó N de M (X %)» y los que siguen en
+    camino, con el historial de la bandeja (`retryHistoryPanelText`,
+    `loadRetryHistory` de las tiendas de la organización, últimos 90 días): en
+    verde si suele entregarse (30 % o más con al menos 5 cerradas), en ámbar si
+    casi no (menos de 15 %). Solo cuentan los reintentos que salieron, por
+    Activo o por «Aprobar»: la simulación no crea guías y no suma.
+  - Pruebas: `test/lima-retry-motivos.test.ts`.
 - **Cuándo sale el automático: desde el tercer día y nunca en sábado (owner,
   06-12-2026).** `retryAutoWait` (`lib/lima-retry-auto.ts`).
   - **La regla.** La pasada automática —Activo, Simulación y «Simular
@@ -29548,8 +29587,10 @@ Vercel— y algunas no tenían interruptor.
   otra columna.
 - **Qué lista** (`lib/automations-catalog.ts`):
   - **Reintentos Aliclik en Lima** (§9.5, entrega 3): la matriz de doce
-    variantes con Apagado / Simulación / Activo, el tope diario, «Simular
-    ahora» y lo que hizo o habría hecho hoy y ayer. Simulación y Activo
+    variantes (dieciséis desde el 08-12-2026) con Apagado / Simulación /
+    Activo y, debajo de cada una, lo que entregó en los últimos 90 días
+    (08-12-2026), el tope diario, «Simular ahora» y lo que hizo o habría hecho
+    hoy y ayer. Simulación y Activo
     esperan al tercer día desde el intento que falló y no corren en sábado
     (06-12-2026, §9.5); «Simular ahora» lista aparte los que esperan su día.
   - **Ubicación por dirección (Google) de los reintentos** (§9.5, 05-11-2026;

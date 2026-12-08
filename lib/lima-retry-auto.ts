@@ -29,27 +29,39 @@ import {
   type LimaRetryChain,
 } from "@/lib/lima-retry-chain";
 
-/** Los pasos de la cadena, en el orden del panel. */
+/** Los motivos que tiene todo paso: los que dan todos los couriers. Son las columnas del panel. */
+export const RETRY_BASE_REASONS = ["no_contesta", "no_estaba", "otro"] as const satisfies readonly ChainReason[];
+const BASE_REASONS = RETRY_BASE_REASONS;
+
+/**
+ * Los pasos de la cadena, en el orden del panel, con los motivos que puede
+ * traer el intento que falló. «Se cayó el pedido» solo lo da GF Courier
+ * (08-12-2026): solo su paso tiene ese interruptor.
+ */
 export const RETRY_STEPS = [
   {
     key: "alexis_autoecom",
     label: "Alexis (Grupo GF) → AUTOECOM",
     hint: "Segundo intento de una cadena de tres: falló Alexis y sale por Aliclik AUTOECOM.",
+    reasons: BASE_REASONS,
   },
   {
     key: "urpi_autoecom",
     label: "Urpi → AUTOECOM",
     hint: "Segundo intento de una cadena de tres: falló Urpi y sale por Aliclik AUTOECOM.",
+    reasons: BASE_REASONS,
   },
   {
     key: "gfcourier_autoecom",
     label: "GF Courier → AUTOECOM",
     hint: "Segundo intento de una cadena de tres: GF Courier reportó la incidencia y, desde las 19:30 de ese día, sale por Aliclik AUTOECOM al día siguiente.",
+    reasons: [...BASE_REASONS, "pedido_caido"],
   },
   {
     key: "autoecom_alidriver_3",
     label: "AUTOECOM → ALIDRIVER (tercer intento)",
     hint: "Último intento de la cadena que empezó con Alexis, Urpi o GF Courier: falló AUTOECOM y sale por ALIDRIVER.",
+    reasons: BASE_REASONS,
   },
   {
     // Era «AUTOECOM → ALIDRIVER (cadena de dos)» hasta el 08-12-2026 (owner): en
@@ -58,8 +70,9 @@ export const RETRY_STEPS = [
     key: "autoecom_gfcourier",
     label: "AUTOECOM → GF Courier (cadena de dos)",
     hint: "AUTOECOM fue el primer intento y falló: el segundo y último sale por GF Courier, que no pide la coordenada.",
+    reasons: BASE_REASONS,
   },
-] as const;
+] as const satisfies readonly { key: string; label: string; hint: string; reasons: readonly ChainReason[] }[];
 
 export type RetryStep = (typeof RETRY_STEPS)[number]["key"];
 
@@ -68,7 +81,18 @@ export const RETRY_REASON_LABEL: Record<ChainReason, string> = {
   no_contesta: "No contesta",
   no_estaba: "No estaba",
   otro: "Otro",
+  pedido_caido: "Se cayó el pedido",
 };
+
+/** La explicación de un motivo que no es columna del panel (va en su propia fila). */
+export const RETRY_EXTRA_REASON_HINT: Partial<Record<ChainReason, string>> = {
+  pedido_caido: "GF Courier reportó «se cayó el pedido» (la visita fallida sin motivo). Era parte de «Otro» hasta el 08-12-2026: ahora se enciende aparte.",
+};
+
+/** ¿Este paso tiene ese motivo? «Se cayó el pedido» solo en «GF Courier → AUTOECOM». Pura. */
+export function retryStepHasReason(step: (typeof RETRY_STEPS)[number], reason: ChainReason): boolean {
+  return (step.reasons as readonly ChainReason[]).includes(reason);
+}
 
 export const RETRY_MODES = ["apagado", "simulacion", "activo"] as const;
 export type RetryMode = (typeof RETRY_MODES)[number];
@@ -82,9 +106,9 @@ export const RETRY_MODE_LABEL: Record<RetryMode, string> = {
 /** «alexis_autoecom:no_contesta». */
 export type RetryVariant = `${RetryStep}:${ChainReason}`;
 
-/** Las quince variantes: cada paso por cada motivo. */
+/** Las dieciséis variantes: cada paso por cada uno de sus motivos (eran quince hasta «Se cayó el pedido»). */
 export const RETRY_VARIANTS: readonly RetryVariant[] = RETRY_STEPS.flatMap((step) =>
-  CHAIN_REASONS.map((reason) => `${step.key}:${reason}` as RetryVariant),
+  (step.reasons as readonly ChainReason[]).map((reason) => `${step.key}:${reason}` as RetryVariant),
 );
 
 export function isRetryVariant(value: unknown): value is RetryVariant {
@@ -273,7 +297,9 @@ export function retryVariantOf(chain: LimaRetryChain): RetryVariant | null {
   if (!step || chain.state !== "siguiente") return null;
   const reason = chain.failed.reason;
   if (!(CHAIN_REASONS as readonly string[]).includes(reason ?? "")) return null;
-  return `${step}:${reason as ChainReason}`;
+  // Solo las variantes que existen: «se cayó el pedido» solo en el paso de GF Courier.
+  const variant = `${step}:${reason as ChainReason}`;
+  return isRetryVariant(variant) ? variant : null;
 }
 
 /** La posición de cada variante; lo que no está guardado está apagado. Pura. */

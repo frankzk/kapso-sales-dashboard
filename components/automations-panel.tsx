@@ -14,15 +14,18 @@
 // confirmaciones) pide confirmación antes de encenderse.
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
 import { EmptyState, cn } from "@/components/ui";
 import { Badge, Banner, OpsButton, type BadgeTone } from "@/components/ops-ui";
 import { opsButtonClass } from "@/components/ops-styles";
 import { CARD, CardHeader, HELP, NUMBER_NARROW, ROW, SettingsGroup, SettingsIndex, SettingsSection, type IndexGroup } from "@/components/settings-ui";
-import { CHAIN_REASONS, type ChainReason } from "@/lib/lima-retry-chain";
+import type { ChainReason } from "@/lib/lima-retry-chain";
+import { retryHistoryHint, retryHistoryPanelText, retryHistoryTier, type RetryHistory, type RetryHistoryTier } from "@/lib/lima-retry-history";
 import {
+  RETRY_BASE_REASONS,
   RETRY_DAILY_CAP_MAX,
   RETRY_DAILY_CAP_MIN,
+  RETRY_EXTRA_REASON_HINT,
   RETRY_MODE_LABEL,
   RETRY_MODES,
   RETRY_REASON_LABEL,
@@ -435,7 +438,7 @@ function RetryGroup({ org, writable }: { org: AutomationsOrgView; writable: bool
   return (
     <SettingsGroup
       title="Reintentos Aliclik en Lima"
-      description="Los no entregados de Lima que vuelven a salir: por Aliclik (AUTOECOM y luego ALIDRIVER) y, si AUTOECOM fue el primer intento, por GF Courier. Cada paso de la cadena y cada motivo se enciende por separado."
+      description="Los no entregados de Lima que vuelven a salir: por Aliclik (AUTOECOM y luego ALIDRIVER) y, si AUTOECOM fue el primer intento, por GF Courier. Cada paso de la cadena y cada motivo se enciende por separado. Debajo de cada uno, cuánto entregó en los últimos 90 días: cuentan los reintentos que salieron (Activo o «Aprobar»), no la simulación."
     >
       <SettingsSection
         id="retry-variantes"
@@ -460,7 +463,7 @@ function RetryGroup({ org, writable }: { org: AutomationsOrgView; writable: bool
             {retry.error}
           </Banner>
         )}
-        <RetryMatrix orgId={org.orgId} modes={modes} onSaved={(v, m) => setModes((prev) => ({ ...prev, [v]: m }))} canEdit={canEdit} />
+        <RetryMatrix orgId={org.orgId} modes={modes} history={org.retry.history} onSaved={(v, m) => setModes((prev) => ({ ...prev, [v]: m }))} canEdit={canEdit} />
       </SettingsSection>
 
       <SettingsSection
@@ -592,14 +595,25 @@ function ModeControl({
   );
 }
 
+/** El color de la línea de historial: verde si suele entregarse, ámbar si casi no; lo demás, neutro. */
+const HISTORY_TEXT: Record<RetryHistoryTier, string> = {
+  buena: "text-ok-fg",
+  media: "text-ink-600",
+  baja: "text-warn-fg",
+  sin_datos: "text-ink-500",
+};
+
 function RetryMatrix({
   orgId,
   modes,
+  history,
   onSaved,
   canEdit,
 }: {
   orgId: string;
   modes: Record<RetryVariant, RetryMode>;
+  /** Cuánto entregó cada variante en 90 días (owner, 08-12-2026); null si no se pudo leer. */
+  history: RetryHistory | null;
   onSaved: (variant: RetryVariant, mode: RetryMode) => void;
   canEdit: boolean;
 }) {
@@ -635,16 +649,28 @@ function RetryMatrix({
 
   const control = (step: (typeof RETRY_STEPS)[number], reason: ChainReason) => {
     const variant = `${step.key}:${reason}` as RetryVariant;
+    const count = history?.[variant];
     return (
-      <ModeControl
-        value={modes[variant]}
-        label={`${step.label} · ${RETRY_REASON_LABEL[reason]}`}
-        disabled={!canEdit}
-        pending={pendingVariant === variant}
-        onChange={(mode) => change(variant, mode)}
-      />
+      <div className="space-y-1.5">
+        <ModeControl
+          value={modes[variant]}
+          label={`${step.label} · ${RETRY_REASON_LABEL[reason]}`}
+          disabled={!canEdit}
+          pending={pendingVariant === variant}
+          onChange={(mode) => change(variant, mode)}
+        />
+        {/* Lo que entregó esta variante (owner, 08-12-2026): se activa lo que funciona. */}
+        {history && (
+          <p className={cn("text-xs leading-4 tabular-nums", HISTORY_TEXT[retryHistoryTier(count)])} title={retryHistoryHint(count)}>
+            {retryHistoryPanelText(count)}
+          </p>
+        )}
+      </div>
     );
   };
+  /** Los motivos de un paso que no son columnas: «Se cayó el pedido», solo en GF Courier → AUTOECOM. */
+  const extraReasons = (step: (typeof RETRY_STEPS)[number]) =>
+    (step.reasons as readonly ChainReason[]).filter((reason) => !(RETRY_BASE_REASONS as readonly ChainReason[]).includes(reason));
 
   return (
     // La matriz depende del ancho de la TARJETA, no de la ventana: con el menú
@@ -662,7 +688,7 @@ function RetryMatrix({
               <th scope="col" className="px-5 py-3">
                 Paso de la cadena
               </th>
-              {CHAIN_REASONS.map((reason) => (
+              {RETRY_BASE_REASONS.map((reason) => (
                 <th key={reason} scope="col" className="px-3 py-3">
                   {RETRY_REASON_LABEL[reason]}
                 </th>
@@ -671,17 +697,32 @@ function RetryMatrix({
           </thead>
           <tbody className="divide-y divide-line">
             {RETRY_STEPS.map((step) => (
-              <tr key={step.key}>
-                <th scope="row" className="px-5 py-4 text-left align-top font-normal">
-                  <span className="block font-semibold text-ink-900">{step.label}</span>
-                  <span className={cn(HELP, "mt-0.5 block max-w-[34ch]")}>{step.hint}</span>
-                </th>
-                {CHAIN_REASONS.map((reason) => (
-                  <td key={reason} className="px-3 py-4 align-top">
-                    {control(step, reason)}
-                  </td>
+              <Fragment key={step.key}>
+                <tr>
+                  <th scope="row" className="px-5 py-4 text-left align-top font-normal">
+                    <span className="block font-semibold text-ink-900">{step.label}</span>
+                    <span className={cn(HELP, "mt-0.5 block max-w-[34ch]")}>{step.hint}</span>
+                  </th>
+                  {RETRY_BASE_REASONS.map((reason) => (
+                    <td key={reason} className="px-3 py-4 align-top">
+                      {control(step, reason)}
+                    </td>
+                  ))}
+                </tr>
+                {extraReasons(step).map((reason) => (
+                  <tr key={`${step.key}:${reason}`}>
+                    <th scope="row" className="py-4 pl-9 pr-5 text-left align-top font-normal">
+                      <span className="block font-semibold text-ink-900">
+                        {step.label} · {RETRY_REASON_LABEL[reason]}
+                      </span>
+                      <span className={cn(HELP, "mt-0.5 block max-w-[34ch]")}>{RETRY_EXTRA_REASON_HINT[reason]}</span>
+                    </th>
+                    <td colSpan={RETRY_BASE_REASONS.length} className="px-3 py-4 align-top">
+                      {control(step, reason)}
+                    </td>
+                  </tr>
                 ))}
-              </tr>
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -694,9 +735,9 @@ function RetryMatrix({
             <p className="text-sm font-semibold text-ink-900">{step.label}</p>
             <p className={cn(HELP, "mt-0.5")}>{step.hint}</p>
             <dl className="mt-3 space-y-2.5">
-              {CHAIN_REASONS.map((reason) => (
-                <div key={reason} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-                  <dt className="text-[13px] font-medium text-ink-700">{RETRY_REASON_LABEL[reason]}</dt>
+              {(step.reasons as readonly ChainReason[]).map((reason) => (
+                <div key={reason} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+                  <dt className="pt-1.5 text-[13px] font-medium text-ink-700">{RETRY_REASON_LABEL[reason]}</dt>
                   <dd>{control(step, reason)}</dd>
                 </div>
               ))}

@@ -751,4 +751,6 @@
 \ir migrations/0374_lima_retry_gf_courier_variant.sql
 \echo 'Applying 0375_lima_retry_autoecom_gf_variant.sql'
 \ir migrations/0375_lima_retry_autoecom_gf_variant.sql
+\echo 'Applying 0376_lima_retry_pedido_caido_variant.sql'
+\ir migrations/0376_lima_retry_pedido_caido_variant.sql
 \echo 'Done.'

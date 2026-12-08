@@ -65,7 +65,7 @@ describe("la variante de cada «Aprobar»", () => {
     expect(retryEventVariant({ attempt: 3, of: 3, transport: "ALIDRIVER", failed: failed("autoecom", "no_estaba") })).toBe("autoecom_alidriver_3:no_estaba");
     // La cadena de dos por ALIDRIVER ya no es un paso (08-12-2026: sale por GF Courier).
     expect(retryEventVariant({ attempt: 2, of: 2, transport: "ALIDRIVER", failed: failed("autoecom", "otro") })).toBeNull();
-    // Toda variante que salga es una de las quince del panel.
+    // Toda variante que salga es una de las dieciséis del panel.
     for (const variant of RETRY_VARIANTS) expect(retryEventVariant({ variant })).toBe(variant);
   });
 

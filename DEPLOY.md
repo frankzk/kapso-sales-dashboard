@@ -85,9 +85,27 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 08-12-2026 · Reintentos de Lima: «Se cayó el pedido» aparte y lo que entregó cada variante (0376, MOM §9.5 y §40)
+
+**Migración 0376_lima_retry_pedido_caido_variant: aplicar en producción, antes del código.** Rehace el check
+`lima_retry_auto_variants_variant_check` para admitir `gfcourier_autoecom:pedido_caido`. No toca datos y se puede correr
+otra vez. Sin ella, el panel no guarda el interruptor nuevo.
+
+- GF Courier `INCIDENT:ORDER_DROPPED` («se cayó el pedido») deja de ser «otro»: es su propio motivo y solo «GF Courier →
+  AUTOECOM» lo tiene, en su propia fila. Nace apagado: los pedidos con ese motivo que hoy simulaba «otro» quedan para
+  aprobar a mano hasta que se encienda.
+- Debajo de cada posición del panel: «Entregó N de M (X %)» de los últimos 90 días (el historial de la bandeja de Repro
+  Lima, para las tiendas de la organización). Solo suman los reintentos que salieron (Activo o «Aprobar»).
+
+Verificar:
+1. `select pg_get_constraintdef(oid) from pg_constraint where conname = 'lima_retry_auto_variants_variant_check';`
+   incluye `gfcourier_autoecom:pedido_caido`.
+2. En Automatizaciones → Reintentos de Lima, debajo de «GF Courier → AUTOECOM» aparece «· Se cayó el pedido», y cada
+   posición tiene su línea de lo entregado.
+
 ### 08-12-2026 · Reintentos de Lima: «AUTOECOM → GF Courier (cadena de dos)» (0375, MOM §9.5)
 
-**Migración 0375_lima_retry_autoecom_gf_variant: aplicar en producción, antes del código.** Rehace el check
+**Migración 0375_lima_retry_autoecom_gf_variant: ya aplicada en producción (08-12-2026), antes del código.** Rehace el check
 `lima_retry_auto_variants_variant_check` para admitir `autoecom_gfcourier:{no_contesta,no_estaba,otro}`; sigue
 admitiendo `autoecom_alidriver_2`, cuyos renglones viejos quedan sin leerse. No toca datos y se puede correr otra vez.
 Sin ella, el panel no guarda el paso nuevo («No se pudo guardar»), como pasó con la 0374.

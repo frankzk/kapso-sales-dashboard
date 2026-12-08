@@ -48,6 +48,8 @@ import { loadChatbyAskModeView, loadChatbyHistoryModeView, type ChatbyAskModeVie
 import { retryAskModeFrom, type RetryAskMode } from "@/lib/lima-retry-chatby-ask";
 import { loadGfAutoGuideView, type GfAutoGuideView } from "@/lib/gf-auto-guide-server";
 import { loadLimaCourierAutoView, type LimaCourierAutoView } from "@/lib/lima-courier-auto-server";
+import { loadRetryHistory } from "@/lib/lima-retry-history-access";
+import type { RetryHistory } from "@/lib/lima-retry-history";
 import { parsePrepaySimulationSummary, type PrepayMode, type PrepaySimulationSummary } from "@/lib/prepay-list";
 import {
   GEOCODE_KEY_MISSING,
@@ -86,6 +88,11 @@ export interface RetryView {
   log: RetryLogView[];
   geocode: RetryGeocodeView;
   chatbyAsk: RetryChatbyAskView;
+  /**
+   * Cuánto entregó cada variante en los últimos 90 días (lib/lima-retry-history.ts),
+   * junto a su interruptor (owner, 08-12-2026). Null si no se pudo leer.
+   */
+  history: RetryHistory | null;
 }
 
 /** «Pedir la ubicación por WhatsApp» de los reintentos (0324, owner 08-11-2026). */
@@ -408,7 +415,14 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
     log: [],
     geocode: noGeocode(null),
     chatbyAsk: { available: false, mode: "apagado", keyPresent: !!env.chatbyApiKey() },
+    history: null,
   };
+  // El historial de las tiendas de la organización, como la bandeja de Repro Lima. Si falla, el panel sigue sin él.
+  const historyRead = (async (): Promise<RetryHistory | null> => {
+    const { data, error } = await admin.from("stores").select("id").eq("org_id", orgId);
+    if (error) return null;
+    return loadRetryHistory(admin as never, ((data ?? []) as { id: string }[]).map((s) => s.id));
+  })().catch(() => null);
   const [variantsRes, settingsRes, logRes, runRes] = await Promise.all([
     admin.from("lima_retry_auto_variants").select("variant,mode").eq("org_id", orgId),
     // `*`: sin la 0308, `geocode_enabled` no viene y el interruptor se bloquea.
@@ -512,6 +526,7 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
       mode: retryAskModeFrom(settings?.chatby_ask_mode),
       keyPresent: !!env.chatbyApiKey(),
     },
+    history: await historyRead,
   };
 }
 

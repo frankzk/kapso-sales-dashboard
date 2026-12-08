@@ -36,8 +36,14 @@
 //
 // Pura: sin base ni red. La alimenta `loadReproFacts` (lib/repro-lima-program.ts).
 
-/** Los motivos con los que el pedido sigue por la cadena. */
-export const CHAIN_REASONS = ["no_contesta", "no_estaba", "otro"] as const;
+/**
+ * Los motivos con los que el pedido sigue por la cadena. «Se cayó el pedido»
+ * (`pedido_caido`) solo lo da GF Courier (`INCIDENT:ORDER_DROPPED`): era «otro»
+ * hasta el 08-12-2026, cuando el owner pidió medir y encender cada motivo por
+ * separado («como para desglosar y medir cada motivo independiente para
+ * activar la automatizacion sobre los motivos que realmente funcionan»).
+ */
+export const CHAIN_REASONS = ["no_contesta", "no_estaba", "otro", "pedido_caido"] as const;
 export type ChainReason = (typeof CHAIN_REASONS)[number];
 
 /**
@@ -95,9 +101,10 @@ export const GF_INCIDENT_CUTOFF_LABEL = "19:30";
 /**
  * El motivo de una guía de GF Courier en el vocabulario de la parada, por su
  * estado (`shipments.reported_status`, «INCIDENT:NO_ANSWER»). Siguen la cadena
- * «no contesta», «no estaba» y «otro» (también «se cayó el pedido», la visita
- * fallida sin motivo); el rechazo, el pedido de otra fecha, la dirección y «sin
- * dinero» tienen su flujo. Null si no es una incidencia ni un rechazo. Pura.
+ * «no contesta», «no estaba», «otro» y «se cayó el pedido» (la visita fallida
+ * sin motivo, su propio motivo desde el 08-12-2026); el rechazo, el pedido de
+ * otra fecha, la dirección y «sin dinero» tienen su flujo. Null si no es una
+ * incidencia ni un rechazo. Pura.
  */
 export function gfCourierChainReason(reportedStatus: string | null | undefined): string | null {
   const raw = (reportedStatus ?? "").trim().toUpperCase();
@@ -111,6 +118,8 @@ export function gfCourierChainReason(reportedStatus: string | null | undefined):
   if (sub === "NO_CASH") return "sin_dinero";
   // Ni duplicado ni anulado por la tienda son una visita a la puerta.
   if (sub === "DUPLICATE" || sub === "CANCELLED_BY_STORE") return null;
+  // «Se cayó el pedido»: su propio motivo desde el 08-12-2026 (era «otro»).
+  if (sub === "ORDER_DROPPED") return "pedido_caido";
   return "otro";
 }
 
@@ -296,6 +305,7 @@ const REASON_LABEL: Record<string, string> = {
   no_contesta: "no contestó",
   no_estaba: "no estaba",
   otro: "otro motivo",
+  pedido_caido: "se cayó el pedido",
 };
 
 /** El día de Lima (YYYY-MM-DD) de un instante, o null si no es una fecha. Pura. */

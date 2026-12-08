@@ -8,11 +8,11 @@
 // éxitos en las entregas» para saber cuáles se pueden reenviar sin persona.
 //
 // LA REGLA. Una variante es el paso de la cadena por el motivo del intento que
-// falló (lib/lima-retry-auto.ts, las doce del panel). Su historial son los
+// falló (lib/lima-retry-auto.ts, las dieciséis del panel). Su historial son los
 // reintentos que YA salieron por esta bandeja —«Aprobar» de una persona o la
 // pasada automática (`lima_retry_approved`)— en los últimos 90 días, contados
-// por cómo terminó su guía de Aliclik: entregada, no entregada o todavía en
-// camino. Solo esos: un reintento que la tienda acordó por teléfono no es
+// por cómo terminó su guía (de Aliclik, o de GF Courier desde el 08-12-2026):
+// entregada, no entregada o todavía en camino. Solo esos: un reintento que la tienda acordó por teléfono no es
 // comparable (la clienta ya dijo que sí) y no pasa por la bandeja.
 //
 // Con al menos 5 guías cerradas, la variante cae en una de tres clases según
@@ -139,4 +139,19 @@ export function retryHistoryHint(count: RetryHistoryCount | null | undefined): s
   const open = count!.open ? ` Hay ${count!.open} más en camino.` : "";
   const few = closed < RETRY_HISTORY_MIN_CLOSED ? ` Son pocos para clasificarlo (hacen falta ${RETRY_HISTORY_MIN_CLOSED}).` : "";
   return `De ${closed} ${closed === 1 ? "reintento" : "reintentos"} ${scope}, ${count!.delivered === 1 ? "se entregó 1" : `se entregaron ${count!.delivered}`}.${open}${few}`;
+}
+
+/**
+ * La línea de cada interruptor en Automatizaciones (owner, 08-12-2026: «para
+ * activar la automatizacion sobre los motivos que realmente funcionan»):
+ * «Entregó 3 de 8 (38 %) · 2 en camino», o que todavía no hay reintentos.
+ * Solo cuentan los que salieron (Activo o «Aprobar»): la simulación no crea
+ * guías. Pura.
+ */
+export function retryHistoryPanelText(count: RetryHistoryCount | null | undefined): string {
+  const closed = retryHistoryClosed(count);
+  const open = count?.open ? `${count.open} en camino` : null;
+  if (!closed) return open ? `Sin resultado todavía · ${open}` : `Sin reintentos en ${RETRY_HISTORY_DAYS} días`;
+  const pct = Math.round((count!.delivered / closed) * 100);
+  return [`Entregó ${count!.delivered} de ${closed} (${pct} %)`, open].filter(Boolean).join(" · ");
 }
