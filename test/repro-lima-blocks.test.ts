@@ -792,7 +792,7 @@ describe("las guardas, en el código", () => {
     expect(fn).toContain("reproCourierStoreProblem(courier, Boolean(f.gfCourierApi))");
     expect(fn).toContain('if (result.error || courier !== "gf_courier") {');
     expect(fn).toContain("await gfGuideForDispatch(admin, input.orderId, day, scope.userId)");
-    expect(fn).toContain("await programReproWithoutCall({ orderId: input.orderId, day, courier, operationId: input.operationId })");
+    expect(fn).toContain("await programReproWithoutCall({ orderId: input.orderId, day, courier, operationId: input.operationId, fromStep: input.fromStep })");
     expect(body(agenda, "async function gfGuideForDispatch(")).toContain("await createGfGuideFor(orderId, { userId, reason: `Repro Lima: envío programado para el ${programDayLabel(day)} con GF Courier.`, scheduledFor: day }, admin)");
     // Ninguna escritura propia: ni casos, ni programas, ni el Master.
     expect(agenda).not.toMatch(/\.(insert|update|upsert|delete)\(/);

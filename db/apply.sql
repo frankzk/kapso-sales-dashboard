@@ -745,4 +745,6 @@
 \ir migrations/0371_social_reply_moderation.sql
 \echo 'Applying 0372_lead_callbacks.sql'
 \ir migrations/0372_lead_callbacks.sql
+\echo 'Applying 0373_lima_repro_team.sql'
+\ir migrations/0373_lima_repro_team.sql
 \echo 'Done.'

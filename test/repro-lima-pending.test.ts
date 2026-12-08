@@ -15,6 +15,7 @@ import { sortQueue, type QueueRow } from "@/lib/dispatch-day";
 
 vi.mock("@/app/dashboard/pedidos/repro-lima/actions", () => ({}));
 vi.mock("@/app/dashboard/pedidos/repro-lima/agenda-actions", () => ({ agendarReproLima: vi.fn() }));
+vi.mock("@/app/dashboard/pedidos/repro-lima/team-actions", () => ({ getReproLimaTeam: vi.fn(async () => ({ error: "test" })) }));
 vi.mock("@/app/dashboard/pedidos/repro-lima/retry-actions", () => ({ approveAliclikRetry: vi.fn(), dismissAliclikRetry: vi.fn() }));
 vi.mock("@/app/dashboard/pedidos/repro-lima/prior-counts-actions", () => ({ loadPriorOrderCounts: vi.fn(async () => ({ counts: {} })) }));
 vi.mock("@/app/dashboard/pedidos/repro-lima/no-entrego-actions", () => ({ loadNoEntregoStop: vi.fn() }));

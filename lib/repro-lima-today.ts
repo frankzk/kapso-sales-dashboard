@@ -1,0 +1,127 @@
+// Lo que falta hoy en cada paso de Repro Lima (owner, 08-12-2026; MOM §9.5).
+// PURO. Como «Fecha pactada» del Master (`confirmationQueueBucket`): «Faltan
+// hoy» es el trabajo del día y tiene que quedar en cero; lo que se atiende
+// pasa a «Atendidos hoy» hasta que le toque otra vez.
+//
+// El owner: «ahorita hay 114 novedades de atender, cuántos se atendieron hoy
+// día y cuántos no se lograron atender» y «cuáles hay por atender hoy, el
+// pendiente de hoy… eso dejarlo en cero». Sus reglas (08-12-2026):
+// - «No contesta» saca el pedido de «Faltan hoy» y vuelve a las 2 horas (o a
+//   la hora de reintento que puso la asesora).
+// - «Llamar después» entra a «Faltan hoy» cuando llega su hora.
+// - «Programados»: «Faltan hoy» son los que salen hoy sin guía; «Atendidos
+//   hoy», los que salen hoy con guía.
+// - Debajo, «+N resueltos hoy»: los que se atendieron hoy desde ese paso y ya
+//   salieron de él (un no entregado reprogramado pasa a «Programados»).
+
+import type { PendingCase } from "@/lib/repro-lima-pending";
+import { limaNewWithoutGuide, type LimaRowClass, type LimaStep } from "@/lib/repro-lima-blocks";
+import { limaClock } from "@/lib/grupo-gf-courier";
+
+/** Los pasos con trabajo del día (los plegados solo se miran). */
+export const DAY_WORK_STEPS: readonly LimaStep[] = ["novedad", "llamar_despues", "no_entregados", "por_sacar", "nuevos", "programados"];
+const DAY_WORK_SET = new Set<LimaStep>(DAY_WORK_STEPS);
+
+/** Un «No contesta» vuelve a «Faltan hoy» a las 2 horas, como en el Master. */
+export const NO_ANSWER_RETRY_MS = 2 * 60 * 60_000;
+
+/** `faltan`: le toca hoy y nadie lo hizo. `atendidos`: se atendió hoy y espera su próximo paso. `despues`: hoy no le toca. */
+export type LimaDayWork = "faltan" | "atendidos" | "despues";
+export type LimaDayFilter = Exclude<LimaDayWork, "despues">;
+
+export function isLimaDayFilter(v: unknown): v is LimaDayFilter {
+  return v === "faltan" || v === "atendidos";
+}
+
+/** Cómo se llaman los dos mini bloques de un paso. */
+export function dayWorkLabels(step: LimaStep): Record<LimaDayFilter, { label: string; hint: string }> {
+  if (step === "programados") {
+    return {
+      faltan: { label: "Sin guía hoy", hint: "Salen hoy y todavía no tienen guía ni rótulo: lo que falta para que salgan. Tiene que quedar en 0." },
+      atendidos: { label: "Con guía hoy", hint: "Salen hoy y ya tienen su guía o rótulo." },
+    };
+  }
+  if (step === "llamar_despues") {
+    return {
+      faltan: { label: "Faltan hoy", hint: "Ya llegó la hora que pidió la clienta y nadie la llamó. Tiene que quedar en 0." },
+      atendidos: { label: "Atendidos hoy", hint: "Se llamaron hoy y esperan la próxima hora acordada." },
+    };
+  }
+  return {
+    faltan: { label: "Faltan hoy", hint: "Les toca hoy y nadie los atendió todavía. Un «No contesta» vuelve aquí a las 2 horas. Tiene que quedar en 0." },
+    atendidos: { label: "Atendidos hoy", hint: "Se atendieron hoy y esperan su próximo paso (un «No contesta» vuelve a «Faltan hoy» a las 2 horas)." },
+  };
+}
+
+/** ¿Al pedido le toca algo hoy en su paso, y ya se hizo? */
+export function limaDayWork(cls: Pick<LimaRowClass, "step" | "agenda" | "guide" | "autoGuide">, c: Pick<PendingCase, "nextCallAt" | "lastCall"> | undefined, now: Date): LimaDayWork | null {
+  if (!DAY_WORK_SET.has(cls.step)) return null;
+  const today = limaClock(now).day;
+  if (cls.step === "programados") {
+    if (cls.agenda !== "hoy") return "despues";
+    return cls.guide ? "atendidos" : "faltan";
+  }
+  const lastAt = c?.lastCall?.at ?? null;
+  const attendedToday = Boolean(lastAt) && limaClock(new Date(lastAt!)).day === today;
+  if (cls.step === "llamar_despues") {
+    // Sin hora, ya toca. Con hora, cuando llega.
+    const due = !c?.nextCallAt || Date.parse(c.nextCallAt) <= now.getTime();
+    if (due) return "faltan";
+    return attendedToday ? "atendidos" : "despues";
+  }
+  // «Nuevos» con día y guía ya está en camino: hoy no le toca nada. Le toca sin día, o si sale hoy o mañana sin guía.
+  if (cls.step === "nuevos" && cls.agenda && cls.agenda !== "sin_fecha" && !limaNewWithoutGuide(cls)) return "despues";
+  if (!attendedToday) return "faltan";
+  if (c?.lastCall?.outcome === "no_contesta") {
+    const retryAt = c.nextCallAt ? Date.parse(c.nextCallAt) : Date.parse(lastAt!) + NO_ANSWER_RETRY_MS;
+    if (Number.isFinite(retryAt) && retryAt <= now.getTime()) return "faltan";
+  }
+  return "atendidos";
+}
+
+/** Una gestión de hoy con el paso de donde salió (0373). */
+export interface LimaTodayMove {
+  orderId: string;
+  storeId: string;
+  fromStep: LimaStep;
+}
+
+export interface LimaDayCounts {
+  faltan: number;
+  atendidos: number;
+  /** Atendidos hoy desde este paso que ya no están en él. */
+  resueltos: number;
+}
+
+/**
+ * Los dos mini bloques de cada paso y sus resueltos. `rows` son los pedidos a
+ * la vista (con la tienda y la búsqueda puestas); `moves`, las gestiones de hoy
+ * con su paso. Un pedido atendido desde un paso que ya no está en él (otro
+ * paso, o fuera de la lista: entregado, anulado) es un resuelto de ese paso.
+ */
+export function limaDayCounts(input: {
+  rows: readonly { orderId: string; storeId: string }[];
+  classes: ReadonlyMap<string, LimaRowClass>;
+  cases: ReadonlyMap<string, Pick<PendingCase, "nextCallAt" | "lastCall">>;
+  moves: readonly LimaTodayMove[];
+  now: Date;
+  /** La tienda elegida: los resueltos de otra no cuentan. */
+  storeId?: string | null;
+}): Record<LimaStep, LimaDayCounts> {
+  const out = Object.fromEntries(DAY_WORK_STEPS.map((s) => [s, { faltan: 0, atendidos: 0, resueltos: 0 }])) as Record<LimaStep, LimaDayCounts>;
+  for (const row of input.rows) {
+    const cls = input.classes.get(row.orderId);
+    if (!cls) continue;
+    const work = limaDayWork(cls, input.cases.get(row.orderId), input.now);
+    if (work === "faltan" || work === "atendidos") out[cls.step]![work] += 1;
+  }
+  const seen = new Set<string>();
+  for (const m of input.moves) {
+    if (!DAY_WORK_SET.has(m.fromStep) || (input.storeId && m.storeId !== input.storeId)) continue;
+    const key = `${m.fromStep}|${m.orderId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (input.classes.get(m.orderId)?.step !== m.fromStep) out[m.fromStep]!.resueltos += 1;
+  }
+  return out;
+}

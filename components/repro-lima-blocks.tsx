@@ -26,7 +26,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/components/ui";
 import { AttentionPill, Badge, ChoiceChip } from "@/components/ops-ui";
-import { IconAlert } from "@/components/icons";
+import { IconAlert, IconCheck } from "@/components/icons";
 import {
   LIMA_COURIER_CARDS,
   LIMA_FOLDED_STEPS,
@@ -39,6 +39,73 @@ import {
   type LimaStep,
 } from "@/lib/repro-lima-blocks";
 import type { LimaStuckReason } from "@/lib/lima-stuck";
+import { DAY_WORK_STEPS, dayWorkLabels, type LimaDayCounts, type LimaDayFilter } from "@/lib/repro-lima-today";
+
+const DAY_WORK = new Set<LimaStep>(DAY_WORK_STEPS);
+
+/** Lo de hoy en cada paso (owner, 08-12-2026): sus dos mini bloques y el filtro puesto. */
+export interface LimaDayWorkProps {
+  counts: Readonly<Record<LimaStep, LimaDayCounts>>;
+  active: { step: LimaStep; which: LimaDayFilter } | null;
+  onPick: (step: LimaStep, which: LimaDayFilter) => void;
+}
+
+/**
+ * Los dos mini bloques de un paso, debajo de su cifra (owner, 08-12-2026): «Faltan
+ * hoy» —el trabajo del día, tiene que quedar en 0— y «Atendidos hoy», como
+ * «Fecha pactada» del Master. Debajo, cuántos salieron hoy del paso porque se
+ * resolvieron. Cada uno filtra la lista de abajo dentro del paso.
+ */
+function DayWork({ step, label, counts, active, onPick, tone }: {
+  step: LimaStep;
+  label: string;
+  counts: LimaDayCounts;
+  active: LimaDayFilter | null;
+  onPick: (which: LimaDayFilter) => void;
+  tone: (typeof STEP_TONE)[LimaStep];
+}) {
+  const labels = dayWorkLabels(step);
+  const item = (which: LimaDayFilter) => {
+    const value = counts[which];
+    const on = active === which;
+    const done = which === "faltan" && value === 0;
+    return (
+      <button
+        key={which}
+        type="button"
+        onClick={() => onPick(which)}
+        aria-pressed={on}
+        title={labels[which].hint}
+        className={cn(
+          "relative flex min-w-0 flex-col items-start gap-0.5 px-3 py-2 text-left transition-colors focus-visible:z-10 pointer-coarse:min-h-12",
+          which === "atendidos" && "border-l border-line",
+          on ? tone.on : "hover:bg-wash",
+        )}
+      >
+        <span className={cn("truncate text-[11px] font-medium leading-4", on ? tone.text : "text-ink-500")}>{labels[which].label}</span>
+        <span className={cn(
+          "inline-flex items-center gap-1 text-[15px] font-semibold leading-5 tabular-nums",
+          on ? tone.text : done ? "text-ok-fg" : which === "faltan" ? "text-ink-900" : "text-ink-700",
+        )}>
+          {done ? <IconCheck aria-hidden className="size-3.5" /> : which === "faltan" ? <span aria-hidden className="size-1.5 rounded-full bg-warn-fg" /> : null}
+          {fmt(value)}
+        </span>
+        <span aria-hidden className={cn("absolute inset-x-0 bottom-0 h-0.5", on ? tone.bar : "bg-transparent")} />
+      </button>
+    );
+  };
+  return (
+    <div role="group" aria-label={`Hoy en ${label}`} className="mt-auto border-t border-line">
+      <div className="grid grid-cols-2">{item("faltan")}{item("atendidos")}</div>
+      <p
+        className={cn("border-t border-line/70 px-3 py-1 text-[11px] leading-4 tabular-nums", counts.resueltos > 0 ? "text-ok-fg" : "text-ink-500")}
+        title="Pedidos que se atendieron hoy desde este paso y ya salieron de él (por ejemplo, un no entregado reprogramado pasa a Programados)."
+      >
+        {counts.resueltos > 0 ? `+${fmt(counts.resueltos)} ${counts.resueltos === 1 ? "resuelto" : "resueltos"} hoy` : "0 resueltos hoy"}
+      </p>
+    </div>
+  );
+}
 
 /**
  * El orden del trabajo (owner, 15-11-2026): de lo más urgente a lo que solo se
@@ -383,7 +450,9 @@ function SumBar({ counts, total, active, all }: {
   );
 }
 
-export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = true, stuck, callsDue = 0, all }: {
+export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = true, stuck, callsDue = 0, all, day }: {
+  /** Los mini bloques de hoy de cada paso (owner, 08-12-2026). */
+  day?: LimaDayWorkProps;
   counts: LimaBoardCounts;
   /** Con él, el total de la barra es el botón «Todos»: «1,135 pedidos de Lima por entregar» (owner, 05-12-2026). */
   all?: { active: boolean; onPick: () => void };
@@ -541,7 +610,8 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
             const value = counts.step[flow.key];
             const isActive = step === flow.key;
             const folded = LIMA_FOLDED_STEPS.has(flow.key);
-            return (
+            const dayWork = day && !folded && DAY_WORK.has(flow.key) ? day : null;
+            const cell = (
               <Cell
                 key={flow.key}
                 label={card.label}
@@ -555,7 +625,7 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
                 tone={STEP_TONE[flow.key]}
                 // El trabajo ocupa la fila entera en el teléfono; los dos plegados van de a dos. Una línea más
                 // marcada separa el trabajo de lo que solo se mira.
-                className={folded ? (flow.key === "con_courier" ? "sm:shadow-[inset_1px_0_0_var(--color-line-strong)]" : undefined) : "col-span-2 sm:col-span-1"}
+                className={folded ? (flow.key === "con_courier" ? "sm:shadow-[inset_1px_0_0_var(--color-line-strong)]" : undefined) : dayWork ? "flex-1" : "col-span-2 sm:col-span-1"}
                 // El plegado lleva un punto de su matiz (la leyenda de la barra); el trabajo, su número.
                 lead={folded ? <span aria-hidden className={cn("size-2 shrink-0 rounded-full", STEP_TONE[flow.key].dot)} /> : <StepNumber n={i + 1} active={isActive} tone={STEP_TONE[flow.key]} />}
                 badge={start === flow.key && !isActive ? <Badge tone="brand" className="shrink-0">Empieza aquí</Badge> : null}
@@ -570,6 +640,21 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
                   stuckIn(flow.key),
                 )}
               />
+            );
+            if (!dayWork) return cell;
+            // La celda y sus dos mini bloques van juntos en la columna del paso (no botones dentro de un botón).
+            return (
+              <div key={flow.key} className="col-span-2 flex min-w-0 flex-col bg-white sm:col-span-1">
+                {cell}
+                <DayWork
+                  step={flow.key}
+                  label={card.label}
+                  counts={dayWork.counts[flow.key]}
+                  active={dayWork.active?.step === flow.key ? dayWork.active.which : null}
+                  onPick={(which) => dayWork.onPick(flow.key, which)}
+                  tone={STEP_TONE[flow.key]}
+                />
+              </div>
             );
           })}
         </Strip>

@@ -97,6 +97,8 @@ export async function agendarReproLima(input: {
   courier?: string | null;
   /** Un `crypto.randomUUID()` por pedido (el acuerdo registra una llamada). */
   operationId: string;
+  /** El paso del tablero en que estaba el pedido (0373, `reproStepHint`). */
+  fromStep?: string | null;
 }): Promise<AgendarResult> {
   const result = await agendar(input);
   // Una lectura por acción (25-11-2026): lo guardado vuelve con la pantalla en
@@ -120,7 +122,7 @@ async function agendar(input: Parameters<typeof agendarReproLima>[0]): Promise<A
     if (f.cancelled) return { error: "La venta está anulada en la tienda: no se agenda." };
     const open = f.open && f.open.episode_key === f.episode.key ? f.open : null;
     if (open?.agreed_on && open.agreement_call_id) {
-      const result = await moveReproAgreement({ orderId: input.orderId, day, channel: input.channel ?? "llamada", operationId: input.operationId });
+      const result = await moveReproAgreement({ orderId: input.orderId, day, channel: input.channel ?? "llamada", operationId: input.operationId, fromStep: input.fromStep });
       return {
         ...(result.error ? { error: result.error } : {}),
         ...(result.notice ? { notice: result.notice } : {}),
@@ -146,7 +148,7 @@ async function agendar(input: Parameters<typeof agendarReproLima>[0]): Promise<A
       return { ...(await gfGuideForDispatch(admin, input.orderId, day, scope.userId)), path: "envio" };
     }
     if (f.inStage && courier) {
-      const result = await programReproWithoutCall({ orderId: input.orderId, day, courier, operationId: input.operationId });
+      const result = await programReproWithoutCall({ orderId: input.orderId, day, courier, operationId: input.operationId, fromStep: input.fromStep });
       return {
         ...(result.error ? { error: result.error } : {}),
         ...(result.notice ? { notice: result.notice } : {}),
