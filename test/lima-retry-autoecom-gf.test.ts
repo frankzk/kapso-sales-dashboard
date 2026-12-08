@@ -90,7 +90,7 @@ describe("la cadena: AUTOECOM que abrió la cadena sigue por GF Courier", () => 
     expect(refused).toMatchObject({ state: "siguiente", next: "autoecom" });
   });
 
-  it("el paso en el panel reemplaza a «AUTOECOM → ALIDRIVER (cadena de dos)»; siguen siendo quince variantes", () => {
+  it("el paso en el panel reemplaza a «AUTOECOM → ALIDRIVER (cadena de dos)»; hay dieciséis variantes", () => {
     expect(RETRY_STEPS.map((step) => step.key)).toEqual(["alexis_autoecom", "urpi_autoecom", "gfcourier_autoecom", "autoecom_alidriver_3", "autoecom_gfcourier"]);
     expect(RETRY_STEPS.at(-1)!.label).toBe("AUTOECOM → GF Courier (cadena de dos)");
     expect(retryVariantIsGf("autoecom_gfcourier:otro")).toBe(true);

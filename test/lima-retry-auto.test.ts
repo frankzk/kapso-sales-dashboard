@@ -136,8 +136,8 @@ const next = (carrier: string, nextHop: "autoecom" | "alidriver" | "gf_courier",
 });
 
 describe("la variante es el paso de la cadena por el motivo del intento que falló", () => {
-  it("las quince, en el orden del panel (GF Courier → AUTOECOM desde el 08-12-2026)", () => {
-    expect(RETRY_VARIANTS).toHaveLength(15);
+  it("las dieciséis, en el orden del panel (GF Courier → AUTOECOM y «Se cayó el pedido» desde el 08-12-2026)", () => {
+    expect(RETRY_VARIANTS).toHaveLength(16);
     expect(retryVariantOf(next("gf_courier", "autoecom", 3, "otro"))).toBe("gfcourier_autoecom:otro");
     expect(retryVariantOf(next("alexis", "autoecom"))).toBe("alexis_autoecom:no_contesta");
     expect(retryVariantOf(next("urpi", "autoecom", 3, "no_estaba"))).toBe("urpi_autoecom:no_estaba");
