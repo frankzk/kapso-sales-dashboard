@@ -52,6 +52,7 @@ import { createGfGuideFor, previewGfGuideFor } from "@/lib/gf-courier-guide";
 import { CHAIN_EVENT_KINDS, CHAIN_NEXT_LABEL, chainChipText, type LimaRetryChain } from "@/lib/lima-retry-chain";
 import {
   retryCoordinateNote,
+  retryGpsSource,
   autoRetryMotive,
   retryLocationMissing,
   retryVariantOf,
@@ -97,7 +98,7 @@ export interface RetryApproveInput {
    * Chatby (§6.1). La pasada la usa desde el 05-11-2026; «Aprobar», desde el
    * 08-11-2026 (owner: «mismo candado»).
    */
-  coordinate?: { value: string; source: "google" | "chatby" | "kapso" } | null;
+  coordinate?: { value: string; source: "google" | "chatby" | "kapso" | "agente" } | null;
 }
 
 /**
@@ -228,7 +229,7 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
   // La coordenada que no es la del pedido: la que la clienta mandó por WhatsApp
   // o la de Google, ya con su candado. Sin ella, la cotización usa la del
   // pedido, como siempre.
-  const external = input.coordinate && ["google", "chatby", "kapso"].includes(input.coordinate.source) ? input.coordinate : null;
+  const external = input.coordinate && ["google", "chatby", "kapso", "agente"].includes(input.coordinate.source) ? input.coordinate : null;
   const google = external?.value ?? null;
   const previewInput = google ? { modality: "cod" as const, coordinate: google } : { modality: "cod" as const };
   const preview = scope ? await previewAliclikGuideFor(ctx, previewInput, scope) : await previewAliclikGuideFor(ctx, previewInput);
@@ -295,10 +296,10 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
       detail: `${courier.transportName ?? transport} S/ ${courier.deliveryCost} · cobrar S/ ${(preview.collectTotal ?? 0).toFixed(2)}${external ? ` · ${retryCoordinateNote(external.source)}` : ""}`,
     };
   }
-  // La coordenada queda rotulada en el hecho (`payload.gps`, lib/guide-gps.ts): Google, o la de WhatsApp
-  // (Chatby o Kapso; hasta el 08-12-2026 la de Chatby también decía «Google»).
+  // La coordenada queda rotulada en el hecho (`payload.gps`, lib/guide-gps.ts): Google, la del agente de IA
+  // (08-12-2026) o la de WhatsApp (Chatby o Kapso; hasta el 08-12-2026 la de Chatby también decía «Google»).
   const result = google
-    ? await createAliclikGuideFor(ctx, createInput, system ? scope : undefined, system ? origin : undefined, { source: external?.source === "google" ? "google" : "whatsapp" })
+    ? await createAliclikGuideFor(ctx, createInput, system ? scope : undefined, system ? origin : undefined, { source: retryGpsSource(external!.source) })
     : system
       ? await createAliclikGuideFor(ctx, createInput, scope, origin)
       : await createAliclikGuideFor(ctx, createInput);

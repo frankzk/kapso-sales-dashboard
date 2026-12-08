@@ -37,6 +37,7 @@ import { env } from "@/lib/env";
 import { GEOCODE_KEY_MISSING, geocodeLimaGate, type GeocodeLimaRunSummary } from "@/lib/geocode-google";
 import { latestGeocodeLimaRun, runGeocodeLimaMeasure } from "@/lib/geocode-google-server";
 import { runGrokGoogleLimaMeasure } from "@/lib/grok-google-measure-server";
+import { agentAskMissingKeys } from "@/lib/grok-location-request-server";
 import type { GrokGoogleSummary } from "@/lib/grok-google-measure";
 import { loadPrepaySettings, runPrepayAutoRule } from "@/lib/prepay-list-server";
 import { PREPAY_LIST_PATH, PREPAY_MODE_LABEL, isPrepayMode, type PrepaySimulationSummary } from "@/lib/prepay-list";
@@ -79,6 +80,8 @@ import {
   PAGO_ONLINE_RUN_EVENT,
   PAGO_ONLINE_TEST_EVENT,
   RETRY_CAP_EVENT,
+  RETRY_AGENT_ASK_EVENT,
+  RETRY_AGENT_LOCATION_EVENT,
   RETRY_CHATBY_ASK_EVENT,
   RETRY_GEOCODE_EVENT,
   detailPaths,
@@ -271,6 +274,81 @@ export async function setRetryChatbyAsk(orgId: string, mode: string): Promise<Au
   });
   revalidatePath(PANEL_PATH);
   return { notice: warn ?? `Pedir la ubicación por WhatsApp en los reintentos: ${APPROX_MODE_LABEL[mode]}.` };
+}
+
+/**
+ * «Usar la ubicación del agente» de los reintentos de Lima (0377, owner
+ * 08-12-2026: «puede ser con precisión de hasta 300m?»): Apagado / Simulación
+ * / Activo, por organización. En Activo, la pasada y «Aprobar» cotizan con el
+ * domicilio que localizó el agente a 300 m o menos; en Simulación solo lo dicen.
+ */
+export async function setRetryAgentLocation(orgId: string, mode: string): Promise<AutomationActionResult> {
+  if (!isApproxMode(mode)) return { error: "Esa posición no existe." };
+  const g = await gate(orgId);
+  if ("error" in g) return { error: g.error };
+  const { data: current, error: readError } = await g.admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle();
+  if (readError) return { error: "No se pudo leer la posición actual. Intenta de nuevo." };
+  const row = current as { agent_location_mode?: string } | null;
+  if (row && !("agent_location_mode" in row)) return { error: AGENT_LOCATION_MIGRATION_MISSING };
+  const previous = isApproxMode(row?.agent_location_mode) ? row!.agent_location_mode : "apagado";
+  if (previous === mode) return { notice: "Ya estaba así." };
+  const { error } = await g.admin
+    .from("lima_retry_auto_settings")
+    .upsert({ org_id: orgId, agent_location_mode: mode, updated_by: g.actor, updated_at: new Date().toISOString() }, { onConflict: "org_id" });
+  if (error) {
+    if (/agent_location_mode/.test(error.message ?? "")) return { error: AGENT_LOCATION_MIGRATION_MISSING };
+    return { error: "No se pudo guardar. Intenta de nuevo." };
+  }
+  const warn = await recordSwitch(g.admin, {
+    org_id: orgId,
+    store_id: null,
+    automation: RETRY_AGENT_LOCATION_EVENT,
+    previous,
+    next: mode,
+    actor: g.actor,
+  });
+  revalidatePath(PANEL_PATH);
+  return { notice: warn ?? `Usar la ubicación del agente en los reintentos: ${APPROX_MODE_LABEL[mode]}.` };
+}
+
+const AGENT_LOCATION_MIGRATION_MISSING = "Falta la migración 0377 en la base de datos.";
+
+/**
+ * «Pedirle la ubicación a Grok» (0377, owner 08-12-2026: «ambos puede
+ * ser?»): encendido, Kapta le manda a Grok por la API de xAI los pedidos que
+ * quedan «Sin ubicación». Encender pide las dos claves en el entorno.
+ */
+export async function setRetryAgentAsk(orgId: string, on: boolean): Promise<AutomationActionResult> {
+  if (typeof on !== "boolean") return { error: "Esa posición no existe." };
+  const g = await gate(orgId);
+  if ("error" in g) return { error: g.error };
+  const { data: current, error: readError } = await g.admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle();
+  if (readError) return { error: "No se pudo leer el estado actual. Intenta de nuevo." };
+  const row = current as { agent_ask_enabled?: boolean } | null;
+  if (row && !("agent_ask_enabled" in row)) return { error: AGENT_LOCATION_MIGRATION_MISSING };
+  const previous = row?.agent_ask_enabled === true;
+  if (previous === on) return { notice: "Ya estaba así." };
+  if (on) {
+    const missing = agentAskMissingKeys();
+    if (missing.length) return { error: `Faltan ${missing.join(" y ")} en Vercel: no se puede encender.` };
+  }
+  const { error } = await g.admin
+    .from("lima_retry_auto_settings")
+    .upsert({ org_id: orgId, agent_ask_enabled: on, updated_by: g.actor, updated_at: new Date().toISOString() }, { onConflict: "org_id" });
+  if (error) {
+    if (/agent_ask_enabled/.test(error.message ?? "")) return { error: AGENT_LOCATION_MIGRATION_MISSING };
+    return { error: "No se pudo guardar. Intenta de nuevo." };
+  }
+  const warn = await recordSwitch(g.admin, {
+    org_id: orgId,
+    store_id: null,
+    automation: RETRY_AGENT_ASK_EVENT,
+    previous: switchValue(previous),
+    next: switchValue(on),
+    actor: g.actor,
+  });
+  revalidatePath(PANEL_PATH);
+  return { notice: warn ?? `Pedirle la ubicación a Grok: ${on ? "encendido" : "apagado"}.` };
 }
 
 export interface LimaGeocodeMeasureResult extends AutomationActionResult {

@@ -18,7 +18,7 @@ import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { approveLimaRetry, RETRY_TRANSPORT_LABEL } from "@/lib/lima-retry-approve";
 import { retryApproveNoLocation } from "@/lib/lima-retry-auto";
-import { locateRetryOrder, retryGeocodeKeyForStore, retryKapsoReader, type RetryCoordinate } from "@/lib/lima-retry-location";
+import { locateRetryOrder, retryAgentReadForStore, retryGeocodeKeyForStore, retryKapsoReader, type RetryCoordinate } from "@/lib/lima-retry-location";
 import { env } from "@/lib/env";
 import { loadReproFacts, retryChainOf } from "@/lib/repro-lima-access";
 import { CHAIN_EVENT_KINDS, chainNextIsAliclik, type ChainNext } from "@/lib/lima-retry-chain";
@@ -89,7 +89,8 @@ async function readChain(orderId: string) {
  * su dirección en Google, solo el edificio, si el interruptor de
  * Automatizaciones está encendido y la medición de Lima cumple B («mismo
  * candado»), como la pasada (`locateRetryOrder`). Si no, dice por qué y no
- * cotiza.
+ * cotiza. Con «Usar la ubicación del agente» en Activo (0377), antes de Google
+ * el domicilio que localizó el agente de IA a 300 m o menos.
  *
  * AUTOECOM → GF Courier (08-12-2026): si AUTOECOM abrió la cadena, crea la guía
  * de GF Courier por el camino del botón de la Mesa de ruta (`createGfGuideFor`),
@@ -124,6 +125,8 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
       chatby: chatbyApiKey ? { apiKey: chatbyApiKey } : null,
       // La que mandó por WhatsApp en Kapso (08-12-2026), como la pasada.
       kapso: retryKapsoReader(admin),
+      // Y el domicilio que localizó el agente a 300 m o menos, con su interruptor en Activo (0377).
+      agent: await retryAgentReadForStore(admin, row.store_id),
     });
     if ("miss" in where.located) return { error: retryApproveNoLocation(where.located.miss) };
     coordinate = where.located.coordinate;

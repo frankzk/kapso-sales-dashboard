@@ -198,6 +198,7 @@ describe("«Aprobar» de Repro Lima", () => {
     expect([...order].sort((x, y) => x - y)).toEqual(order);
     // La pasada usa la misma función.
     const server = readFileSync(resolve(process.cwd(), "lib/lima-retry-auto-server.ts"), "utf8");
-    expect(server).toContain("await locateRetryOrder(admin, c.row, geocodeKey, { quotaHit: report.geocode.quotaHit, chatby: chatbyRead, kapso: kapsoRead })");
+    expect(server).toContain("await locateRetryOrder(admin, c.row, geocodeKey, {");
+    expect(server).toContain("quotaHit: report.geocode.quotaHit, chatby: chatbyRead, kapso: kapsoRead, agent: agentReadByOrg.get(orgId) ?? null,");
   });
 });

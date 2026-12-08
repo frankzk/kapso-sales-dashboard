@@ -43,6 +43,13 @@ import "server-only";
 // pedido (`geocodeOrderAddress`, caché `order_geocodes`) y cotiza y crea con
 // ese punto, como la guía de Chatby. Si Google contesta que se acabó el cupo,
 // no se le pregunta más en esta pasada: lo que falta queda `sin_ubicacion`.
+//
+// EL AGENTE DE IA (08-12-2026, 0377; MOM §9.5 y §42.13). Con «Usar la
+// ubicación del agente» en Activo, antes de Google se cotiza con el domicilio
+// que localizó el agente a 300 m o menos (en Simulación solo se dice). Y un
+// pedido que queda `sin_ubicacion` entra en la cola del agente
+// (`agent_location_requests`), una vez cada 3 días: Kapta se la pide a Grok
+// por la API si está encendido y la rutina de Grok la lee del conector.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
@@ -58,7 +65,18 @@ import { loadReproFacts, retryChainOf, type ReproFacts } from "@/lib/repro-lima-
 import { CHAIN_EVENT_KINDS, chainNextIsAliclik } from "@/lib/lima-retry-chain";
 import { askRetryLocation } from "@/lib/lima-retry-chatby-ask-server";
 import { retryAskModeFrom, type RetryAskMode } from "@/lib/lima-retry-chatby-ask";
-import { locateRetryOrder, retryGeocodeKey, retryKapsoReader, type RetryCoordinate, type RetryKapsoRead, type RetryLocated } from "@/lib/lima-retry-location";
+import {
+  locateRetryOrder,
+  retryAgentModeFrom,
+  retryGeocodeKey,
+  retryKapsoReader,
+  type RetryAgentRead,
+  type RetryCoordinate,
+  type RetryKapsoRead,
+  type RetryLocated,
+} from "@/lib/lima-retry-location";
+import { requestAgentLocation } from "@/lib/agent-location-requests-server";
+import type { AgentLocationSuggestion } from "@/lib/agent-location";
 import { unsavedAliclikIntent, type CreationIntent } from "@/lib/aliclik-intent-release";
 import type { ReproOrderRow } from "@/lib/repro-lima-program";
 import { claimView } from "@/lib/repro-lima";
@@ -74,6 +92,8 @@ import {
   retryModes,
   retryHeldDetail,
   retryNoLocationDetail,
+  retryAgentRequestDetail,
+  retryAgentWouldDetail,
   retryKaptaBlockReason,
   retryNightPassOpen,
   retryPassOpen,
@@ -166,6 +186,11 @@ export interface LimaRetryAutoReport {
   geocode: { lookups: number; quotaHit: boolean };
   /** «Pedir la ubicación por WhatsApp» (0324): mensajes que salieron y los que se habrían mandado. */
   chatbyAsk: { sent: number; simulated: number };
+  /**
+   * El agente de IA (0377): pedidos puestos en su cola, cotizados con su
+   * domicilio localizado (Activo) y los que lo habrían usado (Simulación).
+   */
+  agentLocation: { requested: number; used: number; simulated: number };
   error: string | null;
 }
 
@@ -634,7 +659,15 @@ async function geocodeKeyFor(admin: SupabaseClient, orgId: string, errors: strin
  */
 export async function runLimaRetryAuto(
   admin: SupabaseClient,
-  opts: { now?: Date; orgId?: string; preview?: boolean; noGeocode?: boolean; kapso?: RetryKapsoRead | null } = {},
+  opts: {
+    now?: Date;
+    orgId?: string;
+    preview?: boolean;
+    noGeocode?: boolean;
+    kapso?: RetryKapsoRead | null;
+    /** La propuesta del agente de un pedido (pruebas); por omisión se lee de `agent_actions`. */
+    agentLoad?: RetryAgentRead["load"];
+  } = {},
 ): Promise<LimaRetryAutoReport> {
   const started = Date.now();
   const now = opts.now ?? new Date();
@@ -646,7 +679,8 @@ export async function runLimaRetryAuto(
   const today = limaTodayKey(now);
   const limaHour = Number(limaTimeHHMM(now).slice(0, 2));
   const report: LimaRetryAutoReport = {
-    today, limaHour, skipped: null, orgs: [], stopped: null, geocode: { lookups: 0, quotaHit: false }, chatbyAsk: { sent: 0, simulated: 0 }, error: null,
+    today, limaHour, skipped: null, orgs: [], stopped: null, geocode: { lookups: 0, quotaHit: false }, chatbyAsk: { sent: 0, simulated: 0 },
+    agentLocation: { requested: 0, used: 0, simulated: 0 }, error: null,
   };
   const errors: string[] = [];
 
@@ -691,11 +725,21 @@ export async function runLimaRetryAuto(
     report.error = `No se pudo leer el tope diario: ${settingsError.message}`;
     return report;
   }
-  const settings = (settingsRows ?? []) as { org_id: string; daily_cap: number; geocode_enabled?: boolean; chatby_ask_mode?: string }[];
+  const settings = (settingsRows ?? []) as {
+    org_id: string; daily_cap: number; geocode_enabled?: boolean; chatby_ask_mode?: string;
+    agent_location_mode?: string; agent_ask_enabled?: boolean;
+  }[];
   const capByOrg = new Map(settings.map((s) => [s.org_id, clampCap(s.daily_cap)]));
   const geocodeOnByOrg = new Map(settings.map((s) => [s.org_id, s.geocode_enabled === true]));
   // `*`: sin la 0324, `chatby_ask_mode` no viene y es Apagado.
   const askModeByOrg = new Map<string, RetryAskMode>(settings.map((s) => [s.org_id, retryAskModeFrom(s.chatby_ask_mode)]));
+  // `*`: sin la 0377 no vienen y el agente queda apagado.
+  const agentReadByOrg = new Map<string, RetryAgentRead | null>(settings.map((s) => {
+    const mode = retryAgentModeFrom(s.agent_location_mode);
+    return [s.org_id, mode ? { mode, ...(opts.agentLoad ? { load: opts.agentLoad } : {}) } : null];
+  }));
+  // La cola del agente se llena si algo la usa: su ubicación (Simulación o Activo) o pedírsela a Grok.
+  const agentQueueByOrg = new Map(settings.map((s) => [s.org_id, retryAgentModeFrom(s.agent_location_mode) !== null || s.agent_ask_enabled === true]));
 
   const activeOn = (gf: boolean) => orgModes.some(({ modes }) =>
     (Object.entries(modes) as [RetryVariant, RetryMode][]).some(([variant, mode]) => mode === "activo" && retryVariantIsGf(variant) === gf));
@@ -751,7 +795,9 @@ export async function runLimaRetryAuto(
   const chatbyRead = chatbyApiKey ? { apiKey: chatbyApiKey } : null;
   // Y la que mandó en Kapso (08-12-2026), con la clave de cada tienda. Como Chatby, no en el `?dry=1`.
   const kapsoRead = opts.noGeocode ? null : opts.kapso ?? retryKapsoReader(admin);
-  const locate = async (c: Candidate, geocodeKey: string | null): Promise<RetryLocated> => {
+  // En Simulación del agente: el domicilio con que se habría cotizado, por pedido.
+  const agentWould = new Map<string, AgentLocationSuggestion>();
+  const locate = async (c: Candidate, geocodeKey: string | null, orgId: string): Promise<RetryLocated> => {
     // GF Courier no exige la coordenada (08-12-2026): se crea con la del pedido, o sin ella.
     if (!chainNextIsAliclik(c.chain.next)) return { coordinate: null };
     const seen = located.get(c.row.order_id);
@@ -760,7 +806,12 @@ export async function runLimaRetryAuto(
     // que mandó por WhatsApp o el edificio en Google con el candado; el cupo se
     // corta para toda la pasada. El tope de tiempo de arriba también corta las
     // lecturas de Chatby (5 s como mucho cada una).
-    const where = await locateRetryOrder(admin, c.row, geocodeKey, { quotaHit: report.geocode.quotaHit, chatby: chatbyRead, kapso: kapsoRead });
+    const where = await locateRetryOrder(admin, c.row, geocodeKey, {
+      quotaHit: report.geocode.quotaHit, chatby: chatbyRead, kapso: kapsoRead, agent: agentReadByOrg.get(orgId) ?? null,
+    });
+    if (where.agentWould) agentWould.set(c.row.order_id, where.agentWould);
+    if (!("miss" in where.located) && where.located.coordinate?.source === "agente") report.agentLocation.used += 1;
+    if (where.agentWould) report.agentLocation.simulated += 1;
     if (where.lookedUp) report.geocode.lookups += 1;
     if (where.quotaHit) report.geocode.quotaHit = true;
     // Un error o el cupo se vuelven a probar en la pasada siguiente, no en esta.
@@ -792,6 +843,32 @@ export async function runLimaRetryAuto(
     return result.detail;
   };
   const withAsk = (detail: string, ask: string | null) => (ask ? `${detail} ${ask}` : detail);
+
+  // La cola del agente de IA (0377): el pedido que queda «Sin ubicación» se le
+  // pide al agente, una vez cada 3 días. No con un error de la ubicación ni en
+  // el `?dry=1`; en la vista previa solo dice que se le pediría.
+  const requestAgent = async (c: Candidate, orgId: string, miss: RetryGeocodeMiss): Promise<string | null> => {
+    if (!agentQueueByOrg.get(orgId) || miss === "error" || opts.noGeocode) return null;
+    if (preview) return retryAgentRequestDetail("pediria");
+    const outcome = await requestAgentLocation(admin, {
+      orgId, storeId: c.row.store_id, orderId: c.row.order_id, orderName: c.row.order_name, today,
+    });
+    if (typeof outcome === "object") {
+      errors.push(`No se pudo pedir la ubicación de ${c.row.order_name ?? c.row.order_id} al agente: ${outcome.error}`);
+      return null;
+    }
+    if (outcome === "pedida") report.agentLocation.requested += 1;
+    return retryAgentRequestDetail(outcome);
+  };
+  /** El detalle de un `sin_ubicacion`: por qué, y lo que se le pidió a la clienta o al agente. */
+  const noLocation = async (c: Candidate, orgId: string, miss: RetryGeocodeMiss): Promise<string> =>
+    withAsk(withAsk(retryNoLocationDetail(miss), await askFor(c, orgId, miss)), await requestAgent(c, orgId, miss));
+  /** Lo que el log añade en Simulación del agente: con qué domicilio se habría cotizado. */
+  const withAgent = (detail: string | null, orderId: string): string | null => {
+    const would = agentWould.get(orderId);
+    if (!would) return detail;
+    return detail ? `${detail} ${retryAgentWouldDetail(would.precisionM)}` : retryAgentWouldDetail(would.precisionM);
+  };
 
   outer: for (const { orgId, modes } of orgModes) {
     const dailyCap = capByOrg.get(orgId) ?? RETRY_DAILY_CAP_DEFAULT;
@@ -831,15 +908,15 @@ export async function runLimaRetryAuto(
             item.detail = "Caso tomado en Repro Lima.";
             continue;
           }
-          const where = await locate(c, geocodeKey);
+          const where = await locate(c, geocodeKey, orgId);
           if ("miss" in where) {
             item.outcome = "sin_ubicacion";
-            item.detail = withAsk(retryNoLocationDetail(where.miss), await askFor(c, orgId, where.miss));
+            item.detail = withAgent(await noLocation(c, orgId, where.miss), row.order_id);
             continue;
           }
           const result = await runCore(c, true, where.coordinate);
           item.outcome = result.outcome;
-          item.detail = retryResultDetail(result);
+          item.detail = withAgent(retryResultDetail(result), row.order_id);
           continue;
         }
 
@@ -858,14 +935,14 @@ export async function runLimaRetryAuto(
           } else if (c.claimed) {
             item.detail = "Caso tomado en Repro Lima.";
           } else {
-            const where = await locate(c, geocodeKey);
+            const where = await locate(c, geocodeKey, orgId);
             if ("miss" in where) {
               item.outcome = "sin_ubicacion";
-              item.detail = withAsk(retryNoLocationDetail(where.miss), await askFor(c, orgId, where.miss));
+              item.detail = withAgent(await noLocation(c, orgId, where.miss), row.order_id);
             } else {
               const result = await runCore(c, true, where.coordinate);
               item.outcome = result.outcome;
-              item.detail = retryResultDetail(result);
+              item.detail = withAgent(retryResultDetail(result), row.order_id);
             }
           }
           const { error } = await admin.from(LOG).upsert({
@@ -961,10 +1038,10 @@ export async function runLimaRetryAuto(
           fresh = recheck.candidate;
           // La ubicación, con la fila de ahora. Sin ella no se cotiza: queda
           // `sin_ubicacion` (se reintenta y no cuenta), sin aviso ni hecho.
-          const where = await locate(fresh, geocodeKey);
+          const where = await locate(fresh, geocodeKey, orgId);
           if ("miss" in where) {
             item.outcome = "sin_ubicacion";
-            item.detail = withAsk(retryNoLocationDetail(where.miss), await askFor(fresh, orgId, where.miss));
+            item.detail = withAgent(await noLocation(fresh, orgId, where.miss), row.order_id);
             await finish();
             continue;
           }
