@@ -65,7 +65,7 @@ function DayWork({ step, label, counts, active, onPick, tone }: {
   tone: (typeof STEP_TONE)[LimaStep];
 }) {
   const labels = dayWorkLabels(step);
-  const item = (which: LimaDayFilter) => {
+  const item = (which: Exclude<LimaDayFilter, "despues">) => {
     const value = counts[which];
     const on = active === which;
     const done = which === "faltan" && value === 0;
@@ -97,11 +97,28 @@ function DayWork({ step, label, counts, active, onPick, tone }: {
   return (
     <div role="group" aria-label={`Hoy en ${label}`} className="mt-auto border-t border-line">
       <div className="grid grid-cols-2">{item("faltan")}{item("atendidos")}</div>
-      <p
-        className={cn("border-t border-line/70 px-3 py-1 text-[11px] leading-4 tabular-nums", counts.resueltos > 0 ? "text-ok-fg" : "text-ink-500")}
-        title="Pedidos que se atendieron hoy desde este paso y ya salieron de él (por ejemplo, un no entregado reprogramado pasa a Programados)."
-      >
-        {counts.resueltos > 0 ? `+${fmt(counts.resueltos)} ${counts.resueltos === 1 ? "resuelto" : "resueltos"} hoy` : "0 resueltos hoy"}
+      {/* Lo que hoy no tiene tarea (owner, 08-12-2026: «no da 118»): con los dos de arriba suman la cifra del paso. */}
+      <p className="flex flex-wrap items-center gap-x-1.5 border-t border-line/70 px-3 py-1 text-[11px] leading-4 tabular-nums text-ink-500">
+        {counts.despues > 0 || active === "despues" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onPick("despues")}
+              aria-pressed={active === "despues"}
+              title={labels.despues.hint}
+              className={cn("rounded font-medium underline-offset-2 hover:underline", active === "despues" ? cn(tone.text, "underline") : "text-ink-700")}
+            >
+              {fmt(counts.despues)} {labels.despues.label}
+            </button>
+            <span aria-hidden>·</span>
+          </>
+        ) : null}
+        <span
+          className={counts.resueltos > 0 ? "text-ok-fg" : undefined}
+          title="Pedidos que se atendieron hoy desde este paso y ya salieron de él (por ejemplo, un no entregado reprogramado pasa a Programados)."
+        >
+          {counts.resueltos > 0 ? `+${fmt(counts.resueltos)} ${counts.resueltos === 1 ? "resuelto" : "resueltos"} hoy` : "0 resueltos hoy"}
+        </span>
       </p>
     </div>
   );

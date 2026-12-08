@@ -610,7 +610,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   const stepCard = key !== "todos" ? boardCard(key, today) : null;
   const listTitle = stuck
     ? stuck !== "todos" ? `Trabados · ${limaStuckRule(stuck).label}` : stepCard ? `Trabados · ${stepCard.label}` : "Trabados"
-    : dayFilter && detailStep ? `${card?.label} · ${dayWorkLabels(detailStep)[dayFilter].label}`
+    : dayFilter && detailStep ? `${card?.label} · ${dayWorkLabels(detailStep)[dayFilter].label.replace(/^./, (c) => c.toLocaleUpperCase("es-PE"))}`
     : detailLabel ? `${card?.label} · ${detailLabel}` : card?.label ?? "Todos los pendientes";
   const flowHelp = stuck
     ? stuck === "todos" ? "Lo del equipo que se quedó quieto más de lo que debería, lo que más lleva primero." : `${limaStuckRule(stuck).hint} Siguiente paso: ${limaStuckRule(stuck).action}`
@@ -624,6 +624,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
     : stuck ? "No hay pedidos trabados por este motivo con estos filtros."
       : dayFilter === "faltan" ? "No falta nada hoy en este paso: todo está atendido."
       : dayFilter === "atendidos" ? "Todavía no se atendió ningún pedido de este paso hoy."
+      : dayFilter === "despues" ? "Ningún pedido de este paso queda para otro día: todos tienen algo que hacer hoy."
       : detail ? "No hay pedidos con esta característica y los filtros actuales. Elige otra cifra o «Todos los del bloque»."
       : key === "todos" ? "No hay pedidos con estos filtros. Activa otros macroestados o quita la búsqueda." : card?.empty ?? "No hay pedidos con estos filtros.";
   const filtered = Boolean(stuck) || key !== "todos";

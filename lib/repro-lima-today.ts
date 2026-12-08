@@ -13,6 +13,11 @@
 //   hoy», los que salen hoy con guía.
 // - Debajo, «+N resueltos hoy»: los que se atendieron hoy desde ese paso y ya
 //   salieron de él (un no entregado reprogramado pasa a «Programados»).
+// - Y lo que hoy no tiene tarea (owner, 08-12-2026: «no me queda claro si algo
+//   ya lo llamé o es para otro día… en Nuevos dice 87, 0 y 0, no da 118»):
+//   «N para otro día» (en Nuevos, los que ya tienen día y guía; en «Llamar
+//   después», los de una hora que no llegó y no se llamaron hoy; en
+//   «Programados», los que salen otro día). Los tres suman la cifra del paso.
 
 import type { PendingCase } from "@/lib/repro-lima-pending";
 import { limaNewWithoutGuide, type LimaRowClass, type LimaStep } from "@/lib/repro-lima-blocks";
@@ -27,29 +32,36 @@ export const NO_ANSWER_RETRY_MS = 2 * 60 * 60_000;
 
 /** `faltan`: le toca hoy y nadie lo hizo. `atendidos`: se atendió hoy y espera su próximo paso. `despues`: hoy no le toca. */
 export type LimaDayWork = "faltan" | "atendidos" | "despues";
-export type LimaDayFilter = Exclude<LimaDayWork, "despues">;
+/** Los tres filtran la lista del paso (`hoy` en la URL). */
+export type LimaDayFilter = LimaDayWork;
 
 export function isLimaDayFilter(v: unknown): v is LimaDayFilter {
-  return v === "faltan" || v === "atendidos";
+  return v === "faltan" || v === "atendidos" || v === "despues";
 }
 
 /** Cómo se llaman los dos mini bloques de un paso. */
-export function dayWorkLabels(step: LimaStep): Record<LimaDayFilter, { label: string; hint: string }> {
+export function dayWorkLabels(step: LimaStep): Record<LimaDayWork, { label: string; hint: string }> {
   if (step === "programados") {
     return {
       faltan: { label: "Sin guía hoy", hint: "Salen hoy y todavía no tienen guía ni rótulo: lo que falta para que salgan. Tiene que quedar en 0." },
       atendidos: { label: "Con guía hoy", hint: "Salen hoy y ya tienen su guía o rótulo." },
+      despues: { label: "salen otro día", hint: "Programados para mañana o después: hoy no les toca nada." },
     };
   }
   if (step === "llamar_despues") {
     return {
       faltan: { label: "Faltan hoy", hint: "Ya llegó la hora que pidió la clienta y nadie la llamó. Tiene que quedar en 0." },
       atendidos: { label: "Atendidos hoy", hint: "Se llamaron hoy y esperan la próxima hora acordada." },
+      despues: { label: "para más tarde", hint: "Su hora todavía no llega y hoy no se les llamó: entran a «Faltan hoy» cuando llegue." },
     };
   }
   return {
     faltan: { label: "Faltan hoy", hint: "Les toca hoy y nadie los atendió todavía. Un «No contesta» vuelve aquí a las 2 horas. Tiene que quedar en 0." },
     atendidos: { label: "Atendidos hoy", hint: "Se atendieron hoy y esperan su próximo paso (un «No contesta» vuelve a «Faltan hoy» a las 2 horas)." },
+    despues: {
+      label: "para otro día",
+      hint: step === "nuevos" ? "Ya tienen día y guía (o salen después de mañana): hoy no les toca nada." : "Hoy no les toca nada.",
+    },
   };
 }
 
@@ -89,6 +101,8 @@ export interface LimaTodayMove {
 export interface LimaDayCounts {
   faltan: number;
   atendidos: number;
+  /** Hoy no les toca nada: con los otros dos suman la cifra del paso. */
+  despues: number;
   /** Atendidos hoy desde este paso que ya no están en él. */
   resueltos: number;
 }
@@ -108,12 +122,12 @@ export function limaDayCounts(input: {
   /** La tienda elegida: los resueltos de otra no cuentan. */
   storeId?: string | null;
 }): Record<LimaStep, LimaDayCounts> {
-  const out = Object.fromEntries(DAY_WORK_STEPS.map((s) => [s, { faltan: 0, atendidos: 0, resueltos: 0 }])) as Record<LimaStep, LimaDayCounts>;
+  const out = Object.fromEntries(DAY_WORK_STEPS.map((s) => [s, { faltan: 0, atendidos: 0, despues: 0, resueltos: 0 }])) as Record<LimaStep, LimaDayCounts>;
   for (const row of input.rows) {
     const cls = input.classes.get(row.orderId);
     if (!cls) continue;
     const work = limaDayWork(cls, input.cases.get(row.orderId), input.now);
-    if (work === "faltan" || work === "atendidos") out[cls.step]![work] += 1;
+    if (work) out[cls.step]![work] += 1;
   }
   const seen = new Set<string>();
   for (const m of input.moves) {
