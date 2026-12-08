@@ -12,6 +12,7 @@ import { applyAgentLocation, approveAliclikRetry, dismissAliclikRetry } from "@/
 import { AGENT_LOCATION_CLASS_INLINE, agentLocationMapsUrl, type AgentLocationSuggestion } from "@/lib/agent-location";
 import { Badge, CHECKBOX, ChoiceChip, OpsButton, choiceChipClass, type BadgeTone } from "@/components/ops-ui";
 import { RETRY_HISTORY_TIER_LABEL, retryHistoryFraction, retryHistoryHint, retryHistoryTier, type RetryHistory, type RetryHistoryCount, type RetryHistoryTier } from "@/lib/lima-retry-history";
+import { CHAIN_NEXT_LABEL, chainChipText } from "@/lib/lima-retry-chain";
 import { OrderLink } from "@/components/order-link";
 import { CallButton, ClaimBadge, FailureLine, ReproRowChips, phoneLabel } from "@/components/repro-lima-panel";
 import { STUCK_OWNER_TONE } from "@/components/lima-stuck-tray";
@@ -219,7 +220,7 @@ function RetryChainNote({ orderId, chain, history, suggestion }: {
   /** La ubicación que propuso el agente de IA, solo si el pedido no tiene ninguna (06-12-2026). */
   suggestion?: AgentLocationSuggestion | null;
 }) {
-  const transport = chain.next === "autoecom" ? "AUTOECOM" : "ALIDRIVER";
+  const transport = CHAIN_NEXT_LABEL[chain.next];
   const router = useRouter();
   const [pending, start] = useTransition();
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -242,7 +243,7 @@ function RetryChainNote({ orderId, chain, history, suggestion }: {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-1">
-        <Badge tone="brand" wrap>{`Reintento Aliclik ${chain.attempt} de ${chain.of} · ${transport}`}</Badge>
+        <Badge tone="brand" wrap>{chainChipText(chain)}</Badge>
         {history && chain.variant && <RetryHistoryBadge count={history[chain.variant]} />}
       </div>
       <p className="text-xs text-ink-500">{chain.failedText}</p>
@@ -251,7 +252,8 @@ function RetryChainNote({ orderId, chain, history, suggestion }: {
           ? "Aliclik aún no cierra la guía que falló: se aprueba cuando la cierre."
           : !chain.ready ? "Falló hoy: el reintento se aprueba desde mañana." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
       </p>
-      {suggestion && (
+      {/* GF Courier no exige la coordenada (08-12-2026): la sugerencia solo sirve a Aliclik. */}
+      {suggestion && chain.next !== "gf_courier" && (
         // Aliclik exige la coordenada. El agente la investigó: una persona la mira en el mapa y la acepta.
         <div role="note" className="space-y-1.5 rounded-md bg-brand-50 px-2.5 py-2 ring-1 ring-inset ring-brand-100">
           <p className="text-xs leading-5 text-ink-700">

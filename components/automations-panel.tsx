@@ -28,6 +28,7 @@ import {
   RETRY_REASON_LABEL,
   RETRY_STEPS,
   RETRY_VARIANTS,
+  retryActivateConfirmText,
   retryVariantLabel,
   type RetryMode,
   type RetryOutcome,
@@ -434,7 +435,7 @@ function RetryGroup({ org, writable }: { org: AutomationsOrgView; writable: bool
   return (
     <SettingsGroup
       title="Reintentos Aliclik en Lima"
-      description="Los no entregados de Lima que vuelven a salir por Aliclik (AUTOECOM y luego ALIDRIVER). Cada paso de la cadena y cada motivo se enciende por separado."
+      description="Los no entregados de Lima que vuelven a salir: por Aliclik (AUTOECOM y luego ALIDRIVER) y, si AUTOECOM fue el primer intento, por GF Courier. Cada paso de la cadena y cada motivo se enciende por separado."
     >
       <SettingsSection
         id="retry-variantes"
@@ -611,9 +612,7 @@ function RetryMatrix({
     if (!canEdit || pendingVariant || modes[variant] === mode) return false;
     if (
       mode === "activo" &&
-      !window.confirm(
-        `¿Poner en Activo «${retryVariantLabel(variant)}»? Kapta creará guías de Aliclik de verdad, sin que nadie las apruebe, entre 8:00 a. m. y 2:00 p. m.`,
-      )
+      !window.confirm(retryActivateConfirmText(variant))
     ) {
       return false;
     }

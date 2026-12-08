@@ -749,4 +749,6 @@
 \ir migrations/0373_lima_repro_team.sql
 \echo 'Applying 0374_lima_retry_gf_courier_variant.sql'
 \ir migrations/0374_lima_retry_gf_courier_variant.sql
+\echo 'Applying 0375_lima_retry_autoecom_gf_variant.sql'
+\ir migrations/0375_lima_retry_autoecom_gf_variant.sql
 \echo 'Done.'

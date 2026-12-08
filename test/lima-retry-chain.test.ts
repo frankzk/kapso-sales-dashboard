@@ -92,11 +92,11 @@ describe("limaRetryChain", () => {
     expect(r).toMatchObject({ state: "siguiente", attempt: 3, of: 3, next: "alidriver", startedAt: "2026-10-31T17:00:00Z" });
   });
 
-  it("AUTOECOM como primer intento → 2 de 2 con ALIDRIVER (#KP143987)", () => {
-    expect(limaRetryChain([a("autoecom", "otro", "2026-10-29T13:58:09Z")], NOW)).toMatchObject({ attempt: 2, of: 2, next: "alidriver" });
+  it("AUTOECOM como primer intento → 2 de 2 con GF Courier (08-12-2026; era ALIDRIVER, #KP143987)", () => {
+    expect(limaRetryChain([a("autoecom", "otro", "2026-10-29T13:58:09Z")], NOW)).toMatchObject({ attempt: 2, of: 2, next: "gf_courier" });
     // Después de otro motorizado (no Alexis), AUTOECOM también abre su cadena de 2.
     expect(limaRetryChain([a("otro", "no_contesta", "2026-10-30T17:00:00Z"), a("autoecom", "no_contesta", "2026-11-01T14:00:00Z")], NOW))
-      .toMatchObject({ attempt: 2, of: 2, next: "alidriver" });
+      .toMatchObject({ attempt: 2, of: 2, next: "gf_courier" });
   });
 
   it("ALIDRIVER que falla agota la cadena: a Repro Lima", () => {
@@ -168,11 +168,15 @@ describe("la fila de Repro Lima", () => {
     expect(aliclikAttemptStillOpen({ carrier: "urpi", at }, guide("pendiente"))).toBe(false);
     expect(aliclikAttemptStillOpen(failed, null)).toBe(false);
 
-    const autoecom = { ...base, retryChain: limaRetryChain([a("autoecom", "no_contesta", at)], NOW) };
+    const autoecom = { ...base, retryChain: limaRetryChain([a("alexis", "no_contesta", "2026-10-31T17:00:00Z"), a("autoecom", "no_contesta", at)], NOW) };
     const open = retryChainOf({ ...autoecom, failedOutput: guide("pendiente") as never }, null, "2026-11-05");
-    expect(open).toMatchObject({ next: "alidriver", ready: false, aliclikOpen: true, variant: "autoecom_alidriver_2:no_contesta" });
+    expect(open).toMatchObject({ next: "alidriver", ready: false, aliclikOpen: true, variant: "autoecom_alidriver_3:no_contesta" });
     // Aliclik la cerró: ya se puede aprobar.
     expect(retryChainOf({ ...autoecom, failedOutput: guide("anulado") as never }, null, "2026-11-05")).toMatchObject({ ready: true, aliclikOpen: false });
+    // Si AUTOECOM abrió la cadena, sigue GF Courier: no es otra guía de Aliclik y no espera (08-12-2026).
+    const first = { ...base, retryChain: limaRetryChain([a("autoecom", "no_contesta", at)], NOW) };
+    expect(retryChainOf({ ...first, failedOutput: guide("pendiente") as never }, null, "2026-11-05"))
+      .toMatchObject({ next: "gf_courier", ready: true, aliclikOpen: false, variant: "autoecom_gfcourier:no_contesta" });
 
     const row = readFileSync(resolve(process.cwd(), "components/repro-lima-pending.tsx"), "utf8");
     expect(row).toContain("Aliclik aún no cierra la guía que falló: se aprueba cuando la cierre.");

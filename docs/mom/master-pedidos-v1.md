@@ -5822,7 +5822,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   - **Alexis** (de Grupo GF, solo sus rutas) **o Urpi → AUTOECOM → ALIDRIVER**.
   - **GF Courier → AUTOECOM → ALIDRIVER** (08-12-2026, abajo «GF Courier →
     AUTOECOM»).
-  - **AUTOECOM → ALIDRIVER**, también cuando AUTOECOM fue el primer intento.
+  - **AUTOECOM → GF Courier** cuando AUTOECOM fue el primer intento (08-12-2026,
+    abajo «AUTOECOM → GF Courier»; hasta entonces, AUTOECOM → ALIDRIVER).
   - Los demás motorizados de Grupo GF, Swayp, Axel y ALIDRIVER como primer
     intento no abren cadena.
 - **Entran** «no contesta», «no estaba» y «otro». **No entran** el rechazo en
@@ -5964,7 +5965,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   el **paso** de la cadena por el **motivo** del intento que falló
   (`lib/lima-retry-auto.ts`), quince en total desde el 08-12-2026 (eran doce):
   - Pasos: «Alexis (Grupo GF) → AUTOECOM», «Urpi → AUTOECOM», «GF Courier →
-    AUTOECOM», «AUTOECOM → ALIDRIVER (tercer intento)» y «AUTOECOM → ALIDRIVER
+    AUTOECOM», «AUTOECOM → ALIDRIVER (tercer intento)» y «AUTOECOM → GF Courier
+    (cadena de dos)», que el 08-12-2026 reemplazó a «AUTOECOM → ALIDRIVER
     (cadena de dos)».
   - Motivos: «no contesta», «no estaba» y «otro».
   - Cada una con tres posiciones: **Apagado** (la bandeja sigue para aprobar a
@@ -6309,6 +6311,52 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     ALIDRIVER es «AUTOECOM → ALIDRIVER (tercer intento)», con su propia
     posición en el panel.
   - Pruebas: `test/lima-retry-gf-courier.test.ts`.
+- **AUTOECOM → GF Courier (owner, 08-12-2026).** El owner, viendo el panel:
+  «Tampoco veo automatizacion autoecom - grupo gf. O chocaria con la de
+  alidriver?». Sí chocaba: un pedido tiene un solo siguiente paso, y después de
+  un AUTOECOM que abrió la cadena tocaba ALIDRIVER. A la propuesta —GF Courier
+  en lugar de ALIDRIVER, «otro» sin reintento automático y el tercer intento de
+  GF → AUTOECOM sin cambios— respondió «Si».
+  - **Por qué.** En Lima, ALIDRIVER entregó **8 de 102 guías** desde
+    noviembre: 4 de 82 después de un AUTOECOM cancelado (la mayoría anuladas en
+    menos de un día, sin visita) y 4 de 13 cerradas después de un «no
+    contestó». GF Courier como primer intento entregó el 60 % (pedidos que
+    salieron del 15 al 30-11). Como reintento casi no hay datos (AUTOECOM → GF:
+    1 de 3): por eso se enciende primero en Simulación.
+  - **La regla** (`limaRetryChain`): AUTOECOM que falla con un motivo de la
+    cadena, sin un Alexis, Urpi o GF Courier antes, sigue como «Reintento 2 de
+    2 · GF Courier» (`next: "gf_courier"`). Si esa guía de GF también falla
+    (incidencia, rechazo, devuelta), la cadena se agota y sigue Repro Lima. Un
+    GF Courier que falla cierra la cadena solo si el AUTOECOM anterior falló
+    con un motivo de la cadena en los 10 días antes; si no, abre la suya (GF
+    Courier → AUTOECOM → ALIDRIVER). Las otras cadenas no cambian.
+  - **La guía** sale por el mismo camino que el botón de la Mesa de ruta y la
+    guía GF automática (`createGfGuideFor`, §29.17), con sus compuertas. **No
+    pide la coordenada**: no pasa por WhatsApp ni por Google, y la ubicación
+    que propone el agente no aparece. **No espera** a que Aliclik cierre la guía
+    que falló (no es otra guía de Aliclik y la que falló ya no es una salida
+    activa) ni mira la salud de Aliclik. Su llave es
+    `GF_COURIER_WRITE_ENABLED`.
+  - **Simulación** (`previewGfGuideFor`): las mismas lecturas y compuertas de
+    Kapta y el mismo cuerpo a la validación de GF, sin crear. «Habría creado la
+    guía» dice el monto a cobrar y el distrito; un SKU que GF no tiene lo sube
+    Kapta al crear y no es un fallo. Una dirección que GF no cubre pasa a Repro
+    Lima, como Aliclik sin el transporte; una regla de Kapta, «Activo no la
+    crearía».
+  - **Cuándo:** como los demás pasos que vienen de AUTOECOM, desde el tercer
+    día y nunca en sábado, en las pasadas de la mañana. Cuenta para el mismo
+    tope del día.
+  - **«Aprobar» a mano** crea la guía de GF y pide el permiso
+    `gf_courier.create_guide`, como la Mesa de ruta.
+  - **Variantes:** las tres de «AUTOECOM → GF Courier (cadena de dos)», que
+    nacen apagadas. «Otro» (Aliclik lo reporta cancelado) se deja Apagado: la
+    clienta ya dijo que no. Las de «AUTOECOM → ALIDRIVER (cadena de dos)» ya no
+    existen; sus renglones (`autoecom_alidriver_2:*`) quedan en la base sin
+    leerse. Migración 0375.
+  - **El historial** de cada variante («Suele entregarse · 3 de 8») cuenta
+    también las guías de GF Courier; una con incidencia cuenta como no
+    entregada, porque GF no la cierra.
+  - Pruebas: `test/lima-retry-autoecom-gf.test.ts`.
 - **Cuándo sale el automático: desde el tercer día y nunca en sábado (owner,
   06-12-2026).** `retryAutoWait` (`lib/lima-retry-auto.ts`).
   - **La regla.** La pasada automática —Activo, Simulación y «Simular

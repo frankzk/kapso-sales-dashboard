@@ -48,7 +48,8 @@ import {
   type AliclikReadScope,
 } from "@/lib/aliclik-guide";
 import { isAlidriver, isAutoecom } from "@/lib/aliclik-lima";
-import { CHAIN_EVENT_KINDS, type LimaRetryChain } from "@/lib/lima-retry-chain";
+import { createGfGuideFor, previewGfGuideFor } from "@/lib/gf-courier-guide";
+import { CHAIN_EVENT_KINDS, CHAIN_NEXT_LABEL, chainChipText, type LimaRetryChain } from "@/lib/lima-retry-chain";
 import {
   retryCoordinateNote,
   autoRetryMotive,
@@ -60,8 +61,12 @@ import { limaTodayKey } from "@/lib/shipments";
 import type { ReproRow } from "@/lib/repro-lima-access";
 import type { OrderMasterRow } from "@/lib/types";
 
-export const RETRY_TRANSPORT_LABEL = { autoecom: "AUTOECOM", alidriver: "ALIDRIVER" } as const;
+/** El nombre del siguiente intento en el log y los mensajes: un transporte de Aliclik o GF Courier (08-12-2026). */
+export const RETRY_TRANSPORT_LABEL = CHAIN_NEXT_LABEL;
 export type RetryTransport = (typeof RETRY_TRANSPORT_LABEL)[keyof typeof RETRY_TRANSPORT_LABEL];
+
+/** El código con que GF responde una dirección que no cubre: como Aliclik sin el transporte, pasa a Repro Lima. */
+export const GF_NOT_COVERED_CODE = "DISTRICT_NOT_COVERED";
 
 /** La cadena tal como la ve la bandeja (`retryChainOf`). */
 export type RetryChainView = NonNullable<ReproRow["retryChain"]>;
@@ -158,6 +163,8 @@ export type RetryApproveResult =
       guide: string | null;
       /** La coordenada vino de Google (solo sistema): el log lo dice. */
       coordinateNote?: string | null;
+      /** GF Courier la dejó para otro día (pasó su corte, o es domingo): el log y el mensaje lo dicen. */
+      note?: string | null;
     };
 
 function isSystem(actor: RetryActor): actor is { system: true; variant: RetryVariant } {
@@ -199,6 +206,8 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
   const today = input.today ?? limaTodayKey();
   // El automático ya deja su variante en el hecho (`recordChainEvent`).
   const manualVariant = system ? null : retryVariantOf(input.raw);
+  // AUTOECOM → GF Courier (08-12-2026): otra creación, sin Aliclik ni coordenada.
+  if (chain.next === "gf_courier") return approveGfRetry(input, manualVariant);
 
   // La persona lee con su sesión (sin scope, como siempre); el sistema no
   // tiene sesión y lee acotado a la organización del pedido.
@@ -319,4 +328,71 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
     outcome: "creada", transport, guide: result.orderNumber ?? null,
     ...(external ? { coordinateNote: `Con la ${retryCoordinateNote(external.source)}.` } : {}),
   };
+}
+
+/** «Kapta no deja crear…»: los textos de la simulación, iguales a los de Aliclik. Pura. */
+function dryGfFailure(error: string, kaptaBlock: boolean, fromGf: boolean): string {
+  const why = error.trim().replace(/\.$/, "");
+  if (kaptaBlock) return `Activo no la crearía: ${why}, y lo pasaría a Repro Lima.`;
+  return fromGf ? `GF Courier la rechazaría: ${why}.` : `No se pudo comprobar: ${why} (Activo lo reintentaría).`;
+}
+
+/**
+ * AUTOECOM → GF Courier (owner, 08-12-2026; MOM §9.5): el segundo y último
+ * intento de una cadena que empezó en AUTOECOM. La guía sale por el mismo
+ * camino que el botón de la Mesa de ruta y la guía GF automática
+ * (`createGfGuideFor`), con sus compuertas: la tienda con GF, ninguna guía GF
+ * viva, ninguna salida activa de otro courier. GF no exige la coordenada: no
+ * pasa por Google ni por WhatsApp.
+ *
+ * `dry` (la simulación) lee y comprueba lo mismo que la creación
+ * (`previewGfGuideFor`) y le pregunta a GF si la aceptaría (validate), sin
+ * crear. Una dirección que GF no cubre pasa a Repro Lima, como Aliclik sin el
+ * transporte.
+ */
+async function approveGfRetry(input: RetryApproveInput, manualVariant: RetryVariant | null): Promise<RetryApproveResult> {
+  const { admin, row, chain, actor } = input;
+  const system = isSystem(actor);
+  const transport = RETRY_TRANSPORT_LABEL.gf_courier;
+  const userId = system ? null : actor.userId;
+
+  if (input.dry) {
+    const preview = await previewGfGuideFor(row.order_id, admin, { userId });
+    if (preview.ok) {
+      const parts = [
+        `GF Courier · cobrar S/ ${preview.amountToCollect.toFixed(2)}`,
+        preview.district,
+        preview.skuToUpload ? `Kapta subirá el SKU ${preview.skuToUpload} al catálogo de GF` : null,
+      ];
+      return { outcome: "simulada", transport, detail: parts.filter(Boolean).join(" · ") };
+    }
+    if (preview.code === GF_NOT_COVERED_CODE) return { outcome: "sin_transporte", transport };
+    const kaptaBlock = !!preview.kaptaBlock;
+    return { outcome: "fallo", stage: "compuertas", transport, kaptaBlock, error: dryGfFailure(preview.error, kaptaBlock, !!preview.code) };
+  }
+
+  const motive = system
+    ? autoRetryMotive(input.raw, chain.failedText)
+    : `${chainChipText(chain)} aprobado en Repro Lima. ${chain.failedText}.`;
+  const result = await createGfGuideFor(row.order_id, { userId, reason: motive }, admin);
+  if (!result.ok) {
+    if (result.code === GF_NOT_COVERED_CODE) {
+      await recordChainEvent(admin, row, actor, CHAIN_EVENT_KINDS.dismissed,
+        "GF Courier no cubre esta dirección: pasa a Repro Lima.",
+        { attempt: chain.attempt, of: chain.of, transport, why: "sin_transporte" });
+      return { outcome: "sin_transporte", transport };
+    }
+    // Un timeout no es un fallo: la intención queda pendiente y GF devuelve la
+    // misma guía con la misma clave (§29.17). Puede estar creada.
+    if (result.pending) return { outcome: "incierto", stage: "creacion", transport, error: result.error, locked: false, kaptaBlock: false };
+    const locked = result.error.includes("creación de guía GF en curso");
+    return { outcome: locked ? "en_curso" : "fallo", stage: "creacion", transport, error: result.error, locked, kaptaBlock: !locked && !!result.kaptaBlock };
+  }
+  await recordChainEvent(admin, row, actor, CHAIN_EVENT_KINDS.approved,
+    `${chainChipText(chain)} ${system ? "automático" : "aprobado"}: guía con GF Courier (${result.trackingId}).`,
+    {
+      attempt: chain.attempt, of: chain.of, transport, guide: result.trackingId, failed: chain.failedText,
+      ...(manualVariant ? { variant: manualVariant } : {}),
+    });
+  return { outcome: "creada", transport, guide: result.trackingId, ...(result.nextDayNote ? { note: result.nextDayNote } : {}) };
 }

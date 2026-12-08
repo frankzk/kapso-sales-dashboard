@@ -10,7 +10,13 @@
 // por Aliclik, hasta tres intentos:
 //
 //   Alexis (Grupo GF), Urpi o GF Courier → AUTOECOM → ALIDRIVER
-//   AUTOECOM → ALIDRIVER
+//   AUTOECOM → GF Courier
+//
+// AUTOECOM como primer intento sigue por GF Courier desde el 08-12-2026 (owner:
+// «Tampoco veo automatizacion autoecom - grupo gf. O chocaria con la de
+// alidriver?»; «Si» a la propuesta). Era AUTOECOM → ALIDRIVER: en Lima, ALIDRIVER
+// entregó 8 de 102 guías desde noviembre (4 de 82 después de un AUTOECOM
+// cancelado). Si la guía de GF Courier también falla, la cadena se agota.
 //
 // GF Courier entra el 08-12-2026 (owner): su incidencia («no contesta», «no
 // estaba», «otro» o «se cayó el pedido») cuenta como intento fallido aunque GF
@@ -136,14 +142,27 @@ export interface ChainAttempt {
   at: string;
 }
 
-export type ChainNext = "autoecom" | "alidriver";
+/** El courier del siguiente intento: un transporte de Aliclik, o GF Courier después de un AUTOECOM que abrió la cadena. */
+export type ChainNext = "autoecom" | "alidriver" | "gf_courier";
+
+/** «AUTOECOM», «ALIDRIVER», «GF Courier»: el nombre corto del siguiente intento. */
+export const CHAIN_NEXT_LABEL: Record<ChainNext, string> = {
+  autoecom: "AUTOECOM",
+  alidriver: "ALIDRIVER",
+  gf_courier: "GF Courier",
+};
+
+/** ¿El siguiente intento es otra guía de Aliclik? GF Courier no lo es. */
+export function chainNextIsAliclik(next: ChainNext): boolean {
+  return next === "autoecom" || next === "alidriver";
+}
 
 export type LimaRetryChain =
   | {
       state: "siguiente";
       /** El intento que toca: 2 o 3. */
       attempt: number;
-      /** De cuántos es la cadena: 3 si empezó con Alexis o Urpi, 2 si con AUTOECOM. */
+      /** De cuántos es la cadena: 3 si empezó con Alexis, Urpi o GF Courier; 2 si con AUTOECOM. */
       of: number;
       next: ChainNext;
       failed: ChainAttempt;
@@ -230,9 +249,11 @@ export function aliclikCarrier(transportName: string | null | undefined): ChainC
 const DAY_MS = 86_400_000;
 
 /**
- * ¿Qué toca con este pedido? Se mira el último intento que falló y, si fue
- * AUTOECOM, el anterior: así se sabe si la cadena es de 3 (Alexis o Urpi →
- * AUTOECOM → ALIDRIVER) o de 2 (AUTOECOM → ALIDRIVER). Pura.
+ * ¿Qué toca con este pedido? Se mira el último intento que falló y el anterior:
+ * así se sabe si la cadena es de 3 (Alexis, Urpi o GF Courier → AUTOECOM →
+ * ALIDRIVER) o de 2 (AUTOECOM → GF Courier, desde el 08-12-2026), y si un GF
+ * Courier que falló abre la cadena o era el último intento de una que empezó
+ * en AUTOECOM. Pura.
  */
 export function limaRetryChain(attempts: readonly ChainAttempt[], now: Date): LimaRetryChain {
   const sorted = [...attempts].filter((a) => Number.isFinite(Date.parse(a.at))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -243,14 +264,23 @@ export function limaRetryChain(attempts: readonly ChainAttempt[], now: Date): Li
   }
   const previous = sorted.length > 1 ? sorted.at(-2)! : null;
   let result: { attempt: number; of: number; next: ChainNext; startedAt: string } | null = null;
+  // GF Courier después de un AUTOECOM de la cadena (en sus 10 días): era el
+  // último intento, no el primero de otra cadena (08-12-2026).
+  const afterAutoecom =
+    previous?.carrier === "autoecom" && isChainReason(previous.reason) &&
+    Date.parse(last.at) - Date.parse(previous.at) <= CHAIN_MAX_DAYS * DAY_MS;
+  if (last.carrier === "gf_courier" && afterAutoecom) {
+    return { state: "fuera", why: "agotada", failed: last };
+  }
   if (CHAIN_OPENERS.has(last.carrier)) {
     result = { attempt: 2, of: 3, next: "autoecom", startedAt: last.at };
   } else if (last.carrier === "autoecom") {
     // Viene de Alexis, Urpi o GF Courier, con motivo de la cadena: es el 3 de 3.
+    // Si AUTOECOM abrió la cadena, el segundo y último sale por GF Courier.
     const chained = previous && CHAIN_OPENERS.has(previous.carrier) && isChainReason(previous.reason);
     result = chained
       ? { attempt: 3, of: 3, next: "alidriver", startedAt: previous!.at }
-      : { attempt: 2, of: 2, next: "alidriver", startedAt: last.at };
+      : { attempt: 2, of: 2, next: "gf_courier", startedAt: last.at };
   } else if (last.carrier === "alidriver") {
     return { state: "fuera", why: "agotada", failed: last };
   } else {
@@ -331,9 +361,10 @@ export function aliclikAttemptStillOpen(
   return output.delivery_status === "pendiente" || output.delivery_status === "en_ruta";
 }
 
-/** «Reintento 2 de 3 · AUTOECOM» para la chapa. Pura. */
-export function chainChipText(chain: Extract<LimaRetryChain, { state: "siguiente" }>): string {
-  return `Reintento Aliclik ${chain.attempt} de ${chain.of} · ${chain.next === "autoecom" ? "AUTOECOM" : "ALIDRIVER"}`;
+/** «Reintento Aliclik 2 de 3 · AUTOECOM» o «Reintento 2 de 2 · GF Courier» para la chapa. Pura. */
+export function chainChipText(chain: Pick<Extract<LimaRetryChain, { state: "siguiente" }>, "attempt" | "of" | "next">): string {
+  const who = chainNextIsAliclik(chain.next) ? "Reintento Aliclik" : "Reintento";
+  return `${who} ${chain.attempt} de ${chain.of} · ${CHAIN_NEXT_LABEL[chain.next]}`;
 }
 
 /** «Falló con Alexis (Grupo GF) el 02/11: no contestó». Pura. */

@@ -81,7 +81,8 @@ export function retryEventVariant(payload: Record<string, unknown> | null | unde
   if (transport === "AUTOECOM") {
     step = failed.carrier === "alexis" ? "alexis_autoecom" : failed.carrier === "urpi" ? "urpi_autoecom" : null;
   } else if (transport === "ALIDRIVER" && failed.carrier === "autoecom") {
-    step = of === 3 ? "autoecom_alidriver_3" : of === 2 ? "autoecom_alidriver_2" : null;
+    // La cadena de dos por ALIDRIVER ya no es un paso (08-12-2026): sale por GF Courier.
+    step = of === 3 ? "autoecom_alidriver_3" : null;
   }
   return step ? `${step}:${failed.reason}` : null;
 }
