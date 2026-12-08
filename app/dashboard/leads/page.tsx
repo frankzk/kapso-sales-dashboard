@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { withProductOpeners } from "@/lib/lead-products-server";
+import { leadListRow } from "@/lib/lead-products";
 import { getAccessibleStores, getAdNames, getCurrentUser, getUserRoleSummary, getWaNumbers } from "@/lib/access";
 import {
   ALL_STORES,
@@ -237,7 +238,9 @@ async function LeadsContent({
   const { capped: queueCapped } = await readPromise;
   load.done({ filas: leads.length, ...(queueCapped ? { tope: 1 } : {}) });
   const storeOrg = new Map(stores.map((s) => [s.id, s.org_id]));
-  const markedLeads = withListaNegra(leads, listaNegra, storeOrg, (l) => l.phone);
+  // Cada señal de producto como viaja en la lista (08-12-2026, `leadListRow`):
+  // sin el id del mensaje y con el texto corto. La recarga parcial manda lo mismo.
+  const markedLeads = withListaNegra(leads, listaNegra, storeOrg, (l) => l.phone).map(leadListRow);
   const adDeclarations = Object.fromEntries(adProductMap);
   // Con qué arranca la recarga parcial: la huella de la cola y de cada mapa que
   // la acompaña. Solo «Por llamar», que es la que se manda entera.

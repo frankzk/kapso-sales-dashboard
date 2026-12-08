@@ -124,7 +124,9 @@ const LEAD_BOARD_SELECT = [
   "source",
   "ad_id",
   "ad_headline",
-  "ctwa_clid",
+  // Sin `ctwa_clid` (08-12-2026): el id del clic del anuncio pesaba 1,5 MB en la
+  // cola y la lista no lo muestra. La ficha lo lee de la fila completa
+  // (`getLeadWithCalls`, select *).
   "wa_phone_number_id",
   "last_inbound_at",
   "claimed_by",

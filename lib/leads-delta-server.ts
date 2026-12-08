@@ -13,6 +13,7 @@ import { getAdProductMap } from "@/lib/ad-products-access";
 import { resolveAgentNames } from "@/lib/agent-names";
 import { createAdminSupabase } from "@/lib/db";
 import { loadOpenerCatalogs, leadCatalogVersion, withProductOpeners } from "@/lib/lead-products-server";
+import { leadListRow } from "@/lib/lead-products";
 import { routingLabel } from "@/lib/lead-routing";
 import { filterRoutedLeads, getLeadRoutingScope } from "@/lib/lead-routing-access";
 import { activeClaimHolders } from "@/lib/leads";
@@ -203,12 +204,13 @@ async function readDeltaAttempt(
       await sideRead;
       throw new DeltaRefused("huella");
     }
-    const decorated = withListaNegra(
+    // Como la página (08-12-2026): cada señal de producto como viaja en la lista.
+    const decorated = (withListaNegra(
       await load.timed("productos", withProductOpeners(admin, wideVisible, { catalogs })),
       marks,
       storeOrg,
       (l) => l.phone,
-    ) as LeadRow[];
+    ) as LeadRow[]).map(leadListRow);
 
     const removed: Array<[string, string | null]> = [];
     for (const [id, version] of changedAny.versions) if (!visibleIds.has(id)) removed.push([id, version]);

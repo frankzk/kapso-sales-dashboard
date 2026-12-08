@@ -474,6 +474,20 @@ la de la base, mirada como mucho una vez por minuto). La caché de datos de
 Next no servía: cada `revalidatePath` de /dashboard/leads la vacía para esa
 página, y eso pasa con cada mensaje enviado.
 
+**E. La lista no lleva lo que no muestra (08-12-2026, sin migración).** Medido
+el 08-12 con «Todas» (~15.700 leads): la carga entera pesaba ~16,3 MB (~3,7 MB
+comprimidos) y solo bajarla tardaba 3,5–6,5 s. Ya iba como filas desde el
+27-11 (el tamaño medido coincide con el de solo los valores): la propuesta del
+07-12 de «empaquetarla» partía de un dato equivocado y no había nada que ganar
+ahí. Por columna, lo que pesa sin que la lista lo use: el id del clic del
+anuncio (1,5 MB) y el id del mensaje de cada señal de producto (0,5 MB), dos
+ids que casi no se comprimen. Salen de la lista; el texto de la consulta se
+corta en 120 caracteres (0,2 MB: el promedio es de 91). Producto de entrada e
+interés siguen siendo lo más pesado (~4,7 MB entre producto, título, fecha y
+texto), y el primer mensaje (0,9 MB) se queda: la lista lo usa para reconocer
+el producto. En el mismo cambio, el historial del cliente deja de preguntar a
+Shopify en las tiendas de WooCommerce (403 en 1.050 de 1.064 fichas).
+
 ### Siguiente paso propuesto
 
 1. Medir un día con lo que ya está en producción (desde el 25-11-2026).

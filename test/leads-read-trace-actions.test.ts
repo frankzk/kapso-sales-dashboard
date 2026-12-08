@@ -7,7 +7,11 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("@/lib/agent-names", () => ({ resolveAgentName: mocks.name, resolveAgentNames: vi.fn() }));
 vi.mock("@/lib/ingest", () => ({ getStoreCreds: mocks.creds }));
 vi.mock("@/lib/access", () => ({ getWaNumbers: async () => ({}) }));
-vi.mock("@/lib/leads-access", () => ({ getCustomerHistory: mocks.history }));
+// `historyAsksShopify` es la real (MOM §38.12, 08-12-2026): sin plataforma leída, se pregunta a Shopify como antes.
+vi.mock("@/lib/leads-access", async (importOriginal) => ({
+  historyAsksShopify: (await importOriginal<typeof import("@/lib/leads-access")>()).historyAsksShopify,
+  getCustomerHistory: mocks.history,
+}));
 vi.mock("@/lib/whatsapp-outbox", () => ({ listLeadWhatsappOutbox: async () => [], mergeTranscriptWithOutbox: (messages: unknown[]) => messages }));
 vi.mock("@/lib/db", () => ({
   createServerSupabase: async () => ({ auth: { getClaims: async () => ({ data: { claims: { sub: "test-advisor" } } }) }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.access }) }) }) }),
@@ -164,6 +168,18 @@ describe("read timing integration with existing provider clients", () => {
     expect(metric().stages).toHaveProperty("db.history");
     expect(metric().stages).toHaveProperty("shopify.history");
     expect(JSON.stringify(metric())).not.toMatch(/51999888777|test-lead|private provider error|shop-secret|shop.test/);
+  });
+  it("a WooCommerce store keeps the local list and never asks Shopify (MOM §38.12, 08-12-2026)", async () => {
+    // El mismo cliente de servicio contesta la fila del lead y la de `stores`.
+    mocks.lead.mockResolvedValue({ data: { phone: "51999888777", order_id: null, source: "organic", cart_summary: null, platform: "woocommerce", woo_site_url: null } });
+    const fetch = vi.fn().mockResolvedValue(new Response("private provider error", { status: 403 }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await loadLeadCustomerHistory("test-lead");
+    expect(result).toMatchObject({ customerHistory: { recentOrders: [] } });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(metric().stages).toHaveProperty("db.history");
+    expect(metric().stages).not.toHaveProperty("shopify.history");
+    expect(metric().httpStatuses ?? {}).not.toHaveProperty("shopify");
   });
   it("does not call either provider for an inaccessible lead", async () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
