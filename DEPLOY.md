@@ -96,7 +96,9 @@ Verificar:
   anulados, llamar después, no contesta, % resuelto, ritmo por hora y primera y
   última gestión.
 - Cada paso del trabajo lleva dos mini bloques: «Faltan hoy» (llevarlo a 0) y
-  «Atendidos hoy», y debajo «+N resueltos hoy». Filtran la lista.
+  «Atendidos hoy», y debajo lo que hoy no tiene tarea («N para otro día», «N
+  para más tarde», «N salen otro día»: los tres suman la cifra del paso) y «+N
+  resueltos hoy». Filtran la lista.
 - Cada gestión guarda el paso de donde salió (`from_step`). Las de antes no lo
   tienen: sus «resueltos» no cuentan y programado/reprogramado sale del caso.
 - Verificar: Repro Lima → «Gestión del equipo» con Hoy; registrar una gestión

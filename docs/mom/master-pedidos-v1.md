@@ -8191,7 +8191,13 @@ cerrar»):
 
 - **«Faltan hoy»**: le toca hoy y nadie lo hizo; **tiene que quedar en 0**
   (en 0 se pone verde con ✓). **«Atendidos hoy»**: se atendió hoy y espera su
-  próximo paso. Lo que hoy no tiene tarea no está en ninguno.
+  próximo paso. Debajo, **lo que hoy no tiene tarea** (owner, 08-12-2026: «no me
+  queda claro si algo ya lo llamé o es para otro día… en Nuevos dice 87, 0 y 0,
+  no da 118»): «N para otro día» (en «Nuevos», los que ya tienen día y guía),
+  «N para más tarde» (en «Llamar después», una hora que no llegó y no se llamó
+  hoy) o «N salen otro día» (en «Programados»). **Los tres suman la cifra del
+  paso**; el tercero se muestra cuando tiene pedidos y también filtra la lista
+  (`hoy=despues`).
 - **Reglas del owner (08-12-2026):** sin gestión hoy, falta. Un «No contesta»
   sale de «Faltan hoy» y **vuelve a las 2 horas** (o a la hora de reintento que
   puso la asesora). «Llamar después» entra a «Faltan hoy» **cuando llega su

@@ -185,9 +185,32 @@ describe("faltan hoy y atendidos hoy en cada paso", () => {
       ],
       storeId: "s1",
     });
-    expect(counts.novedad).toEqual({ faltan: 1, atendidos: 1, resueltos: 1 });
-    expect(counts.no_entregados).toEqual({ faltan: 0, atendidos: 0, resueltos: 1 });
-    expect(counts.programados).toEqual({ faltan: 0, atendidos: 0, resueltos: 0 });
+    expect(counts.novedad).toEqual({ faltan: 1, atendidos: 1, despues: 0, resueltos: 1 });
+    expect(counts.no_entregados).toEqual({ faltan: 0, atendidos: 0, despues: 0, resueltos: 1 });
+    // «c» sale mañana: hoy no le toca nada. Los tres suman la cifra del paso.
+    expect(counts.programados).toEqual({ faltan: 0, atendidos: 0, despues: 1, resueltos: 0 });
+  });
+});
+
+describe("los tres suman la cifra del paso (owner, 08-12-2026: «no da 118»)", () => {
+  it("lo que hoy no tiene tarea se cuenta y se nombra", () => {
+    const classes = new Map<string, LimaRowClass>([
+      ["n1", cls({ step: "nuevos", agenda: null })], // falta
+      ["n2", cls({ step: "nuevos", agenda: "manana" as never, guide: true })], // para otro día
+      ["n3", cls({ step: "nuevos", agenda: "despues" as never, guide: false })], // para otro día
+      ["n4", cls({ step: "nuevos", agenda: "hoy" as never, guide: false })], // falta (sale hoy sin guía)
+    ]);
+    const rows = [...classes.keys()].map((orderId) => ({ orderId, storeId: "s1" }));
+    const c = limaDayCounts({ rows, classes, cases: new Map(), moves: [], now: NOW });
+    expect(c.nuevos).toEqual({ faltan: 2, atendidos: 0, despues: 2, resueltos: 0 });
+    expect(c.nuevos.faltan + c.nuevos.atendidos + c.nuevos.despues).toBe(4);
+    expect(dayWorkLabels("nuevos").despues.label).toBe("para otro día");
+    expect(dayWorkLabels("llamar_despues").despues.label).toBe("para más tarde");
+    expect(dayWorkLabels("programados").despues.label).toBe("salen otro día");
+  });
+  it("también filtra la lista", () => {
+    expect(read("components/repro-lima-blocks.tsx")).toContain('onClick={() => onPick("despues")}');
+    expect(read("lib/repro-lima-today.ts")).toContain('return v === "faltan" || v === "atendidos" || v === "despues";');
   });
 });
 
