@@ -56,7 +56,16 @@ import {
   type SwaypNoSaleCode,
 } from "@/lib/swayp-handover";
 import { decideReception } from "@/lib/returns-reception";
-import { gfReadyScanHint, gfReceptionOutcome, gfReturnDecision } from "@/lib/gf-returns-scan";
+import {
+  arrivedWithoutReportScanLead,
+  arrivedWithoutReportScanNote,
+  gfReadyScanHint,
+  gfReceptionOutcome,
+  gfReturnDecision,
+} from "@/lib/gf-returns-scan";
+import { ARRIVED_WITHOUT_REPORT_REASON } from "@/lib/return-manifest";
+import { writeStopReport } from "@/lib/stop-report";
+import { limaDateKey } from "@/lib/aliclik-geo";
 import {
   courierReceptionOutcome,
   earliestOccurredAt,
@@ -591,23 +600,37 @@ async function receiveGrupoGfReturn(shipment: DispatchShipment): Promise<Dispatc
     | undefined;
   const manifest = item ? (Array.isArray(item.dispatch_manifests) ? item.dispatch_manifests[0] : item.dispatch_manifests) : null;
   let stopStatus: string | null = null;
+  type StopRow = {
+    id: string; status: string; route_id: string; order_id: string;
+    photo_path: string | null; voucher_path: string | null; notebook_carried_to_route_id?: string | null;
+  };
+  let stop: StopRow | null = null;
+  let routeStatus: string | null = null;
   if (item) {
-    const { data: stop } = await admin
+    const { data } = await admin
       .from("delivery_stops")
-      .select("status")
+      .select("id,status,route_id,order_id,photo_path,voucher_path,notebook_carried_to_route_id")
       .eq("shipment_id", shipment.id)
       .eq("dispatch_manifest_id", item.manifest_id)
       .order("reported_at", { ascending: false, nullsFirst: false })
       .limit(1)
       .maybeSingle();
-    stopStatus = (stop as { status?: string } | null)?.status ?? null;
+    stop = (data as StopRow | null) ?? null;
+    stopStatus = stop?.status ?? null;
+    // Llegó sin reporte (09-12-2026): la ruta de su parada decide si se puede
+    // reportar. Una parada que pasó a otra ruta (0292) no se reporta aquí.
+    if (stop?.status === "pendiente" && stop.route_id && !stop.notebook_carried_to_route_id) {
+      const { data: route } = await admin.from("delivery_routes").select("status").eq("id", stop.route_id).maybeSingle();
+      routeStatus = (route as { status?: string } | null)?.status ?? null;
+    }
   }
   const decision = gfReturnDecision(label, {
-    box: item && manifest ? { riderName: manifest.driver_name ?? "el motorizado", routeDate: manifest.route_date, stopStatus } : null,
+    box: item && manifest ? { riderName: manifest.driver_name ?? "el motorizado", routeDate: manifest.route_date, stopStatus, routeStatus } : null,
     custodyState: shipment.custody_state,
     receivedInOffice: Boolean(received?.length),
     replaced,
     saleEnded: Boolean(shipment.order_id && saleEndedBefore.has(shipment.order_id)),
+    today: limaDateKey(),
   });
   if (decision.kind === "error") return { error: decision.message };
   // Ya recibida y a inventario: el anulado ya está resuelto, no es una alarma.
@@ -627,6 +650,29 @@ async function receiveGrupoGfReturn(shipment: DispatchShipment): Promise<Dispatc
   const receivedNow = receptionOf("grupo_gf", label, "nueva");
 
   const { user } = await currentUser();
+  // Llegó sin reporte de un día anterior (09-12-2026; 0307, regla 4): se
+  // reporta por la vía única de reporte —«No entregado», motivo «Otro», sin
+  // cobro ni foto: quien escanea no estuvo en la puerta— y se recibe como
+  // siempre. Si el reporte no se escribe, no se recibe.
+  let reportLead: string | null = null;
+  if (decision.kind === "reportar_y_recibir" && stop && manifest) {
+    const riderName = manifest.driver_name ?? "el motorizado";
+    const report = await writeStopReport(
+      admin,
+      {
+        stopId: stop.id,
+        status: "no_entregado",
+        paymentMethod: null,
+        collectedAmount: null,
+        outcomeReason: ARRIVED_WITHOUT_REPORT_REASON,
+        note: arrivedWithoutReportScanNote(riderName, manifest.route_date),
+        actor: user.id,
+      },
+      { stop: { id: stop.id, order_id: stop.order_id, route_id: stop.route_id, photo_path: stop.photo_path, voucher_path: stop.voucher_path }, routeStatus },
+    );
+    if (!report.ok) return { error: `${label} llegó sin reporte y no se pudo reportar: ${report.error}` };
+    reportLead = arrivedWithoutReportScanLead(label, riderName, manifest.route_date);
+  }
   const { data: orderId, error } = await admin.rpc("gf_return_to_office", { p_item_id: item!.id, p_actor: user.id });
   if (error) {
     // Dos lecturas a la vez (dos teléfonos, o un reintento mientras la primera
@@ -634,7 +680,9 @@ async function receiveGrupoGfReturn(shipment: DispatchShipment): Promise<Dispatc
     // repetida, no un error.
     const lost = await gfReceptionWonElsewhere(admin, shipment.id, item!.id, error.message);
     if (lost) return { notice: `${label} ya se recibió en oficina en otra lectura: no se registra otra vez.`, shipment, reception: receptionOf("grupo_gf", label, "repetida", lost.at) };
-    return { error: `${label}: ${error.message}` };
+    // Reportado y sin recibir: la parada ya dice «No entregado» y volver a
+    // escanearla la recibe.
+    return { error: reportLead ? `${reportLead} No se pudo recibir: ${error.message} Vuelve a escanearlo.` : `${label}: ${error.message}` };
   }
   if (orderId) await recomputeOrderMasterSafe(admin, [orderId as string]);
   revalidatePath(RETURNS_PATH);
@@ -660,8 +708,13 @@ async function receiveGrupoGfReturn(shipment: DispatchShipment): Promise<Dispatc
     routeDate: manifest?.route_date ?? "",
     cancelledNotice: cancelled,
   };
+  // Lo que se reportó por el motorizado va delante del aviso de siempre.
+  const lead = (said: { notice?: string; error?: string }): { notice?: string; error?: string } => {
+    if (!reportLead) return said;
+    return said.error ? { error: `${reportLead} ${said.error}` } : { notice: `${reportLead} ${said.notice ?? ""}`.trim() };
+  };
   if (outcome === "a_stock_reemplazada" || outcome === "a_inventario_anulado" || outcome === "ya_devuelta") {
-    return { ...gfOfficeReceiptNotice({ ...notice, reproParts: [] }), shipment, reception: receivedNow };
+    return { ...lead(gfOfficeReceiptNotice({ ...notice, reproParts: [] })), shipment, reception: receivedNow };
   }
   // Repro Lima (§29.13): el acuerdo que esperaba esta caja se programa para su
   // día y el aviso lo dice; o dice que el cliente ya no lo quiere. Sin RPC ni
@@ -671,7 +724,7 @@ async function receiveGrupoGfReturn(shipment: DispatchShipment): Promise<Dispatc
     : null;
   const reproParts = repro ? reproReceptionNotice(repro, { single: true }) : [];
   revalidatePath(REPRO_LIMA_PATH);
-  return { ...gfOfficeReceiptNotice({ ...notice, reproParts }), shipment, reception: receivedNow };
+  return { ...lead(gfOfficeReceiptNotice({ ...notice, reproParts })), shipment, reception: receivedNow };
 }
 
 /**

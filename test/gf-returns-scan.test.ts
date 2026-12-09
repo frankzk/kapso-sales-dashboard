@@ -3,7 +3,15 @@
 // Grupo GF se recibe como en Despacho del día y el pedido queda por asignar.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { gfReadyScanHint, gfReceptionOutcome, gfReturnDecision } from "@/lib/gf-returns-scan";
+import {
+  arrivedWithoutReportScanLead,
+  arrivedWithoutReportScanNote,
+  gfReadyScanHint,
+  gfReceptionOutcome,
+  gfReturnDecision,
+} from "@/lib/gf-returns-scan";
+import { stopChainReason } from "@/lib/lima-retry-chain";
+import { limaDateKey } from "@/lib/aliclik-geo";
 
 const NO_ENTREGADO = { riderName: "Yhoni", routeDate: "2026-10-04", stopStatus: "no_entregado" };
 
@@ -55,6 +63,56 @@ describe("gfReturnDecision", () => {
   });
 });
 
+describe("llegó sin reporte, de un día anterior (09-12-2026, cajas viejas de Alexis)", () => {
+  // KP204781-S01: caja de Alexis del 10/11, parada pendiente, ruta en curso.
+  const OLD = { riderName: "Alexis", routeDate: "2026-11-10", stopStatus: "pendiente", routeStatus: "en_curso" };
+  const facts = (box: typeof OLD, today = "2026-12-09") => ({ box, custodyState: "courier", receivedInOffice: false, today });
+
+  it("#KP204781: de un día anterior y con la ruta en curso, se reporta y se recibe", () => {
+    const d = gfReturnDecision("KP204781-S01", facts(OLD));
+    expect(d).toEqual({ kind: "reportar_y_recibir" });
+    expect(gfReceptionOutcome(d)).toBe("nueva");
+  });
+
+  it("la caja de HOY sin reporte no se toca: puede ser el reintento del mismo día (§9.3)", () => {
+    const d = gfReturnDecision("KP1-S01", facts({ ...OLD, routeDate: "2026-12-09" }));
+    expect(d).toMatchObject({ kind: "error" });
+    expect((d as { message: string }).message).toContain("pide a Alexis que lo reporte «No entregado»");
+  });
+
+  it("con la ruta ya cerrada no se reporta: se corrige en Rutas", () => {
+    const d = gfReturnDecision("KP1-S01", facts({ ...OLD, routeStatus: "cerrada" }));
+    expect(d).toEqual({
+      kind: "error",
+      message: "KP1-S01 sigue en la caja de Alexis del 10/11 sin reporte y su ruta ya no está en curso: corrige su parada en Rutas y vuelve a escanearlo.",
+    });
+  });
+
+  it("sin la ruta de la parada (o una parada que pasó a otra ruta), la regla de siempre", () => {
+    const d = gfReturnDecision("KP1-S01", facts({ ...OLD, routeStatus: null } as unknown as typeof OLD));
+    expect((d as { message: string }).message).toContain("pide a Alexis que lo reporte «No entregado»");
+  });
+
+  it("sin `today` (el manifiesto aplica su propia regla 4) no cambia nada", () => {
+    const d = gfReturnDecision("KP1-S01", { box: OLD, custodyState: "courier", receivedInOffice: false });
+    expect(d).toMatchObject({ kind: "error" });
+  });
+
+  it("reportado o entregado: lo de siempre, aunque sea de un día anterior", () => {
+    expect(gfReturnDecision("KP1-S01", facts({ ...OLD, stopStatus: "no_entregado" }))).toEqual({ kind: "recibir" });
+    expect(gfReturnDecision("KP1-S01", facts({ ...OLD, stopStatus: "entregado" })).kind).toBe("error");
+  });
+
+  it("la nota empieza con «Llegó a oficina sin reporte»: no abre la cadena de Aliclik", () => {
+    const note = arrivedWithoutReportScanNote("Alexis", "2026-11-10");
+    expect(note).toBe("Llegó a oficina sin reporte · Devoluciones · Alexis · 10/11");
+    expect(stopChainReason("otro", note)).toBe("llego_sin_reporte");
+    expect(arrivedWithoutReportScanLead("KP204781-S01", "Alexis", "2026-11-10")).toBe(
+      "KP204781-S01 llegó sin reporte (Alexis del 10/11): se reportó «No entregado · Llegó a oficina sin reporte».",
+    );
+  });
+});
+
 describe("gfReadyScanHint: la caja del motorizado escaneada en Armar (13-11-2026)", () => {
   it("manda a Devoluciones y pide el reporte «No entregado»", () => {
     const msg = gfReadyScanHint("KP201841-S01");
@@ -98,6 +156,12 @@ const state = vi.hoisted(() => ({
   custody: "courier",
   inBox: true,
   stopStatus: "no_entregado" as string | null,
+  /** El día de la caja y el estado de la ruta de su parada (09-12-2026). */
+  routeDate: "2026-10-04",
+  routeStatus: "en_curso" as string | null,
+  /** Lo que contesta `writeStopReport` (null = escribió). */
+  reportError: null as string | null,
+  reports: [] as { input: Record<string, unknown>; routeStatus: unknown }[],
   cancelledAt: null as string | null,
   generalStatus: null as string | null,
   /** La custodia que deja la base al recibir (null = la misma de antes). */
@@ -115,6 +179,12 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/stop-report", () => ({
+  writeStopReport: async (_admin: unknown, input: Record<string, unknown>, ctx: { routeStatus: unknown }) => {
+    state.reports.push({ input, routeStatus: ctx.routeStatus });
+    return state.reportError ? { ok: false, error: state.reportError } : { ok: true, orderId: "order-1", routeId: "route-1" };
+  },
+}));
 vi.mock("next/navigation", () => ({ redirect: () => { throw new Error("redirect login"); } }));
 vi.mock("@/lib/permissions-access", () => ({ getMasterPermissions: async () => ({ can: () => true }) }));
 vi.mock("@/lib/order-master", () => ({
@@ -136,11 +206,19 @@ vi.mock("@/lib/db", () => {
     if (table === "dispatch_manifest_items") {
       if (single) return { data: { removed_at: state.removedAt }, error: null };
       return {
-        data: state.inBox ? [{ id: "item-1", manifest_id: "box-1", dispatch_manifests: { route_date: "2026-10-04", driver_name: "Yhoni" } }] : [],
+        data: state.inBox ? [{ id: "item-1", manifest_id: "box-1", dispatch_manifests: { route_date: state.routeDate, driver_name: "Yhoni" } }] : [],
         error: null,
       };
     }
-    if (table === "delivery_stops") return { data: state.stopStatus ? { status: state.stopStatus } : null, error: null };
+    if (table === "delivery_stops") {
+      return {
+        data: state.stopStatus
+          ? { id: "stop-1", status: state.stopStatus, route_id: "route-1", order_id: "order-1", photo_path: null, voucher_path: null, notebook_carried_to_route_id: null }
+          : null,
+        error: null,
+      };
+    }
+    if (table === "delivery_routes") return { data: state.routeStatus ? { status: state.routeStatus } : null, error: null };
     if (table === "orders") {
       const order = { id: "order-1", name: "#KP137351", cancelled_at: state.cancelledAt, cancel_reason: "customer" };
       return { data: many ? [order] : order, error: null };
@@ -182,7 +260,7 @@ vi.mock("@/lib/db", () => {
 import { receiveReturnedPackage } from "@/app/dashboard/pedidos/despacho/actions";
 
 beforeEach(() => {
-  Object.assign(state, { courier: "propio", custody: "courier", inBox: true, stopStatus: "no_entregado", cancelledAt: null, generalStatus: null, custodyAfter: null, receivedAt: [], rpcError: null, removedAt: null, eventKinds: [], rpcs: [], recomputed: [] });
+  Object.assign(state, { courier: "propio", custody: "courier", inBox: true, stopStatus: "no_entregado", routeDate: "2026-10-04", routeStatus: "en_curso", reportError: null, reports: [], cancelledAt: null, generalStatus: null, custodyAfter: null, receivedAt: [], rpcError: null, removedAt: null, eventKinds: [], rpcs: [], recomputed: [] });
 });
 
 describe("receiveReturnedPackage con un paquete de Grupo GF", () => {
@@ -278,11 +356,53 @@ describe("receiveReturnedPackage con un paquete de Grupo GF", () => {
     expect(state.rpcs).toEqual([]);
   });
 
-  it("sin reporte de la parada no se recibe", async () => {
-    state.stopStatus = "pendiente";
+  it("sin reporte de la parada, en la caja de HOY, no se recibe", async () => {
+    Object.assign(state, { stopStatus: "pendiente", routeDate: limaDateKey() });
     const result = await receiveReturnedPackage("KP137351-S01");
     expect(result.error).toContain("sin reporte");
     expect(result.reception).toBeUndefined();
     expect(state.rpcs).toEqual([]);
+    expect(state.reports).toEqual([]);
+  });
+
+  it("#KP204781 (09-12-2026): sin reporte en una caja de un día anterior, se reporta «No entregado» y se recibe", async () => {
+    state.stopStatus = "pendiente";
+    const result = await receiveReturnedPackage("KP137351-S01");
+    expect(result.error).toBeUndefined();
+    expect(result.notice).toBe(
+      "KP137351-S01 llegó sin reporte (Yhoni del 04/10): se reportó «No entregado · Llegó a oficina sin reporte». KP137351-S01 recibido en oficina: vuelve a «por asignar» en Grupo GF para reprogramarlo.",
+    );
+    expect(state.reports).toEqual([
+      {
+        input: {
+          stopId: "stop-1",
+          status: "no_entregado",
+          paymentMethod: null,
+          collectedAmount: null,
+          outcomeReason: "otro",
+          note: "Llegó a oficina sin reporte · Devoluciones · Yhoni · 04/10",
+          actor: "persona",
+        },
+        routeStatus: "en_curso",
+      },
+    ]);
+    expect(state.rpcs).toEqual([{ fn: "gf_return_to_office", args: { p_item_id: "item-1", p_actor: "persona" } }]);
+    expect(result.reception).toEqual({ outcome: "nueva", courier: "grupo_gf", label: "KP137351-S01" });
+  });
+
+  it("…con la ruta cerrada no se reporta ni se recibe", async () => {
+    Object.assign(state, { stopStatus: "pendiente", routeStatus: "cerrada" });
+    const result = await receiveReturnedPackage("KP137351-S01");
+    expect(result.error).toContain("su ruta ya no está en curso: corrige su parada en Rutas");
+    expect(state.reports).toEqual([]);
+    expect(state.rpcs).toEqual([]);
+  });
+
+  it("…si el reporte no se escribe, no se recibe", async () => {
+    Object.assign(state, { stopStatus: "pendiente", reportError: "La ruta ya está cerrada. Avisa al coordinador si hay que corregir algo." });
+    const result = await receiveReturnedPackage("KP137351-S01");
+    expect(result.error).toBe("KP137351-S01 llegó sin reporte y no se pudo reportar: La ruta ya está cerrada. Avisa al coordinador si hay que corregir algo.");
+    expect(state.rpcs).toEqual([]);
+    expect(result.reception).toBeUndefined();
   });
 });

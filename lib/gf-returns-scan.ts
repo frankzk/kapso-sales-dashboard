@@ -15,13 +15,34 @@
 //
 // La caja reemplazada (12-10-2026, «Sacar con salida nueva», 0248) se recibe
 // igual, pero vuelve a stock: el pedido ya salió con otra salida.
+//
+// LLEGÓ SIN REPORTE, DE UN DÍA ANTERIOR (09-12-2026). Al recibir cajas viejas
+// de Alexis, KP204781-S01 (caja del 10/11, parada pendiente, ruta en curso)
+// respondía «pide a Alexis que lo reporte «No entregado»» y la tanda quedaba
+// en «0 recibidas · 4 con error». El manifiesto de devolución ya aplicaba la
+// regla del owner («si recibo el retorno, lo lógico es que no fue entregado»,
+// 0307, regla 4); Devoluciones ahora también, pero solo con cajas de un día
+// ANTERIOR: la de hoy puede seguir en la calle con su motorizado (reintento
+// del mismo día, §9.3). Se reporta «No entregado · Llegó a oficina sin
+// reporte» por la vía única de reporte y se recibe como siempre.
 
+import { ARRIVED_WITHOUT_REPORT_NOTE } from "@/lib/lima-retry-chain";
 import { boxDayShort } from "@/lib/gf-scan-return";
 import type { ReturnScanOutcome } from "@/lib/returns-scan-outcome";
 
 export interface GfReturnFacts {
-  /** La caja de Grupo GF donde está el paquete ahora, si está en una. */
-  box: { riderName: string; routeDate: string; stopStatus: string | null } | null;
+  /**
+   * La caja de Grupo GF donde está el paquete ahora, si está en una.
+   * `routeStatus`: la ruta de su parada (solo Devoluciones, 09-12-2026); sin
+   * ella, o si la parada pasó a otra ruta (0292), la regla de siempre.
+   */
+  box: { riderName: string; routeDate: string; stopStatus: string | null; routeStatus?: string | null } | null;
+  /**
+   * Hoy en Lima (`YYYY-MM-DD`). Con él, una caja de un día anterior que llegó
+   * sin reporte y con su ruta en curso se reporta y se recibe (09-12-2026).
+   * El manifiesto no lo pasa: aplica su propia regla 4.
+   */
+  today?: string;
   /** `shipments.custody_state`. */
   custodyState: string | null;
   /**
@@ -48,6 +69,11 @@ export type GfReturnDecision =
   /** `toStock`: era la caja reemplazada; al recibirla se desarma, no se reprograma. */
   | { kind: "recibir"; toStock?: boolean }
   /**
+   * Llegó sin reporte de un día anterior y su ruta sigue en curso (09-12-2026):
+   * se reporta «No entregado · Llegó a oficina sin reporte» y se recibe.
+   */
+  | { kind: "reportar_y_recibir" }
+  /**
    * `toInventory`: ya se recibió y fue a inventario (venta terminada); no es una alarma.
    * `repeat`: la caja ya se había recibido antes: el escaneo no suma (05-11-2026).
    */
@@ -64,6 +90,16 @@ export function gfReturnDecision(label: string, facts: GfReturnFacts): GfReturnD
     }
     if (box.stopStatus === "entregado") {
       return { kind: "error", message: `${label}: ${box.riderName} lo reportó entregado (${where}). Si volvió, que corrija ese reporte.` };
+    }
+    // De un día anterior y sin reporte: volvió a la oficina, no se entregó.
+    if (box.stopStatus === "pendiente" && facts.today && box.routeDate < facts.today) {
+      if (box.routeStatus === "en_curso") return { kind: "reportar_y_recibir" };
+      if (box.routeStatus) {
+        return {
+          kind: "error",
+          message: `${label} sigue en ${where} sin reporte y su ruta ya no está en curso: corrige su parada en Rutas y vuelve a escanearlo.`,
+        };
+      }
     }
     return {
       kind: "error",
@@ -102,9 +138,23 @@ export function gfReturnDecision(label: string, facts: GfReturnFacts): GfReturnD
  * («nunca salió en Kapta») es `informativa`. Un error no tiene resultado. PURA.
  */
 export function gfReceptionOutcome(decision: GfReturnDecision): ReturnScanOutcome | null {
-  if (decision.kind === "recibir") return "nueva";
+  if (decision.kind === "recibir" || decision.kind === "reportar_y_recibir") return "nueva";
   if (decision.kind === "aviso") return decision.repeat ? "repetida" : "informativa";
   return null;
+}
+
+/**
+ * La nota de la parada que Devoluciones reporta por el motorizado (09-12-2026):
+ * empieza con «Llegó a oficina sin reporte», que la deja fuera de la cadena de
+ * reintentos por Aliclik (`stopChainReason`). PURA.
+ */
+export function arrivedWithoutReportScanNote(riderName: string, routeDate: string): string {
+  return `${ARRIVED_WITHOUT_REPORT_NOTE} · Devoluciones · ${riderName} · ${boxDayShort(routeDate)}`;
+}
+
+/** Lo que dice el aviso antes de la recepción de siempre (09-12-2026). PURA. */
+export function arrivedWithoutReportScanLead(label: string, riderName: string, routeDate: string): string {
+  return `${label} llegó sin reporte (${riderName} del ${boxDayShort(routeDate)}): se reportó «No entregado · ${ARRIVED_WITHOUT_REPORT_NOTE}».`;
 }
 
 /**
