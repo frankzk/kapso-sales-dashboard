@@ -3,7 +3,7 @@ import { createAdminSupabase } from "@/lib/db";
 import { gfCourier, verifyGfWebhook, type GfWebhookEnvelope } from "@/lib/gf-courier";
 import { closeGhostGfGuide, loadGfStore } from "@/lib/gf-courier-guide";
 import { applyGfSnapshot } from "@/lib/gf-courier-track";
-import { gfWebhookNote } from "@/lib/gf-webhook-note";
+import { gfVisitKey, gfWebhookNote, gfWebhookVisit } from "@/lib/gf-webhook-note";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,11 +51,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ storeId: s
   const { error } = await log(applied.outcome);
   // Un aviso con motivo («No respondió antes de salir (1 de 2)», la anulación) deja su línea en el historial. Solo la
   // primera entrega del evento: un reenvío choca con el registro único y no la duplica.
-  const note = gfWebhookNote(envelope);
+  // La observación de la visita (09-12-2026) se escribe una sola vez por visita: GF la repite en otros avisos y su llave
+  // queda en payload.gf_visit. Si la consulta falla, no se escribe la observación (queda la línea de siempre).
+  const visit = !error && applied.orderId ? gfWebhookVisit(envelope) : null;
+  const visitKey = visit ? gfVisitKey(visit) : null;
+  let visitIsNew = false;
+  if (visitKey && applied.orderId) {
+    const seen = await admin.from("order_events").select("id").eq("order_id", applied.orderId).eq("kind", "courier_report")
+      .eq("payload->>gf_visit", visitKey).limit(1).maybeSingle();
+    visitIsNew = !seen.error && !seen.data;
+  }
+  const note = gfWebhookNote(envelope, { visitIsNew });
   if (note && !error && applied.orderId) {
     const order = await admin.from("orders").select("store_id").eq("id", applied.orderId).maybeSingle();
     await admin.from("order_events").insert({ store_id: order.data?.store_id ?? storeId, order_id: applied.orderId, kind: "courier_report",
-      occurred_at: new Date().toISOString(), actor: null, source: "gf_courier", courier: "gf_courier", guide_code: tracking, note });
+      occurred_at: new Date().toISOString(), actor: null, source: "gf_courier", courier: "gf_courier", guide_code: tracking, note,
+      ...(visitIsNew ? { payload: { gf_visit: visitKey } } : {}) });
   }
   // La caja volvió al almacén de GF y el pedido ya salió con otro courier por decisión de una persona (owner,
   // 24-11-2026, lib/gf-ghost-guide.ts): la guía GF que quedó de más se anula sola. Nunca tumba el aviso.
