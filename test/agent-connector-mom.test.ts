@@ -45,6 +45,8 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
 const MOM = read("docs/mom/master-pedidos-v1.md");
 const DEPLOY = read("DEPLOY.md");
 const MIGRATION = read("db/migrations/0314_agent_tokens.sql");
+// Los permisos que acepta la base: los del último check (0378 suma `pedidos.ubicacion`, 09-12-2026).
+const SCOPES_MIGRATION = read("db/migrations/0378_agent_guardar_ubicacion.sql");
 const ROUTE = read("app/api/mcp/route.ts");
 const POLICIES_MIGRATION = read("db/migrations/0315_store_policies.sql");
 
@@ -66,8 +68,9 @@ describe("§42 Conector para agentes de IA", () => {
     expect(s42).toContain("No cambia estados ni anula guías.");
     expect(s42).toContain("**Las partes 1 y 2 son de solo lectura para el agente.**");
     expect(s42).toContain("La parte 3 (08-11-2026, 0323) le da los tres cambios permitidos");
-    // Las de escritura son esos tres cambios; la ubicación propuesta (§42.11, 06-12-2026) es otra forma de nota.
-    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => t.name)).toEqual(["agregar_nota", "proponer_ubicacion", "enviar_whatsapp", "crear_guia_aliclik"]);
+    // Las de escritura son esos tres cambios; la ubicación propuesta (§42.11, 06-12-2026) es otra forma de nota,
+    // y guardar la ubicación del pedido desde el chat (§42.14, 09-12-2026, 0378) es la cuarta.
+    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => t.name)).toEqual(["agregar_nota", "proponer_ubicacion", "guardar_ubicacion", "enviar_whatsapp", "crear_guia_aliclik"]);
   });
 
   it("las herramientas y sus permisos son los del código", () => {
@@ -85,6 +88,7 @@ describe("§42 Conector para agentes de IA", () => {
       "pedidos_sin_ubicacion",
       "agregar_nota",
       "proponer_ubicacion",
+      "guardar_ubicacion",
       "enviar_whatsapp",
       "crear_guia_aliclik",
     ]);
@@ -95,7 +99,7 @@ describe("§42 Conector para agentes de IA", () => {
 
   it("los permisos de la base son los del código", () => {
     const scopes = Object.keys(AGENT_SCOPES);
-    const inMigration = MIGRATION.match(/scopes <@ array\[([^\]]+)\]/)![1]!.match(/'([^']+)'/g)!.map((s) => s.slice(1, -1));
+    const inMigration = SCOPES_MIGRATION.match(/scopes <@ array\[([^\]]+)\]/)![1]!.match(/'([^']+)'/g)!.map((s) => s.slice(1, -1));
     expect(inMigration).toEqual(scopes);
     const s427 = section("### 42.7 Pendiente");
     expect(s427).toContain("**Pasar a Activo.**");
@@ -268,7 +272,8 @@ describe("DEPLOY.md 0319", () => {
 
 describe("§42.9 Lo que el agente puede hacer", () => {
   const s429 = section("### 42.9 Lo que el agente puede hacer: notas, WhatsApp y guía de Aliclik (parte 3, 08-11-2026; 0323)");
-  const ACTIONS_MIGRATION = read("db/migrations/0323_agent_actions.sql");
+  // La 0378 suma la acción `ubicacion` (09-12-2026).
+  const ACTIONS_MIGRATION = read("db/migrations/0323_agent_actions.sql") + read("db/migrations/0378_agent_guardar_ubicacion.sql");
 
   it("lo que decidió el owner", () => {
     expect(s429).toContain("**Notas: solas desde el primer día.**");

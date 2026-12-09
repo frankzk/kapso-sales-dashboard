@@ -36,7 +36,11 @@ import {
   AGENT_NOTE_MIN,
   AGENT_WHATSAPP_EVENT,
   AGENT_WHATSAPP_MAX,
+  AGENT_LOCATION_DAILY_CAP,
+  AGENT_SAME_POINT_METERS,
   agentExecution,
+  agentSavedLocationNote,
+  metersBetween,
   agentExecutionNote,
   agentGuideReason,
   cleanAgentText,
@@ -55,6 +59,8 @@ import {
   type PriorAgentAction,
 } from "@/lib/agent-actions";
 import { bodyKey, generateConfirmationCode, hashConfirmationCode } from "@/lib/agent-action-codes";
+import { saveOrderCoordinate } from "@/lib/order-coordinate-save";
+import { agentLocationMapsUrl } from "@/lib/agent-location";
 
 /** El pedido sobre el que actúa el agente, ya buscado en las tiendas del token. */
 export interface AgentOrderRef {
@@ -122,7 +128,9 @@ export interface AgentActions {
   note: (ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin; details?: Record<string, unknown> }) => Promise<AgentToolOutcome>;
   previewWhatsapp: (ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin }) => Promise<AgentToolOutcome>;
   previewGuide: (ctx: AgentContext, order: AgentOrderRef, input: { origin: AgentOrigin }) => Promise<AgentToolOutcome>;
-  confirm: (ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik", code: string) => Promise<AgentToolOutcome>;
+  /** `guardar_ubicacion` (MOM §42.14, 0378): la vista previa del punto que se guardaría en el pedido. Solo desde el chat. */
+  previewLocation: (ctx: AgentContext, order: AgentOrderRef, input: { lat: number; lng: number; fuente: string; origin: AgentOrigin }) => Promise<AgentToolOutcome>;
+  confirm: (ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik" | "ubicacion", code: string) => Promise<AgentToolOutcome>;
 }
 
 interface ActionRow {
@@ -623,10 +631,127 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
   }
 
   // -------------------------------------------------------------------------
+  // Ubicación del pedido (MOM §42.14, 0378)
+  // -------------------------------------------------------------------------
+
+  const LOCATION_CHAT_ONLY =
+    "Guardar la ubicación del pedido solo se hace cuando una persona te lo pide en el chat (origen «chat»). Por tu cuenta, deja tu propuesta con proponer_ubicacion.";
+
+  /** La coordenada que tiene hoy el pedido (la del Master, con «Corregir ubicación» encima). */
+  async function currentPoint(order: AgentOrderRef): Promise<{ point: { lat: number; lng: number } | null } | { error: true }> {
+    const { data, error } = await admin.from("order_master").select("latitude,longitude").eq("order_id", order.orderId).maybeSingle();
+    if (error) return { error: true };
+    const row = data as { latitude: number | string | null; longitude: number | string | null } | null;
+    const lat = row?.latitude == null ? NaN : Number(row.latitude);
+    const lng = row?.longitude == null ? NaN : Number(row.longitude);
+    return { point: Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null };
+  }
+
+  /** El tope del día de las ubicaciones guardadas. null: se puede. */
+  async function locationCap(ctx: AgentContext, exceptId: string | null): Promise<{ code: string; message: string } | null> {
+    const today = await countedToday(ctx.orgId, "ubicacion", exceptId);
+    if (today === null) return { code: "base_no_disponible", message: CANT_READ };
+    const block = dailyCapBlock(today, AGENT_LOCATION_DAILY_CAP, "ubicaciones");
+    return block ? { code: "tope_diario", message: block } : null;
+  }
+
+  async function previewLocation(
+    ctx: AgentContext,
+    order: AgentOrderRef,
+    input: { lat: number; lng: number; fuente: string; origin: AgentOrigin },
+  ): Promise<AgentToolOutcome> {
+    if (input.origin !== "chat") return no(order, "solo_chat", LOCATION_CHAT_ONLY);
+    const fuente = cleanAgentText(input.fuente);
+    if (fuente.length < 3) return no(order, "faltan_datos", "Di de dónde salió el punto (`fuente`).");
+    const denied = await permissionBlock(ctx, order, "master.edit");
+    if (denied) return denied;
+    const cap = await locationCap(ctx, null);
+    if (cap) return no(order, cap.code, cap.message);
+    const current = await currentPoint(order);
+    if ("error" in current) return no(order, "base_no_disponible", "No se pudo leer el pedido ahora. Reintenta en unos segundos.");
+    const point = { lat: Number(input.lat.toFixed(6)), lng: Number(input.lng.toFixed(6)) };
+    const distance = current.point ? metersBetween(current.point, point) : null;
+    if (distance !== null && distance <= AGENT_SAME_POINT_METERS) {
+      return no(order, "misma_ubicacion", `El pedido ya tiene esa ubicación (a ${distance} m): no hay nada que guardar.`);
+    }
+    const code = generateConfirmationCode();
+    const expires = new Date(ext.now().getTime() + AGENT_CODE_TTL_MS).toISOString();
+    const inserted = await insertAction({
+      ...baseRow(ctx, order, "ubicacion", input.origin),
+      status: "prevista",
+      body: `${point.lat}, ${point.lng}`,
+      details: { ubicacion: { lat: point.lat, lng: point.lng, fuente: fuente.slice(0, 200) }, antes: current.point },
+      code_hash: hashConfirmationCode(code),
+      code_expires_at: expires,
+    });
+    if (!inserted.id) return no(order, inserted.error!.code, inserted.error!.message);
+    return yes(order, {
+      accion: "ubicacion",
+      paso: "vista_previa",
+      pedido: order.orderName,
+      tienda: order.storeName,
+      ubicacion_nueva: { latitud: point.lat, longitud: point.lng, mapa: agentLocationMapsUrl(point.lat, point.lng) },
+      ubicacion_actual: current.point ? { latitud: current.point.lat, longitud: current.point.lng, mapa: agentLocationMapsUrl(current.point.lat, current.point.lng) } : null,
+      distancia_m: distance,
+      fuente,
+      al_confirmar: "Se guarda en el pedido como «Corregir ubicación»: las guías y los reintentos de Lima la usan como GPS del pedido.",
+      codigo_confirmacion: code,
+      vence: expires,
+      siguiente_paso: "Enséñale la vista previa (el enlace del mapa) a quien te lo pidió y, si la aprueba, llama a guardar_ubicacion con el mismo pedido y este codigo. Sirve una sola vez y por 10 minutos.",
+    });
+  }
+
+  async function confirmLocation(ctx: AgentContext, order: AgentOrderRef, row: ActionRow): Promise<AgentToolOutcome> {
+    if (row.origin !== "chat") {
+      await finish(row.id, "rechazada", { errorCode: "solo_chat" });
+      return no(order, "solo_chat", LOCATION_CHAT_ONLY);
+    }
+    const denied = await permissionBlock(ctx, order, "master.edit");
+    if (denied) {
+      await finish(row.id, "rechazada", { errorCode: denied.ok ? null : denied.code });
+      return denied;
+    }
+    const cap = await locationCap(ctx, row.id);
+    if (cap) {
+      await finish(row.id, "rechazada", { errorCode: cap.code });
+      return no(order, cap.code, cap.message);
+    }
+    const data = (row.details?.ubicacion ?? null) as { lat?: unknown; lng?: unknown; fuente?: unknown } | null;
+    const lat = Number(data?.lat);
+    const lng = Number(data?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      await finish(row.id, "error", { errorCode: "sin_punto" });
+      return no(order, "sin_punto", "La vista previa no guardó el punto. Pide una vista previa nueva.");
+    }
+    const current = await currentPoint(order);
+    const previous = "error" in current ? null : current.point;
+    const saveError = await saveOrderCoordinate(admin, { orderId: order.orderId, storeId: order.storeId, userId: ctx.userId, lat, lng });
+    if (saveError) {
+      await finish(row.id, "error", { errorCode: "no_guardada" });
+      return no(order, "no_guardada", saveError);
+    }
+    await finish(row.id, "hecha");
+    await orderEvent(order, {
+      kind: "comment",
+      commentType: "ubicacion",
+      note: agentSavedLocationNote({ lat, lng, fuente: String(data?.fuente ?? ""), agente: ctx.label, previous }),
+      payload: { agent_action_id: row.id, agente: ctx.label, origen: row.origin, ubicacion: { lat, lng }, antes: previous },
+    });
+    await ext.recompute([order.orderId]).catch(() => undefined);
+    return yes(order, {
+      accion: "ubicacion",
+      estado: "hecha",
+      pedido: order.orderName,
+      ubicacion: { latitud: lat, longitud: lng, mapa: agentLocationMapsUrl(lat, lng) },
+      nota: "Guardada en el pedido, como «Corregir ubicación». Quedó en la Actividad del pedido.",
+    });
+  }
+
+  // -------------------------------------------------------------------------
   // Confirmar
   // -------------------------------------------------------------------------
 
-  async function confirm(ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik", rawCode: string): Promise<AgentToolOutcome> {
+  async function confirm(ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik" | "ubicacion", rawCode: string): Promise<AgentToolOutcome> {
     const code = rawCode.trim();
     if (!/^[A-Za-z0-9_-]{8,40}$/.test(code)) return no(order, "codigo_invalido", "Ese código de confirmación no es válido.");
     const { data, error } = await admin
@@ -657,7 +782,7 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
     if (claimError) return no(order, "base_no_disponible", CANT_READ);
     if (!(claimed ?? []).length) return no(order, "codigo_usado", "Ese código ya se usó. Para otra acción, pide una vista previa nueva.");
     try {
-      return await (action === "whatsapp" ? confirmWhatsapp(ctx, order, row) : confirmGuide(ctx, order, row));
+      return await (action === "whatsapp" ? confirmWhatsapp(ctx, order, row) : action === "ubicacion" ? confirmLocation(ctx, order, row) : confirmGuide(ctx, order, row));
     } catch {
       // Algo falló a mitad de camino: pudo haber salido. Incierta, y no se reintenta.
       await finish(row.id, "incierta", { errorCode: "error_interno" });
@@ -665,5 +790,5 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
     }
   }
 
-  return { note, previewWhatsapp, previewGuide, confirm };
+  return { note, previewWhatsapp, previewGuide, previewLocation, confirm };
 }

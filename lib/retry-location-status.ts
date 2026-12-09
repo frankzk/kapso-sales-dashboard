@@ -18,8 +18,12 @@ export type RetryLocationStatus =
   | { kind: "pedido" }
   /** «Aprobar» la tiene de otra fuente: el pin de WhatsApp, Google o el domicilio del agente. */
   | { kind: "encontrado"; source: "chatby" | "kapso" | "google" | "agente"; precisionM?: number | null }
-  /** El agente propone una ubicación que tiene que mirar una persona («Usar esta ubicación»). */
-  | { kind: "sugerencia" }
+  /**
+   * El agente propone una ubicación que tiene que mirar una persona («Usar esta
+   * ubicación»). `clientPin`: es el GPS que mandó la clienta y el agente copió
+   * del chat (09-12-2026).
+   */
+  | { kind: "sugerencia"; clientPin?: boolean }
   /** Sin GPS, y ya se le pidió a Grok. */
   | { kind: "pedida"; at: string }
   | { kind: "sin_gps" };
@@ -39,7 +43,7 @@ export function retryLocationStatus(input: {
   if (input.agentMode === "activo" && agentLocationAutoUsable(input.suggestion)) {
     return { kind: "encontrado", source: "agente", precisionM: input.suggestion?.precisionM ?? null };
   }
-  if (input.suggestion) return { kind: "sugerencia" };
+  if (input.suggestion) return input.suggestion.clase === "gps_cliente" ? { kind: "sugerencia", clientPin: true } : { kind: "sugerencia" };
   if (input.requestedAt) return { kind: "pedida", at: input.requestedAt };
   return { kind: "sin_gps" };
 }
@@ -64,7 +68,9 @@ export function retryLocationBadge(status: RetryLocationStatus): { text: string;
       }
       return { text: "GPS de WhatsApp", tone: "ok", hint: "La ubicación que la clienta mandó por WhatsApp: «Aprobar» cotiza con ella." };
     case "sugerencia":
-      return { text: "Sin GPS · el agente propone uno", tone: "info", hint: "Míralo en Maps y pulsa «Usar esta ubicación» para guardarlo en el pedido." };
+      return status.clientPin
+        ? { text: "Sin GPS en el pedido · la clienta mandó uno", tone: "info", hint: "«Pedir GPS» comprueba si «Aprobar» lo toma del chat de WhatsApp; «Usar esta ubicación» lo guarda en el pedido." }
+        : { text: "Sin GPS · el agente propone uno", tone: "info", hint: "Míralo en Maps y pulsa «Usar esta ubicación» para guardarlo en el pedido." };
     case "pedida":
       return { text: "Sin GPS · pedido a Grok", tone: "info", hint: "Kapta ya le pidió la ubicación al agente: su propuesta aparece aquí." };
     default:

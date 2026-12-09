@@ -755,4 +755,6 @@
 \ir migrations/0376_lima_retry_pedido_caido_variant.sql
 \echo 'Applying 0377_agent_location_requests.sql'
 \ir migrations/0377_agent_location_requests.sql
+\echo 'Applying 0378_agent_guardar_ubicacion.sql'
+\ir migrations/0378_agent_guardar_ubicacion.sql
 \echo 'Done.'

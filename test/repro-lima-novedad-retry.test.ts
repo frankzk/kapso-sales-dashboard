@@ -263,6 +263,10 @@ describe("si tiene GPS, junto a «Aprobar», y «Pedir GPS» (owner, 09-12-2026)
     expect(retryLocationStatus({ hasCoordinate: false, suggestion: HOUSE, agentMode: "simulacion", requestedAt: null })).toEqual({ kind: "sugerencia" });
     expect(retryLocationStatus({ hasCoordinate: false, suggestion: { ...HOUSE, precisionM: 400 }, agentMode: "activo", requestedAt: null })).toEqual({ kind: "sugerencia" });
     expect(retryLocationStatus({ hasCoordinate: false, suggestion: null, agentMode: null, requestedAt: "2026-10-12T14:00:00Z" })).toEqual({ kind: "pedida", at: "2026-10-12T14:00:00Z" });
+    // El GPS que mandó la clienta y el agente copió del chat no es «un punto del agente» (09-12-2026, #AUR902168).
+    const clientPin = retryLocationStatus({ hasCoordinate: false, suggestion: { ...HOUSE, clase: "gps_cliente" }, agentMode: null, requestedAt: null });
+    expect(clientPin).toEqual({ kind: "sugerencia", clientPin: true });
+    expect(retryLocationBadge(clientPin)).toMatchObject({ text: "Sin GPS en el pedido · la clienta mandó uno", tone: "info" });
     expect(retryLocationStatus({ hasCoordinate: false, suggestion: null, agentMode: "activo", requestedAt: null })).toEqual({ kind: "sin_gps" });
   });
 
@@ -309,6 +313,7 @@ describe("si tiene GPS, junto a «Aprobar», y «Pedir GPS» (owner, 09-12-2026)
   it("la fila: la chapa junto a «Aprobar», «Ver en Maps» y «Pedir GPS» solo si falta; GF Courier no la lleva", () => {
     const pending = flat(read("components/repro-lima-pending.tsx"));
     expect(pending).toContain("const needsGps = chain.next !== \"gf_courier\";");
+    expect(pending).toContain("<b className=\"font-semibold text-ink-900\">La clienta mandó su GPS por WhatsApp</b> (lo encontró el agente en el chat).");
     expect(pending).toContain("const badge = needsGps && gps ? retryLocationBadge(gps.status) : null;");
     expect(pending).toContain("{needsGps && gps && !retryLocationReady(gps.status) && (");
     expect(pending).toContain('{pending && working === "gps" ? "Buscando GPS…" : "Pedir GPS"}');

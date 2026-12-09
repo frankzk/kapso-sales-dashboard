@@ -141,7 +141,7 @@ describe("metadatos", () => {
     });
   });
   it("por OAuth se dan todas; si el agente no pide ninguna, vienen marcadas solo las de lectura", () => {
-    expect(OAUTH_SCOPES).toEqual(["pedidos.leer", "conversaciones.leer", "politicas.leer", "pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia"]);
+    expect(OAUTH_SCOPES).toEqual(["pedidos.leer", "conversaciones.leer", "politicas.leer", "pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion"]);
     expect(OAUTH_DEFAULT_SCOPES).toEqual(["pedidos.leer", "conversaciones.leer", "politicas.leer"]);
   });
 });
