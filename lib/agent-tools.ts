@@ -890,7 +890,8 @@ const pedidosSinUbicacion: AgentTool<typeof queueInput> = {
   name: "pedidos_sin_ubicacion",
   title: "Pedidos a los que les falta la ubicación",
   description:
-    "Los pedidos cuyo reintento de Lima quedó «Sin ubicación» y para los que Kapta te pide la ubicación de entrega, del más antiguo al más nuevo, " +
+    "Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación de entrega y no la tienen (los que quedaron «Sin ubicación» y las novedades de GF Courier), " +
+      "del más antiguo al más nuevo, " +
     "con su distrito y dirección. Para cada uno: lee el pedido (`obtener_pedido`) y su conversación (`leer_conversacion`), búscalo en mapas y " +
     "llama UNA vez a `proponer_ubicacion` con la clase honesta y `precision_m`; con eso sale de la lista. Solo lectura.",
   scope: "pedidos.leer",

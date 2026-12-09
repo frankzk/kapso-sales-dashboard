@@ -11,8 +11,9 @@
 //   * B. La rutina de Grok lee la misma cola con `pedidos_sin_ubicacion`.
 //
 // LA REGLA. La pasada de los reintentos pone en la cola un pedido que queda
-// «Sin ubicación» (una vez por pedido y día de Lima, y no si ya se pidió en los
-// últimos 3 días). Un pedido sale de la cola cuando el agente deja una
+// «Sin ubicación», y el cron del agente las novedades de GF Courier sin
+// coordenada (09-12-2026): una vez por pedido y día de Lima, y no si ya se
+// pidió en los últimos 3 días. Un pedido sale de la cola cuando el agente deja una
 // propuesta de ubicación DESPUÉS de pedírsela, de la clase que sea: si dice
 // «no localizado», tampoco se le vuelve a pedir ese día.
 //
@@ -100,7 +101,7 @@ export function agentQueueTodayText(today: Record<AgentLocationRequestStatus, nu
 /** «Falta la ubicación de #AUR902411 (Aurela)…»: el pedido que Kapta le hace a Grok. Pura. */
 export function agentLocationTask(input: { orderName: string; storeName: string }): string {
   return [
-    `Busca la ubicación de entrega del pedido ${input.orderName} (tienda ${input.storeName}) de Kapta. Su reintento en Lima quedó «Sin ubicación».`,
+    `Busca la ubicación de entrega del pedido ${input.orderName} (tienda ${input.storeName}) de Kapta. Su reintento por Aliclik en Lima necesita la coordenada y el pedido no la tiene.`,
     "1) Lee el pedido con `obtener_pedido` (dirección, referencia, distrito) y la conversación con `leer_conversacion`: si la clienta mandó su ubicación o describió su casa, úsalo.",
     "2) Busca la dirección y la referencia en la web y en mapas (OpenStreetMap, Google Maps, negocios cercanos).",
     "3) Llama UNA vez a `proponer_ubicacion` con `origen: \"rutina\"`, la clase honesta, `latitud`, `longitud` y `precision_m` (a cuántos metros, como mucho, está la puerta de ese punto). " +

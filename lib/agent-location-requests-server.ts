@@ -82,6 +82,39 @@ export async function requestAgentLocation(
   }
 }
 
+/**
+ * Pone varios pedidos en la cola de una vez (las novedades de GF Courier,
+ * 09-12-2026): los que no se pidieron en los últimos 3 días de Lima. Una
+ * lectura y una escritura; una fila que otra pasada ya puso no se duplica.
+ * Nunca lanza.
+ */
+export async function requestAgentLocations(
+  admin: Admin,
+  items: readonly { orgId: string; storeId: string; orderId: string; orderName: string | null }[],
+  today: string,
+): Promise<{ requested: number; error?: string }> {
+  if (!items.length) return { requested: 0 };
+  try {
+    const since = limaDayMinus(today, AGENT_REQUEST_COOLDOWN_DAYS - 1);
+    const { data: existing } = await courierRowsByIds<{ order_id: string; lima_day: string }>(items.map((i) => i.orderId), (chunk) => admin
+      .from(AGENT_REQUESTS_TABLE)
+      .select("order_id,lima_day")
+      .in("order_id", chunk)
+      .gte("lima_day", since) as unknown as PromiseLike<{ data: { order_id: string; lima_day: string }[] | null; error: { message: string } | null }>);
+    const asked = new Set(existing.map((r) => r.order_id));
+    const fresh = [...new Map(items.filter((i) => !asked.has(i.orderId)).map((i) => [i.orderId, i])).values()];
+    if (!fresh.length) return { requested: 0 };
+    const { error } = await admin.from(AGENT_REQUESTS_TABLE).upsert(
+      fresh.map((i) => ({ org_id: i.orgId, store_id: i.storeId, order_id: i.orderId, order_name: i.orderName, lima_day: today })),
+      { onConflict: "order_id,lima_day", ignoreDuplicates: true },
+    );
+    if (error) return { requested: 0, error: isAgentRequestsMigrationMissing(error) ? AGENT_REQUESTS_MIGRATION_MISSING : error.message };
+    return { requested: fresh.length };
+  } catch (e) {
+    return { requested: 0, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 const OPEN_STATUSES = ["pendiente", "enviada", "fallo"] as const;
 const REQUEST_COLUMNS = "id,org_id,store_id,order_id,order_name,lima_day,status,attempts,requested_at,sent_at,answered_at,error";
 

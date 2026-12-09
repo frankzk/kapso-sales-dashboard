@@ -48,9 +48,10 @@ import {
   limaDayMinus,
   shouldRequestAgentLocation,
 } from "@/lib/agent-location-requests";
-import { loadAgentLocationQueue, requestAgentLocation, settleAnsweredRequests } from "@/lib/agent-location-requests-server";
+import { loadAgentLocationQueue, requestAgentLocation, requestAgentLocations, settleAnsweredRequests } from "@/lib/agent-location-requests-server";
 import {
   GROK_LOCATION_TOOLS,
+  enqueueGfNovedades,
   grokErrorText,
   grokLocationRequestBody,
   limaDayStartIso,
@@ -84,6 +85,7 @@ function fakeDb(seed: Record<string, Row[]>) {
     let value: any = null;
     let head = false;
     let returning = false;
+    let upsertOpts: { onConflict?: string; ignoreDuplicates?: boolean } = {};
     const q: any = {};
     q.select = (_cols?: string, opts?: { head?: boolean }) => {
       if (op !== "select") returning = true;
@@ -94,6 +96,9 @@ function fakeDb(seed: Record<string, Row[]>) {
     q.in = (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return q; };
     q.gte = (c: string, v: string) => { filters.push((r) => r[c] != null && String(r[c]) >= v); return q; };
     q.ilike = (c: string, v: string) => { const re = new RegExp(`^${v.replace(/%/g, ".*")}$`, "i"); filters.push((r) => re.test(String(r[c] ?? ""))); return q; };
+    q.like = (c: string, v: string) => { filters.push((r) => String(r[c] ?? "").startsWith(v.replace(/%$/, ""))); return q; };
+    q.is = (c: string, v: unknown) => { filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return q; };
+    q.upsert = (v: any, o: { onConflict?: string; ignoreDuplicates?: boolean } = {}) => { op = "upsert"; value = v; upsertOpts = o; return q; };
     q.order = () => q;
     q.limit = () => q;
     q.insert = (v: any) => { op = "insert"; value = v; return q; };
@@ -108,10 +113,16 @@ function fakeDb(seed: Record<string, Row[]>) {
         const out = rows.filter(match).map((r) => ({ ...r }));
         return { data: head ? null : out, error: null, count: out.length };
       }
-      if (op === "insert") {
-        const row = { id: `r${seq++}`, status: "pendiente", attempts: 0, requested_at: "2026-12-08T15:40:00.000Z", ...value };
-        rows.push(row);
-        return { data: [row], error: null };
+      if (op === "insert" || op === "upsert") {
+        const keys = (upsertOpts.onConflict ?? "").split(",").filter(Boolean);
+        const added = [];
+        for (const v of Array.isArray(value) ? value : [value]) {
+          if (op === "upsert" && keys.length && rows.some((r) => keys.every((k) => r[k] === v[k]))) continue;
+          const row = { id: `r${seq++}`, status: "pendiente", attempts: 0, requested_at: "2026-12-08T15:40:00.000Z", ...v };
+          rows.push(row);
+          added.push(row);
+        }
+        return { data: added, error: null };
       }
       const hit = rows.filter(match);
       for (const r of hit) Object.assign(r, value);
@@ -264,6 +275,69 @@ describe("la cola: una vez cada 3 días por pedido; sale cuando el agente propon
   });
 });
 
+describe("las novedades de GF Courier sin coordenada entran solas a la cola (09-12-2026)", () => {
+  const gf = (id: string, reported: string, extra: Row = {}) => ({
+    id: `sh-${id}`, order_id: id, store_id: "s1", courier: "gf_courier", delivery_status: "pendiente", returned_at: null, reported_status: reported, ...extra,
+  });
+  const order = (id: string, extra: Row = {}) => ({ order_id: id, store_id: "s1", order_name: `#${id}`, coverage: "lima", macro_stage: "en_curso", latitude: null, longitude: null, ...extra });
+  const base = (settings: Row[]) => ({
+    lima_retry_auto_settings: settings,
+    stores: [{ id: "s1", org_id: ORG, status: "active" }, { id: "s2", org_id: "org-2", status: "active" }],
+    shipments: [
+      gf("o1", "INCIDENT:NO_ANSWER"),
+      gf("o2", "INCIDENT:ORDER_DROPPED"),
+      gf("o3", "INCIDENT:NO_ANSWER"),
+      gf("o4", "REFUSED"),
+      gf("o5", "INCIDENT:CUSTOMER_ABSENT"),
+      gf("o6", "INCIDENT:OTHER", { store_id: "s2" }),
+    ],
+    order_master: [order("o1"), order("o2"), order("o3", { latitude: -12.1, longitude: -77.0 }), order("o4"), order("o5"), order("o6", { store_id: "s2" })],
+    agent_actions: [note("o5", "2026-12-07T12:00:00.000Z", "Ubicación (revisión 07-12-2026): domicilio localizado. Coordenadas: -12.0123, -77.0123. Precisión: unos 40 m.")],
+    agent_location_requests: [] as Row[],
+  });
+  const on = [{ org_id: ORG, daily_cap: 25, agent_location_mode: "simulacion", agent_ask_enabled: false }];
+
+  it("las de la cadena, sin coordenada y sin un domicilio del agente a 300 m o menos; solo donde algo usa la cola", async () => {
+    const { admin, db } = fakeDb(base(on));
+    expect(await enqueueGfNovedades(admin, "2026-12-08")).toEqual({ requested: 2 });
+    expect(db.agent_location_requests!.map((r) => [r.order_id, r.org_id, r.store_id, r.order_name, r.lima_day])).toEqual([
+      ["o1", ORG, "s1", "#o1", "2026-12-08"], ["o2", ORG, "s1", "#o2", "2026-12-08"],
+    ]);
+    // Una vez cada 3 días.
+    expect(await enqueueGfNovedades(admin, "2026-12-09")).toEqual({ requested: 0 });
+    expect(db.agent_location_requests).toHaveLength(2);
+  });
+
+  it("con todo apagado o sin la 0377, nada", async () => {
+    const off = fakeDb(base([{ org_id: ORG, daily_cap: 25, agent_location_mode: "apagado", agent_ask_enabled: false }]));
+    expect(await enqueueGfNovedades(off.admin, "2026-12-08")).toEqual({ requested: 0 });
+    const old = fakeDb(base([{ org_id: ORG, daily_cap: 25 }]));
+    expect(await enqueueGfNovedades(old.admin, "2026-12-08")).toEqual({ requested: 0 });
+    // Con «Pedirle la ubicación a Grok» encendido, sí.
+    const ask = fakeDb(base([{ org_id: ORG, daily_cap: 25, agent_location_mode: "apagado", agent_ask_enabled: true }]));
+    expect(await enqueueGfNovedades(ask.admin, "2026-12-08")).toEqual({ requested: 2 });
+  });
+
+  it("varias de una vez: una lectura, sin repetir lo de los 3 días ni duplicar", async () => {
+    const { admin, db } = fakeDb({ agent_location_requests: [request({ order_id: "o1", lima_day: "2026-12-07" })] });
+    const items = [
+      { orgId: ORG, storeId: "s1", orderId: "o1", orderName: "#o1" },
+      { orgId: ORG, storeId: "s1", orderId: "o2", orderName: "#o2" },
+      { orgId: ORG, storeId: "s1", orderId: "o2", orderName: "#o2" },
+    ];
+    expect(await requestAgentLocations(admin, items, "2026-12-08")).toEqual({ requested: 1 });
+    expect(db.agent_location_requests!.map((r) => r.order_id)).toEqual(["o1", "o2"]);
+    expect(await requestAgentLocations(admin, [], "2026-12-08")).toEqual({ requested: 0 });
+  });
+
+  it("el cron las pone en la cola antes de pedírselas a Grok", async () => {
+    const { admin, db } = fakeDb(base([{ org_id: ORG, daily_cap: 25, agent_location_mode: "simulacion", agent_ask_enabled: false }]));
+    const report = await runGrokLocationRequests(admin, { now: new Date("2026-12-08T20:45:00Z"), fetchImpl: (async () => new Response("{}")) as never });
+    expect(report.novedades).toBe(2);
+    expect(db.agent_location_requests).toHaveLength(2);
+  });
+});
+
 describe("B. La rutina la lee: `pedidos_sin_ubicacion`", () => {
   const tool = AGENT_TOOLS.find((t) => t.name === "pedidos_sin_ubicacion")!;
   const ctx = { tokenId: "t", orgId: ORG, userId: "u", label: "Grok", scopes: new Set(["pedidos.leer"]), stores: [{ id: "s1", name: "Aurela" }, { id: "s2", name: "Kenku" }] };
@@ -341,6 +415,7 @@ describe("A. Kapta se la pide a Grok por la API de xAI", () => {
     const task = body.input[1]!.content;
     expect(task).toBe(agentLocationTask({ orderName: "#AUR902411", storeName: "Aurela" }));
     expect(task).toContain("Busca la ubicación de entrega del pedido #AUR902411 (tienda Aurela)");
+    expect(task).toContain("Su reintento por Aliclik en Lima necesita la coordenada y el pedido no la tiene.");
     expect(task).toContain("`precision_m`");
     expect(task).toContain("No le escribas a la clienta ni crees guías.");
     expect(body.input[0]!.content).toContain("300 m o menos");
@@ -437,12 +512,12 @@ describe("el token del conector por la API de xAI", () => {
 });
 
 describe("el cron, el panel y el MOM", () => {
-  it("el cron: solo en producción, con la clave interna, 10 y 20 minutos después de la pasada", () => {
+  it("el cron: solo en producción, con la clave interna, a los :45 y :55 de 8:45 a 21:55 de Lima", () => {
     const route = read("app/api/cron/agent-location/route.ts");
     expect(route).toContain("if (!internalAuthorized(req))");
     expect(route).toContain('if (process.env.VERCEL_ENV !== "production")');
     const crons = JSON.parse(read("vercel.json")).crons as { path: string; schedule: string }[];
-    expect(crons.find((c) => c.path === "/api/cron/agent-location")?.schedule).toBe("45,55 0,2,13-18 * * *");
+    expect(crons.find((c) => c.path === "/api/cron/agent-location")?.schedule).toBe("45,55 0-2,13-23 * * *");
     expect(crons.find((c) => c.path === "/api/cron/lima-retry-auto")?.schedule).toBe("35 0,2,13-18 * * *");
   });
 

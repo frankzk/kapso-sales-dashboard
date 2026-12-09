@@ -34,7 +34,7 @@
     },
     {
       "path": "/api/cron/agent-location",
-      "schedule": "45,55 0,2,13-18 * * *"
+      "schedule": "45,55 0-2,13-23 * * *"
     },
     {
       "path": "/api/cron/chatby-autoconfirm",

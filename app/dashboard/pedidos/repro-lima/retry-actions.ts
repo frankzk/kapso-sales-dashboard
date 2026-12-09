@@ -21,7 +21,7 @@ import { retryApproveNoLocation } from "@/lib/lima-retry-auto";
 import { locateRetryOrder, retryAgentReadForStore, retryGeocodeKeyForStore, retryKapsoReader, type RetryCoordinate } from "@/lib/lima-retry-location";
 import { env } from "@/lib/env";
 import { loadReproFacts, retryChainOf } from "@/lib/repro-lima-access";
-import { CHAIN_EVENT_KINDS, chainNextIsAliclik, type ChainNext } from "@/lib/lima-retry-chain";
+import { CHAIN_EVENT_KINDS, GF_INCIDENT_CUTOFF_LABEL, chainNextIsAliclik, type ChainNext } from "@/lib/lima-retry-chain";
 import { limaTodayKey } from "@/lib/shipments";
 import { AGENT_LOCATION_CLASS_INLINE } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
@@ -72,7 +72,8 @@ async function readChain(orderId: string) {
   const facts = (await loadReproFacts(admin, [orderId])).get(orderId);
   if (!facts) return { error: "No se pudo leer el pedido." } as const;
   const open = facts.open && facts.open.episode_key === facts.episode.key ? facts.open : null;
-  return { row, admin, facts, chain: retryChainOf(facts, open, limaTodayKey()) } as const;
+  // Con la hora: el reintento de GF Courier se aprueba el mismo día desde las 19:30 (MOM §9.5).
+  return { row, admin, facts, chain: retryChainOf(facts, open, limaTodayKey(), new Date()) } as const;
 }
 
 /**
@@ -114,7 +115,11 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
   }
   // Otro día que el intento que falló; no espera la devolución (owner, 03-11-2026).
   if (!chain.ready) {
-    return { error: "El intento falló hoy: el reintento sale otro día. Apruébalo desde mañana." };
+    return {
+      error: chain.carrier === "gf_courier"
+        ? `GF Courier lo reportó hoy: el reintento se aprueba desde las ${GF_INCIDENT_CUTOFF_LABEL}.`
+        : "El intento falló hoy: el reintento sale otro día. Apruébalo desde mañana.",
+    };
   }
 
   // GF Courier no exige la coordenada (08-12-2026): solo Aliclik la busca.

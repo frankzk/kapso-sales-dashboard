@@ -12,11 +12,11 @@ import { applyAgentLocation, approveAliclikRetry, dismissAliclikRetry } from "@/
 import { AGENT_LOCATION_CLASS_INLINE, agentLocationMapsUrl, type AgentLocationSuggestion } from "@/lib/agent-location";
 import { Badge, CHECKBOX, ChoiceChip, OpsButton, choiceChipClass, type BadgeTone } from "@/components/ops-ui";
 import { RETRY_HISTORY_TIER_LABEL, retryHistoryFraction, retryHistoryHint, retryHistoryTier, type RetryHistory, type RetryHistoryCount, type RetryHistoryTier } from "@/lib/lima-retry-history";
-import { CHAIN_NEXT_LABEL, chainChipText } from "@/lib/lima-retry-chain";
+import { CHAIN_NEXT_LABEL, GF_INCIDENT_CUTOFF_LABEL, chainChipText } from "@/lib/lima-retry-chain";
 import { OrderLink } from "@/components/order-link";
 import { CallButton, ClaimBadge, FailureLine, ReproRowChips, phoneLabel } from "@/components/repro-lima-panel";
 import { STUCK_OWNER_TONE } from "@/components/lima-stuck-tray";
-import type { ReproRow } from "@/lib/repro-lima-access";
+import type { ReproRetryOnly, ReproRow } from "@/lib/repro-lima-access";
 import { pendingFilters, pendingGroup, type LimaPendingOrder } from "@/lib/repro-lima-pending";
 import { AGENDA_ORIGIN_LABEL, agendaCourierLine, agendaDayText, callDue, classifyLimaRows, courierNowText, courierRouteText, limaNextStep, limaNextStepIsInfo, type LimaRowClass } from "@/lib/repro-lima-blocks";
 import { programDayLabel } from "@/lib/dispatch-day";
@@ -127,7 +127,13 @@ function days(n: number): string {
  * días; si no, lo que toca por su tarea, su día o su courier. Un reintento por
  * Aliclik lleva aquí «Aprobar».
  */
-function NextStep({ row, repro, cls, stuck, today, now, retryHistory }: { row: LimaPendingOrder; repro?: ReproRow; cls: LimaRowClass; stuck?: LimaStuckItem; today: string; now?: Date; retryHistory?: RetryHistory | null }) {
+function NextStep({ row, repro, retryOnly, cls, stuck, today, now, retryHistory }: { row: LimaPendingOrder; repro?: ReproRow; retryOnly?: ReproRetryOnly; cls: LimaRowClass; stuck?: LimaStuckItem; today: string; now?: Date; retryHistory?: RetryHistory | null }) {
+  // El reintento de la fila: el del caso o, en una novedad de GF Courier sin caso, el de `retryOnly` (09-12-2026).
+  const retry = repro?.retryChain
+    ? { chain: repro.retryChain, suggestion: repro.hasCoordinate ? null : repro.locationSuggestion ?? null }
+    : retryOnly
+      ? { chain: retryOnly.retryChain, suggestion: retryOnly.hasCoordinate ? null : retryOnly.locationSuggestion }
+      : null;
   const rule = stuck ? limaStuckRule(stuck.reason) : null;
   return (
     <div className="space-y-1">
@@ -152,7 +158,7 @@ function NextStep({ row, repro, cls, stuck, today, now, retryHistory }: { row: L
         // La llamada pedida cuya hora ya llegó va en rojo (owner, 15-11-2026).
         <p className={cn("text-sm leading-5", cls.task === "llamar_despues" && callDue(repro, now ?? new Date()) ? "font-medium text-warn-fg" : "text-ink-900")}>{limaNextStep(row, repro, cls, today, now)}</p>
       )}
-      {repro?.retryChain && <RetryChainNote orderId={row.orderId} chain={repro.retryChain} history={retryHistory} suggestion={repro.hasCoordinate ? null : repro.locationSuggestion ?? null} />}
+      {retry && <RetryChainNote orderId={row.orderId} chain={retry.chain} history={retryHistory} suggestion={retry.suggestion} />}
     </div>
   );
 }
@@ -250,7 +256,9 @@ function RetryChainNote({ orderId, chain, history, suggestion }: {
       <p className={chain.ready ? "text-xs text-ink-500" : "text-xs text-warn-fg"}>
         {chain.aliclikOpen
           ? "Aliclik aún no cierra la guía que falló: se aprueba cuando la cierre."
-          : !chain.ready ? "Falló hoy: el reintento se aprueba desde mañana." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
+          : !chain.ready
+            ? chain.carrier === "gf_courier" ? `GF Courier lo reportó hoy: se aprueba desde las ${GF_INCIDENT_CUTOFF_LABEL}.` : "Falló hoy: el reintento se aprueba desde mañana."
+            : chain.carrier === "gf_courier" ? "El paquete sigue con GF Courier: al crear la guía, Kapta intenta anular la de GF." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
       </p>
       {/* GF Courier no exige la coordenada (08-12-2026): la sugerencia solo sirve a Aliclik. */}
       {suggestion && chain.next !== "gf_courier" && (
@@ -415,10 +423,12 @@ function PriorCountsTag({ counts }: { counts: PriorCounts | undefined }) {
  * La única lista. «Atender» siempre abre la gestión y el código, la ficha del
  * pedido. Sin `classes` se clasifica aquí (la pantalla las pasa ya hechas).
  */
-export function LimaPendingList({ rows, reproRows, today, now, classes, stuck, renderActions, emptyText, selection, retryHistory }: {
+export function LimaPendingList({ rows, reproRows, retryOnly, today, now, classes, stuck, renderActions, emptyText, selection, retryHistory }: {
   rows: readonly LimaPendingOrder[]; reproRows: readonly ReproRow[]; today: string;
   /** El historial de cada variante de reintento (`ReproLimaData.retryHistory`): la chapa de la fila. */
   retryHistory?: RetryHistory | null;
+  /** El reintento de las novedades de GF Courier sin caso (`ReproLimaData.retryOnly`, 09-12-2026). */
+  retryOnly?: Readonly<Record<string, ReproRetryOnly>>;
   /** La hora de Lima para «Llamar hoy 15:00». */
   now?: Date;
   /** El paso, el día y el courier de cada fila (`classifyLimaRows`). */
@@ -468,7 +478,7 @@ export function LimaPendingList({ rows, reproRows, today, now, classes, stuck, r
               <td className="space-y-0.5 px-3 py-4"><p className="truncate font-medium text-ink-900" title={row.customerName}>{row.customerName}</p>{telHref(row.customerPhone) ? <a href={telHref(row.customerPhone)!} className="text-[13px] tabular-nums text-brand-700 hover:underline">{phoneLabel(row.customerPhone)}</a> : <p className="text-xs text-ink-500">Sin teléfono</p>}<PriorCountsTag counts={priors.get(row.orderId)} /><PendingAddress row={row} /></td>
               <td className="px-3 py-4"><WhatHappens row={row} repro={repro} today={today} cls={cls} /></td>
               <td className="px-3 py-4">{cls && <AgendaCell row={row} cls={cls} repro={repro} today={today} />}</td>
-              <td className="px-3 py-4">{cls && <NextStep row={row} repro={repro} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} retryHistory={retryHistory} />}</td>
+              <td className="px-3 py-4">{cls && <NextStep row={row} repro={repro} retryOnly={retryOnly?.[row.orderId]} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} retryHistory={retryHistory} />}</td>
               <td className="px-4 py-4"><div className="flex flex-col gap-1.5">{action(row, true)}</div></td>
             </tr>;
           })}</tbody>
@@ -496,7 +506,7 @@ export function LimaPendingList({ rows, reproRows, today, now, classes, stuck, r
           {cls && (
             <div className="grid gap-2 border-t border-line pt-2 sm:grid-cols-[auto_minmax(0,1fr)]">
               <AgendaCell row={row} cls={cls} repro={repro} today={today} />
-              <NextStep row={row} repro={repro} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} retryHistory={retryHistory} />
+              <NextStep row={row} repro={repro} retryOnly={retryOnly?.[row.orderId]} cls={cls} stuck={stuck?.get(row.orderId)} today={today} now={now} retryHistory={retryHistory} />
             </div>
           )}
           {repro && <ClaimBadge row={repro} />}

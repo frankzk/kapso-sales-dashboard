@@ -34,8 +34,13 @@ import {
   AGENT_REQUESTS_TABLE,
   agentLocationNoteTimes,
   openAgentLocationRequests,
+  requestAgentLocations,
   settleAnsweredRequests,
 } from "@/lib/agent-location-requests-server";
+import { gfIncidentOrderIds } from "@/lib/gf-incident-orders";
+import { courierRowsByIds } from "@/lib/courier-flow";
+import { agentLocationAutoUsable } from "@/lib/agent-location";
+import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
 
 export const XAI_RESPONSES_URL = "https://api.x.ai/v1/responses";
 /** Cuánto se espera a Grok por pedido: lee, busca y propone en la misma llamada. */
@@ -93,6 +98,8 @@ export function grokErrorText(status: number | null, body: string): string {
 export interface GrokLocationRunReport {
   today: string;
   skipped: string | null;
+  /** Novedades de GF Courier sin coordenada que entraron hoy a la cola (09-12-2026). */
+  novedades: number;
   /** Pedidas que el agente ya respondió (en esta pasada se dieron por respondidas). */
   answered: number;
   sent: number;
@@ -102,6 +109,47 @@ export interface GrokLocationRunReport {
 }
 
 type Fetch = typeof fetch;
+
+/**
+ * Las novedades de GF Courier sin coordenada, a la cola del agente (owner,
+ * 09-12-2026: «implementar lo mismo para la sección de novedades»). Lima, En
+ * curso, con la guía de GF Courier viva en una incidencia de la cadena (no
+ * contesta, no estaba, se cayó el pedido u otro), sin coordenada en el pedido
+ * y sin un domicilio del agente a 300 m o menos. Solo en las organizaciones
+ * donde algo usa la cola («Usar la ubicación del agente» fuera de Apagado o
+ * «Pedirle la ubicación a Grok»). Una vez cada 3 días por pedido. Nunca lanza.
+ */
+export async function enqueueGfNovedades(admin: SupabaseClient, today: string, onlyOrg?: string): Promise<{ requested: number; error?: string }> {
+  try {
+    const { data: settingsRows, error: settingsError } = await admin.from("lima_retry_auto_settings").select("*");
+    if (settingsError) return { requested: 0, error: settingsError.message };
+    const orgs = ((settingsRows ?? []) as { org_id: string; agent_location_mode?: string; agent_ask_enabled?: boolean }[])
+      .filter((s) => (!onlyOrg || s.org_id === onlyOrg) && ((s.agent_location_mode ?? "apagado") !== "apagado" || s.agent_ask_enabled === true))
+      .map((s) => s.org_id);
+    if (!orgs.length) return { requested: 0 };
+    const { data: storeRows, error: storesError } = await admin.from("stores").select("id,org_id").in("org_id", orgs).eq("status", "active");
+    if (storesError) return { requested: 0, error: storesError.message };
+    const storeOrg = new Map(((storeRows ?? []) as { id: string; org_id: string }[]).map((s) => [s.id, s.org_id]));
+    const incidents = await gfIncidentOrderIds(admin, [...storeOrg.keys()]);
+    if (!incidents.size) return { requested: 0 };
+    type OrderRow = { order_id: string; store_id: string; order_name: string | null; coverage: string | null; macro_stage: string | null; latitude: number | null; longitude: number | null };
+    // Por lotes: unas 170 novedades no caben en una sola dirección.
+    const { data: orders } = await courierRowsByIds<OrderRow>([...incidents], (chunk) => admin
+      .from("order_master")
+      .select("order_id,store_id,order_name,coverage,macro_stage,latitude,longitude")
+      .in("order_id", chunk) as unknown as PromiseLike<{ data: OrderRow[] | null; error: { message: string } | null }>);
+    const unlocated = orders.filter((o) =>
+      storeOrg.has(o.store_id) && o.coverage === "lima" && o.macro_stage === "en_curso" && (o.latitude == null || o.longitude == null));
+    if (!unlocated.length) return { requested: 0 };
+    const suggestions = await loadAgentLocationSuggestions(admin, unlocated.map((o) => o.order_id));
+    const items = unlocated
+      .filter((o) => !agentLocationAutoUsable(suggestions.get(o.order_id)))
+      .map((o) => ({ orgId: storeOrg.get(o.store_id)!, storeId: o.store_id, orderId: o.order_id, orderName: o.order_name }));
+    return await requestAgentLocations(admin, items, today);
+  } catch (e) {
+    return { requested: 0, error: e instanceof Error ? e.message : String(e) };
+  }
+}
 
 /** Pide UNA ubicación. Nunca lanza: devuelve el error. */
 async function askGrok(
@@ -140,7 +188,12 @@ export async function runGrokLocationRequests(
 ): Promise<GrokLocationRunReport> {
   const now = opts.now ?? new Date();
   const today = limaTodayKey(now);
-  const report: GrokLocationRunReport = { today, skipped: null, answered: 0, sent: 0, failed: 0, items: [], errors: [] };
+  const report: GrokLocationRunReport = { today, skipped: null, novedades: 0, answered: 0, sent: 0, failed: 0, items: [], errors: [] };
+
+  // Las novedades de GF Courier sin coordenada entran a la cola (owner, 09-12-2026).
+  const queued = await enqueueGfNovedades(admin, today, opts.orgId);
+  report.novedades = queued.requested;
+  if (queued.error) report.errors.push(`No se pudieron poner las novedades de GF Courier en la cola: ${queued.error}`);
 
   const listed = await openAgentLocationRequests(admin, { today });
   if (listed.error) {
