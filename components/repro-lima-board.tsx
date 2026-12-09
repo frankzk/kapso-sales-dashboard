@@ -874,6 +874,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
           rows={inQueue}
           retryHistory={retryHistory}
           reproRows={reproRows}
+          retryOnly={data.retryOnly}
           today={today}
           now={now}
           classes={classes}

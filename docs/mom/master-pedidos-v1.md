@@ -6378,6 +6378,36 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     ALIDRIVER es «AUTOECOM → ALIDRIVER (tercer intento)», con su propia
     posición en el panel.
   - Pruebas: `test/lima-retry-gf-courier.test.ts`.
+  - **«Aprobar» en «Novedad del courier» (owner, 09-12-2026).** Viendo
+    «Reintentos Aliclik», donde el agente ya dejaba la ubicación y el botón
+    azul crea la guía en un clic: «no puedes entrar a implementar lo mismo para
+    la seccion de novedades? tanto que el grok entre a poner las coordenadas
+    como implementar ese boton azul para crear la guia en un click». Hasta hoy
+    la pantalla calculaba el reintento solo de «Por reprogramar Lima» y de los
+    pedidos con un caso abierto: la novedad de GF Courier (En curso, guía GF
+    viva en incidencia) no lo traía, aunque la pasada de la noche sí la toma.
+    - **La fila de la novedad trae el reintento** (`ReproLimaData.retryOnly`,
+      `gfIncidentOrderIds`): con la guía GF viva en una incidencia de la cadena
+      (no contesta, no estaba, se cayó el pedido u otro), «Reintento 2 de 3 ·
+      AUTOECOM», la chapa de lo que entregó la variante, «Aprobar · AUTOECOM»,
+      «A Repro Lima» y, sin coordenada, la ubicación que propuso el agente con
+      «Usar esta ubicación». **No es un caso de Repro Lima**: el pedido sigue en
+      «Novedad del courier» y su lista no cambia. El rechazo, la reprogramación
+      que pidió la clienta, la dirección errada y «sin dinero» no lo traen.
+    - **Desde las 19:30** del día en que salió, como la pasada: antes, el botón
+      está apagado y la fila dice «GF Courier lo reportó hoy: se aprueba desde
+      las 19:30». La pantalla y «Aprobar» ahora cuentan con la hora (antes
+      contaban solo el día y lo dejaban para el día siguiente). Ya listo, dice
+      «El paquete sigue con GF Courier: al crear la guía, Kapta intenta anular
+      la de GF»: es una persona, y la guía GF en incidencia no frena a Aliclik
+      (§4, «GF Courier → Aliclik», `gfToTry`).
+    - **«Aprobar»** es el mismo de «Reintentos Aliclik» (`approveAliclikRetry`):
+      la misma búsqueda de la coordenada (el pedido, WhatsApp, el agente en
+      Activo y Google) y las mismas compuertas. Sin coordenada, dice cómo
+      ponerla.
+    - **La ubicación del agente:** las novedades de GF Courier sin coordenada
+      entran a su cola (§42.13).
+    - Pruebas: `test/repro-lima-novedad-retry.test.ts`.
 - **AUTOECOM → GF Courier (owner, 08-12-2026).** El owner, viendo el panel:
   «Tampoco veo automatizacion autoecom - grupo gf. O chocaria con la de
   alidriver?». Sí chocaba: un pedido tiene un solo siguiente paso, y después de
@@ -7893,7 +7923,10 @@ de la última llamada (`lima_repro_calls.note`, en la misma consulta).
       También un «Por reprogramar Lima» con esa guía viva: GF deja la
       incidencia viva y sale con la misma guía si la reprograma (§29.17). Al
       momento, sin esperar el día de reparto entero del trabado: es una
-      llamada.
+      llamada. Si es de GF Courier y su incidencia sigue la cadena (no
+      contesta, no estaba, se cayó el pedido u otro), la fila trae además el
+      reintento «GF Courier → AUTOECOM» con «Aprobar · AUTOECOM» desde las
+      19:30 (§9.5, 09-12-2026): sale sin llamar, como «Reintentos Aliclik».
       **Salvo que GF ya la haya vuelto a programar** (owner, 21-11-2026,
       #KP207270; Daysi, de GF: «pedido ya listo en Grupo GF para que salga el
       24/11… debería salirse de la lista», y el owner: «y pasar a
@@ -30550,7 +30583,7 @@ con un interruptor Apagado / Simulación / Activo y frenos que pone Kapta
 | `obtener_pedido` | `pedidos.leer` | Productos y cantidades, importes y moneda, forma y estado de pago, entrega (modalidad, cobertura, destino y dirección), estado del Master (etapa y subetapa con su nombre de pantalla, motivos, courier, fechas de despacho, entrega y devolución), hasta 20 guías y los últimos 10 movimientos. |
 | `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026. Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
-| `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos cuyo reintento de Lima quedó «Sin ubicación» y para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
+| `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
 
 Lo que vale para todas (`lib/agent-tools.ts`):
 
@@ -30975,8 +31008,12 @@ devuelva la ubicacion»; a «A (Kapta llama a Grok) o B (la rutina lee una
 lista)», «ambos puede ser?».
 
 **La cola** (`agent_location_requests`, `lib/agent-location-requests.ts`): la
-llena la pasada de los reintentos con lo que queda «Sin ubicación» (§9.5), una
-fila por pedido y día de Lima, y no otra vez en 3 días. Estados de la fila (no
+llena la pasada de los reintentos con lo que queda «Sin ubicación» (§9.5) y,
+desde el 09-12-2026, el cron del agente con las **novedades de GF Courier sin
+coordenada** (`enqueueGfNovedades`: Lima, En curso, guía GF viva en una
+incidencia de la cadena, sin coordenada en el pedido y sin un domicilio del
+agente a 300 m o menos; solo donde algo usa la cola). Una fila por pedido y día
+de Lima, y no otra vez en 3 días. Estados de la fila (no
 del pedido): **pendiente** (nadie la tomó), **enviada** (Kapta se la mandó a
 Grok), **respondida** (el agente dejó una propuesta de ubicación **después** de
 pedirla, de cualquier clase: «no localizado» también responde) y **fallo** (la
@@ -30989,8 +31026,11 @@ el agente ya respondió. Con `proponer_ubicacion` el pedido sale de la lista.
 **A. Kapta se la pide a Grok.** Interruptor «Pedirle la ubicación a Grok»
 (`lima_retry_auto_settings.agent_ask_enabled`, por organización; nace
 **apagado**; encenderlo pide las dos claves). El cron `/api/cron/agent-location`
-(10 y 20 minutos después de cada pasada de los reintentos, solo en producción;
-`lib/grok-location-request-server.ts`):
+(a los :45 y :55 de cada hora, de 8:45 a 21:55 de Lima, solo en producción;
+`lib/grok-location-request-server.ts`; hasta el 09-12-2026, solo después de las
+pasadas de los reintentos, y las novedades de GF llegan por la tarde):
+
+- Pone en la cola las novedades de GF Courier sin coordenada.
 
 - Da por respondidas las pedidas con propuesta (de todas las organizaciones,
   también las que solo usa la rutina).

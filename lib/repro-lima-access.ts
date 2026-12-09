@@ -25,12 +25,20 @@ import { allCourierRows, allCourierRowsCounted, COURIER_ROWS_WIDE_BATCH, courier
 import { limaClock, sameDayCutoffLabel } from "@/lib/grupo-gf-courier";
 import { limaDay } from "@/lib/dispatch-day";
 import { guideFailedAt } from "@/lib/reproprovincia";
-import { aliclikAttemptStillOpen, chainFailureText, chainNextIsAliclik, chainReadyOn, type ChainNext } from "@/lib/lima-retry-chain";
+import {
+  aliclikAttemptStillOpen,
+  chainFailureText,
+  chainNextIsAliclik,
+  chainReadyOn,
+  type ChainCarrier,
+  type ChainNext,
+} from "@/lib/lima-retry-chain";
 import { retryVariantOf, type RetryVariant } from "@/lib/lima-retry-auto";
 import type { RetryHistory } from "@/lib/lima-retry-history";
 import { loadRetryHistory } from "@/lib/lima-retry-history-access";
 import type { AgentLocationSuggestion } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
+import { gfIncidentOrderIds } from "@/lib/gf-incident-orders";
 import type { OwnReplaceDecision } from "@/lib/gf-retry";
 import { priorOutputsWith } from "@/lib/repro-box-action";
 import { isReproLimaCandidate } from "@/lib/repro-lima-pending";
@@ -217,6 +225,11 @@ export interface ReproRow {
      * encima. El reintento espera en la bandeja a que Aliclik la cierre.
      */
     aliclikOpen: boolean;
+    /**
+     * El courier del intento que falló. Con GF Courier, el reintento se aprueba
+     * el mismo día desde las 19:30 (`chainReadyOn`, 08-12-2026).
+     */
+    carrier?: ChainCarrier;
   } | null;
   /**
    * La ubicación que propuso el agente de IA (lib/agent-location.ts, owner
@@ -274,6 +287,21 @@ export interface ReproLimaData {
    * se pudo leer: la bandeja sigue sin la chapa.
    */
   retryHistory?: RetryHistory | null;
+  /**
+   * El reintento de las novedades de GF Courier que no tienen un caso en Repro
+   * Lima (owner, 09-12-2026): la fila de «Novedad del courier» muestra
+   * «Aprobar · AUTOECOM» y la ubicación del agente, como «Reintentos Aliclik».
+   * Por pedido; solo los que tienen un reintento. No es una fila de la
+   * pantalla: no cambia en qué lista va el pedido.
+   */
+  retryOnly?: Record<string, ReproRetryOnly>;
+}
+
+/** El reintento de una novedad de GF Courier sin caso (`ReproLimaData.retryOnly`). */
+export interface ReproRetryOnly {
+  retryChain: NonNullable<ReproRow["retryChain"]>;
+  hasCoordinate: boolean;
+  locationSuggestion: AgentLocationSuggestion | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -458,7 +486,8 @@ function buildRow(input: {
       ? { scheduledFor: program.scheduled_for, reason: program.reason, origin: programOrigin(program.reason), setAt: program.set_at }
       : null,
     list: listed.list,
-    retryChain: retryChainOf(f, open, today),
+    // Con la hora: el reintento de GF Courier se aprueba desde las 19:30 del mismo día.
+    retryChain: retryChainOf(f, open, today, now),
     rank,
     overdue: listed.overdue,
     chips: listed.chips,
@@ -532,6 +561,7 @@ export function retryChainOf(
     inOffice: f.box.kind === "en_oficina",
     ready: chainReadyOn(chain.failed, today, now) && !aliclikOpen,
     aliclikOpen,
+    carrier: chain.failed.carrier,
   };
 }
 
@@ -561,7 +591,7 @@ export async function loadReproLima(
   if (!storeIds.length || (onlyOrders && !onlyOrders.length)) return empty(null, []);
 
   // Oleada 1: la etapa, los casos abiertos, las tiendas y el proveedor.
-  const [orderRows, openCases, attentionCases, { data: storeRows }, { data: providerRows }] = await Promise.all([
+  const [orderRows, openCases, attentionCases, { data: storeRows }, { data: providerRows }, gfIncidents] = await Promise.all([
     // Las páginas que faltan después de la primera van a la vez (25-11-2026): eran tres en fila.
     allCourierRowsCounted<ReproOrderRow>((from, to, counted) => {
       let query = admin
@@ -583,6 +613,9 @@ export async function loadReproLima(
       .select("order_id").in("store_id", storeIds).like("episode_key", "attention:%").order("id").range(from, to) as unknown as PromiseLike<{ data: Array<{ order_id: string }> | null; error: { message: string } | null }>) : Promise.resolve([]),
     courierRowsByIds(storeIds, (chunk) => admin.from("stores").select("id,name,org_id,gf_courier_enabled").in("id", chunk)),
     admin.from("logistics_providers").select("id,org_id,status,same_day_cutoff").eq("code", "grupo-gf-courier"),
+    // Las novedades de GF Courier con reintento (09-12-2026): solo en la pantalla.
+    // Best-effort: sin la lectura, la novedad sigue sin el botón, como antes.
+    opts.attention && !onlyOrders ? gfIncidentOrderIds(admin, storeIds).catch(() => new Set<string>()) : Promise.resolve(new Set<string>()),
   ]);
   mark("c.etapa");
   const stores = (storeRows as Array<{ id: string; name: string; org_id: string; gf_courier_enabled?: boolean | null }>)
@@ -603,19 +636,24 @@ export async function loadReproLima(
     (!opts.attention || isReproLimaCandidate(row)) &&
     (!opts.attention || onlyOrders || knownCases.has(row.order_id) || row.macro_stage === "en_curso" && row.macro_substage === "por_reprogramar_lima"));
   const inStage = new Set(rows.map((row) => row.order_id));
+  // Las novedades de GF Courier En curso sin caso (owner, 09-12-2026): se leen
+  // sus hechos para el reintento, pero no son filas de la pantalla.
+  const retryOnlyRows = orderRows.filter((row) => scope.storeIds.has(row.store_id) && !inStage.has(row.order_id)
+    && gfIncidents.has(row.order_id) && row.coverage === "lima" && row.macro_stage === "en_curso");
   // Candidatos, no cierres: la etapa se lee por páginas y un pedido que sale
   // de ella entre página y página corre a los demás. Se releen antes de cerrar.
   const outOfStage = openCases.filter((row) => !inStage.has(row.order_id) && (opts.attention || !row.episode_key?.startsWith("attention:")));
 
   // El historial de los reintentos (06-12-2026) se lee mientras tanto: dos
   // lecturas cortas que no dependen de los hechos. Si falla, no hay chapa.
-  const historyRead: Promise<RetryHistory | null> = rows.length
+  const historyRead: Promise<RetryHistory | null> = rows.length || retryOnlyRows.length
     ? loadRetryHistory(admin, storeIds, now).catch(() => null)
     : Promise.resolve(null);
 
   // Oleadas 2 y 3: los hechos de cada pedido.
   mark("c.filtro");
-  const facts = await loadReproFacts(admin, rows.map((row) => row.order_id), { orders: rows, storeOrg, providers, gfCourierStores, times: opts.times });
+  const factRows = [...rows, ...retryOnlyRows];
+  const facts = await loadReproFacts(admin, factRows.map((row) => row.order_id), { orders: factRows, storeOrg, providers, gfCourierStores, times: opts.times });
   mark("c.hechos");
 
   // Casos de otro episodio, más reciente: se cierran como nuevo intento.
@@ -718,11 +756,23 @@ export async function loadReproLima(
   const retryHistory = await historyRead;
   // La ubicación que propuso el agente, para los reintentos sin coordenada
   // (unas decenas de pedidos). Si la lectura falla, la fila sale sin ella.
-  const unlocated = built.filter((row) => row.retryChain && !row.hasCoordinate);
-  if (unlocated.length) {
-    const suggestions = await loadAgentLocationSuggestions(admin, unlocated.map((row) => row.orderId)).catch(() => null);
-    for (const row of unlocated) row.locationSuggestion = suggestions?.get(row.orderId) ?? null;
+  // El reintento de las novedades de GF Courier sin caso (09-12-2026).
+  const retryOnly: Record<string, ReproRetryOnly> = {};
+  for (const order of retryOnlyRows) {
+    const f = facts.get(order.order_id);
+    if (!f || f.cancelled) continue;
+    const open = f.open && f.open.episode_key === f.episode.key ? f.open : null;
+    const chain = retryChainOf(f, open, today, now);
+    if (chain) retryOnly[order.order_id] = { retryChain: chain, hasCoordinate: orderHasCoordinate(order), locationSuggestion: null };
   }
+  const unlocated = built.filter((row) => row.retryChain && !row.hasCoordinate);
+  const unlocatedOnly = Object.entries(retryOnly).filter(([, r]) => !r.hasCoordinate).map(([orderId]) => orderId);
+  if (unlocated.length || unlocatedOnly.length) {
+    const suggestions = await loadAgentLocationSuggestions(admin, [...unlocated.map((row) => row.orderId), ...unlocatedOnly]).catch(() => null);
+    for (const row of unlocated) row.locationSuggestion = suggestions?.get(row.orderId) ?? null;
+    for (const orderId of unlocatedOnly) retryOnly[orderId]!.locationSuggestion = suggestions?.get(orderId) ?? null;
+  }
+  const withRetryOnly = Object.keys(retryOnly).length > 0;
   return {
     today,
     nowIso,
@@ -733,6 +783,7 @@ export async function loadReproLima(
     rows: sortRepro(built),
     me: scope.userId,
     // Solo con algún reintento a la vista: sin ellos no hay chapa que pintar.
-    ...(built.some((row) => row.retryChain) ? { retryHistory } : {}),
+    ...(built.some((row) => row.retryChain) || withRetryOnly ? { retryHistory } : {}),
+    ...(withRetryOnly ? { retryOnly } : {}),
   };
 }

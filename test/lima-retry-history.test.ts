@@ -243,7 +243,7 @@ describe("la bandeja y la pasada lo usan", () => {
     const access = read("lib/repro-lima-access.ts");
     expect(access).toContain("variant: retryVariantOf(chain),");
     expect(access).toContain("loadRetryHistory(admin, storeIds, now).catch(() => null)");
-    expect(access).toContain("...(built.some((row) => row.retryChain) ? { retryHistory } : {}),");
+    expect(access).toContain("...(built.some((row) => row.retryChain) || withRetryOnly ? { retryHistory } : {}),");
   });
 
   it("«Aprobar» a mano guarda la variante; el automático ya la guardaba", () => {

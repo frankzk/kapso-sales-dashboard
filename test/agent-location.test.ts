@@ -237,12 +237,13 @@ describe("la lectura y la bandeja", () => {
   it("la bandeja la pide solo para los reintentos sin coordenada, y sin ella sigue igual", () => {
     const access = read("lib/repro-lima-access.ts");
     expect(access).toContain("const unlocated = built.filter((row) => row.retryChain && !row.hasCoordinate);");
-    expect(access).toContain("loadAgentLocationSuggestions(admin, unlocated.map((row) => row.orderId)).catch(() => null);");
+    // También las novedades de GF Courier sin coordenada (`retryOnly`, 09-12-2026).
+    expect(access).toContain("loadAgentLocationSuggestions(admin, [...unlocated.map((row) => row.orderId), ...unlocatedOnly]).catch(() => null);");
   });
 
   it("la fila enseña la clase, el enlace a Maps y «Usar esta ubicación»; el punto no viaja al servidor", () => {
     const row = read("components/repro-lima-pending.tsx");
-    expect(row).toContain("suggestion={repro.hasCoordinate ? null : repro.locationSuggestion ?? null}");
+    expect(row).toContain("? { chain: repro.retryChain, suggestion: repro.hasCoordinate ? null : repro.locationSuggestion ?? null }");
     expect(row).toContain("Sin ubicación. El agente propone:");
     expect(row).toContain("href={agentLocationMapsUrl(suggestion.lat, suggestion.lng)}");
     expect(row).toContain('run(() => applyAgentLocation(orderId), "ubicacion")');

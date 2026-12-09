@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 09-12-2026 · «Novedad del courier»: «Aprobar · AUTOECOM» y la ubicación del agente (MOM §9.5 y §42.13)
+
+**Sin migración.** Usa la 0377, ya aplicada.
+
+- En Repro Lima → «Novedad del courier», la fila de una novedad de GF Courier (no contesta, no estaba, se cayó el
+  pedido u otro) trae su reintento «GF Courier → AUTOECOM»: «Aprobar · AUTOECOM» desde las 19:30 del día en que salió,
+  «A Repro Lima» y, sin coordenada, la ubicación que propuso el agente. No crea casos de Repro Lima.
+- «Aprobar» y la pantalla cuentan las 19:30 con la hora (antes lo dejaban para el día siguiente).
+- El cron `/api/cron/agent-location` cambia de horario a `45,55 0-2,13-23 * * *` (8:45 a 21:55 de Lima) y pone en la
+  cola del agente las novedades de GF Courier sin coordenada, si «Usar la ubicación del agente» no está Apagado o
+  «Pedirle la ubicación a Grok» está encendido.
+
+Verificar:
+1. En «Novedad del courier», una novedad de GF de un día anterior muestra «Reintento 2 de 3 · AUTOECOM» y el botón azul.
+2. Con «Usar la ubicación del agente» en Simulación, después del cron las novedades de GF sin coordenada aparecen en
+   `agent_location_requests` y en `pedidos_sin_ubicacion`.
+
 ### 08-12-2026 · Reintentos de Lima: la ubicación del agente de IA y pedírsela a Grok (0377, MOM §9.5, §42.11 y §42.13)
 
 **Migración 0377_agent_location_requests: ya aplicada en producción (08-12-2026), antes del código.** Agrega a
