@@ -540,6 +540,14 @@ describe("GF Courier por API en la mesa de ruta (MOM §29.17, owner 15-11-2026)"
     expect(plan.candidates.find((route) => route.recommended)?.key).toBe("aliclik");
   });
 
+  // #KP211317 (owner, 09-12-2026): Ancón no está en el contrato de la tienda en GF.
+  it("distrito fuera de la cobertura de GF de la tienda: bloqueada con el motivo y la sugerencia pasa a Aliclik", () => {
+    const reason = "GF Courier no cubre Ancón en el contrato de esta tienda. Usa otra salida o pide a GF que agregue el distrito.";
+    const plan = lima({ gfCourier: { enabled: true, blockedReason: reason } });
+    expect(plan.candidates.find((route) => route.key === "gf_courier")).toMatchObject({ availability: "blocked", recommended: false, reason });
+    expect(plan.candidates.find((route) => route.recommended)?.key).toBe("aliclik");
+  });
+
   it("una guía GF viva bloquea crear otra y la nombra, para poder anularla", () => {
     const gf = lima({ gfCourier: gfOn, outputs: [gfGuide("pendiente", { quotedCost: 13.5 })] }).candidates.find(
       (route) => route.key === "gf_courier",

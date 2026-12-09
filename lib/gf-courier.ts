@@ -96,6 +96,8 @@ async function call<T>(opts: GfClientOpts, method: "GET" | "POST", path: string,
 
 export const gfCourier = {
   me: (o: GfClientOpts) => call<{ merchant_id: string; business_name: string | null; permissions: string[] }>(o, "GET", "/v1/me"),
+  /** Las tarifas de cobertura del contrato de la tienda (todas las vigencias): qué distritos lleva GF. Ver lib/gf-coverage.ts. */
+  coverage: (o: GfClientOpts) => call<unknown>(o, "GET", "/v1/coverage"),
   createOrder: (o: GfClientOpts, input: GfOrderInput, idempotencyKey: string) => call<GfOrder>(o, "POST", "/v1/orders", input, idempotencyKey),
   /** Mismas reglas que `createOrder`; no crea, no reserva stock y no lleva Idempotency-Key. */
   validateOrder: (o: GfClientOpts, input: GfOrderInput) => call<GfValidation>(o, "POST", "/v1/orders/validate", input),

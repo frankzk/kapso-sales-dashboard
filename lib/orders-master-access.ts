@@ -32,6 +32,7 @@ import type { AliclikOutlook } from "@/lib/aliclik-outlook";
 import { loadAliclikOutlook } from "@/lib/aliclik-outlook-access";
 import { loadGroupGfCourierRouteCheck } from "@/lib/grupo-gf-courier-route-access";
 import { env } from "@/lib/env";
+import { gfCoverageGap, limaCallaoUbigeo } from "@/lib/gf-coverage";
 import { logisticsCostFactsFromRow } from "@/lib/closure-blocks";
 import { isOwnCourier } from "@/lib/costs";
 import { loadGfCostTariffGap, type GfTariffCheck } from "@/lib/gf-tariff";
@@ -1073,7 +1074,11 @@ async function readOrderForDetail(sb: SupabaseClient, orderId: string) {
  * su token y `GF_COURIER_WRITE_ENABLED`—, leídas con el cliente de servicio
  * porque el token cifrado no se expone por RLS. Solo se pregunta si HAY token.
  */
-async function loadGfCourierRouteCheck(storeId: string): Promise<GfCourierRouteCheck | null> {
+async function loadGfCourierRouteCheck(
+  storeId: string,
+  district: string | null,
+  gfCoverage?: GfCoverageReader,
+): Promise<GfCourierRouteCheck | null> {
   const { data, error } = await createAdminSupabase()
     .from("stores")
     .select("gf_courier_enabled,gf_courier_api_token_enc")
@@ -1082,15 +1087,19 @@ async function loadGfCourierRouteCheck(storeId: string): Promise<GfCourierRouteC
   if (error) throw new Error(error.message);
   const store = data as { gf_courier_enabled?: boolean | null; gf_courier_api_token_enc?: string | null } | null;
   if (!store?.gf_courier_enabled) return { enabled: false };
-  return {
-    enabled: true,
-    blockedReason: !env.gfCourierWriteEnabled()
-      ? "GF Courier por API está apagado en el servidor."
-      : !store.gf_courier_api_token_enc
-        ? "La tienda no tiene token de GF Courier."
-        : null,
-  };
+  const blockedReason = !env.gfCourierWriteEnabled()
+    ? "GF Courier por API está apagado en el servidor."
+    : !store.gf_courier_api_token_enc
+      ? "La tienda no tiene token de GF Courier."
+      : null;
+  // El distrito fuera del contrato de la tienda en GF (owner, 09-12-2026, #KP211317, Ancón): GF no se sugiere. Solo
+  // si Kapta sabe el distrito; sin la cobertura de GF (no respondió) GF decide al crear la guía, como antes.
+  const gap = blockedReason || !gfCoverage || !limaCallaoUbigeo(district) ? null : gfCoverageGap(district, await gfCoverage(storeId));
+  return { enabled: true, blockedReason: blockedReason ?? gap };
 }
+
+/** Lee la cobertura de GF de una tienda (lib/gf-coverage-server.ts): la pasa la acción de servidor de la ficha. */
+export type GfCoverageReader = (storeId: string) => Promise<ReadonlySet<string> | null>;
 
 /**
  * Detalle de un pedido: su fila del Master, sus guías, la línea de tiempo
@@ -1102,6 +1111,8 @@ export async function getOrderMasterDetail(
   orderId: string,
   /** Sin sesión (la guía automática, MOM §6.2): el service role. */
   client?: SupabaseClient,
+  /** La cobertura de GF de la tienda, para no sugerir GF fuera de su contrato. Sin ella, la Mesa no la mira. */
+  opts: { gfCoverage?: GfCoverageReader } = {},
 ): Promise<OrderMasterDetail | null> {
   const sb = client ?? (await createServerSupabase());
 
@@ -1335,7 +1346,7 @@ export async function getOrderMasterDetail(
     ),
     loadShalomUnrecognized(sb, guides.filter((guide) => guide.courier === "shalom").map((guide) => guide.id)),
     // Si falla, la mesa sigue con Grupo GF como antes y el servidor lo registra.
-    loadGfCourierRouteCheck(row.store_id).catch((cause) => {
+    loadGfCourierRouteCheck(row.store_id, row.district ?? null, opts.gfCoverage).catch((cause) => {
       console.error("[order-detail] loadGfCourierRouteCheck", orderId, cause);
       return null;
     }),
