@@ -30,7 +30,7 @@ import { courierLabel } from "@/lib/couriers/registry";
 import { ADELANTO_MINIMO, ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
 import { coberturaParaAgente } from "@/lib/voice-leads";
 import type { ConversationMessage, KapsoClientOpts } from "@/lib/kapso";
-import type { ChatbyConversation, ChatbyMessage } from "@/lib/chatby-conversation";
+import { coordinateInText, type ChatbyConversation, type ChatbyMessage } from "@/lib/chatby-conversation";
 import type { AgentActions, AgentOrderRef } from "@/lib/agent-actions-flow";
 import { POLICIES_FOR_AGENT_MAX, agentWrittenPolicy, policiesInForce, type StorePolicyRow } from "@/lib/store-policies";
 import {
@@ -1074,6 +1074,61 @@ const crearGuiaAliclik: AgentTool<typeof guideInput> = {
 };
 
 // ---------------------------------------------------------------------------
+// guardar_ubicacion (MOM §42.14, owner 09-12-2026; 0378)
+// ---------------------------------------------------------------------------
+//
+// El bot del owner quiso entrar al dashboard con su computadora para pegar en
+// «Corregir ubicación» los puntos que le pasó el agente de ubicaciones. El
+// owner: «como el grok puede subir el GPS que le pasa el grok de
+// ubicaciones?». Esta herramienta lo hace por el conector, en dos pasos y solo
+// cuando se lo piden en el chat; por su cuenta el agente sigue proponiendo
+// (`proponer_ubicacion`, §42.11).
+
+const saveLocationInput = z.object({
+  pedido: orderInput.shape.pedido,
+  latitud: z.number().min(AGENT_LAT_RANGE[0]).max(AGENT_LAT_RANGE[1]).optional().describe("Latitud en grados decimales (el Perú es negativa: -12.0464)."),
+  longitud: z.number().min(AGENT_LNG_RANGE[0]).max(AGENT_LNG_RANGE[1]).optional().describe("Longitud en grados decimales (el Perú es negativa: -77.0428)."),
+  enlace: z.string().max(500).optional().describe("En vez de latitud y longitud: el enlace de Google Maps con la coordenada (por ejemplo «https://www.google.com/maps/search/?api=1&query=-12.04,-76.93»)."),
+  fuente: z.string().min(3).max(200).optional().describe("De dónde salió el punto (por ejemplo «agente de ubicaciones: frente al Tambo Puruchuco, lo dijo la clienta en un audio»). Solo en la vista previa."),
+  origen: z.literal("chat").optional().describe("Siempre «chat»: solo se guarda cuando una persona te lo pidió en esta conversación. Solo en la vista previa."),
+  codigo: codigoField.optional(),
+}).strict();
+
+/** El punto de la herramienta: latitud y longitud, o el enlace de Maps. Pura. */
+export function agentSaveLocationPoint(args: { latitud?: number; longitud?: number; enlace?: string }): { lat: number; lng: number } | null {
+  if (agentCoordinateOk(args.latitud, args.longitud)) return { lat: args.latitud, lng: args.longitud as number };
+  const found = args.enlace ? coordinateInText(args.enlace) : null;
+  return found && agentCoordinateOk(found.lat, found.lng) ? found : null;
+}
+
+const guardarUbicacion: AgentTool<typeof saveLocationInput> = {
+  name: "guardar_ubicacion",
+  title: "Guardar la ubicación del pedido",
+  description:
+    "Guarda en el pedido la coordenada de entrega, como «Corregir ubicación» de la ficha: las guías y los reintentos de Lima la usan como GPS del pedido. " +
+    "SOLO cuando una persona te lo pide en esta conversación (origen «chat»); por tu cuenta, usa proponer_ubicacion. En DOS pasos: " +
+    "1) Con `latitud` y `longitud` (o `enlace` de Maps), `fuente` y `origen: \"chat\"`: vista previa con el punto nuevo, el que tiene hoy y la distancia; no guarda nada y devuelve un " +
+    "`codigo_confirmacion` de 10 minutos. 2) Enséñale el enlace del mapa a quien te lo pidió y, si lo aprueba, llama con el mismo `pedido` y el `codigo`: lo guarda. " +
+    "Queda en la Actividad del pedido como «Agente de IA». No crea guías ni le escribe a la clienta.",
+  scope: "pedidos.ubicacion",
+  input: saveLocationInput,
+  async run(ctx, args, deps) {
+    if (!deps.actions) return ACTIONS_UNAVAILABLE;
+    const { order, error } = await actionOrder(ctx, deps, args.pedido);
+    if (!order) return error!;
+    if (args.codigo) return deps.actions.confirm(ctx, order, "ubicacion", args.codigo);
+    const point = agentSaveLocationPoint(args);
+    if (!point) {
+      return fail("faltan_datos", "Indica `latitud` y `longitud` dentro del Perú, o un `enlace` de Google Maps que traiga la coordenada.", { storeId: order.storeId, orderId: order.orderId });
+    }
+    if (!args.fuente || !args.origen) {
+      return fail("faltan_datos", "Para la vista previa indica `fuente` y `origen: \"chat\"`; para guardarla, el `codigo` de la vista previa.", { storeId: order.storeId, orderId: order.orderId });
+    }
+    return deps.actions.previewLocation(ctx, order, { lat: point.lat, lng: point.lng, fuente: args.fuente, origin: args.origen });
+  },
+};
+
+// ---------------------------------------------------------------------------
 // El catálogo
 // ---------------------------------------------------------------------------
 
@@ -1086,6 +1141,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   pedidosSinUbicacion as unknown as AgentTool,
   agregarNota as unknown as AgentTool,
   proponerUbicacion as unknown as AgentTool,
+  guardarUbicacion as unknown as AgentTool,
   enviarWhatsapp as unknown as AgentTool,
   crearGuiaAliclik as unknown as AgentTool,
 ];
@@ -1107,7 +1163,7 @@ export function agentToolDescriptor(tool: AgentTool) {
     // Las de escritura lo dicen: el cliente MCP puede pedir confirmación. Ninguna
     // borra nada; WhatsApp y Aliclik salen de Kapta (`openWorldHint`).
     annotations: AGENT_SCOPES[tool.scope].write
-      ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: tool.scope !== "pedidos.nota" }
+      ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: tool.scope !== "pedidos.nota" && tool.scope !== "pedidos.ubicacion" }
       : { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   };
 }

@@ -28,7 +28,8 @@ export const AGENT_RATE_PER_MINUTE = 60;
 /**
  * Lo que un token puede hacer. Las de lectura son de la parte 1; las de
  * escritura, de la parte 3 (MOM §42.9, 0323): cada una con su herramienta
- * (`agregar_nota`, `enviar_whatsapp`, `crear_guia_aliclik`) y sus frenos.
+ * (`agregar_nota`, `enviar_whatsapp`, `crear_guia_aliclik`) y sus frenos; y
+ * `guardar_ubicacion` (MOM §42.14, 0378).
  */
 export const AGENT_SCOPES = {
   "pedidos.leer": { label: "Buscar y ver pedidos", write: false },
@@ -37,6 +38,8 @@ export const AGENT_SCOPES = {
   "pedidos.nota": { label: "Dejar notas en el pedido", write: true },
   "whatsapp.enviar": { label: "Enviar WhatsApp al cliente", write: true },
   "aliclik.crear_guia": { label: "Crear guías de Aliclik", write: true },
+  // `guardar_ubicacion` (0378, MOM §42.14): solo cuando se lo piden en el chat.
+  "pedidos.ubicacion": { label: "Corregir la ubicación del pedido (GPS)", write: true },
 } as const;
 
 export type AgentScope = keyof typeof AGENT_SCOPES;

@@ -25,7 +25,7 @@
 // Este archivo es PURO y sin `node:crypto` (la pantalla lo importa para sus
 // nombres); el hash y los códigos viven en lib/agent-action-codes.ts.
 
-export type AgentActionKind = "nota" | "whatsapp" | "guia_aliclik";
+export type AgentActionKind = "nota" | "whatsapp" | "guia_aliclik" | "ubicacion";
 export type AgentMode = "apagado" | "simulacion" | "activo";
 export type AgentOrigin = "chat" | "rutina";
 export type AgentActionStatus = "prevista" | "en_curso" | "simulada" | "hecha" | "rechazada" | "error" | "incierta";
@@ -40,7 +40,40 @@ export const AGENT_ACTION_LABEL: Record<AgentActionKind, string> = {
   nota: "Nota en el pedido",
   whatsapp: "WhatsApp a la clienta",
   guia_aliclik: "Guía de Aliclik",
+  ubicacion: "Ubicación del pedido",
 };
+
+/**
+ * `guardar_ubicacion` (MOM §42.14, 0378): cuántas ubicaciones guarda el agente
+ * por día de Lima y organización. Es un freno contra un agente que se desboca,
+ * no una cuota: el equipo corrige unas decenas al día.
+ */
+export const AGENT_LOCATION_DAILY_CAP = 60;
+
+/** A cuántos metros como mucho el punto nuevo es «el mismo» que el que ya tiene el pedido. */
+export const AGENT_SAME_POINT_METERS = 10;
+
+/** Distancia en metros entre dos puntos (haversine). Pura. */
+export function metersBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(2 * 6_371_000 * Math.asin(Math.min(1, Math.sqrt(h))));
+}
+
+/**
+ * La nota de la Actividad cuando el agente guarda la ubicación: como la de
+ * «Usar esta ubicación», con quién la pidió y de dónde salió. Pura.
+ */
+export function agentSavedLocationNote(input: { lat: number; lng: number; fuente: string; agente: string; previous: { lat: number; lng: number } | null }): string {
+  const point = `${Number(input.lat.toFixed(6))}, ${Number(input.lng.toFixed(6))}`;
+  const before = input.previous
+    ? ` Antes tenía ${Number(input.previous.lat.toFixed(6))}, ${Number(input.previous.lng.toFixed(6))} (a ${metersBetween(input.previous, input).toLocaleString("es-PE")} m).`
+    : " No tenía coordenada.";
+  const fuente = input.fuente.trim().replace(/[.\s]+$/, "");
+  return `Ubicación guardada por el agente de IA (${input.agente}), pedida en el chat. coordenadas: ${point}. Fuente: ${fuente}.${before}`;
+}
 
 export const AGENT_STATUS_LABEL: Record<AgentActionStatus, string> = {
   prevista: "Vista previa",

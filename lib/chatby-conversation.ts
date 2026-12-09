@@ -232,11 +232,16 @@ function payloadLocation(payload: Record<string, unknown>): { lat: number; lng: 
 
 /**
  * La coordenada escrita en un texto: «Location: -12.12, -77.03», un enlace de
- * Google Maps con `?q=-12.12,-77.03` o `@-12.12,-77.03`. Un enlace acortado
- * (maps.app.goo.gl) no la trae: ahí no hay nada que leer.
+ * Google Maps con `?q=-12.12,-77.03` o `@-12.12,-77.03`, y «Lat: -12.13, Long:
+ * -76.99», como Kapso muestra la ubicación que mandó la clienta (09-12-2026,
+ * #AUR902168: con la palabra entre los dos números no se leía y el pin quedaba
+ * sin usar). Un enlace acortado (maps.app.goo.gl) no la trae: ahí no hay nada
+ * que leer.
  */
 export function coordinateInText(value: string | null | undefined): { lat: number; lng: number } | null {
-  const m = (value ?? "").match(/(-\d{1,2}\.\d{3,})\s*,\s*(-\d{2}\.\d{3,})/);
+  const text = value ?? "";
+  const m = text.match(/(-\d{1,2}\.\d{3,})\s*,\s*(-\d{2}\.\d{3,})/)
+    ?? text.match(/lat(?:itud|itude)?\s*[:=]?\s*(-\d{1,2}\.\d{3,})[\s,;]+(?:long(?:itud|itude)?|lng|lon)\s*[:=]?\s*(-\d{2}\.\d{3,})/i);
   if (!m) return null;
   const lat = Number(m[1]);
   const lng = Number(m[2]);

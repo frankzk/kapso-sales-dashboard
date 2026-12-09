@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 09-12-2026 · Conector de IA: `guardar_ubicacion` (0378, MOM §42.14)
+
+**Migración 0378_agent_guardar_ubicacion: aplicar en producción, antes del código.** Amplía tres checks: el permiso
+`pedidos.ubicacion` en `agent_tokens.scopes` y `agent_oauth_codes.scopes`, y la acción `ubicacion` en
+`agent_actions.action`. No toca datos y se puede correr otra vez. Sin ella, crear un token con el permiso nuevo falla.
+
+- La herramienta nueva `guardar_ubicacion` guarda la coordenada del pedido como «Corregir ubicación», solo cuando se lo
+  piden en el chat y en dos pasos (vista previa con código, confirmación).
+- Para usarla, el owner le da al agente el permiso «Corregir la ubicación del pedido (GPS)»: un token nuevo en
+  Automatizaciones → Conector de IA, o reconectar el conector por OAuth marcándolo.
+
+Verificar:
+1. `select pg_get_constraintdef(oid) from pg_constraint where conname in ('agent_tokens_scopes_check', 'agent_actions_action_check');`
+   incluye `pedidos.ubicacion` y `ubicacion`.
+2. En el chat: «guarda esta ubicación en el #KP…» → vista previa con el mapa → «sí» → el pedido queda con GPS y la
+   Actividad lo dice.
+
 ### 09-12-2026 · Repro Lima: si tiene GPS junto a «Aprobar», y «Pedir GPS» (MOM §9.5)
 
 **Sin migración.** Junto a «Aprobar · AUTOECOM/ALIDRIVER» (Reintentos Aliclik y Novedad del courier), una chapa dice si
