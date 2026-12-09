@@ -25,6 +25,9 @@ const h = vi.hoisted(() => ({
   saved: [] as Record<string, unknown>[],
   saveError: null as string | null,
   recomputed: [] as string[][],
+  // «Pedir GPS» (09-12-2026): lo que se le pidió a Grok y qué contesta la cola.
+  asked: [] as Record<string, unknown>[],
+  askResult: "pedida" as unknown,
 }));
 
 vi.mock("server-only", () => ({}));
@@ -39,6 +42,7 @@ const fakeAdmin = {
       if (table === "order_events") h.events.push(value);
       return { error: null };
     },
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: table === "stores" ? { org_id: "org1" } : null }) }) }),
   }),
 };
 const ROW = { order_id: "o1", store_id: "s1", order_name: "#KP1" } as Record<string, unknown>;
@@ -70,6 +74,12 @@ vi.mock("@/lib/order-coordinate-save", () => ({
     if (h.saveError) return h.saveError;
     h.saved.push(input);
     return null;
+  },
+}));
+vi.mock("@/lib/agent-location-requests-server", () => ({
+  requestAgentLocation: async (_admin: unknown, input: Record<string, unknown>) => {
+    h.asked.push(input);
+    return h.askResult;
   },
 }));
 vi.mock("@/lib/order-master", () => ({
@@ -105,7 +115,7 @@ vi.mock("@/lib/aliclik-guide", () => ({
 }));
 
 import { approveLimaRetry } from "@/lib/lima-retry-approve";
-import { applyAgentLocation, approveAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
+import { applyAgentLocation, approveAliclikRetry, findRetryLocation } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
 import { RETRY_OUTCOMES_COUNTED, autoRetryMotive } from "@/lib/lima-retry-auto";
 
 const RAW = {
@@ -448,5 +458,63 @@ describe("la ubicación (05-11-2026): «Sin ubicación» y la coordenada de Goog
     await approveLimaRetry({ admin: fakeAdmin as never, row: ROW as never, chain: CHAIN, raw: RAW as never, actor: { userId: "ana" } });
     expect(h.calls.preview[0]![1]).toEqual({ modality: "cod" });
     expect(h.calls.create[0]![1]).not.toHaveProperty("coordinate");
+  });
+});
+
+describe("«Pedir GPS» (owner, 09-12-2026)", () => {
+  beforeEach(() => {
+    h.asked = [];
+    h.askResult = "pedida";
+    h.suggestion = null;
+    h.suggestionError = false;
+    h.located = { coordinate: null };
+  });
+
+  it("con el GPS del pedido, lo dice y no le pide nada a Grok", async () => {
+    expect(await findRetryLocation("o1")).toEqual({ notice: "El pedido ya tiene su GPS: se puede aprobar.", status: { kind: "pedido" } });
+    expect(h.asked).toEqual([]);
+  });
+
+  it("con el pin de WhatsApp (o Google, o el agente) dice de dónde salió y deja verlo en Maps, sin guardarlo ni cotizar", async () => {
+    h.located = { coordinate: { value: "-12.0012, -76.9988", source: "kapso" } };
+    expect(await findRetryLocation("o1")).toEqual({
+      notice: "Tiene GPS: la ubicación que mandó la clienta por WhatsApp (Kapso). «Aprobar» cotiza con él.",
+      status: { kind: "encontrado", source: "kapso" },
+      mapsUrl: "https://www.google.com/maps/search/?api=1&query=-12.0012,-76.9988",
+    });
+    h.located = { coordinate: { value: "-12.2, -77.2", source: "google" } };
+    expect((await findRetryLocation("o1")).status).toEqual({ kind: "encontrado", source: "google" });
+    expect(h.saved).toEqual([]);
+    expect(h.calls.preview).toEqual([]);
+    expect(h.calls.create).toEqual([]);
+    expect(h.asked).toEqual([]);
+  });
+
+  it("sin GPS en ningún lado, se lo pide a Grok (una vez cada 3 días)", async () => {
+    h.located = { miss: "sin_edificio" };
+    const first = await findRetryLocation("o1");
+    expect(first).toMatchObject({
+      notice: "No está en el pedido, en los chats de WhatsApp ni en Google. Se le pidió a Grok: su propuesta aparece aquí cuando la deje.",
+      status: { kind: "pedida" },
+    });
+    expect(h.asked).toEqual([{ orgId: "org1", storeId: "s1", orderId: "o1", orderName: "#KP1", today: "2026-11-04" }]);
+    h.askResult = "ya_pedida";
+    expect((await findRetryLocation("o1")).notice).toContain("Ya se le pidió a Grok en estos días");
+    h.askResult = { error: "sin conexión" };
+    expect(await findRetryLocation("o1")).toEqual({ error: "No está en el pedido, en los chats de WhatsApp ni en Google. Y no se pudo pedir a Grok: sin conexión" });
+  });
+
+  it("si el agente ya propone una ubicación, la mira una persona: no se la pide otra vez", async () => {
+    h.located = { miss: "apagado" };
+    h.suggestion = { clase: "calle_sector", lat: -12.01, lng: -77.01, at: "2026-11-03T12:00:00Z" };
+    expect(await findRetryLocation("o1")).toMatchObject({ status: { kind: "sugerencia" }, notice: expect.stringContaining("«Usar esta ubicación»") });
+    expect(h.asked).toEqual([]);
+  });
+
+  it("GF Courier no pide el GPS; fuera de la cadena, recarga", async () => {
+    h.chain = { ...CHAIN, next: "gf_courier" };
+    expect(await findRetryLocation("o1")).toEqual({ notice: "GF Courier no pide el GPS: se aprueba sin él." });
+    h.chain = null;
+    expect(await findRetryLocation("o1")).toMatchObject({ done: true });
   });
 });

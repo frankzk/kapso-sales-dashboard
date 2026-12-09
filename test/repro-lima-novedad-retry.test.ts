@@ -21,6 +21,7 @@ vi.mock("@/lib/agent-names", () => ({
 
 import { loadReproLima, type ReproScope } from "@/lib/repro-lima-access";
 import { GF_INCIDENT_CHAIN_REASONS, gfIncidentFollowsChain, gfIncidentOrderIds } from "@/lib/gf-incident-orders";
+import { retryLocationBadge, retryLocationReady, retryLocationStatus } from "@/lib/retry-location-status";
 
 type Row = Record<string, any>;
 
@@ -239,7 +240,7 @@ describe("la pantalla: el reintento de la novedad, sin volverla fila de Repro Li
     expect(read("components/repro-lima-board.tsx")).toContain("retryOnly={data.retryOnly}");
     const pending = flat(read("components/repro-lima-pending.tsx"));
     expect(pending).toContain("retryOnly={retryOnly?.[row.orderId]}");
-    expect(pending).toContain("? { chain: retryOnly.retryChain, suggestion: retryOnly.hasCoordinate ? null : retryOnly.locationSuggestion }");
+    expect(pending).toContain("? { chain: retryOnly.retryChain, suggestion: retryOnly.hasCoordinate ? null : retryOnly.locationSuggestion, location: retryOnly.locationStatus }");
     expect(pending).toContain("`GF Courier lo reportó hoy: se aprueba desde las ${GF_INCIDENT_CUTOFF_LABEL}.`");
     expect(pending).toContain("El paquete sigue con GF Courier: al crear la guía, Kapta intenta anular la de GF.");
   });
@@ -249,5 +250,68 @@ describe("la pantalla: el reintento de la novedad, sin volverla fila de Repro Li
     expect(actions).toContain("chain: retryChainOf(facts, open, limaTodayKey(), new Date())");
     expect(actions).toContain("`GF Courier lo reportó hoy: el reintento se aprueba desde las ${GF_INCIDENT_CUTOFF_LABEL}.`");
     expect(read("lib/repro-lima-access.ts")).toContain("retryChain: retryChainOf(f, open, today, now),");
+  });
+});
+
+describe("si tiene GPS, junto a «Aprobar», y «Pedir GPS» (owner, 09-12-2026)", () => {
+  const HOUSE = { clase: "domicilio_localizado" as const, lat: -12.0915, lng: -77.0242, at: "2026-10-12T13:00:00Z", precisionM: 40 };
+
+  it("la regla: el pedido, el domicilio del agente que «Aprobar» usaría, una propuesta, lo pedido a Grok o nada", () => {
+    expect(retryLocationStatus({ hasCoordinate: true, suggestion: HOUSE, agentMode: "activo", requestedAt: null })).toEqual({ kind: "pedido" });
+    expect(retryLocationStatus({ hasCoordinate: false, suggestion: HOUSE, agentMode: "activo", requestedAt: null })).toEqual({ kind: "encontrado", source: "agente", precisionM: 40 });
+    // En Simulación (o a más de 300 m) el domicilio no es GPS para «Aprobar»: lo mira una persona.
+    expect(retryLocationStatus({ hasCoordinate: false, suggestion: HOUSE, agentMode: "simulacion", requestedAt: null })).toEqual({ kind: "sugerencia" });
+    expect(retryLocationStatus({ hasCoordinate: false, suggestion: { ...HOUSE, precisionM: 400 }, agentMode: "activo", requestedAt: null })).toEqual({ kind: "sugerencia" });
+    expect(retryLocationStatus({ hasCoordinate: false, suggestion: null, agentMode: null, requestedAt: "2026-10-12T14:00:00Z" })).toEqual({ kind: "pedida", at: "2026-10-12T14:00:00Z" });
+    expect(retryLocationStatus({ hasCoordinate: false, suggestion: null, agentMode: "activo", requestedAt: null })).toEqual({ kind: "sin_gps" });
+  });
+
+  it("la chapa: verde con GPS, azul si está en camino, ámbar sin nada", () => {
+    expect(retryLocationBadge({ kind: "pedido" })).toMatchObject({ text: "Con GPS", tone: "ok" });
+    expect(retryLocationBadge({ kind: "encontrado", source: "agente", precisionM: 40 })).toMatchObject({ text: "GPS del agente · a unos 40 m", tone: "ok" });
+    expect(retryLocationBadge({ kind: "encontrado", source: "kapso" })).toMatchObject({ text: "GPS de WhatsApp", tone: "ok" });
+    expect(retryLocationBadge({ kind: "encontrado", source: "google" })).toMatchObject({ text: "GPS por dirección (Google)", tone: "ok" });
+    expect(retryLocationBadge({ kind: "sugerencia" })).toMatchObject({ text: "Sin GPS · el agente propone uno", tone: "info" });
+    expect(retryLocationBadge({ kind: "pedida", at: "x" })).toMatchObject({ text: "Sin GPS · pedido a Grok", tone: "info" });
+    expect(retryLocationBadge({ kind: "sin_gps" })).toMatchObject({ text: "Sin GPS", tone: "warn", hint: expect.stringContaining("en los chats de WhatsApp y en Google") });
+    expect([{ kind: "pedido" }, { kind: "encontrado", source: "chatby" }, { kind: "sugerencia" }, { kind: "pedida", at: "x" }, { kind: "sin_gps" }].map((st) => retryLocationReady(st as never)))
+      .toEqual([true, true, false, false, false]);
+  });
+
+  it("la pantalla la calcula para cada reintento: «Usar la ubicación del agente» de la organización y lo pedido a Grok", async () => {
+    const note = (order_id: string) => ({
+      order_id, action: "nota", status: "hecha", created_at: "2026-10-12T13:00:00Z", details: null,
+      body: "Ubicación (revisión 12-10-2026): domicilio localizado. Coordenadas: -12.0915, -77.0242. Precisión: unos 40 m. Fuente: OSM.",
+    });
+    const extra = {
+      agent_actions: [note("o2")],
+      agent_location_requests: [{ order_id: "o3", status: "pendiente", lima_day: "2026-10-12", requested_at: "2026-10-12T14:45:00Z" }],
+      lima_retry_auto_settings: [{ org_id: "org1", daily_cap: 25, agent_location_mode: "activo" }],
+    };
+    const list = [
+      novedad("o2", "INCIDENT:NO_ANSWER"),
+      novedad("o3", "INCIDENT:NO_ANSWER"),
+      novedad("o4", "INCIDENT:NO_ANSWER"),
+      novedad("o5", "INCIDENT:NO_ANSWER", { order: { latitude: -12.1, longitude: -77.0 } }),
+    ];
+    const data = await loadReproLima(fakeDb(withNovedades(list, extra)).admin, scope, NOW, { attention: true, closeStale: false });
+    expect(Object.fromEntries(Object.entries(data.retryOnly ?? {}).map(([id, r]) => [id, r.locationStatus]))).toEqual({
+      o2: { kind: "encontrado", source: "agente", precisionM: 40 },
+      o3: { kind: "pedida", at: "2026-10-12T14:45:00Z" },
+      o4: { kind: "sin_gps" },
+      o5: { kind: "pedido" },
+    });
+    // Sin «Usar la ubicación del agente» en Activo, el domicilio es una propuesta que mira una persona.
+    const off = await loadReproLima(fakeDb(withNovedades(list, { ...extra, lima_retry_auto_settings: [] })).admin, scope, NOW, { attention: true, closeStale: false });
+    expect(off.retryOnly?.o2?.locationStatus).toEqual({ kind: "sugerencia" });
+  });
+
+  it("la fila: la chapa junto a «Aprobar», «Ver en Maps» y «Pedir GPS» solo si falta; GF Courier no la lleva", () => {
+    const pending = flat(read("components/repro-lima-pending.tsx"));
+    expect(pending).toContain("const needsGps = chain.next !== \"gf_courier\";");
+    expect(pending).toContain("const badge = needsGps && gps ? retryLocationBadge(gps.status) : null;");
+    expect(pending).toContain("{needsGps && gps && !retryLocationReady(gps.status) && (");
+    expect(pending).toContain('{pending && working === "gps" ? "Buscando GPS…" : "Pedir GPS"}');
+    expect(pending).toContain("const result = await findRetryLocation(orderId);");
   });
 });

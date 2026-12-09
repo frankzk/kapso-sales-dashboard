@@ -6408,6 +6408,33 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     - **La ubicación del agente:** las novedades de GF Courier sin coordenada
       entran a su cola (§42.13).
     - Pruebas: `test/repro-lima-novedad-retry.test.ts`.
+  - **Si tiene GPS, junto a «Aprobar», y «Pedir GPS» (owner, 09-12-2026).**
+    «junto al boton azul de Aprobar, ponme si tenemos las coordenadas o no,
+    para no estar presionando el boton por las puras. y quizas… un boton que
+    diga pedir GPS y se vaya a buscar en los chats y en grok». Vale para todo
+    reintento por Aliclik (en «Reintentos Aliclik» y en «Novedad del
+    courier»); GF Courier no pide el GPS y no la lleva.
+    - **La chapa** (`retryLocationStatus`, `lib/retry-location-status.ts`), con
+      lo que se sabe al cargar, sin llamar a nadie: **«Con GPS»** (el pedido
+      tiene su coordenada), **«GPS del agente · a unos N m»** (su domicilio a
+      300 m o menos con «Usar la ubicación del agente» en Activo: «Aprobar» lo
+      usa), **«Sin GPS · el agente propone uno»** (lo mira una persona con
+      «Usar esta ubicación»), **«Sin GPS · pedido a Grok»** (abierto en la cola
+      del agente, últimos 3 días) y **«Sin GPS»**. El pin de WhatsApp y Google
+      no se miran al cargar (una llamada por pedido): por eso existe el botón.
+    - **«Pedir GPS»** (`findRetryLocation`), solo sin GPS: la misma búsqueda
+      que «Aprobar» (`locateRetryOrder`: el pedido, el pin de WhatsApp en
+      Chatby y Kapso, el domicilio del agente en Activo y Google con su
+      candado), **sin cotizar, sin crear y sin guardar el punto en el
+      pedido**. Si lo encuentra, dice de dónde salió («Tiene GPS: la ubicación
+      que mandó la clienta por WhatsApp (Kapso)…»), la chapa pasa a verde y
+      deja «Ver en Maps». Si el agente ya propone uno, dice que lo mire. Si no
+      hay nada, pone el pedido en la cola del agente (§42.13, una vez cada 3
+      días, aunque los interruptores estén apagados: lo pidió una persona) y la
+      chapa dice «Sin GPS · pedido a Grok». La chapa verde vale hasta recargar:
+      al volver a cargar, el pin de WhatsApp no se ve hasta pulsarlo otra vez.
+    - Pruebas: `test/repro-lima-novedad-retry.test.ts` y
+      `test/lima-retry-approve.test.ts`.
 - **AUTOECOM → GF Courier (owner, 08-12-2026).** El owner, viendo el panel:
   «Tampoco veo automatizacion autoecom - grupo gf. O chocaria con la de
   alidriver?». Sí chocaba: un pedido tiene un solo siguiente paso, y después de

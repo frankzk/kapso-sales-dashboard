@@ -39,6 +39,9 @@ import { loadRetryHistory } from "@/lib/lima-retry-history-access";
 import type { AgentLocationSuggestion } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
 import { gfIncidentOrderIds } from "@/lib/gf-incident-orders";
+import { retryLocationStatus, type RetryLocationStatus } from "@/lib/retry-location-status";
+import { retryAgentModeFrom } from "@/lib/lima-retry-agent-mode";
+import { limaDayMinus, AGENT_REQUEST_COOLDOWN_DAYS } from "@/lib/agent-location-requests";
 import type { OwnReplaceDecision } from "@/lib/gf-retry";
 import { priorOutputsWith } from "@/lib/repro-box-action";
 import { isReproLimaCandidate } from "@/lib/repro-lima-pending";
@@ -237,6 +240,11 @@ export interface ReproRow {
    * clases que se ofrecen. Una persona la mira en Maps y la acepta.
    */
   locationSuggestion?: AgentLocationSuggestion | null;
+  /**
+   * Si el reintento por Aliclik tiene GPS, para la chapa junto a «Aprobar»
+   * (lib/retry-location-status.ts, owner 09-12-2026). Solo con reintento.
+   */
+  locationStatus?: RetryLocationStatus;
   /** `porDecidirRank` (solo cuenta en «Por decidir»). */
   rank: number;
   overdue: boolean;
@@ -302,6 +310,38 @@ export interface ReproRetryOnly {
   retryChain: NonNullable<ReproRow["retryChain"]>;
   hasCoordinate: boolean;
   locationSuggestion: AgentLocationSuggestion | null;
+  /** Si tiene GPS, para la chapa junto a «Aprobar» (09-12-2026). */
+  locationStatus?: RetryLocationStatus;
+}
+
+/** «Usar la ubicación del agente» de cada organización (0377). Sin la lectura o sin la 0377, apagado. */
+async function agentModeByOrg(admin: Admin, orgIds: readonly string[]): Promise<Map<string, ReturnType<typeof retryAgentModeFrom>>> {
+  if (!orgIds.length) return new Map();
+  try {
+    const { data, error } = await admin.from("lima_retry_auto_settings").select("*").in("org_id", [...orgIds]);
+    if (error) return new Map();
+    return new Map(((data ?? []) as { org_id: string; agent_location_mode?: string }[]).map((s) => [s.org_id, retryAgentModeFrom(s.agent_location_mode)]));
+  } catch {
+    return new Map();
+  }
+}
+
+/** Cuándo se le pidió a Grok la ubicación de cada pedido, si sigue abierta (últimos 3 días de Lima). Sin la lectura, ninguno. */
+async function openAgentRequests(admin: Admin, orderIds: readonly string[], today: string): Promise<Map<string, string>> {
+  try {
+    type Req = { order_id: string; requested_at: string };
+    const { data } = await courierRowsByIds<Req>([...orderIds], (chunk) => admin
+      .from("agent_location_requests")
+      .select("order_id,requested_at")
+      .in("order_id", chunk)
+      .in("status", ["pendiente", "enviada", "fallo"])
+      .gte("lima_day", limaDayMinus(today, AGENT_REQUEST_COOLDOWN_DAYS - 1)) as unknown as PromiseLike<{ data: Req[] | null; error: { message: string } | null }>);
+    const out = new Map<string, string>();
+    for (const r of data) if (!out.has(r.order_id) || r.requested_at > out.get(r.order_id)!) out.set(r.order_id, r.requested_at);
+    return out;
+  } catch {
+    return new Map();
+  }
 }
 
 const DAY_MS = 86_400_000;
@@ -767,10 +807,25 @@ export async function loadReproLima(
   }
   const unlocated = built.filter((row) => row.retryChain && !row.hasCoordinate);
   const unlocatedOnly = Object.entries(retryOnly).filter(([, r]) => !r.hasCoordinate).map(([orderId]) => orderId);
-  if (unlocated.length || unlocatedOnly.length) {
-    const suggestions = await loadAgentLocationSuggestions(admin, [...unlocated.map((row) => row.orderId), ...unlocatedOnly]).catch(() => null);
-    for (const row of unlocated) row.locationSuggestion = suggestions?.get(row.orderId) ?? null;
-    for (const orderId of unlocatedOnly) retryOnly[orderId]!.locationSuggestion = suggestions?.get(orderId) ?? null;
+  // Y lo que hace falta para la chapa del GPS (09-12-2026): «Usar la ubicación
+  // del agente» de cada organización y si ya se le pidió a Grok. Si falla, la
+  // chapa dice «Sin GPS» y «Pedir GPS» lo vuelve a mirar.
+  const unlocatedIds = [...unlocated.map((row) => row.orderId), ...unlocatedOnly];
+  const [suggestions, agentModes, requested] = unlocatedIds.length
+    ? await Promise.all([
+      loadAgentLocationSuggestions(admin, unlocatedIds).catch(() => null),
+      agentModeByOrg(admin, [...new Set(stores.map((store) => store.org_id))]),
+      openAgentRequests(admin, unlocatedIds, today),
+    ])
+    : [null, new Map<string, ReturnType<typeof retryAgentModeFrom>>(), new Map<string, string>()];
+  for (const row of unlocated) row.locationSuggestion = suggestions?.get(row.orderId) ?? null;
+  for (const orderId of unlocatedOnly) retryOnly[orderId]!.locationSuggestion = suggestions?.get(orderId) ?? null;
+  const statusOf = (orderId: string, storeId: string, hasCoordinate: boolean, suggestion: AgentLocationSuggestion | null | undefined) =>
+    retryLocationStatus({ hasCoordinate, suggestion, agentMode: agentModes.get(storeOrg.get(storeId) ?? "") ?? null, requestedAt: requested.get(orderId) ?? null });
+  for (const row of built) if (row.retryChain) row.locationStatus = statusOf(row.orderId, row.storeId, row.hasCoordinate, row.locationSuggestion);
+  for (const order of retryOnlyRows) {
+    const r = retryOnly[order.order_id];
+    if (r) r.locationStatus = statusOf(order.order_id, order.store_id, r.hasCoordinate, r.locationSuggestion);
   }
   const withRetryOnly = Object.keys(retryOnly).length > 0;
   return {
