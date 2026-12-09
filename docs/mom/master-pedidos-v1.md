@@ -22791,10 +22791,13 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
   `visit.reason`. Kapta la escribe en la Actividad del drawer en lugar de «novedad en la visita»:
   «GF Courier: <observación> (visita N · fecha pedida dd/mm) — por <nombre> (<rol>)»; con «entregada · » si se entregó
   y «resultado corregido · » si GF corrigió el resultado. **Una sola vez por visita:** GF repite la misma visita en los
-  avisos de etapa (asignado, cotejado); cuenta solo la que ocurrió hasta 15 minutos antes o después del aviso, o la que
-  trae corrección, y su llave (`visita|hora|resultado|texto`) queda en `order_events.payload.gf_visit` para no escribirla
-  dos veces (`gfWebhookVisit`, `gfVisitKey`). Una visita sin texto deja la línea de siempre. Solo lo nuevo desde que se
-  publica: las visitas anteriores no se reescriben solas.
+  avisos de etapa (asignado, cotejado); su llave (`visita|hora|resultado|texto`) queda en `order_events.payload.gf_visit`
+  y una visita con llave ya escrita no se vuelve a escribir (`gfWebhookVisit`, `gfVisitKey`). La llave es lo único que
+  decide: la oficina pasa en el Cierre del motorizado visitas con la hora de la visita (18:00), horas antes del aviso, y
+  también son nuevas; si la visita es de más de 15 minutos antes del aviso, la línea dice su día («visita 1 del 03/12»).
+  Un texto corregido es otra llave y deja otra línea. Una visita sin texto deja la línea de siempre. Las visitas
+  anteriores a la publicación se rellenaron una vez desde `gf_webhook_events` (09-12-2026), como línea aparte junto al
+  aviso de su día.
 - **Otro courier anula la guía GF (owner, 17-11-2026, #KP206994).** Como al crear la de Aliclik, al crear una persona
   la guía **Swayp directa** Kapta anula antes en GF la guía GF viva sin motorizado (`cancelLiveGfForOtherCourier`),
   sin pedir motivo de salida adicional; si GF no la anula, no se crea la de Swayp. El automático no anula guías.
