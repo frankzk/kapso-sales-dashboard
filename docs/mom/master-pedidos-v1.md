@@ -6146,7 +6146,14 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
       la tienda no cuentan. **Sin mandarle nada.**
     - **Qué es un pin** (`kapsoMessageLocation`, `lib/kapso.ts`): un mensaje
       de ubicación de WhatsApp o una coordenada escrita (un enlace de Maps con
-      la coordenada), solo dentro del Perú.
+      la coordenada), solo dentro del Perú. Desde el 09-12-2026 también
+      «Lat: -12.1359226, Long: -76.9913971», como Kapso muestra la ubicación
+      que mandó la clienta (`coordinateInText`): en #AUR902168 la palabra
+      entre los dos números no se leía, el pin no se usaba y solo aparecía como
+      propuesta del agente, que lo había copiado del chat. Esa propuesta
+      («GPS compartido por la clienta») ahora dice que es el GPS de la clienta:
+      «La clienta mandó su GPS por WhatsApp (lo encontró el agente en el
+      chat)», y la chapa, «Sin GPS en el pedido · la clienta mandó uno».
     - **Lo que queda:** `coordinate_source: kapso` en `lima_retry_approved`,
       «Con la ubicación que mandó la clienta por WhatsApp (Kapso)» en el log,
       y la guía rotulada «ubicación de WhatsApp». Desde el mismo día, la de
@@ -30793,6 +30800,7 @@ Pruebas: `test/agent-connector.test.ts`, `test/store-policies.test.ts`,
 | --- | --- | --- | --- |
 | `agregar_nota` | `pedidos.nota` | `master.edit` | Deja una nota en la Actividad del pedido, al momento: un comentario (`kind = comment`) de tipo «Agente de IA», con `source = agente_ia` y sin persona. La misma nota dos veces en el mismo pedido no se repite. Hasta 1000 caracteres. |
 | `proponer_ubicacion` | `pedidos.nota` | `master.edit` | Deja la ubicación que investigó como **dato** (clase, latitud y longitud, en `agent_actions.details.ubicacion`) y como la misma nota de siempre en la Actividad (§42.11, 06-12-2026). No cambia la ubicación del pedido ni crea guías. |
+| `guardar_ubicacion` | `pedidos.ubicacion` | `master.edit` | Guarda en el pedido la coordenada de entrega, como «Corregir ubicación» (§42.14, 09-12-2026, 0378): **solo desde el chat** y en dos pasos (vista previa con código, confirmación). Queda en la Actividad como «Agente de IA». |
 | `enviar_whatsapp` | `whatsapp.enviar` | `master.edit` | Le escribe a la clienta del pedido por Kapso (`sendWhatsappText`, el envío de Leads), desde el número de su conversación más reciente. Hasta 1000 caracteres. Queda en la Actividad como «WhatsApp del agente de IA» (`kind = agent_whatsapp`). |
 | `crear_guia_aliclik` | `aliclik.crear_guia` | `aliclik.create_guide` | Crea la guía contra entrega por **el mismo camino que el botón y el envío programado** (`previewAliclikGuideFor`, `aliclikCreateGates`, `createAliclikGuideFor`), con el courier más barato que se puede agendar (`autoTransport`), sin persona y con origen `agente_ia`: «Guía de Aliclik creada por el agente de IA». |
 
@@ -31106,6 +31114,45 @@ conector con `pedidos.leer`, `conversaciones.leer` y `pedidos.nota`
 `KAPTA_AGENT_TOKEN`.
 
 Pruebas: `test/agent-location-requests.test.ts`.
+
+### 42.14 El agente guarda la ubicación del pedido (09-12-2026; 0378)
+
+**Por qué.** El agente de ubicaciones (Grok) le pasó al bot del owner los
+puntos de #KP210463 (frente al Tambo Puruchuco, lo dijo la clienta en un audio)
+y #AUR902400, y el bot quiso entrar al dashboard con la computadora del owner
+para pegarlos en «Corregir ubicación». El owner: «como el grok puede subir el
+GPS que le pasa el grok de ubicaciones?». A la herramienta del conector, en dos
+pasos, solo desde el chat y con su propio permiso: «si».
+
+**`guardar_ubicacion`** (`lib/agent-tools.ts`, `lib/agent-actions-flow.ts`):
+
+- **Permiso nuevo** `pedidos.ubicacion` («Corregir la ubicación del pedido
+  (GPS)»), que el owner da al token o al conectar por OAuth. Y el de la persona
+  que conectó el agente: `master.edit`, el mismo de «Corregir ubicación».
+- **Solo desde el chat** (origen «chat»: una persona se lo pidió en la
+  conversación). Con «rutina» no hace nada y le dice que use
+  `proponer_ubicacion`: **por su cuenta el agente sigue solo proponiendo**
+  (§42.11).
+- **En dos pasos**, como el WhatsApp y la guía. 1) Con `latitud` y `longitud`
+  (o el `enlace` de Google Maps), `fuente` y `origen: "chat"`: vista previa con
+  el punto nuevo, el que tiene hoy el pedido, la distancia y los dos enlaces a
+  Maps, y un código de 10 minutos; no guarda nada. 2) Con el mismo pedido y el
+  código: lo guarda. El agente debe enseñar el mapa a quien se lo pidió antes de
+  confirmar.
+- **Qué guarda:** lo mismo que «Corregir ubicación» (`saveOrderCoordinate`,
+  `order_geo_overrides`, con quien conectó el agente como `updated_by`) y
+  recalcula el Master. Las guías y los reintentos de Lima lo usan como GPS del
+  pedido («Con GPS» junto a «Aprobar», §9.5).
+- **Lo que queda:** la acción en `agent_actions` (`action = ubicacion`, con el
+  punto, la fuente y el que tenía antes) y un comentario de ubicación en la
+  Actividad, del agente: «Ubicación guardada por el agente de IA (…), pedida en
+  el chat. coordenadas: … Fuente: … Antes tenía … (a N m).».
+- **Frenos:** el punto tiene que estar en el Perú; si el pedido ya tiene ese
+  punto (a 10 m o menos) no hay nada que guardar; hasta **60 por día de Lima**
+  por organización (`AGENT_LOCATION_DAILY_CAP`). Sin interruptor de Simulación:
+  solo la pide una persona, que ve la vista previa.
+
+Pruebas: `test/agent-guardar-ubicacion.test.ts`.
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 

@@ -545,6 +545,7 @@ describe("las herramientas de escritura", () => {
       note: vi.fn(async () => ({ ok: true as const, data: { estado: "hecha" } })),
       previewWhatsapp: vi.fn(async () => ({ ok: true as const, data: {} })),
       previewGuide: vi.fn(async () => ({ ok: true as const, data: {} })),
+      previewLocation: vi.fn(async () => ({ ok: true as const, data: {} })),
       confirm: vi.fn(async () => ({ ok: true as const, data: {} })),
     };
     const d = deps(fake);

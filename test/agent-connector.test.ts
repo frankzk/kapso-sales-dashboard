@@ -141,10 +141,11 @@ describe("el token", () => {
 
   it("los permisos de escritura existen, marcados, y cada uno tiene su herramienta que dice que hace cambios", () => {
     const write = Object.entries(AGENT_SCOPES).filter(([, s]) => s.write).map(([k]) => k);
-    expect(write).toEqual(["pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia"]);
+    expect(write).toEqual(["pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion"]);
     expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => [t.name, t.scope])).toEqual([
       ["agregar_nota", "pedidos.nota"],
       ["proponer_ubicacion", "pedidos.nota"],
+      ["guardar_ubicacion", "pedidos.ubicacion"],
       ["enviar_whatsapp", "whatsapp.enviar"],
       ["crear_guia_aliclik", "aliclik.crear_guia"],
     ]);

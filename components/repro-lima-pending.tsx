@@ -283,7 +283,12 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
         // Aliclik exige la coordenada. El agente la investigó: una persona la mira en el mapa y la acepta.
         <div role="note" className="space-y-1.5 rounded-md bg-brand-50 px-2.5 py-2 ring-1 ring-inset ring-brand-100">
           <p className="text-xs leading-5 text-ink-700">
-            Sin ubicación. El agente propone: <b className="font-semibold text-ink-900">{AGENT_LOCATION_CLASS_INLINE[suggestion.clase]}</b>.{" "}
+            {suggestion.clase === "gps_cliente" ? (
+              // Es el GPS de la clienta, que el agente copió del chat (09-12-2026, #AUR902168): no es un punto del agente.
+              <>Sin ubicación en el pedido. <b className="font-semibold text-ink-900">La clienta mandó su GPS por WhatsApp</b> (lo encontró el agente en el chat).{" "}</>
+            ) : (
+              <>Sin ubicación. El agente propone: <b className="font-semibold text-ink-900">{AGENT_LOCATION_CLASS_INLINE[suggestion.clase]}</b>.{" "}</>
+            )}
             <a href={agentLocationMapsUrl(suggestion.lat, suggestion.lng)} target="_blank" rel="noreferrer" className="whitespace-nowrap font-medium text-brand-700 underline underline-offset-2">
               Ver en Maps<span className="sr-only"> (abre otra pestaña)</span>
             </a>

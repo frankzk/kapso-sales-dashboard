@@ -96,6 +96,11 @@ describe("la ubicación que trae un mensaje de Kapso", () => {
     expect(kapsoMessageLocation({ message: { location: { latitude: "-12.05", longitude: "-77.04" } } })).toEqual({ lat: -12.05, lng: -77.04 });
     expect(kapsoMessageLocation({ kapso: { message_type_data: { location: { lat: -12.1, lng: -77.0 } } } })).toEqual({ lat: -12.1, lng: -77.0 });
   });
+  it("«Lat: …, Long: …», como Kapso muestra la ubicación (09-12-2026, #AUR902168)", () => {
+    expect(kapsoMessageLocation({ text: { body: "Lat: -12.1359226, Long: -76.9913971" } })).toEqual({ lat: -12.1359226, lng: -76.9913971 });
+    expect(kapsoMessageLocation({ text: { body: "lat=-12.0500 lng=-77.0400" } })).toEqual({ lat: -12.05, lng: -77.04 });
+    expect(kapsoMessageLocation({ text: { body: "Lat: 40.4168, Long: -3.7038" } })).toBeNull();
+  });
   it("una coordenada escrita (enlace de Maps); nada fuera del Perú ni un texto sin coordenada", () => {
     expect(kapsoMessageLocation({ text: { body: "https://maps.google.com/?q=-12.0461,-77.0428" } })).toEqual({ lat: -12.0461, lng: -77.0428 });
     expect(kapsoMessageLocation({ type: "location", location: { latitude: 40.4, longitude: -3.7 } })).toBeNull();
