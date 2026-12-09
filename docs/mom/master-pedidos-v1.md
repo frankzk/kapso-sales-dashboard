@@ -22741,6 +22741,17 @@ nombre separado en primera palabra y resto, teléfono, distrito en texto (o el u
 dirección, referencia, GPS, cada línea con su SKU y el total del pedido **repartido al céntimo** entre las líneas
 (si no se divide entre las unidades, el mismo SKU va en dos líneas que difieren en S/ 0.01), pagos validados de la clienta y
 `amount_to_collect = total − pagos`. Sin SKU, sin apellido o sin distrito no se envía: se dice qué falta.
+Sin productos tampoco (owner, 09-12-2026, #AUR901038: Chatby armó el pedido con un cargo suelto «Producto del chat»
+porque el formulario no traía la talla): el motivo es «El pedido no tiene productos: agrega el producto con su variante
+en la tienda y vuelve a crear la guía», en vez de «No se pudo repartir el total entre los productos».
+**El distrito en texto va con el nombre oficial cuando Kapta reconoce la grafía** (owner, 09-12-2026, #AUR901126: «No
+reconocemos "Villa María" como distrito de Lima o Callao»). Kapta lo había leído como Villa María del Triunfo —por
+eso sugería GF—, pero mandaba lo que escribió la clienta, y GF no tiene todas las grafías de Kapta. Ahora, si
+`resolveLimaDistrict` reconoce una grafía (los alias de `lib/order-coverage.ts`: «Villa María», «Molina», «Agustino», «Huachipa»,
+«Santa Beatriz», «S J L»…), va el nombre oficial (`gfDistrictText`); lo que Kapta lleva al Cercado va como «Cercado de
+Lima». Un nombre oficial, uno que Kapta no conoce o «Lima» a secas van como vinieron: GF resuelve la zona dentro del
+distrito, los errores de escritura y, con «Lima», el distrito que nombra la dirección. Medido el 09-12-2026: de las 42
+grafías de Kapta, 17 no las reconocía GF (3 pedidos en 30 días); con el nombre oficial las 42 llegan a un ubigeo.
 Un pedido pagado en el checkout web (`isWebPrepaid`) sale con `advance_paid = total` y
 `amount_to_collect = 0` (17-11-2026, #KP206871: la guía salió con S/ 134.10 a cobrar y el motorizado
 no podía reportar «Sin cobro»). Vale para la guía manual, la automática y la simulación.
