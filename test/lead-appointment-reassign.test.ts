@@ -221,6 +221,21 @@ describe("la base y la especificación", () => {
     }
     expect(sql).toContain("alter table public.lead_appointment_reassignments enable row level security;");
   });
+  it("0379: también durante los 10 minutos del mensaje, aunque la cita esté vencida", () => {
+    const fix = read("db/migrations/0379_lead_reassign_reply_hold.sql");
+    expect(fix).toContain("create or replace function public.reassign_lead_appointment(p_actor uuid,p_lead uuid,p_to uuid,p_reason text,p_note text)");
+    // La misma retención que la toma (0351): mensaje posterior a la cita, de 10 minutos o menos.
+    expect(fix).toContain("by_reply:=coalesce(cur.owner is not null and l.last_inbound_at<=now() and l.last_inbound_at>cur.booked_at");
+    expect(fix).toContain("and l.last_inbound_at>now()-interval '10 minutes',false);");
+    expect(fix).toContain("if expired and not by_reply then");
+    // Pasarla a otra asesora con la cita vencida le da esos 10 minutos.
+    expect(fix).toContain("claimed_by=case when expired and p_to is not null then p_to");
+    expect(fix).toContain("revoke all on function public.reassign_lead_appointment(uuid,uuid,uuid,text,text) from public,anon,authenticated;");
+    const smoke = read("scripts/sql/lead_appointment_reassign_smoke.sql");
+    expect(smoke).toContain("expired appointment held by reply could not be released");
+    expect(smoke).toContain("new advisor did not get the 10 minutes");
+    expect(read("docs/mom/master-pedidos-v1.md")).toContain("**También durante los 10 minutos del mensaje (09-12-2026, 0379).**");
+  });
   it("la prueba de la base corre en el CI", () => {
     expect(read("scripts/verify-db.sh")).toContain("scripts/sql/lead_appointment_reassign_smoke.sql");
   });

@@ -1,4 +1,4 @@
--- THROWAWAY DATABASE ONLY. 0359: coordinación reasigna o suelta la cita de un lead.
+-- THROWAWAY DATABASE ONLY. 0359: coordinación reasigna o suelta la cita de un lead (y 0379: durante los 10 minutos del mensaje).
 begin;
 insert into auth.users(id,email) select ('cc035800-0000-0000-0000-'||lpad(n::text,12,'0'))::uuid,'reassign-'||n||'@test.invalid' from generate_series(10,16)n;
 insert into organizations(id,name) values('cc035800-0000-0000-0000-000000000001','Reassign'),('cc035800-0000-0000-0000-000000000004','Other');
@@ -93,6 +93,24 @@ begin
  update leads set next_followup_at=now()-interval '3 hours' where id=l;
  update lead_calls set next_followup_at=now()-interval '3 hours' where lead_id=l and kind='call' and occurred_at=now()-interval '1 minute';
  if reassign_lead_appointment(boss,l,a,null,null)->>'reason'<>'vencida' then raise exception 'expired appointment reassigned'; end if;
+
+ -- 0379: vencida pero la clienta acaba de escribir: la toma se la devuelve 10 minutos a b
+ -- (aunque la cita esté vencida), y coordinación ahora sí la puede soltar.
+ update leads set last_inbound_at=now()-interval '30 seconds' where id=l;
+ r:=lead_manual_take_check(a,l);
+ if r->>'reason'<>'appointment' or not (r->>'byReply')::boolean or (r->>'holder')::uuid<>b then raise exception 'reply hold on expired appointment missing: %',r; end if;
+ r:=reassign_lead_appointment(boss,l,null,null,null);
+ if not (r->>'ok')::boolean then raise exception 'expired appointment held by reply could not be released: %',r; end if;
+ if lead_manual_take_check(a,l)->>'reason' is not distinct from 'appointment' then raise exception 'released reply hold still held'; end if;
+ -- Ya soltada, no queda nada que retenga: vuelve a ser «vencida».
+ if reassign_lead_appointment(boss,l,a,null,null)->>'reason'<>'vencida' then raise exception 'released expired appointment reassigned again'; end if;
+ -- Pasarla a otra asesora en esos 10 minutos: se queda con la reserva de lead abierto.
+ update leads set appointment_holder=null,appointment_holder_for=null,appointment_holder_since=null,last_inbound_at=now()-interval '20 seconds',claimed_by=null,claimed_at=null where id=l;
+ r:=reassign_lead_appointment(boss,l,c,null,null);
+ if not (r->>'ok')::boolean or (r->>'to')::uuid<>c then raise exception 'expired reply hold could not be reassigned: %',r; end if;
+ if (select claimed_by from leads where id=l)<>c then raise exception 'new advisor did not get the 10 minutes'; end if;
+ r:=lead_manual_take_check(a,l);
+ if r->>'reason'<>'claimed' or (r->>'holder')::uuid<>c then raise exception 'others can take the reassigned reply hold: %',r; end if;
 
  -- Solo el servidor.
  if has_function_privilege('anon','public.reassign_lead_appointment(uuid,uuid,uuid,text,text)','execute')

@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 09-12-2026 · Leads: «Reasignar cita» también durante los 10 minutos del mensaje de la clienta (0379, MOM «Bloques por asesora»)
+
+**Migración 0379_lead_reassign_reply_hold: ya aplicada en producción (09-12-2026).** Reescribe solo
+`reassign_lead_appointment`: con la cita vencida hace más de 2 horas pero retenida porque la clienta escribió hace 10
+minutos o menos (la regla de la 0351), coordinación ya puede soltarla o pasarla a otra asesora (que se queda con esos 10
+minutos como reserva del lead abierto). Antes respondía «La cita venció hace más de 2 horas: el lead ya está libre» y no
+lo estaba. No cambia datos y se puede correr otra vez. Sin código nuevo en la app: el arreglo está en la base.
+
+Verificar: con un lead así, «Reasignar cita» → «Soltarla» responde bien y la otra asesora ya lo puede tomar.
+
 ### 09-12-2026 · Conector de IA: `guardar_ubicacion` (0378, MOM §42.14)
 
 **Migración 0378_agent_guardar_ubicacion: ya aplicada en producción (09-12-2026), antes del código.** Amplía tres checks: el permiso
