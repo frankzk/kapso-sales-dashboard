@@ -10,6 +10,7 @@
 // - Cobro: amount_to_collect = total − adelantos validados. Pagado en el checkout web (`isWebPrepaid`): 0 por cobrar
 //   (17-11-2026, #KP206871: la guía salió con S/ 134.10 a cobrar y el motorizado no podía reportar «Sin cobro»).
 import type { GfOrderInput } from "@/lib/gf-courier";
+import { normalizeCoverageLabel, resolveLimaDistrict } from "@/lib/order-coverage";
 
 export interface GfOrderSource {
   externalId: string;
@@ -36,6 +37,22 @@ export type GfOrderBuild = { ok: true; input: GfOrderInput } | { ok: false; reas
 const cents = (soles: number) => Math.round((soles + Number.EPSILON) * 100);
 const soles = (c: number) => c / 100;
 const clean = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/gu, " ").trim() : "");
+
+/**
+ * El distrito en texto que se le manda a GF (owner, 09-12-2026, #AUR901126: «No reconocemos "Villa María" como
+ * distrito de Lima o Callao»). Kapta ya lo había reconocido como Villa María del Triunfo —por eso sugería GF—, pero
+ * mandaba lo que escribió la clienta, y GF no tiene todas las grafías de Kapta («Villa María», «Molina», «Agustino»,
+ * «Huachipa», «Santa Beatriz», «S J L»…). Si es una grafía que Kapta reconoce (`resolveLimaDistrict`), va el nombre
+ * oficial; un nombre oficial, o uno que Kapta no conoce, va como vino y GF lo resuelve con lo suyo (zona dentro del
+ * distrito, errores de escritura, la dirección). «Lima» a secas no se toca: para GF no es un distrito y busca el
+ * distrito real en la dirección; lo que Kapta lleva al Cercado («Cercado», «Santa Beatriz») va como «Cercado de Lima».
+ */
+export function gfDistrictText(raw: string | null | undefined): string {
+  const text = clean(raw);
+  const known = text ? resolveLimaDistrict(text) : null;
+  if (!known || known === normalizeCoverageLabel(text)) return text;
+  return known === "lima" ? "Cercado de Lima" : known;
+}
 
 // GF acepta el pedido solo con el nombre (16-11-2026): sin apellido, se envía solo first_name.
 export function splitName(full: string | null): { first_name: string; last_name?: string } | null {
@@ -70,12 +87,17 @@ export function buildGfOrderInput(src: GfOrderSource): GfOrderBuild {
   const address = clean(src.address);
   if (address.length < 5) return { ok: false, reason: "Falta la dirección de entrega." };
   const ubigeo = clean(src.ubigeo);
-  const district = clean(src.district);
+  const district = gfDistrictText(src.district);
   if (!/^\d{6}$/.test(ubigeo) && !district) return { ok: false, reason: "Falta el distrito de entrega." };
   if (src.lines.some((l) => !clean(l.sku))) return { ok: false, reason: "Hay un producto sin SKU: GF solo despacha productos de su catálogo." };
   if (src.orderTotal == null || !(src.orderTotal > 0)) return { ok: false, reason: "El pedido no tiene un total válido." };
   const total = cents(src.orderTotal), advance = src.webPrepaid ? total : Math.max(0, cents(src.advancePaid));
   if (advance > total) return { ok: false, reason: "Los adelantos validados superan el total del pedido." };
+  // Sin productos (#AUR901038, 09-12-2026): Chatby armó el pedido con un cargo suelto porque el formulario no traía la
+  // talla. Antes salía «No se pudo repartir el total entre los productos», que no decía qué hacer.
+  if (!src.lines.length) {
+    return { ok: false, reason: "El pedido no tiene productos: agrega el producto con su variante en la tienda y vuelve a crear la guía." };
+  }
   const items = allocateLines(src.lines.map((l) => ({ ...l, sku: clean(l.sku) })), total);
   if (!items) return { ok: false, reason: "No se pudo repartir el total entre los productos." };
   const gps = src.latitude != null && src.longitude != null && Number.isFinite(src.latitude) && Number.isFinite(src.longitude)

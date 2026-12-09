@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { allocateLines, buildGfOrderInput, gfGuideConfirmed, gfNotesInSync, gfOrderNote, splitName, type GfOrderSource } from "@/lib/gf-courier-order";
+import { allocateLines, buildGfOrderInput, gfDistrictText, gfGuideConfirmed, gfNotesInSync, gfOrderNote, splitName, type GfOrderSource } from "@/lib/gf-courier-order";
 import { mapGfStatus } from "@/lib/gf-courier-status";
 
 const sum = (items: { quantity: number; unit_price: number }[]) => Math.round(items.reduce((s, i) => s + i.unit_price * 100 * i.quantity, 0));
@@ -39,6 +39,36 @@ describe("pedido Kapta → GF", () => {
     expect(buildGfOrderInput({ ...base, district: null, ubigeo: null })).toMatchObject({ ok: false, reason: expect.stringContaining("distrito") });
     expect(buildGfOrderInput({ ...base, advancePaid: 200 })).toMatchObject({ ok: false });
     expect(splitName("  Ana   Pérez  ")).toEqual({ first_name: "Ana", last_name: "Pérez" });
+  });
+  // #AUR901038 (09-12-2026): Chatby armó el pedido con un cargo suelto; el motivo dice qué falta.
+  it("sin productos dice que falta el producto, no que no se pudo repartir el total", () => {
+    expect(buildGfOrderInput({ ...base, lines: [] })).toEqual({ ok: false,
+      reason: "El pedido no tiene productos: agrega el producto con su variante en la tienda y vuelve a crear la guía." });
+  });
+});
+
+// #AUR901126 (owner, 09-12-2026): «No reconocemos "Villa María" como distrito de Lima o Callao».
+describe("el distrito que va a GF", () => {
+  it("una grafía que Kapta reconoce va con el nombre oficial", () => {
+    expect(gfDistrictText("Villa María")).toBe("villa maria del triunfo");
+    expect(gfDistrictText("  Molina ")).toBe("la molina");
+    expect(gfDistrictText("Agustino")).toBe("el agustino");
+    expect(gfDistrictText("Huachipa")).toBe("lurigancho");
+    expect(gfDistrictText("S.J.L.")).toBe("san juan de lurigancho");
+    const r = buildGfOrderInput({ ...base, district: "Villa María" });
+    expect(r.ok && r.input.destination.district).toBe("villa maria del triunfo");
+  });
+  it("lo que Kapta lleva al Cercado va como «Cercado de Lima»; «Lima» a secas no se toca", () => {
+    expect(gfDistrictText("Santa Beatriz")).toBe("Cercado de Lima");
+    expect(gfDistrictText("cercado")).toBe("Cercado de Lima");
+    // Para GF «Lima» no es un distrito: busca el real en la dirección.
+    expect(gfDistrictText("Lima")).toBe("Lima");
+  });
+  it("un nombre oficial o uno que Kapta no conoce va como vino", () => {
+    expect(gfDistrictText("San Juan de Lurigancho")).toBe("San Juan de Lurigancho");
+    expect(gfDistrictText("Jesús María")).toBe("Jesús María");
+    expect(gfDistrictText("Ventanilla - Pachacútec")).toBe("Ventanilla - Pachacútec");
+    expect(gfDistrictText(null)).toBe("");
   });
 });
 
