@@ -31,18 +31,21 @@ export function gfPerformedBy(data: Record<string, unknown>): string | null {
 // LA OBSERVACIÓN DE LA VISITA (owner, 09-12-2026: «estas observaciones se las pasas a Kapta para ponerlas en la
 // actividad del pedido»). GF manda en order.status_changed la última visita con su motivo tal como lo escribió el
 // motorizado o la oficina («No contestó: Alexis 20:08 reenvía ficha…», el mismo texto de la Observación de la hoja de
-// ruta). GF repite esa misma visita en los avisos de etapa (asignado, cotejado) horas después: cuenta como visita nueva
-// solo la que ocurrió cerca del aviso (VISIT_FRESH_MINUTES) o la que trae una corrección de GF, y la ruta del webhook
-// guarda su llave en el payload para no escribirla dos veces.
+// ruta). GF repite esa misma visita en los avisos de etapa (asignado, cotejado) horas después: la ruta del webhook
+// guarda la llave de cada visita escrita en el payload y no la escribe dos veces. La llave es lo único que decide
+// (09-12-2026): la oficina pasa en el Cierre del motorizado visitas con la hora de la visita (18:00), horas antes del
+// aviso, y también son nuevas. Una visita de antes del aviso (más de VISIT_LATE_MINUTES) dice su día: «visita 1 del 03/12».
 export interface GfVisit {
   attempt: number | null;
   outcome: string | null;
   reason: string;
   occurredAt: string | null;
   requestedDate: string | null;
+  /** La visita es de antes del aviso (la pasó la oficina después, o GF la repite): la línea dice su día. */
+  late: boolean;
 }
 
-const VISIT_FRESH_MINUTES = 15;
+const VISIT_LATE_MINUTES = 15;
 const REASON_MAX = 500;
 
 export function gfWebhookVisit(envelope: GfWebhookLike): GfVisit | null {
@@ -52,18 +55,16 @@ export function gfWebhookVisit(envelope: GfWebhookLike): GfVisit | null {
   const reason = typeof visit?.reason === "string" ? visit.reason.replace(/\s+/g, " ").trim() : "";
   if (!visit || !reason) return null;
   const occurredAt = typeof visit.occurred_at === "string" ? visit.occurred_at : null;
-  if (!data.correction) {
-    // Sin hora no se puede saber si es la visita que causó el aviso: no se escribe (el estado ya deja su línea).
-    const visitAt = occurredAt ? Date.parse(occurredAt) : NaN;
-    const eventAt = typeof data.occurred_at === "string" ? Date.parse(data.occurred_at) : NaN;
-    if (!Number.isFinite(visitAt) || !Number.isFinite(eventAt) || Math.abs(eventAt - visitAt) > VISIT_FRESH_MINUTES * 60_000) return null;
-  }
+  const visitAt = occurredAt ? Date.parse(occurredAt) : NaN;
+  const eventAt = typeof data.occurred_at === "string" ? Date.parse(data.occurred_at) : NaN;
+  const late = Number.isFinite(visitAt) && Number.isFinite(eventAt) && eventAt - visitAt > VISIT_LATE_MINUTES * 60_000;
   return {
     attempt: typeof visit.attempt === "number" ? visit.attempt : null,
     outcome: typeof visit.outcome === "string" ? visit.outcome : null,
     reason,
     occurredAt,
     requestedDate: typeof visit.customer_requested_date === "string" ? visit.customer_requested_date : null,
+    late,
   };
 }
 
@@ -80,7 +81,9 @@ function gfVisitLine(envelope: GfWebhookLike, visit: GfVisit): string {
   const status = data.status && typeof data.status === "object" ? String((data.status as Record<string, unknown>).code ?? "") : "";
   let reason = visit.reason.replace(/[.\s]+$/, "");
   if (reason.length > REASON_MAX) reason = `${reason.slice(0, REASON_MAX - 1).trimEnd()}…`;
-  const extras = [visit.attempt ? `visita ${visit.attempt}` : null, ddmm(visit.requestedDate) ? `fecha pedida ${ddmm(visit.requestedDate)}` : null]
+  const day = visit.late ? ddmm(visit.occurredAt) : null;
+  const which = visit.attempt ? `visita ${visit.attempt}${day ? ` del ${day}` : ""}` : day ? `visita del ${day}` : null;
+  const extras = [which, ddmm(visit.requestedDate) ? `fecha pedida ${ddmm(visit.requestedDate)}` : null]
     .filter(Boolean).join(" · ");
   const prefix = data.correction ? "resultado corregido · " : status === "DELIVERED" ? "entregada · " : "";
   const text = `GF Courier: ${prefix}${reason}${extras ? ` (${extras})` : ""}`;

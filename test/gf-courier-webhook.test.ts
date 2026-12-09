@@ -108,11 +108,11 @@ describe("la observación de la visita llega a la Actividad (owner, 09-12-2026)"
     expect(report()?.note).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
     expect(report()?.payload).toBeUndefined();
   });
-  it("una visita vieja repetida en un aviso de etapa ni se consulta", async () => {
+  it("una visita pasada después por la oficina también se escribe, con su día", async () => {
     getOrder.mockResolvedValue({ ok: true, data: gfOrder("INCIDENT", "ABSENT") });
-    await post(visitBody("2026-12-07T19:00:00-05:00"));
-    expect(eqs.some((e) => e.col === "payload->>gf_visit")).toBe(false);
-    expect(report()?.note).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
+    await post(visitBody("2026-12-07T18:00:00-05:00"));
+    expect(eqs.some((e) => e.col === "payload->>gf_visit")).toBe(true);
+    expect(report()?.note).toBe("GF Courier: Ausente en la dirección: Asesora llamó 8:01 pm: clienta no se encuentra (visita 1 del 07/12) — por Alexis (motorizado).");
   });
 });
 

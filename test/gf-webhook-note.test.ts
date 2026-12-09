@@ -61,14 +61,24 @@ describe("la observación de la visita (owner, 09-12-2026)", () => {
     expect(gfWebhookNote(ev({ reason: "No contesta" }))).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
     expect(gfWebhookNote(ev({ reason: "No contesta" }), { visitIsNew: false })).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
   });
-  it("la visita repetida horas después en un aviso de etapa no cuenta; una corrección de GF sí", () => {
+  it("la visita que GF repite en un aviso de etapa: si ya se escribió, queda la línea de la etapa", () => {
     const stage = { stage: { code: "AWAITING_OFFICE_CHECK", rider_name: "Alexis", route_date: "2026-12-09" }, occurred_at: "2026-12-08T11:40:00-05:00",
       performed_by: { name: "Daysi", role: "GF" } };
     const old = ev({ reason: "No contesta" }, stage);
-    expect(gfWebhookVisit(old)).toBeNull();
-    expect(gfWebhookNote(old, { visitIsNew: true })).toBe("GF Courier: asignado a Alexis para la ruta del 09/12 — por Daysi (GF).");
+    expect(gfWebhookVisit(old)?.late).toBe(true);
+    expect(gfWebhookNote(old, { visitIsNew: false })).toBe("GF Courier: asignado a Alexis para la ruta del 09/12 — por Daysi (GF).");
+  });
+  it("la visita que la oficina pasa después (hora de la visita, no del aviso) es nueva y dice su día", () => {
+    const office = ev({ reason: "Rechazó el pedido en la puerta: No recibe", outcome: "REFUSED", occurred_at: "2026-12-03T18:00:00-05:00", customer_requested_date: null },
+      { status: { code: "REFUSED" }, occurred_at: "2026-12-04T08:33:49-05:00", performed_by: { name: "Ericka Marin", role: "GF" } });
+    expect(gfWebhookNote(office, { visitIsNew: true }))
+      .toBe("GF Courier: Rechazó el pedido en la puerta: No recibe (visita 2 del 03/12) — por Ericka Marin (GF).");
+    expect(gfWebhookNote(ev({ reason: "No contesta", attempt: null, occurred_at: "2026-12-03T18:00:00-05:00" }), { visitIsNew: true }))
+      .toBe("GF Courier: No contesta (visita del 03/12 · fecha pedida 12/12) — por Alexis (motorizado).");
+  });
+  it("una corrección de GF dice «resultado corregido»", () => {
     const fixed = ev({ reason: "Pedido caído / no lo pidió", outcome: "INCIDENT", customer_requested_date: null },
-      { occurred_at: "2026-12-08T11:40:00-05:00", correction: { reason: "La clienta sí contestó", previous_outcome: "NO_ANSWER", corrected_by: "GF" }, performed_by: { name: "Daysi", role: "GF" } });
+      { occurred_at: "2026-12-07T19:40:00-05:00", correction: { reason: "La clienta sí contestó", previous_outcome: "NO_ANSWER", corrected_by: "GF" }, performed_by: { name: "Daysi", role: "GF" } });
     expect(gfWebhookNote(fixed, { visitIsNew: true })).toBe("GF Courier: resultado corregido · Pedido caído / no lo pidió (visita 2) — por Daysi (GF).");
   });
   it("entregada con motivo, sin quién y sin motivo", () => {
