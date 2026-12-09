@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/components/ui";
-import { applyAgentLocation, approveAliclikRetry, dismissAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
+import { applyAgentLocation, approveAliclikRetry, dismissAliclikRetry, findRetryLocation } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
+import { retryLocationBadge, retryLocationReady, type RetryLocationStatus } from "@/lib/retry-location-status";
 import { AGENT_LOCATION_CLASS_INLINE, agentLocationMapsUrl, type AgentLocationSuggestion } from "@/lib/agent-location";
 import { Badge, CHECKBOX, ChoiceChip, OpsButton, choiceChipClass, type BadgeTone } from "@/components/ops-ui";
 import { RETRY_HISTORY_TIER_LABEL, retryHistoryFraction, retryHistoryHint, retryHistoryTier, type RetryHistory, type RetryHistoryCount, type RetryHistoryTier } from "@/lib/lima-retry-history";
@@ -130,9 +131,9 @@ function days(n: number): string {
 function NextStep({ row, repro, retryOnly, cls, stuck, today, now, retryHistory }: { row: LimaPendingOrder; repro?: ReproRow; retryOnly?: ReproRetryOnly; cls: LimaRowClass; stuck?: LimaStuckItem; today: string; now?: Date; retryHistory?: RetryHistory | null }) {
   // El reintento de la fila: el del caso o, en una novedad de GF Courier sin caso, el de `retryOnly` (09-12-2026).
   const retry = repro?.retryChain
-    ? { chain: repro.retryChain, suggestion: repro.hasCoordinate ? null : repro.locationSuggestion ?? null }
+    ? { chain: repro.retryChain, suggestion: repro.hasCoordinate ? null : repro.locationSuggestion ?? null, location: repro.locationStatus }
     : retryOnly
-      ? { chain: retryOnly.retryChain, suggestion: retryOnly.hasCoordinate ? null : retryOnly.locationSuggestion }
+      ? { chain: retryOnly.retryChain, suggestion: retryOnly.hasCoordinate ? null : retryOnly.locationSuggestion, location: retryOnly.locationStatus }
       : null;
   const rule = stuck ? limaStuckRule(stuck.reason) : null;
   return (
@@ -158,7 +159,7 @@ function NextStep({ row, repro, retryOnly, cls, stuck, today, now, retryHistory 
         // La llamada pedida cuya hora ya llegó va en rojo (owner, 15-11-2026).
         <p className={cn("text-sm leading-5", cls.task === "llamar_despues" && callDue(repro, now ?? new Date()) ? "font-medium text-warn-fg" : "text-ink-900")}>{limaNextStep(row, repro, cls, today, now)}</p>
       )}
-      {retry && <RetryChainNote orderId={row.orderId} chain={retry.chain} history={retryHistory} suggestion={retry.suggestion} />}
+      {retry && <RetryChainNote orderId={row.orderId} chain={retry.chain} history={retryHistory} suggestion={retry.suggestion} location={retry.location} />}
     </div>
   );
 }
@@ -219,12 +220,14 @@ function RetryHistoryBadge({ count }: { count: RetryHistoryCount | undefined }) 
   );
 }
 
-function RetryChainNote({ orderId, chain, history, suggestion }: {
+function RetryChainNote({ orderId, chain, history, suggestion, location }: {
   orderId: string;
   chain: NonNullable<ReproRow["retryChain"]>;
   history?: RetryHistory | null;
   /** La ubicación que propuso el agente de IA, solo si el pedido no tiene ninguna (06-12-2026). */
   suggestion?: AgentLocationSuggestion | null;
+  /** Si tiene GPS, para la chapa junto a «Aprobar» (09-12-2026). */
+  location?: RetryLocationStatus;
 }) {
   const transport = CHAIN_NEXT_LABEL[chain.next];
   const router = useRouter();
@@ -232,8 +235,23 @@ function RetryChainNote({ orderId, chain, history, suggestion }: {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dismissing, setDismissing] = useState(false);
   const [reason, setReason] = useState("");
-  // Qué botón está trabajando: los dos comparten la espera.
-  const [working, setWorking] = useState<"aprobar" | "ubicacion" | null>(null);
+  // Qué botón está trabajando: comparten la espera.
+  const [working, setWorking] = useState<"aprobar" | "ubicacion" | "gps" | null>(null);
+  // La chapa del GPS (owner, 09-12-2026): la de la carga, y la de «Pedir GPS» cuando contesta.
+  const [gps, setGps] = useState<{ status: RetryLocationStatus; mapsUrl?: string } | null>(location ? { status: location } : null);
+  useEffect(() => setGps(location ? { status: location } : null), [location]);
+  const needsGps = chain.next !== "gf_courier";
+  const askGps = () => {
+    setWorking("gps");
+    setMessage(null);
+    start(async () => {
+      const result = await findRetryLocation(orderId);
+      setMessage(result.error ? { ok: false, text: result.error } : { ok: true, text: result.notice ?? "Listo." });
+      if (result.status) setGps({ status: result.status, mapsUrl: result.mapsUrl });
+      if (result.done) router.refresh();
+    });
+  };
+  const badge = needsGps && gps ? retryLocationBadge(gps.status) : null;
   const run = (action: () => Promise<{ error?: string; notice?: string; done?: boolean }>, what: "aprobar" | "ubicacion" | null = null) => {
     setWorking(what);
     setMessage(null);
@@ -285,6 +303,23 @@ function RetryChainNote({ orderId, chain, history, suggestion }: {
         >
           {pending && working === "aprobar" ? "Creando guía…" : `Aprobar · ${transport}`}
         </OpsButton>
+        {badge && (
+          // Si tiene GPS, para no aprobar por las puras (owner, 09-12-2026).
+          <Badge tone={badge.tone} title={badge.hint} wrap>
+            {badge.text}
+            <span className="sr-only">. {badge.hint}</span>
+          </Badge>
+        )}
+        {gps?.mapsUrl && (
+          <a href={gps.mapsUrl} target="_blank" rel="noreferrer" className="whitespace-nowrap text-xs font-medium text-brand-700 underline underline-offset-2">
+            Ver en Maps<span className="sr-only"> (abre otra pestaña)</span>
+          </a>
+        )}
+        {needsGps && gps && !retryLocationReady(gps.status) && (
+          <OpsButton size="sm" disabled={pending} onClick={askGps} className="pointer-coarse:h-11">
+            {pending && working === "gps" ? "Buscando GPS…" : "Pedir GPS"}
+          </OpsButton>
+        )}
         <OpsButton size="sm" disabled={pending} onClick={() => setDismissing((v) => !v)} className="pointer-coarse:h-11">
           A Repro Lima
         </OpsButton>

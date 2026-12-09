@@ -28,6 +28,9 @@ import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
 import { saveOrderCoordinate } from "@/lib/order-coordinate-save";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import type { OrderMasterRow } from "@/lib/types";
+import { requestAgentLocation } from "@/lib/agent-location-requests-server";
+import { agentLocationMapsUrl } from "@/lib/agent-location";
+import type { RetryLocationStatus } from "@/lib/retry-location-status";
 
 const PATHS = ["/dashboard/pedidos/repro-lima", "/dashboard/pedidos"];
 
@@ -210,6 +213,89 @@ export async function applyAgentLocation(orderId: string): Promise<RetryActionSt
   await recomputeOrderMasterSafe(admin, [orderId]);
   for (const path of PATHS) revalidatePath(path);
   return { notice: "Ubicación guardada. Ya se puede aprobar el reintento.", done: true };
+}
+
+export interface RetryLocateResult extends RetryActionState {
+  /** Lo que encontró «Pedir GPS» (o que se le pidió a Grok), para la chapa junto a «Aprobar». */
+  status?: RetryLocationStatus;
+  /** El punto encontrado en Google Maps, para mirarlo. */
+  mapsUrl?: string;
+}
+
+const LOCATED_TEXT: Record<"chatby" | "kapso" | "google" | "agente", string> = {
+  chatby: "la ubicación que mandó la clienta por WhatsApp",
+  kapso: "la ubicación que mandó la clienta por WhatsApp (Kapso)",
+  google: "el edificio de su dirección en Google",
+  agente: "el domicilio que localizó el agente de IA",
+};
+
+/**
+ * «Pedir GPS» (owner, 09-12-2026: «un boton que diga pedir GPS y se vaya a
+ * buscar en los chats y en grok»): la misma búsqueda que «Aprobar»
+ * (`locateRetryOrder`: el pedido, el pin de WhatsApp en Chatby y Kapso, el
+ * domicilio del agente en Activo y Google con su candado), sin cotizar ni
+ * crear nada y sin guardar el punto en el pedido. Si no hay GPS, se lo pide al
+ * agente (`agent_location_requests`, una vez cada 3 días): lo toma la rutina
+ * de Grok y, con «Pedirle la ubicación a Grok», Kapta por la API.
+ */
+export async function findRetryLocation(orderId: string): Promise<RetryLocateResult> {
+  const who = await gate(null);
+  if ("error" in who) return { error: who.error };
+  const read = await readChain(orderId);
+  if ("error" in read) return { error: read.error };
+  const { row, admin, chain } = read;
+  if (!chain) return { error: "Este pedido ya no está en la cadena. Recarga la lista.", done: true };
+  if (!chainNextIsAliclik(chain.next)) return { notice: "GF Courier no pide el GPS: se aprueba sin él." };
+  const chatbyApiKey = env.chatbyApiKey();
+  const where = await locateRetryOrder(admin, row, await retryGeocodeKeyForStore(admin, row.store_id), {
+    chatby: chatbyApiKey ? { apiKey: chatbyApiKey } : null,
+    kapso: retryKapsoReader(admin),
+    agent: await retryAgentReadForStore(admin, row.store_id),
+  });
+  if (!("miss" in where.located)) {
+    const coordinate = where.located.coordinate;
+    if (!coordinate) return { notice: "El pedido ya tiene su GPS: se puede aprobar.", status: { kind: "pedido" } };
+    const [lat, lng] = coordinate.value.split(",").map((part) => Number(part.trim()));
+    return {
+      notice: `Tiene GPS: ${LOCATED_TEXT[coordinate.source]}. «Aprobar» cotiza con él.`,
+      status: { kind: "encontrado", source: coordinate.source },
+      ...(Number.isFinite(lat) && Number.isFinite(lng) ? { mapsUrl: agentLocationMapsUrl(lat!, lng!) } : {}),
+    };
+  }
+  // Sin GPS: si el agente ya propone uno, lo mira una persona; si no, se le pide.
+  let suggestion = null;
+  try {
+    suggestion = (await loadAgentLocationSuggestions(admin, [orderId])).get(orderId) ?? null;
+  } catch {
+    suggestion = null;
+  }
+  if (suggestion) {
+    return {
+      notice: "No está en el pedido, en los chats ni en Google, pero el agente ya propone una ubicación: mírala en Maps y pulsa «Usar esta ubicación».",
+      status: { kind: "sugerencia" },
+    };
+  }
+  const asked = await requestAgentLocation(admin, {
+    orgId: await orgOf(admin, row.store_id),
+    storeId: row.store_id,
+    orderId,
+    orderName: row.order_name ?? null,
+    today: limaTodayKey(),
+  });
+  const searched = where.located.miss === "error" ? "No se pudo consultar Google, y no está en el pedido ni en los chats." : "No está en el pedido, en los chats de WhatsApp ni en Google.";
+  if (typeof asked === "object") return { error: `${searched} Y no se pudo pedir a Grok: ${asked.error}` };
+  return {
+    notice: asked === "pedida"
+      ? `${searched} Se le pidió a Grok: su propuesta aparece aquí cuando la deje.`
+      : `${searched} Ya se le pidió a Grok en estos días: su propuesta aparece aquí cuando la deje.`,
+    status: { kind: "pedida", at: new Date().toISOString() },
+  };
+}
+
+/** La organización de la tienda, para la cola del agente. */
+async function orgOf(admin: ReturnType<typeof createAdminSupabase>, storeId: string): Promise<string> {
+  const { data } = await admin.from("stores").select("org_id").eq("id", storeId).maybeSingle();
+  return (data as { org_id?: string } | null)?.org_id ?? "";
 }
 
 export async function dismissAliclikRetry(orderId: string, reason: string): Promise<RetryActionState> {

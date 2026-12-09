@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 09-12-2026 · Repro Lima: si tiene GPS junto a «Aprobar», y «Pedir GPS» (MOM §9.5)
+
+**Sin migración.** Junto a «Aprobar · AUTOECOM/ALIDRIVER» (Reintentos Aliclik y Novedad del courier), una chapa dice si
+hay GPS («Con GPS», «GPS del agente», «Sin GPS · el agente propone uno», «Sin GPS · pedido a Grok», «Sin GPS»). Sin GPS,
+«Pedir GPS» lo busca como «Aprobar» (pedido, WhatsApp en Chatby y Kapso, agente en Activo, Google) sin crear la guía y,
+si no está, se lo pide a Grok (`agent_location_requests`).
+
+Verificar: en un reintento sin coordenada, «Pedir GPS» dice de dónde salió el GPS o «Se le pidió a Grok…», y la fila
+aparece en `agent_location_requests`.
+
 ### 09-12-2026 · «Novedad del courier»: «Aprobar · AUTOECOM» y la ubicación del agente (MOM §9.5 y §42.13)
 
 **Sin migración.** Usa la 0377, ya aplicada.

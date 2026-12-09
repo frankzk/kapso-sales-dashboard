@@ -46,6 +46,7 @@ import type { RetryGeocodeMiss } from "@/lib/lima-retry-auto";
 import { RETRY_ASK_PURPOSE } from "@/lib/lima-retry-chatby-ask";
 import { agentLocationAutoUsable, type AgentLocationSuggestion } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
+import { retryAgentModeFrom } from "@/lib/lima-retry-agent-mode";
 
 /**
  * La coordenada con la que se cotiza y se crea cuando no es la del pedido: la
@@ -109,10 +110,7 @@ export interface RetryAgentRead {
   load?: (orderId: string) => Promise<AgentLocationSuggestion | null>;
 }
 
-/** El modo guardado, como lo usa la búsqueda: null si está apagado. Pura. */
-export function retryAgentModeFrom(value: unknown): RetryAgentRead["mode"] | null {
-  return value === "simulacion" || value === "activo" ? value : null;
-}
+export { retryAgentModeFrom } from "@/lib/lima-retry-agent-mode";
 
 /** La propuesta del agente que sirve sin persona, o null; lo que falla es «sin propuesta». */
 async function agentRetryPoint(admin: SupabaseClient, row: RetryLocationRow, agent: RetryAgentRead): Promise<AgentLocationSuggestion | null> {
