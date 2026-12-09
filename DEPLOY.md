@@ -87,7 +87,7 @@ Verificar:
 
 ### 09-12-2026 · Leads: «Reasignar cita» también durante los 10 minutos del mensaje de la clienta (0379, MOM «Bloques por asesora»)
 
-**Migración 0379_lead_reassign_reply_hold: aplicar en producción, antes del código.** Reescribe solo
+**Migración 0379_lead_reassign_reply_hold: ya aplicada en producción (09-12-2026).** Reescribe solo
 `reassign_lead_appointment`: con la cita vencida hace más de 2 horas pero retenida porque la clienta escribió hace 10
 minutos o menos (la regla de la 0351), coordinación ya puede soltarla o pasarla a otra asesora (que se queda con esos 10
 minutos como reserva del lead abierto). Antes respondía «La cita venció hace más de 2 horas: el lead ya está libre» y no
