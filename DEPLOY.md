@@ -87,7 +87,7 @@ Verificar:
 
 ### 09-12-2026 · Conector de IA: `guardar_ubicacion` (0378, MOM §42.14)
 
-**Migración 0378_agent_guardar_ubicacion: aplicar en producción, antes del código.** Amplía tres checks: el permiso
+**Migración 0378_agent_guardar_ubicacion: ya aplicada en producción (09-12-2026), antes del código.** Amplía tres checks: el permiso
 `pedidos.ubicacion` en `agent_tokens.scopes` y `agent_oauth_codes.scopes`, y la acción `ubicacion` en
 `agent_actions.action`. No toca datos y se puede correr otra vez. Sin ella, crear un token con el permiso nuevo falla.
 
