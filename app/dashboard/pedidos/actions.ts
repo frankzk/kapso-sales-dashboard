@@ -129,6 +129,7 @@ import {
 } from "@/lib/dispatch-date";
 import { confirmationProgramsDispatch, programmedConfirmationError } from "@/lib/confirmation-dispatch";
 import { loadGroupGfCourierRouteCheck } from "@/lib/grupo-gf-courier-route-access";
+import { loadGfCoveredUbigeos } from "@/lib/gf-coverage-server";
 import { writeGfDispatchProgram } from "@/lib/gf-dispatch-program";
 import { agencyPaymentReady, classifyOperation, type OperationKind } from "@/lib/order-macro-stage";
 import {
@@ -310,7 +311,8 @@ export async function loadOrderDetail(
   try {
     const ctx = await authorizeOrder(orderId);
     if (!ctx) return { error: "Sin acceso a este pedido." };
-    const detail = await getOrderMasterDetail(orderId);
+    // Con la cobertura de GF de la tienda: GF no se sugiere fuera de su contrato (owner, 09-12-2026, #KP211317).
+    const detail = await getOrderMasterDetail(orderId, undefined, { gfCoverage: loadGfCoveredUbigeos });
     if (!detail) return { error: "No encontrado." };
     // El historial de manifiestos de devolución de cada salida (0307). Si
     // falla, la ficha sale sin él.

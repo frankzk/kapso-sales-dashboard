@@ -22784,6 +22784,16 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
   una salida propia viva, para nombrarla.
 - Encendido pero con el servidor apagado (`GF_COURIER_WRITE_ENABLED`) o sin token: la tarjeta sale bloqueada con ese
   motivo y la sugerencia pasa a Aliclik.
+- **Un distrito fuera del contrato de la tienda en GF, igual** (owner, 09-12-2026, #KP211317: «en este Ancón GF
+  Courier no nos da cobertura. No debería de salir como opción»). Cada tienda tiene su propio contrato en GF —ese día
+  Kenku cubría 43 distritos y Aurela 40, sin Rímac, Lurín ni Pachacámac— y Kapta sugería GF para cualquier pedido de
+  Lima. Ahora la ficha lee la cobertura de la tienda en GF (`GET /v1/coverage`, recordada 10 minutos,
+  `lib/gf-coverage-server.ts`) y, si el distrito del pedido no tiene una tarifa encendida y vigente hoy o en los dos
+  días siguientes, la tarjeta sale bloqueada con «GF Courier no cubre Ancón en el contrato de esta tienda. Usa otra
+  salida o pide a GF que agregue el distrito.» y la sugerencia pasa a Aliclik. El distrito se cruza por ubigeo
+  (`limaCallaoUbigeo`: nombre oficial o una grafía de Kapta). Solo se bloquea lo que Kapta sabe: un distrito que no
+  reconoce, «Lima» a secas o una cobertura que GF no devolvió no bloquean, y GF decide al crear la guía, como antes.
+  Para que GF lo cubra se agrega el distrito al contrato en el portal de GF (Comercios → la tienda → Cobertura).
 - Con el interruptor apagado la mesa queda como antes (Grupo GF).
 - «Crear guía en GF Courier» crea la guía desde la tarjeta. La respuesta de GF —guía y costo, o el error con los
   distritos válidos— se lee ahí mismo.
