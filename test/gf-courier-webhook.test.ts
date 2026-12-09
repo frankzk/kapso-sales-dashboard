@@ -9,12 +9,16 @@ const inserts: { table: string; row: Record<string, unknown> }[] = [];
 const updates: { table: string; patch: Record<string, unknown> }[] = [];
 let shipment: Record<string, unknown> | null = null;
 let duplicateEvent = false;
+// La observación de la visita (09-12-2026): si la llave ya está en order_events, no se escribe otra vez.
+let seenVisit = false;
+const eqs: { table: string; col: string; val: unknown }[] = [];
 function admin() {
   return {
     from(table: string) {
       const chain: any = {
-        select: () => chain, eq: () => chain, in: () => chain, limit: () => chain, order: () => chain,
-        maybeSingle: async () => ({ data: table === "shipments" ? shipment : null, error: null }),
+        select: () => chain, in: () => chain, limit: () => chain, order: () => chain,
+        eq: (col: string, val: unknown) => { eqs.push({ table, col, val }); return chain; },
+        maybeSingle: async () => ({ data: table === "shipments" ? shipment : table === "order_events" && seenVisit ? { id: "e1" } : null, error: null }),
         insert: async (row: Record<string, unknown>) => {
           inserts.push({ table, row });
           return { error: table === "gf_webhook_events" && duplicateEvent ? { code: "23505" } : null };
@@ -47,7 +51,7 @@ const envelope = (type = "order.status_changed") => JSON.stringify({ id: "evt_" 
 const gfOrder = (code: string, sub: string | null = null) => ({ tracking_id: "GF0123456789ABCDEF", external_id: "#1001", service: "COD_LIMA",
   status: { code, sub_status: sub, final: false }, shipping_cost: 10, currency: "PEN", estimated_delivery_date: "2026-11-15", label_url: "x", tracking_url: null });
 
-beforeEach(() => { inserts.length = 0; updates.length = 0; duplicateEvent = false; getOrder.mockReset();
+beforeEach(() => { inserts.length = 0; updates.length = 0; eqs.length = 0; duplicateEvent = false; seenVisit = false; getOrder.mockReset();
   shipment = { id: "s1", store_id: STORE, order_id: "o1", delivery_status: "pendiente", guide_code: "GF0123456789ABCDEF", reported_status: "CREATED",
     preparation_state: null, custody_state: "empresa", returned_at: null, returned_source: null, closed_at: null, dispatched_at: null, next_followup_at: null }; });
 
@@ -78,6 +82,37 @@ describe("webhook de GF", () => {
     const res = await POST(request(body, { "x-gf-signature": sign(ts, body), "x-gf-timestamp": ts, "x-gf-event-id": JSON.parse(body).id }), ctx);
     expect(await res.json()).toMatchObject({ ok: true, outcome: "duplicate" });
     expect(getOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe("la observación de la visita llega a la Actividad (owner, 09-12-2026)", () => {
+  const visitBody = (occurredAt = "2026-12-08T20:06:09-05:00") => JSON.stringify({ id: "evt_" + "b".repeat(32), type: "order.status_changed", created_at: "2026-12-08T20:06:11-05:00", merchant_id: "m",
+    data: { tracking_id: "GF0123456789ABCDEF", status: { code: "INCIDENT", sub_status: "ABSENT" }, stage: null, occurred_at: "2026-12-08T20:06:10-05:00",
+      performed_by: { name: "Alexis", role: "RIDER" },
+      visit: { attempt: 1, outcome: "ABSENT", reason: "Ausente en la dirección: Asesora llamó 8:01 pm: clienta no se encuentra.", occurred_at: occurredAt, customer_requested_date: null, photos: [] } } });
+  const post = async (body: string) => { const ts = String(Math.floor(Date.now() / 1000));
+    return POST(request(body, { "x-gf-signature": sign(ts, body), "x-gf-timestamp": ts, "x-gf-event-id": JSON.parse(body).id }), ctx); };
+  const report = () => inserts.find((i) => i.table === "order_events" && i.row.kind === "courier_report")?.row;
+
+  it("una visita nueva deja la observación con su llave en el payload", async () => {
+    getOrder.mockResolvedValue({ ok: true, data: gfOrder("INCIDENT", "ABSENT") });
+    expect((await post(visitBody())).status).toBe(200);
+    expect(report()?.note).toBe("GF Courier: Ausente en la dirección: Asesora llamó 8:01 pm: clienta no se encuentra (visita 1) — por Alexis (motorizado).");
+    expect(String((report()?.payload as Record<string, unknown>)?.gf_visit)).toMatch(/^1\|2026-12-08T20:06:09-05:00\|ABSENT\|[0-9a-f]{8}$/);
+    expect(eqs).toContainEqual(expect.objectContaining({ table: "order_events", col: "payload->>gf_visit" }));
+  });
+  it("la misma visita ya escrita no se repite: queda la línea de siempre, sin llave", async () => {
+    getOrder.mockResolvedValue({ ok: true, data: gfOrder("INCIDENT", "ABSENT") });
+    seenVisit = true;
+    await post(visitBody());
+    expect(report()?.note).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
+    expect(report()?.payload).toBeUndefined();
+  });
+  it("una visita vieja repetida en un aviso de etapa ni se consulta", async () => {
+    getOrder.mockResolvedValue({ ok: true, data: gfOrder("INCIDENT", "ABSENT") });
+    await post(visitBody("2026-12-07T19:00:00-05:00"));
+    expect(eqs.some((e) => e.col === "payload->>gf_visit")).toBe(false);
+    expect(report()?.note).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
   });
 });
 

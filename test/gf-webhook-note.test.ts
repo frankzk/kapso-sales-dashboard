@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gfWebhookNote } from "@/lib/gf-webhook-note";
+import { gfVisitKey, gfWebhookNote, gfWebhookVisit } from "@/lib/gf-webhook-note";
 
 describe("gfWebhookNote", () => {
   it("«No responde antes de salir» deja la línea con el intento y la nueva fecha", () => {
@@ -46,3 +46,48 @@ describe("quién lo hizo en GF (056, solo Kapta)", () => {
   });
 });
 
+
+describe("la observación de la visita (owner, 09-12-2026)", () => {
+  const ev = (visit: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ type: "order.status_changed", data: {
+    status: { code: "INCIDENT" }, stage: null, occurred_at: "2026-12-07T19:26:00-05:00", performed_by: { name: "Alexis", role: "RIDER" },
+    visit: { attempt: 2, outcome: "REPROGRAM_REQUESTED", occurred_at: "2026-12-07T19:25:30-05:00", customer_requested_date: "2026-12-12", photos: [], ...visit }, ...extra } });
+
+  it("deja el texto de la Observación con la visita y la fecha pedida", () => {
+    const e = ev({ reason: "El cliente pidió otra fecha: Caja en poder desde 04/12. Tienda 21:45: 'PARA EL SÁBADO 12/12 A PARTIR DE LAS 5'" });
+    expect(gfWebhookNote(e, { visitIsNew: true }))
+      .toBe("GF Courier: El cliente pidió otra fecha: Caja en poder desde 04/12. Tienda 21:45: 'PARA EL SÁBADO 12/12 A PARTIR DE LAS 5' (visita 2 · fecha pedida 12/12) — por Alexis (motorizado).");
+  });
+  it("si la visita no es nueva, queda la línea de siempre", () => {
+    expect(gfWebhookNote(ev({ reason: "No contesta" }))).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
+    expect(gfWebhookNote(ev({ reason: "No contesta" }), { visitIsNew: false })).toBe("GF Courier: novedad en la visita — por Alexis (motorizado).");
+  });
+  it("la visita repetida horas después en un aviso de etapa no cuenta; una corrección de GF sí", () => {
+    const stage = { stage: { code: "AWAITING_OFFICE_CHECK", rider_name: "Alexis", route_date: "2026-12-09" }, occurred_at: "2026-12-08T11:40:00-05:00",
+      performed_by: { name: "Daysi", role: "GF" } };
+    const old = ev({ reason: "No contesta" }, stage);
+    expect(gfWebhookVisit(old)).toBeNull();
+    expect(gfWebhookNote(old, { visitIsNew: true })).toBe("GF Courier: asignado a Alexis para la ruta del 09/12 — por Daysi (GF).");
+    const fixed = ev({ reason: "Pedido caído / no lo pidió", outcome: "INCIDENT", customer_requested_date: null },
+      { occurred_at: "2026-12-08T11:40:00-05:00", correction: { reason: "La clienta sí contestó", previous_outcome: "NO_ANSWER", corrected_by: "GF" }, performed_by: { name: "Daysi", role: "GF" } });
+    expect(gfWebhookNote(fixed, { visitIsNew: true })).toBe("GF Courier: resultado corregido · Pedido caído / no lo pidió (visita 2) — por Daysi (GF).");
+  });
+  it("entregada con motivo, sin quién y sin motivo", () => {
+    expect(gfWebhookNote({ type: "order.status_changed", data: { status: { code: "DELIVERED" }, occurred_at: "2026-12-08T21:09:09-05:00",
+      visit: { attempt: 1, outcome: "DELIVERED", reason: "Recibió el portero.", occurred_at: "2026-12-08T21:09:08-05:00" } } }, { visitIsNew: true }))
+      .toBe("GF Courier: entregada · Recibió el portero (visita 1).");
+    expect(gfWebhookVisit(ev({ reason: null }))).toBeNull();
+    expect(gfWebhookVisit(ev({ reason: "   " }))).toBeNull();
+    expect(gfWebhookVisit({ type: "order.returned_to_warehouse", data: ev({ reason: "x" }).data })).toBeNull();
+  });
+  it("la llave cambia si cambia el texto y se mantiene si es el mismo", () => {
+    const a = gfWebhookVisit(ev({ reason: "No contesta" }))!, b = gfWebhookVisit(ev({ reason: "No contesta · Fuera de lima" }))!;
+    expect(gfVisitKey(a)).toBe(gfVisitKey(gfWebhookVisit(ev({ reason: "No contesta" }))!));
+    expect(gfVisitKey(a)).not.toBe(gfVisitKey(b));
+    expect(gfVisitKey(a)).toMatch(/^2\|2026-12-07T19:25:30-05:00\|REPROGRAM_REQUESTED\|[0-9a-f]{8}$/);
+  });
+  it("un texto muy largo se corta", () => {
+    const line = gfWebhookNote(ev({ reason: "x".repeat(900) }), { visitIsNew: true })!;
+    expect(line.length).toBeLessThan(600);
+    expect(line).toContain("…");
+  });
+});
