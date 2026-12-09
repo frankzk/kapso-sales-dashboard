@@ -10435,6 +10435,21 @@ también al owner, hasta que la cita se suelta sola (0322, 0351). El owner:
     para la asesora nueva (0351).
   Una cita vencida hace más de 2 horas ya está suelta y no se reasigna. Una
   asesora que deja de poder vender en la tienda no conserva la cita.
+- **También durante los 10 minutos del mensaje (09-12-2026, 0379).** Caso real:
+  millonesalbornoz quiso tomar un lead y Kapta dijo «La clienta acaba de
+  escribir y el lead vuelve a millonestania5, que agendó la llamada: es suyo
+  hasta hoy a las 14:59. Puedes reasignarla con «Reasignar cita»». El owner
+  intentó soltarla y Kapta respondió «La cita venció hace más de 2 horas: el
+  lead ya está libre para quien le toque», y no lo estaba: la toma retiene el
+  lead esos 10 minutos para quien agendó aunque la cita esté vencida (0351), y
+  la reasignación rechazaba toda cita vencida. Ahora, con la cita vencida y la
+  clienta reteniéndola con su mensaje (los mismos 10 minutos de
+  `lead_manual_take_check`), coordinación puede:
+  - soltarla: nadie la retiene y sigue el reparto normal;
+  - pasarla a otra asesora: como la cita ya venció, lo único que retenía era el
+    mensaje, así que la asesora nueva se queda con esos 10 minutos como reserva
+    del lead abierto (`claimed_by`).
+  Pasados los 10 minutos, o ya soltada, sigue diciendo «vencida».
 - **El aviso dice cuándo se suelta.** «Este lead tiene una cita con X el 2 dic a
   las 13:12. Se suelta sola el 2 dic a las 15:12, o 10 minutos después de que la
   clienta escriba.» Quien no puede reasignar lee «Si no puede esperar, pide a
@@ -10445,8 +10460,9 @@ también al owner, hasta que la cita se suelta sola (0322, 0351). El owner:
 - Código y pruebas:
   - Base: `db/migrations/0359_lead_appointment_reassign.sql`
     (`lead_appointment_booking`, `reassign_lead_appointment`; `lead_routing_scope`
-    y `lead_manual_take_check` usan la dueña reasignada) y
-    `scripts/sql/lead_appointment_reassign_smoke.sql`.
+    y `lead_manual_take_check` usan la dueña reasignada),
+    `db/migrations/0379_lead_reassign_reply_hold.sql` (los 10 minutos del
+    mensaje) y `scripts/sql/lead_appointment_reassign_smoke.sql`.
   - Servidor y pantalla: `app/dashboard/leads/reassign-actions.ts`,
     `components/lead-reassign.tsx` y `lib/lead-appointment-reassign.ts`.
   - Pruebas: `test/lead-appointment-reassign.test.ts`.
