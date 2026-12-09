@@ -439,7 +439,10 @@ export function classifyManifestScan(facts: ManifestScanFacts): ManifestScanPlan
     };
   }
   if (decision.kind === "aviso") return { kind: "anotar", outcome: "info", flags: ["ya_recibida"], message: decision.message };
-  return { kind: "anotar", outcome: "held", flags: ["no_identificada"], message: `${decision.message} Anota qué es o descártala.` };
+  // `reportar_y_recibir` necesita caja y `today`, que el manifiesto no pasa:
+  // su regla 4 es la de arriba.
+  const said = decision.kind === "error" ? decision.message : `${label}: no se pudo clasificar.`;
+  return { kind: "anotar", outcome: "held", flags: ["no_identificada"], message: `${said} Anota qué es o descártala.` };
 }
 
 /** Lo que dice la línea recibida, según lo que hizo la base. */

@@ -5671,6 +5671,9 @@ GF (276 de Alexis), y 346 eran de pedidos anulados en la tienda.
   Las paradas que pasaron a otra ruta (`notebook_carried_to_route_id`, 0292) no
   se miran. Si el reporte queda escrito y la recepción falla, la parada sigue
   «No entregado» y volver a escanear la recibe.
+  Desde el 09-12-2026 el escáner de Almacén → Devoluciones aplica la misma
+  regla a las cajas de un día anterior (§29.13, «Llegó sin reporte, de un día
+  anterior»), con la nota «Llegó a oficina sin reporte · Devoluciones · …».
   - **El cuaderno que llega después** y dice «Entregado» de esa parada no se
     carga encima: es una incidencia a la vista (§29.7).
 - **Cerrar.** Pide **«Entregó»** —quién trajo las cajas, al menos 3 letras; se
@@ -21906,7 +21909,7 @@ paquete de Grupo GF (o aún sin courier) se resuelve igual que en Despacho del d
 | --- | --- |
 | En la caja de un motorizado, reportado «No entregado» (cualquier motivo) | Lo recibe en oficina (`gf_return_to_office`): sale de la caja, la custodia vuelve a la empresa y el pedido queda por asignar en Grupo GF, en «Por reprogramar Lima». Si el pedido está anulado en la tienda, va a inventario (abajo). |
 | En la caja, reportado entregado | No lo toca: lo dice. |
-| En la caja, sin reporte | No lo toca: pide que el motorizado lo reporte. |
+| En la caja, sin reporte | No lo toca: pide que el motorizado lo reporte. Desde el 09-12-2026, si la caja es de un día anterior y su ruta sigue en curso, lo reporta «No entregado · Llegó a oficina sin reporte» y lo recibe (abajo). |
 | Sin caja y en la empresa, nunca recibido en oficina | Nada que recibir: dice que nunca salió en Kapta y sigue por asignar. Era el caso de KP137351 y KP137320 («Por despachar · Listo para asignar»). |
 | Sin caja y ya recibido en oficina | Lo dice sin alarma. |
 | Sin caja, devuelto y el pedido anulado en la tienda (o venta terminada) | Lo dice sin alarma: ya se recibió y fue a inventario (0307). Antes respondía «no está en una caja de Grupo GF ni en la oficina». |
@@ -21915,6 +21918,42 @@ Solo la anulación en la tienda termina la venta: un anulado que vuelve se
 recibe igual —la caja tiene que salir de la del motorizado— y, desde el
 04-11-2026, va a inventario (abajo). Aliclik y los demás siguen recibiéndose
 desde el Master. Pruebas en `test/gf-returns-scan.test.ts`.
+
+**Llegó sin reporte, de un día anterior (09-12-2026).** Al recibir cajas viejas
+de Alexis, KP204781-S01 (caja del 10/11, parada pendiente, ruta en curso)
+respondía «sigue en la caja de Alexis del 10/11 sin reporte: pide a Alexis que
+lo reporte «No entregado»», y la tanda quedaba en «0 recibidas · 4 con error»:
+el 09-12-2026 había 169 paradas de Alexis pendientes en rutas en curso, del
+22/09 al 16/11. El manifiesto de devolución ya aplicaba la regla del owner
+(«si recibo el retorno, lo lógico es que no fue entregado», §9.4, regla 4);
+ahora el escáner de Devoluciones también (`gfReturnDecision` con `today` y la
+ruta de la parada, `receiveGrupoGfReturn`):
+
+- **Cuándo.** La caja es de un día **anterior** a hoy (Lima), su última parada
+  en esa caja sigue «pendiente», no pasó a otra ruta (0292) y su ruta está
+  **en curso**. La caja de hoy no: puede seguir en la calle con su motorizado
+  (reintento del mismo día, §9.3), y sigue pidiendo su reporte.
+- **Qué hace.** Lo mismo que el manifiesto: reporta la parada por la vía única
+  de reporte (`writeStopReport`) —«No entregado», motivo «Otro», nota «Llegó a
+  oficina sin reporte · Devoluciones · Alexis · 10/11», reportada por quien
+  escanea, sin cobro ni foto— y después la recibe con `gf_return_to_office`.
+  El aviso empieza con «KP204781-S01 llegó sin reporte (Alexis del 10/11): se
+  reportó «No entregado · Llegó a oficina sin reporte».» y sigue con el de
+  siempre (vuelve a «por asignar», a stock o a inventario). Cuenta como una
+  recepción **nueva** en la tanda.
+- **Lo que deja.** Es una parada reportada como cualquier otra: el reporte
+  diario de rutas la muestra «No entregado», no se le paga al motorizado
+  (§29.10), suma un intento en el Master (§9.3) y **no entra a la cadena de
+  reintentos por Aliclik** (su nota, `stopChainReason`, §9.5): el pedido sigue
+  Repro Lima.
+- **Cuándo no.** Con la ruta ya cerrada responde «… sin reporte y su ruta ya no
+  está en curso: corrige su parada en Rutas y vuelve a escanearlo». Si el
+  reporte no se escribe, no se recibe y lo dice. Si el reporte se escribe y la
+  recepción falla, la parada ya dice «No entregado» y volver a escanearla la
+  recibe.
+
+No crea estados, subetapas ni tipos de evento, y `MOM_RESOLUTION_VERSION` no
+cambia. Pruebas en `test/gf-returns-scan.test.ts`.
 
 Desde el 05-11-2026 cada escaneo de esa tabla dice además qué fue
 (`gfReceptionOutcome`): recibirlo es una recepción **nueva**; «ya estaba
