@@ -109,3 +109,24 @@ export const LIMA_OUTCOME_SHADE = {
   devuelto: "#eda100",
   en_proceso: "#a3acba",
 } as const;
+
+/**
+ * Los seis resultados de «Repartos del día» (MOM §17.1.2, 10-12-2026), en el
+ * orden en que se apilan. Parte de `LIMA_OUTCOME_SHADE` (el mismo verde, ámbar
+ * y rojo para entregadas, devueltas y cerradas sin entrega) y suma tres:
+ * «En agencia» y «En camino» en dos pasos de tinta —todavía no son un
+ * resultado; la agencia, más oscura, está más cerca de terminar— y «Con
+ * novedad» en el violeta de `SERIES`, que no se confunde con ninguno. Validada
+ * con el validador de dataviz en modo claro y TODOS los pares: ΔE ≥ 8,7 con
+ * daltonismo y ≥ 17,1 con visión normal. Las dos tintas quedan bajo el piso de
+ * croma a propósito (son grises), y el ámbar y la tinta clara bajo 3:1 sobre
+ * blanco: cada barra va con su nombre y su cifra al lado.
+ */
+export const REPARTO_OUTCOME_SHADE = {
+  entregado: "#2e9d48",
+  en_agencia: "#687385",
+  en_ruta: "#a3acba",
+  novedad: "#6250d6",
+  devuelto: "#eda100",
+  anulado: "#b3063d",
+} as const;

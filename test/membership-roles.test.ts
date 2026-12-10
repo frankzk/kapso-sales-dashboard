@@ -150,6 +150,8 @@ describe("el menú", () => {
       "/dashboard/clientes/lista-negra",
       "/dashboard/pedidos/pago-diferencia",
       "/dashboard/envios",
+      // «Repartos del día» (MOM §17.1.2): lo ve quien ve reportes.
+      "/dashboard/pedidos/repartos",
       "/dashboard/envios/recuperacion",
       "/dashboard/envios/aliclik",
       "/dashboard/leads/anuncios",
@@ -178,6 +180,7 @@ describe("el menú", () => {
       "/dashboard/clientes/lista-negra",
       "/dashboard/pedidos/pago-diferencia",
       "/dashboard/envios",
+      "/dashboard/pedidos/repartos",
       "/dashboard/envios/recuperacion",
       "/dashboard/productividad",
     ]);
