@@ -215,6 +215,10 @@ async function prepareGfGuide(
   const externalId = `${row.order_name ?? order.data.name}${sequence > 1 ? `-S${sequence}` : ""}`.slice(0, 100);
   const lines = ((order.data.line_items ?? []) as any[]).map((l) => ({ sku: l.sku ?? null, title: l.title ?? null, variantTitle: l.variant_title ?? null,
     quantity: Number(l.quantity), price: Number(l.price) }));
+  // La venta que cerró una vendedora en Leads (`order_sales`) entra a GF como confirmada (owner, 10-12-2026). Siempre se
+  // registra antes que la guía automática. Si la lectura falla, la guía sale igual, sin confirmar: GF la llama.
+  const sale = await admin.from("order_sales").select("order_id").eq("order_id", orderId).limit(1);
+  const closedInLeads = !sale.error && (sale.data ?? []).length > 0;
   const day = scheduledFor ?? (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
     ?? await reproAgreedGfDay(admin, orderId);
   // Hoy no se le pide a GF: decide su corte, y pasado el corte la guía sale el siguiente día de reparto (#KP211416).
@@ -226,9 +230,9 @@ async function prepareGfGuide(
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     scheduledFor: asked,
-    // «Confirmado» en GF: la creó una persona o tiene un día acordado (owner, 20-11-2026). Cuenta el día que tocaba,
-    // aunque sea hoy y no se le pida a GF.
-    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day }),
+    // «Confirmado» en GF: la creó una persona, tiene un día acordado (owner, 20-11-2026) o la venta se cerró en Leads
+    // (owner, 10-12-2026). Cuenta el día que tocaba, aunque sea hoy y no se le pida a GF.
+    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day, closedInLeads }),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).
     observations: gfOrderNote(order.data.raw),
     lines,
