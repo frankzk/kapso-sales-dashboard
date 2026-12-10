@@ -555,16 +555,13 @@ async function recordCall(scope: ReproScope, input: RegisterReproCallInput): Pro
       p_note: note,
       p_event_note: eventNote,
       p_ttl_minutes: REPRO_CLAIM_TTL_MINUTES,
+      // El paso del tablero de donde sale (0373): entra en el mismo INSERT, porque la tabla es append-only (0380).
+      p_from_step: isLimaStep(input.fromStep) ? input.fromStep : null,
     });
     // La RPC vuelve a mirar el candado: se pudo perder entre la lectura y aquí.
     if (error && saleNotice) return saleDone(error.message);
     if (error) return error.message === CASE_GONE ? { error: CASE_GONE, claimLost: true } : { error: error.message };
     const recorded = data as { call_id: string; duplicate: boolean };
-    // El paso de donde salió (0373). Nunca frena la gestión: si falla, queda sin paso.
-    if (!recorded.duplicate && isLimaStep(input.fromStep)) {
-      const { error: stepError } = await admin.from("lima_repro_calls").update({ from_step: input.fromStep }).eq("id", recorded.call_id).is("from_step", null);
-      if (stepError) console.warn(`[repro-lima] paso de la gestión ${recorded.call_id}: ${stepError.message}`);
-    }
 
     // Lo que sigue, con hechos releídos después de la RPC (E24), también en
     // un duplicado: la marca y el borrado condicionado lo hacen idempotente.

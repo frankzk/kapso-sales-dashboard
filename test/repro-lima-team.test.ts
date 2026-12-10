@@ -5,7 +5,7 @@ import {
   TEAM_MAX_DAYS, dateKind, hourLabel, hourWindow, summarizeReproTeam, teamRange, teamRangeBounds, teamRangeDays, teamRangeKey, validTeamRange,
   type TeamCall, type TeamCancel,
 } from "@/lib/repro-lima-team";
-import { NO_ANSWER_RETRY_MS, dayWorkLabels, limaDayCounts, limaDayWork } from "@/lib/repro-lima-today";
+import { NO_ANSWER_RETRY_MS, dayWorkLabels, limaCallAgain, limaDayCounts, limaDayWork } from "@/lib/repro-lima-today";
 import type { LimaRowClass } from "@/lib/repro-lima-blocks";
 
 const read = (p: string) => readFileSync(p, "utf8");
@@ -136,15 +136,27 @@ describe("faltan hoy y atendidos hoy en cada paso", () => {
     expect(limaDayWork(cls({}), { lastCall: { at: "2026-12-07T18:00:00-05:00", outcome: "confirma" }, nextCallAt: null }, NOW)).toBe("faltan");
     expect(limaDayWork(cls({ step: "no_entregados" }), { lastCall: { at: "2026-12-08T14:00:00-05:00", outcome: "llamar_despues" }, nextCallAt: null }, NOW)).toBe("atendidos");
   });
-  it("«No contesta» vuelve a faltar a las 2 horas, o a la hora que puso la asesora", () => {
+  it("lo atendido hoy queda atendido; el «No contesta» de hace más de 2 horas es «por rellamar» (owner, 10-12-2026)", () => {
     expect(NO_ANSWER_RETRY_MS).toBe(2 * 60 * 60_000);
-    expect(limaDayWork(cls({}), { lastCall: { at: "2026-12-08T14:00:00-05:00", outcome: "no_contesta" }, nextCallAt: null }, NOW)).toBe("atendidos");
-    expect(limaDayWork(cls({}), { lastCall: { at: "2026-12-08T12:30:00-05:00", outcome: "no_contesta" }, nextCallAt: null }, NOW)).toBe("faltan");
-    expect(limaDayWork(cls({}), { lastCall: { at: "2026-12-08T12:30:00-05:00", outcome: "no_contesta" }, nextCallAt: "2026-12-08T17:00:00-05:00" }, NOW)).toBe("atendidos");
+    const reciente = { lastCall: { at: "2026-12-08T14:00:00-05:00", outcome: "no_contesta" }, nextCallAt: null };
+    const viejo = { lastCall: { at: "2026-12-08T12:30:00-05:00", outcome: "no_contesta" }, nextCallAt: null };
+    const conHora = { lastCall: { at: "2026-12-08T12:30:00-05:00", outcome: "no_contesta" }, nextCallAt: "2026-12-08T17:00:00-05:00" };
+    expect(limaDayWork(cls({}), reciente, NOW)).toBe("atendidos");
+    expect(limaDayWork(cls({}), viejo, NOW)).toBe("atendidos");
+    expect(limaDayWork(cls({}), conHora, NOW)).toBe("atendidos");
+    expect(limaCallAgain(cls({}), reciente, NOW)).toBe(false);
+    expect(limaCallAgain(cls({}), viejo, NOW)).toBe(true);
+    expect(limaCallAgain(cls({}), conHora, NOW)).toBe(false);
+    expect(limaCallAgain(cls({}), { lastCall: { at: "2026-12-08T10:00:00-05:00", outcome: "confirma" }, nextCallAt: null }, NOW)).toBe(false);
+    // Ayer no cuenta: hoy vuelve a faltar.
+    expect(limaDayWork(cls({}), { lastCall: { at: "2026-12-07T12:30:00-05:00", outcome: "no_contesta" }, nextCallAt: null }, NOW)).toBe("faltan");
   });
-  it("«Llamar después» falta cuando llega su hora", () => {
+  it("«Llamar después» falta cuando llega su hora, si hoy nadie la llamó", () => {
     const step = cls({ step: "llamar_despues" });
-    expect(limaDayWork(step, { lastCall: { at: "2026-12-08T10:00:00-05:00", outcome: "llamar_despues" }, nextCallAt: "2026-12-08T14:00:00-05:00" }, NOW)).toBe("faltan");
+    const hoyConHoraCumplida = { lastCall: { at: "2026-12-08T10:00:00-05:00", outcome: "llamar_despues" }, nextCallAt: "2026-12-08T14:00:00-05:00" };
+    expect(limaDayWork(step, hoyConHoraCumplida, NOW)).toBe("atendidos");
+    expect(limaCallAgain(step, hoyConHoraCumplida, NOW)).toBe(true);
+    expect(limaDayWork(step, { lastCall: { at: "2026-12-05T10:00:00-05:00", outcome: "llamar_despues" }, nextCallAt: "2026-12-08T14:00:00-05:00" }, NOW)).toBe("faltan");
     expect(limaDayWork(step, { lastCall: { at: "2026-12-08T10:00:00-05:00", outcome: "llamar_despues" }, nextCallAt: "2026-12-08T18:00:00-05:00" }, NOW)).toBe("atendidos");
     expect(limaDayWork(step, { lastCall: { at: "2026-12-05T10:00:00-05:00", outcome: "llamar_despues" }, nextCallAt: "2026-12-10T10:00:00-05:00" }, NOW)).toBe("despues");
     expect(limaDayWork(step, { lastCall: null, nextCallAt: null }, NOW)).toBe("faltan");
@@ -185,10 +197,10 @@ describe("faltan hoy y atendidos hoy en cada paso", () => {
       ],
       storeId: "s1",
     });
-    expect(counts.novedad).toEqual({ faltan: 1, atendidos: 1, despues: 0, resueltos: 1 });
-    expect(counts.no_entregados).toEqual({ faltan: 0, atendidos: 0, despues: 0, resueltos: 1 });
+    expect(counts.novedad).toEqual({ faltan: 1, atendidos: 1, volver: 0, despues: 0, resueltos: 1 });
+    expect(counts.no_entregados).toEqual({ faltan: 0, atendidos: 0, volver: 0, despues: 0, resueltos: 1 });
     // «c» sale mañana: hoy no le toca nada. Los tres suman la cifra del paso.
-    expect(counts.programados).toEqual({ faltan: 0, atendidos: 0, despues: 1, resueltos: 0 });
+    expect(counts.programados).toEqual({ faltan: 0, atendidos: 0, volver: 0, despues: 1, resueltos: 0 });
   });
 });
 
@@ -202,11 +214,21 @@ describe("los tres suman la cifra del paso (owner, 08-12-2026: «no da 118»)", 
     ]);
     const rows = [...classes.keys()].map((orderId) => ({ orderId, storeId: "s1" }));
     const c = limaDayCounts({ rows, classes, cases: new Map(), moves: [], now: NOW });
-    expect(c.nuevos).toEqual({ faltan: 2, atendidos: 0, despues: 2, resueltos: 0 });
+    expect(c.nuevos).toEqual({ faltan: 2, atendidos: 0, volver: 0, despues: 2, resueltos: 0 });
     expect(c.nuevos.faltan + c.nuevos.atendidos + c.nuevos.despues).toBe(4);
     expect(dayWorkLabels("nuevos").despues.label).toBe("para otro día");
     expect(dayWorkLabels("llamar_despues").despues.label).toBe("para más tarde");
     expect(dayWorkLabels("programados").despues.label).toBe("salen otro día");
+  });
+  it("«por rellamar» se cuenta dentro de los atendidos, sin sacarlos", () => {
+    const classes = new Map<string, LimaRowClass>([["a", cls({})], ["b", cls({})]]);
+    const cases = new Map([
+      ["a", { lastCall: { at: "2026-12-08T09:00:00-05:00", outcome: "no_contesta" }, nextCallAt: null }],
+      ["b", { lastCall: { at: "2026-12-08T14:30:00-05:00", outcome: "no_contesta" }, nextCallAt: null }],
+    ]);
+    const c = limaDayCounts({ rows: [{ orderId: "a", storeId: "s1" }, { orderId: "b", storeId: "s1" }], classes, cases, moves: [], now: NOW });
+    expect(c.novedad).toEqual({ faltan: 0, atendidos: 2, volver: 1, despues: 0, resueltos: 0 });
+    expect(read("components/repro-lima-blocks.tsx")).toContain("por rellamar");
   });
   it("también filtra la lista", () => {
     expect(read("components/repro-lima-blocks.tsx")).toContain('onClick={() => onPick("despues")}');
@@ -217,7 +239,13 @@ describe("los tres suman la cifra del paso (owner, 08-12-2026: «no da 118»)", 
 describe("dónde vive", () => {
   it("cada gestión guarda el paso de donde salió (0373)", () => {
     const actions = read("app/dashboard/pedidos/repro-lima/actions.ts");
-    expect(actions).toContain('update({ from_step: input.fromStep }).eq("id", recorded.call_id).is("from_step", null)');
+    // La tabla es append-only: el paso entra en el mismo INSERT, por la RPC (0380), no con un UPDATE después.
+    expect(actions).toContain("p_from_step: isLimaStep(input.fromStep) ? input.fromStep : null,");
+    expect(actions).not.toContain('update({ from_step');
+    const rpc = read("db/migrations/0380_lima_repro_record_from_step.sql");
+    expect(rpc).toContain("p_from_step text default null");
+    expect(rpc).toContain("note, actor, from_step");
+    expect(rpc).toContain("drop function if exists public.lima_repro_record(uuid, uuid, uuid, text, text, text, timestamptz, date, text, jsonb, text, text, text, text, integer);");
     expect(read("components/repro-lima-panel.tsx").match(/fromStep: reproStepHint\(current\.orderId\)/g)?.length).toBe(3);
     expect(read("components/repro-lima-agendar.tsx")).toContain("fromStep: reproStepHint(row.orderId)");
     expect(read("app/dashboard/pedidos/repro-lima/agenda-actions.ts").match(/fromStep: input\.fromStep/g)?.length).toBe(2);

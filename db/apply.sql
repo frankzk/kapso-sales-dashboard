@@ -759,4 +759,6 @@
 \ir migrations/0378_agent_guardar_ubicacion.sql
 \echo 'Applying 0379_lead_reassign_reply_hold.sql'
 \ir migrations/0379_lead_reassign_reply_hold.sql
+\echo 'Applying 0380_lima_repro_record_from_step.sql'
+\ir migrations/0380_lima_repro_record_from_step.sql
 \echo 'Done.'

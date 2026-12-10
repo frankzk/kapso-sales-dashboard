@@ -90,6 +90,14 @@ function DayWork({ step, label, counts, active, onPick, tone }: {
           {done ? <IconCheck aria-hidden className="size-3.5" /> : which === "faltan" ? <span aria-hidden className="size-1.5 rounded-full bg-warn-fg" /> : null}
           {fmt(value)}
         </span>
+        {/* Los atendidos hoy a los que ya les toca otra llamada (owner, 10-12-2026): siguen contando como atendidos.
+            La línea se reserva en los dos para que las cifras queden a la misma altura. */}
+        <span
+          className={cn("min-h-4 truncate text-[11px] font-medium leading-4 tabular-nums", on ? tone.text : "text-warn-fg")}
+          title={which === "atendidos" && counts.volver > 0 ? "Atendidos hoy a los que ya les toca otra llamada: no contestaron hace más de 2 horas o ya llegó la hora acordada." : undefined}
+        >
+          {which === "atendidos" && counts.volver > 0 ? `${fmt(counts.volver)} por rellamar` : null}
+        </span>
         <span aria-hidden className={cn("absolute inset-x-0 bottom-0 h-0.5", on ? tone.bar : "bg-transparent")} />
       </button>
     );
