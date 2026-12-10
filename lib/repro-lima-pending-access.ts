@@ -552,7 +552,7 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
     inBatchesOf500(safeIds, async (batch) => {
       const { data, error } = await admin.rpc("gf_order_departures", { p_order_ids: batch });
       if (error) throw new Error(`No pudimos leer el historial de salidas: ${error.message}`);
-      return (data ?? []) as Array<{ order_id: string; last_departure_at: string }>;
+      return (data ?? []) as Array<{ order_id: string; last_departure_at: string; last_route_at?: string | null }>;
     }),
     // Las guías Aliclik que esperan su recojo (owner, 07-11-2026): viva, sin
     // salida, sin reparto y sin retorno. Su día de recojo programa el pedido en
@@ -571,8 +571,11 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
     }),
   ]);
   mark("p.lecturas");
+  // La última salida a ruta que reportó el courier (0381, 10-12-2026, #KP209850): la guía que GF vuelve a sacar.
+  const routes = new Map<string, string>();
   for (const d of departureRows) {
     if (orderStore.has(d.order_id) && d.last_departure_at) departures.set(d.order_id, d.last_departure_at);
+    if (orderStore.has(d.order_id) && d.last_route_at) routes.set(d.order_id, d.last_route_at);
   }
   const pickups = new Map<string, string>();
   const gfGuides = new Map<string, string>();
@@ -642,6 +645,7 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
       ...(history.has(row.order_id) ? { historyFromRoutes: true } : {}),
       management: management.get(row.order_id),
       hasPriorDispatch: departures.has(row.order_id), lastDepartureAt: departures.get(row.order_id) ?? null,
+      lastRouteAt: routes.get(row.order_id) ?? null,
       ...(neverLeft.has(row.order_id) ? { neverLeft: true } : {}),
       programmedFor: scheduled.get(row.order_id) ?? null,
       salesChannel: row.sales_channel ?? null,

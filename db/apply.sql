@@ -761,4 +761,6 @@
 \ir migrations/0379_lead_reassign_reply_hold.sql
 \echo 'Applying 0380_lima_repro_record_from_step.sql'
 \ir migrations/0380_lima_repro_record_from_step.sql
+\echo 'Applying 0381_order_departures_courier_route.sql'
+\ir migrations/0381_order_departures_courier_route.sql
 \echo 'Done.'

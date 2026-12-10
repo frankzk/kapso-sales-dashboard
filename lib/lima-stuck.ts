@@ -302,7 +302,10 @@ export function limaStuck(row: LimaPendingOrder, today: string): LimaStuckItem |
   // una caja de hoy o de un día que viene, todavía no debía haber salido.
   if (preDispatch && ((planned && planned >= today) || row.gf?.box || (row.ops?.lastGfBox && row.ops.lastGfBox.day >= today))) return null;
   // Si debía salir un día que ya pasó y es posterior a su subetapa, el reloj corre desde ese día.
-  const anchor = preDispatch && planned && planned > sinceDay ? planned : sinceDay;
+  // En curso, una salida nueva a ruta que reportó el courier lo reinicia (10-12-2026, #KP209850: GF Courier volvió a
+  // sacar la misma guía y su novedad era de hoy, no de la primera salida).
+  const routeDay = row.stage === "en_curso" ? limaDay(row.lastRouteAt) : null;
+  const anchor = preDispatch && planned && planned > sinceDay ? planned : routeDay && routeDay > sinceDay ? routeDay : sinceDay;
   const deliveryDays = fullDeliveryDaysBetween(anchor, today);
   const make = (reason: LimaStuckReason, detail: string | null, threshold = limaStuckRule(reason).threshold): LimaStuckItem | null =>
     deliveryDays >= threshold
