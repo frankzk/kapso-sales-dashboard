@@ -6,8 +6,11 @@
 // El owner: «ahorita hay 114 novedades de atender, cuántos se atendieron hoy
 // día y cuántos no se lograron atender» y «cuáles hay por atender hoy, el
 // pendiente de hoy… eso dejarlo en cero». Sus reglas (08-12-2026):
-// - «No contesta» saca el pedido de «Faltan hoy» y vuelve a las 2 horas (o a
-//   la hora de reintento que puso la asesora).
+// - Lo atendido hoy queda en «Atendidos hoy» hasta mañana (owner, 10-12-2026;
+//   hasta ese día un «No contesta» volvía a «Faltan hoy» a las 2 horas y el
+//   trabajo hecho desaparecía). El que ya debe volver a llamarse —«No
+//   contesta» de hace más de 2 horas o con su hora de reintento cumplida,
+//   «Llamar después» con su hora— se cuenta dentro: «N por volver a llamar».
 // - «Llamar después» entra a «Faltan hoy» cuando llega su hora.
 // - «Programados»: «Faltan hoy» son los que salen hoy sin guía; «Atendidos
 //   hoy», los que salen hoy con guía.
@@ -50,14 +53,14 @@ export function dayWorkLabels(step: LimaStep): Record<LimaDayWork, { label: stri
   }
   if (step === "llamar_despues") {
     return {
-      faltan: { label: "Faltan hoy", hint: "Ya llegó la hora que pidió la clienta y nadie la llamó. Tiene que quedar en 0." },
-      atendidos: { label: "Atendidos hoy", hint: "Se llamaron hoy y esperan la próxima hora acordada." },
+      faltan: { label: "Faltan hoy", hint: "Ya llegó la hora que pidió la clienta y hoy nadie la llamó. Tiene que quedar en 0." },
+      atendidos: { label: "Atendidos hoy", hint: "Se llamaron hoy y siguen en este paso. «Por volver a llamar»: no contestaron hace más de 2 horas o ya llegó la hora acordada." },
       despues: { label: "para más tarde", hint: "Su hora todavía no llega y hoy no se les llamó: entran a «Faltan hoy» cuando llegue." },
     };
   }
   return {
-    faltan: { label: "Faltan hoy", hint: "Les toca hoy y nadie los atendió todavía. Un «No contesta» vuelve aquí a las 2 horas. Tiene que quedar en 0." },
-    atendidos: { label: "Atendidos hoy", hint: "Se atendieron hoy y esperan su próximo paso (un «No contesta» vuelve a «Faltan hoy» a las 2 horas)." },
+    faltan: { label: "Faltan hoy", hint: "Les toca hoy y nadie los atendió todavía. Tiene que quedar en 0." },
+    atendidos: { label: "Atendidos hoy", hint: "Tuvieron al menos una gestión hoy y siguen en este paso. «Por volver a llamar»: no contestaron hace más de 2 horas (o ya llegó la hora de reintento)." },
     despues: {
       label: "para otro día",
       hint: step === "nuevos" ? "Ya tienen día y guía (o salen después de mañana): hoy no les toca nada." : "Hoy no les toca nada.",
@@ -73,22 +76,38 @@ export function limaDayWork(cls: Pick<LimaRowClass, "step" | "agenda" | "guide" 
     if (cls.agenda !== "hoy") return "despues";
     return cls.guide ? "atendidos" : "faltan";
   }
-  const lastAt = c?.lastCall?.at ?? null;
-  const attendedToday = Boolean(lastAt) && limaClock(new Date(lastAt!)).day === today;
+  // Lo atendido hoy queda atendido hasta mañana (owner, 10-12-2026: «ya hemos atendido un montón… ¿por qué no
+  // los cuenta?»). Un «No contesta» que vuelve a tocar no regresa a «Faltan hoy»: se ve como «por volver a llamar».
+  if (attendedToday(c, today)) return "atendidos";
   if (cls.step === "llamar_despues") {
     // Sin hora, ya toca. Con hora, cuando llega.
     const due = !c?.nextCallAt || Date.parse(c.nextCallAt) <= now.getTime();
-    if (due) return "faltan";
-    return attendedToday ? "atendidos" : "despues";
+    return due ? "faltan" : "despues";
   }
   // «Nuevos» con día y guía ya está en camino: hoy no le toca nada. Le toca sin día, o si sale hoy o mañana sin guía.
   if (cls.step === "nuevos" && cls.agenda && cls.agenda !== "sin_fecha" && !limaNewWithoutGuide(cls)) return "despues";
-  if (!attendedToday) return "faltan";
-  if (c?.lastCall?.outcome === "no_contesta") {
-    const retryAt = c.nextCallAt ? Date.parse(c.nextCallAt) : Date.parse(lastAt!) + NO_ANSWER_RETRY_MS;
-    if (Number.isFinite(retryAt) && retryAt <= now.getTime()) return "faltan";
+  return "faltan";
+}
+
+function attendedToday(c: Pick<PendingCase, "lastCall"> | undefined, today: string): boolean {
+  const at = c?.lastCall?.at;
+  return Boolean(at) && limaClock(new Date(at!)).day === today;
+}
+
+/**
+ * Atendido hoy y ya le toca otra vez: un «No contesta» de hace más de 2 horas
+ * (o con su hora de reintento cumplida), o un «Llamar después» cuya hora llegó.
+ * Va dentro de «Atendidos hoy» como «por volver a llamar».
+ */
+export function limaCallAgain(cls: Pick<LimaRowClass, "step">, c: Pick<PendingCase, "nextCallAt" | "lastCall"> | undefined, now: Date): boolean {
+  if (!DAY_WORK_SET.has(cls.step) || cls.step === "programados" || !attendedToday(c, limaClock(now).day)) return false;
+  const outcome = c?.lastCall?.outcome;
+  if (outcome === "no_contesta") {
+    const retryAt = c?.nextCallAt ? Date.parse(c.nextCallAt) : Date.parse(c!.lastCall!.at) + NO_ANSWER_RETRY_MS;
+    return Number.isFinite(retryAt) && retryAt <= now.getTime();
   }
-  return "atendidos";
+  if (outcome === "llamar_despues") return Boolean(c?.nextCallAt) && Date.parse(c!.nextCallAt!) <= now.getTime();
+  return false;
 }
 
 /** Una gestión de hoy con el paso de donde salió (0373). */
@@ -101,6 +120,8 @@ export interface LimaTodayMove {
 export interface LimaDayCounts {
   faltan: number;
   atendidos: number;
+  /** De los atendidos hoy, a los que ya les toca otra llamada (`limaCallAgain`). */
+  volver: number;
   /** Hoy no les toca nada: con los otros dos suman la cifra del paso. */
   despues: number;
   /** Atendidos hoy desde este paso que ya no están en él. */
@@ -122,12 +143,13 @@ export function limaDayCounts(input: {
   /** La tienda elegida: los resueltos de otra no cuentan. */
   storeId?: string | null;
 }): Record<LimaStep, LimaDayCounts> {
-  const out = Object.fromEntries(DAY_WORK_STEPS.map((s) => [s, { faltan: 0, atendidos: 0, despues: 0, resueltos: 0 }])) as Record<LimaStep, LimaDayCounts>;
+  const out = Object.fromEntries(DAY_WORK_STEPS.map((s) => [s, { faltan: 0, atendidos: 0, volver: 0, despues: 0, resueltos: 0 }])) as Record<LimaStep, LimaDayCounts>;
   for (const row of input.rows) {
     const cls = input.classes.get(row.orderId);
     if (!cls) continue;
     const work = limaDayWork(cls, input.cases.get(row.orderId), input.now);
     if (work) out[cls.step]![work] += 1;
+    if (work === "atendidos" && limaCallAgain(cls, input.cases.get(row.orderId), input.now)) out[cls.step]!.volver += 1;
   }
   const seen = new Set<string>();
   for (const m of input.moves) {

@@ -8488,19 +8488,30 @@ cerrar»):
   hoy) o «N salen otro día» (en «Programados»). **Los tres suman la cifra del
   paso**; el tercero se muestra cuando tiene pedidos y también filtra la lista
   (`hoy=despues`).
-- **Reglas del owner (08-12-2026):** sin gestión hoy, falta. Un «No contesta»
-  sale de «Faltan hoy» y **vuelve a las 2 horas** (o a la hora de reintento que
-  puso la asesora). «Llamar después» entra a «Faltan hoy» **cuando llega su
-  hora**. En «Nuevos», el que ya tiene día y guía no tiene tarea hoy; el que no
-  tiene día, o sale hoy o mañana sin guía, sí. En «Programados» los mini bloques
-  son **«Sin guía hoy»** (salen hoy sin guía ni rótulo) y **«Con guía hoy»**.
+- **Reglas del owner:** sin gestión hoy, falta. **Lo atendido hoy queda en
+  «Atendidos hoy» hasta mañana** (owner, 10-12-2026: «ya hemos atendido un
+  montón… ¿por qué no lo cuenta?»; del 08 al 10-12 un «No contesta» volvía a
+  «Faltan hoy» a las 2 horas y el trabajo hecho desaparecía: Novedad marcaba 3
+  atendidos con 58 gestiones del día). El que ya debe volver a llamarse —un «No
+  contesta» de hace más de 2 horas o con su hora de reintento cumplida, o un
+  «Llamar después» cuya hora llegó— se cuenta dentro: **«N por rellamar»**
+  (`limaCallAgain`). «Faltan hoy» son solo los que nadie tocó hoy, y es lo que
+  tiene que quedar en 0. «Llamar después» que hoy no se llamó entra a «Faltan
+  hoy» **cuando llega su hora**. En «Nuevos», el que ya tiene día y guía no
+  tiene tarea hoy; el que no tiene día, o sale hoy o mañana sin guía, sí. En
+  «Programados» los mini bloques son **«Sin guía hoy»** (salen hoy sin guía ni
+  rótulo) y **«Con guía hoy»**.
 - **«+N resueltos hoy»**: atendidos hoy desde ese paso que ya salieron de él
   (otro paso, o fuera de la lista: entregado, anulado). Para saberlo, **cada
   gestión guarda el paso de donde salió** (`lima_repro_calls.from_step`, 0373):
   el tablero anota el paso de cada pedido que clasifica
   (`lib/repro-lima-step-hint.ts`) y la ficha, «Desarmar y cerrar» y
   «Programar» lo mandan al guardar. Si la ficha se abrió sin el tablero, la
-  gestión queda sin paso.
+  gestión queda sin paso. **El paso entra en el mismo INSERT, por la RPC**
+  (`lima_repro_record(…, p_from_step)`, 0380): la tabla es append-only, y del
+  08 al 10-12-2026 el servidor lo intentaba con un UPDATE después, que la base
+  rechazó («permission denied»), así que esas gestiones quedaron sin paso y
+  «+N resueltos hoy» decía 0.
 - Cada mini bloque **filtra la lista** de abajo dentro de su paso (`hoy=faltan`
   o `hoy=atendidos` en la URL); tocarlo otra vez lo quita.
 

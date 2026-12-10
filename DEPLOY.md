@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 10-12-2026 · Repro Lima: lo atendido hoy queda atendido y la gestión guarda su paso (0380, MOM §9.5)
+
+**Migración 0380_lima_repro_record_from_step: ya aplicada en producción (10-12-2026).**
+`lima_repro_record` gana `p_from_step text default null` (se borra la firma de 15
+argumentos; la nueva acepta las llamadas sin él) y guarda el paso en el INSERT.
+
+- Arreglo: del 08 al 10-12 el paso se intentaba guardar con un UPDATE sobre
+  `lima_repro_calls`, que es append-only: la base respondió «permission denied»
+  y ninguna gestión tuvo paso, así que «+N resueltos hoy» decía 0. Ahora va por
+  la RPC. Las gestiones de esos días siguen sin paso (la tabla no se reescribe).
+- Regla (owner, 10-12-2026): lo atendido hoy queda en «Atendidos hoy» hasta
+  mañana; el «No contesta» de hace más de 2 horas (o con su hora cumplida) y el
+  «Llamar después» con su hora se ven dentro como «N por rellamar». «Faltan hoy»
+  son solo los que nadie tocó hoy.
+- Verificar: registrar una gestión desde «Atender» y comprobar
+  `select from_step from lima_repro_calls order by occurred_at desc limit 1`.
+
 ### 10-12-2026 · Repro Provincia: «Llamar con Anura» en la ficha de la guía (sin migración, MOM §8.7)
 
 La ficha de la guía de Repro Provincia lleva «Llamar con Anura», el mismo botón de la ficha del pedido, con el pedido de
