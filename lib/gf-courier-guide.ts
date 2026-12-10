@@ -333,6 +333,43 @@ export async function confirmGfGuideFor(
   return { ok: true, trackingId };
 }
 
+/** Cuántas guías confirma por pasada `confirmLeadsSalesInGf`: normalmente ninguna; el 10-12-2026 eran 4. */
+export const GF_LEADS_CONFIRM_PER_RUN = 20;
+
+/**
+ * La venta cerrada en Leads que GF tiene en «Por llamar» (owner, 10-12-2026: «algo que cierre en Leads… debería entrar
+ * directamente como confirmado a GF Courier»). La guía nueva ya nace confirmada (`gfGuideConfirmed`); esto confirma la que
+ * entró sin confirmar antes de la regla, o cuando la lectura de la venta falló al crearla. Solo la guía viva que GF reporta
+ * `CREATED:TO_CALL`, con venta en `order_sales` y que Kapta nunca confirmó (ni al crearla ni después): una sola vez, así un
+ * «No contesta» que GF marque luego no se pisa. Si una lectura falla, no confirma nada en esa pasada.
+ */
+export async function confirmLeadsSalesInGf(admin: SupabaseClient, limit = GF_LEADS_CONFIRM_PER_RUN):
+  Promise<{ candidates: number; confirmed: number; errors: string[] }> {
+  const out = { candidates: 0, confirmed: 0, errors: [] as string[] };
+  const toCall = await admin.from("shipments").select("order_id,guide_code").eq("courier", GF_COURIER).eq("delivery_status", "pendiente")
+    .is("returned_at", null).eq("reported_status", "CREATED:TO_CALL").not("guide_code", "is", null).limit(500);
+  if (toCall.error) return { ...out, errors: [`por llamar: ${toCall.error.message}`] };
+  const ids = [...new Set((toCall.data ?? []).map((s) => s.order_id as string).filter(Boolean))];
+  if (!ids.length) return out;
+  const [sold, created, confirmedAfter] = await Promise.all([
+    admin.from("order_sales").select("order_id").in("order_id", ids),
+    admin.from("gf_order_requests").select("order_id").in("order_id", ids).eq("request->>confirmed", "true"),
+    admin.from("order_events").select("order_id").in("order_id", ids).eq("kind", "courier_status").eq("payload->>gf_confirmed", "true"),
+  ]);
+  const failed = [sold, created, confirmedAfter].find((r) => r.error);
+  if (failed?.error) return { ...out, errors: [`ventas de Leads: ${failed.error.message}`] };
+  const sale = new Set((sold.data ?? []).map((r) => r.order_id as string));
+  const before = new Set([...(created.data ?? []), ...(confirmedAfter.data ?? [])].map((r) => r.order_id as string));
+  const todo = ids.filter((id) => sale.has(id) && !before.has(id));
+  out.candidates = todo.length;
+  for (const orderId of todo.slice(0, limit)) {
+    const r = await confirmGfGuideFor(orderId, { userId: null, note: "Venta cerrada en Leads" }, admin);
+    if (r.ok) out.confirmed++;
+    else if (!r.skipped) out.errors.push(`${orderId} (Leads): ${r.error}`);
+  }
+  return out;
+}
+
 /**
  * La nota del pedido cambió con la guía GF ya creada (owner, 20-11-2026): la guía automática nace a los minutos del pedido y la
  * nota («CNF - ALEXIS», «entrega después de las 5 pm») a veces se escribe después. `current` es lo que GF devolvió al releer la
