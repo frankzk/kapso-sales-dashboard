@@ -2768,6 +2768,16 @@ nada instalado, y Kapta solo hace salidas.
   El teléfono lo lee el servidor del pedido: el navegador nunca lo manda.
   Mientras la llamada está viva, la ficha muestra su estado y lo vuelve a
   preguntar cada 2,5 segundos.
+- **También en Repro Provincia (owner, 10-12-2026: «quiero hacer el módulo de
+  Repro Provincia para que puedan llamar desde Anura ahí mismo»).** La ficha de
+  la guía (`/dashboard/envios?open=<id>`) lleva el mismo «Llamar con Anura»,
+  junto a «Llamar» y WhatsApp, con las mismas cuatro condiciones. La llamada es
+  del **pedido de la guía** (`shipments.order_id`): marca el celular del pedido
+  (`order_master.customer_phone`), queda en `anura_calls` y en el historial de
+  ese pedido como cualquier otra. Una guía sin pedido vinculado no tiene botón.
+  Al terminar, «Registrar el resultado» lleva a «Registrar o programar llamada»
+  de la misma ficha (la de la guía viva o la de recuperación), donde se registra
+  la gestión como siempre (`shipment_calls`): la llamada no la registra sola.
 - **Una llamada viva por persona.** Si la asesora ya tiene una, la segunda se
   rechaza y la ficha sigue la que está viva. El aviso depende de cómo está esa
   llamada: si todavía no sonó, «Ya tienes una llamada de Anura pedida. Si tu
@@ -2807,7 +2817,8 @@ nada instalado, y Kapta solo hace salidas.
   con lo que diga.
 - **No reemplaza la gestión.** La llamada es un hecho; el resultado
   («confirma», «no contesta», «reprograma»…) se sigue registrando en la mesa de
-  confirmación (§6.1), y la tarjeta de la llamada lleva hasta ella (el aviso
+  confirmación (§6.1) —o, desde Repro Provincia, en «Registrar o programar
+  llamada» de la ficha de la guía—, y la tarjeta de la llamada lleva hasta ella (el aviso
   de la ficha, solo si la llamada dejó su hecho y es de ese pedido). Kapta no
   sube la gestión sola cuando la clienta no contesta (Rentabilify sí lo hace).
   El hecho no recalcula el pedido ni cuenta en «Gestión por persona», que sigue

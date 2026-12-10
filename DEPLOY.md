@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 10-12-2026 · Repro Provincia: «Llamar con Anura» en la ficha de la guía (sin migración, MOM §8.7)
+
+La ficha de la guía de Repro Provincia lleva «Llamar con Anura», el mismo botón de la ficha del pedido, con el pedido de
+la guía. Sale solo si quien mira puede llamar con Anura (anexo propio o línea compartida, y `master.edit`) y el celular
+del pedido es peruano. Al terminar, «Registrar el resultado» lleva a «Registrar o programar llamada» de la misma ficha.
+
+Verificar en producción: abrir una guía pendiente en `/dashboard/envios` con un usuario con anexo: aparece «Llamar con
+Anura» junto a «Llamar»; una llamada de prueba queda en el historial del pedido.
+
 ### 10-12-2026 · Repro Lima: la guía GF reprogramada no vuelve a «Novedad del courier» al asignarse (sin migración, MOM §9.5)
 
 Al asignar a un motorizado la guía que GF reprogramó, GF manda `order.status_changed` con el mismo estado

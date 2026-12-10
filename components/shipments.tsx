@@ -163,6 +163,7 @@ import { OrderLinkPicker } from "@/components/order-link-picker";
 import { DirectFenixGuideModal } from "@/components/direct-fenix-guide-modal";
 import { DistrictMismatchWarning, useDistrictMismatchCheck } from "@/components/district-mismatch-warning";
 import { SwaypNoveltyModal } from "@/components/swayp-novelty-modal";
+import { AnuraCallButton, useAnuraOrderPanel } from "@/components/anura-call";
 import { orderAgeDays, orderAgeText, orderCreatedLabel } from "@/lib/order-age";
 import {
   currentFenixReason,
@@ -2301,6 +2302,9 @@ function FenixAvailabilityInline({ shipment, lead = true }: { shipment: Shipment
   );
 }
 
+/** Dónde se registra el resultado de una llamada en la guía: «Registrar o programar llamada» (activa o en recuperación). */
+const REPROVINCIA_CALL_DESK = "[data-reprovincia-call-desk]";
+
 function ShipmentDrawer({
   shipmentId,
   onClose,
@@ -2652,6 +2656,10 @@ function ShipmentDrawer({
   // nombre, igual que el descarte de la recuperación.
   const cancelNeedsConfirm = disposition === "cancela";
   const shipment = detail && !("error" in detail) ? detail.shipment : null;
+  // «Llamar con Anura» desde la guía (owner, 10-12-2026, MOM §8.7): la llamada es
+  // del PEDIDO de la guía, como en la ficha del pedido. Sin pedido vinculado, no hay botón.
+  const anuraOrderId = shipment?.order_id ?? null;
+  const anura = useAnuraOrderPanel(anuraOrderId ?? "", Boolean(anuraOrderId));
   // Con los intentos agotados, un «No contesta» más anula la guía
   // (`nextShipmentTransition`). El cajón lo dice antes de registrarlo.
   const lastAttemptWillCancel =
@@ -3052,6 +3060,33 @@ function ShipmentDrawer({
                         <IconWhatsApp aria-hidden className="text-ink-500" />
                       </a>
                     </>
+                  )}
+                  {/* «Llamar con Anura» (10-12-2026, MOM §8.7): el mismo botón de
+                      la ficha del pedido, con el pedido de la guía. Sale solo si
+                      quien mira puede llamar (anexo o línea compartida) y el
+                      celular del pedido es peruano. El resultado se registra
+                      aquí mismo, en «Registrar o programar llamada». */}
+                  {anuraOrderId && anura.panel?.enabled && (
+                    <AnuraCallButton
+                      key={anuraOrderId}
+                      orderId={anuraOrderId}
+                      orderName={shipment?.order_name ?? null}
+                      extension={anura.panel.extension}
+                      resume={anura.panel.activeCall}
+                      kaptaPhone={anura.panel.kaptaPhone}
+                      pool={anura.panel.pool}
+                      deskSelector={REPROVINCIA_CALL_DESK}
+                      onEnded={() => {
+                        setReloadKey((k) => k + 1);
+                        void anura.reload();
+                      }}
+                      onPhoneChanged={() => void anura.reload()}
+                      onGoToDesk={() => {
+                        const desk = panelRef.current?.querySelector<HTMLElement>(REPROVINCIA_CALL_DESK);
+                        desk?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        desk?.querySelector<HTMLElement>("button, input, textarea")?.focus({ preventScroll: true });
+                      }}
+                    />
                   )}
                   {nextShipmentId && (
                     <OpsButton
@@ -3492,7 +3527,7 @@ function ShipmentDrawer({
                 lo que pasó con la clienta y, si no quiere, cierra la recuperación
                 con motivo. Es lo que faltaba: 0 llamadas sobre 920 pedidos. */}
             {enRecuperacion && (
-              <section aria-labelledby="guia-recuperacion" className={ACTION_CARD}>
+              <section aria-labelledby="guia-recuperacion" className={ACTION_CARD} data-reprovincia-call-desk="">
                 <SectionHead
                   id="guia-recuperacion"
                   title="Registrar o programar llamada"
@@ -3849,7 +3884,7 @@ function ShipmentDrawer({
             {/* claim + re-route call — hidden once the shipment is terminal (entregado/
                 anulado/transferido) so a stray "no contesta" can't reopen a closed guide */}
             {isCallable(detail.shipment.delivery_status) && !fenixAwaitingCourierResult && (
-              <section aria-labelledby="guia-llamada" className={ACTION_CARD}>
+              <section aria-labelledby="guia-llamada" className={ACTION_CARD} data-reprovincia-call-desk="">
                 <SectionHead id="guia-llamada" title="Registrar o programar llamada" />
                 <div className="space-y-4 pt-4">
                   {/* LOS CUATRO RESULTADOS A LA VISTA, con su consecuencia. Eran un
