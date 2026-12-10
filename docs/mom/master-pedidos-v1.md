@@ -23092,7 +23092,8 @@ Desde el 03-12-2026 empieza por las que llevan más tiempo sin cambiar y deja de
 con 666 guías vivas, leerlas todas pasaba sus 5 minutos y Vercel la cortaba en cada vuelta (lo que no alcanza va primero
 en la siguiente). Las relee **de a una** (07-12-2026): de a 4, con 840 guías vivas, llenaba la base de GF en cada pasada
 (:00, :20, :40) y las pantallas de GF respondían «La base está ocupada»; de a una lee lo mismo por pasada (~150) sin
-atorar a GF. No crea guías: eso es `gf-auto-guide`.
+atorar a GF. No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026;
+ver «Venta cerrada en Leads»).
 
 | GF | Salida en Kapta |
 | --- | --- |
@@ -23245,8 +23246,25 @@ Kapta pone su parte:
 
 - **Al crear la guía** (`createGfGuideFor`), manda `confirmed: true` si la guía nace coordinada (`gfGuideConfirmed`):
   - la creó una persona: Mesa de ruta o Repro Lima;
-  - o el pedido lleva un día acordado: «Programar envío» (`dispatch_scheduled_on`) o el día del acuerdo de Repro Lima.
-  La guía automática sin día no lo lleva: es la que GF llama.
+  - o el pedido lleva un día acordado: «Programar envío» (`dispatch_scheduled_on`) o el día del acuerdo de Repro Lima;
+  - o la venta la cerró una vendedora en Leads (ver abajo).
+  La guía automática sin día de un pedido que nadie cerró en Leads (formulario web, chatbot) no lo lleva: es la que GF
+  llama.
+- **Venta cerrada en Leads (owner, 10-12-2026).** «Los pedidos que se confirman en Leads o que se crean en Leads deberían
+  entrar directamente como confirmados a GF Courier… algo que cierre en Leads Tania Millones o Rosario Millones Albornoz o
+  cualquiera de ellas». Si el pedido tiene su venta registrada (`order_sales`: «Generar pedido» o un carrito que la
+  vendedora cerró), la guía nace con `confirmed: true` aunque la cree la guía automática y no tenga día. La venta se
+  registra antes que la guía (en los 14 días al 10-12-2026: 573 de 573, unos 8 minutos antes); hasta ese día, 514 de 555
+  guías de esas ventas entraron sin confirmar. Si la lectura de la venta falla, la guía sale igual, sin confirmar.
+  - **La que ya entró sin confirmar y GF tiene en «Por llamar»** se confirma en la pasada de `gf-reconcile` (cada 20
+    minutos, paso 5, `confirmLeadsSalesInGf`): guía GF viva que GF reporta `CREATED:TO_CALL`, con venta en
+    `order_sales` y que Kapta nunca confirmó, ni al crearla (`confirmed` en `gf_order_requests`) ni después (el hecho
+    `courier_status` con `gf_confirmed`). Llama a `POST /v1/orders/{tracking}/confirmation` con la nota «Venta cerrada en
+    Leads» y deja el hecho «Confirmado en GF Courier». **Una sola vez por pedido**: si GF la vuelve a «Por llamar» (un
+    «No contesta»), no se pisa. Hasta 20 por pasada; si una lectura falla, esa pasada no confirma nada.
+  - Lo que ya pasó «Por llamar» no se toca. Al 10-12-2026, de las 171 guías vivas de ventas de Leads que entraron sin
+    confirmar, solo 4 seguían en «Por llamar»; GF ya había avanzado o sacado las demás (por armar, por asignar, o con
+    novedad después de la visita), y confirmarlas ahí no sirve y podría pisar esa novedad.
 - **Cuando la clienta confirma en Kapta** («Confirmó el pedido» en la gestión de confirmación) y el pedido ya tiene su
   guía GF viva, Kapta llama a `POST /v1/orders/{tracking}/confirmation` (`confirmGfGuideFor`) y deja el hecho
   `courier_status` «Confirmado en GF Courier». Si GF no responde, la confirmación en Kapta queda igual y el aviso dice que
@@ -23254,8 +23272,9 @@ Kapta pone su parte:
 - **Repro Lima** ya cambia el día de la guía GF (`changeGfGuideDateFor`): GF lo cuenta como confirmado.
 
 Código: `lib/gf-courier-order.ts` (`gfGuideConfirmed`, `confirmed` en el cuerpo), `lib/gf-courier.ts` (`confirmOrder`),
-`lib/gf-courier-guide.ts` (`confirmGfGuideFor`) y `registerConfirmationAttempt` en `app/dashboard/pedidos/actions.ts`.
-Pruebas: `test/gf-courier-order.test.ts`.
+`lib/gf-courier-guide.ts` (`confirmGfGuideFor`; la venta en Leads se lee en `prepareGfGuide`) y
+`registerConfirmationAttempt` en `app/dashboard/pedidos/actions.ts`.
+Pruebas: `test/gf-courier-order.test.ts` y `test/gf-leads-confirmed.test.ts`.
 Pruebas: `test/gf-auto-guide.test.ts`.
 
 #### La nota del pedido en el rótulo de GF (owner, 20-11-2026)

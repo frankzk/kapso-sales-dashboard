@@ -215,6 +215,10 @@ async function prepareGfGuide(
   const externalId = `${row.order_name ?? order.data.name}${sequence > 1 ? `-S${sequence}` : ""}`.slice(0, 100);
   const lines = ((order.data.line_items ?? []) as any[]).map((l) => ({ sku: l.sku ?? null, title: l.title ?? null, variantTitle: l.variant_title ?? null,
     quantity: Number(l.quantity), price: Number(l.price) }));
+  // La venta que cerró una vendedora en Leads (`order_sales`) entra a GF como confirmada (owner, 10-12-2026). Siempre se
+  // registra antes que la guía automática. Si la lectura falla, la guía sale igual, sin confirmar: GF la llama.
+  const sale = await admin.from("order_sales").select("order_id").eq("order_id", orderId).limit(1);
+  const closedInLeads = !sale.error && (sale.data ?? []).length > 0;
   const day = scheduledFor ?? (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
     ?? await reproAgreedGfDay(admin, orderId);
   // Hoy no se le pide a GF: decide su corte, y pasado el corte la guía sale el siguiente día de reparto (#KP211416).
@@ -226,9 +230,9 @@ async function prepareGfGuide(
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     scheduledFor: asked,
-    // «Confirmado» en GF: la creó una persona o tiene un día acordado (owner, 20-11-2026). Cuenta el día que tocaba,
-    // aunque sea hoy y no se le pida a GF.
-    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day }),
+    // «Confirmado» en GF: la creó una persona, tiene un día acordado (owner, 20-11-2026) o la venta se cerró en Leads
+    // (owner, 10-12-2026). Cuenta el día que tocaba, aunque sea hoy y no se le pida a GF.
+    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day, closedInLeads }),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).
     observations: gfOrderNote(order.data.raw),
     lines,
@@ -327,6 +331,43 @@ export async function confirmGfGuideFor(
     actor: ctx.userId, source: GF_COURIER, courier: GF_COURIER, guide_code: trackingId,
     note: `Confirmado en GF Courier (${trackingId}): sale sin volver a llamar a la clienta.`, payload: { gf_confirmed: true } });
   return { ok: true, trackingId };
+}
+
+/** Cuántas guías confirma por pasada `confirmLeadsSalesInGf`: normalmente ninguna; el 10-12-2026 eran 4. */
+export const GF_LEADS_CONFIRM_PER_RUN = 20;
+
+/**
+ * La venta cerrada en Leads que GF tiene en «Por llamar» (owner, 10-12-2026: «algo que cierre en Leads… debería entrar
+ * directamente como confirmado a GF Courier»). La guía nueva ya nace confirmada (`gfGuideConfirmed`); esto confirma la que
+ * entró sin confirmar antes de la regla, o cuando la lectura de la venta falló al crearla. Solo la guía viva que GF reporta
+ * `CREATED:TO_CALL`, con venta en `order_sales` y que Kapta nunca confirmó (ni al crearla ni después): una sola vez, así un
+ * «No contesta» que GF marque luego no se pisa. Si una lectura falla, no confirma nada en esa pasada.
+ */
+export async function confirmLeadsSalesInGf(admin: SupabaseClient, limit = GF_LEADS_CONFIRM_PER_RUN):
+  Promise<{ candidates: number; confirmed: number; errors: string[] }> {
+  const out = { candidates: 0, confirmed: 0, errors: [] as string[] };
+  const toCall = await admin.from("shipments").select("order_id,guide_code").eq("courier", GF_COURIER).eq("delivery_status", "pendiente")
+    .is("returned_at", null).eq("reported_status", "CREATED:TO_CALL").not("guide_code", "is", null).limit(500);
+  if (toCall.error) return { ...out, errors: [`por llamar: ${toCall.error.message}`] };
+  const ids = [...new Set((toCall.data ?? []).map((s) => s.order_id as string).filter(Boolean))];
+  if (!ids.length) return out;
+  const [sold, created, confirmedAfter] = await Promise.all([
+    admin.from("order_sales").select("order_id").in("order_id", ids),
+    admin.from("gf_order_requests").select("order_id").in("order_id", ids).eq("request->>confirmed", "true"),
+    admin.from("order_events").select("order_id").in("order_id", ids).eq("kind", "courier_status").eq("payload->>gf_confirmed", "true"),
+  ]);
+  const failed = [sold, created, confirmedAfter].find((r) => r.error);
+  if (failed?.error) return { ...out, errors: [`ventas de Leads: ${failed.error.message}`] };
+  const sale = new Set((sold.data ?? []).map((r) => r.order_id as string));
+  const before = new Set([...(created.data ?? []), ...(confirmedAfter.data ?? [])].map((r) => r.order_id as string));
+  const todo = ids.filter((id) => sale.has(id) && !before.has(id));
+  out.candidates = todo.length;
+  for (const orderId of todo.slice(0, limit)) {
+    const r = await confirmGfGuideFor(orderId, { userId: null, note: "Venta cerrada en Leads" }, admin);
+    if (r.ok) out.confirmed++;
+    else if (!r.skipped) out.errors.push(`${orderId} (Leads): ${r.error}`);
+  }
+  return out;
 }
 
 /**

@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createAdminSupabase } from "@/lib/db";
 import { env } from "@/lib/env";
 import { gfCourier } from "@/lib/gf-courier";
-import { closeGhostGfGuide, createGfGuideFor, loadGfStore, syncGfNoteFor } from "@/lib/gf-courier-guide";
+import { closeGhostGfGuide, confirmLeadsSalesInGf, createGfGuideFor, loadGfStore, syncGfNoteFor } from "@/lib/gf-courier-guide";
 import { applyGfSnapshot, GF_COURIER } from "@/lib/gf-courier-track";
 import { mapBounded } from "@/lib/lead-routing-batch";
 
@@ -34,6 +34,8 @@ const LIVE_GUIDES_PER_RUN = 1000;
 //  4. GUÍAS GF DE MÁS (owner, 24-11-2026, lib/gf-ghost-guide.ts): la guía GF abierta de un pedido que ya salió con otro
 //     courier, creado después: si GF ya tiene la caja en su almacén, se anula sola. Por si el aviso de GF se perdió, o
 //     la caja volvió antes de esta regla (#KP207043).
+//  5. VENTAS DE LEADS EN «POR LLAMAR» (owner, 10-12-2026): la guía viva que GF tiene en «Por llamar» de una venta que
+//     cerró una vendedora en Leads se confirma en GF, una sola vez (`confirmLeadsSalesInGf`).
 const eq = (a: string | null, b: string) => { if (!a) return false; const x = createHash("sha256").update(a).digest(), y = createHash("sha256").update(b).digest(); return timingSafeEqual(x, y); };
 function authorized(req: NextRequest) {
   const secret = env.cronSecret(), bearer = req.headers.get("authorization");
@@ -44,7 +46,7 @@ async function run(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const admin = createAdminSupabase();
   const startedAt = Date.now();
-  const report = { orphans: 0, linked: 0, released: 0, refreshed: 0, applied: 0, notes: 0, ghosts: 0, ghostsClosed: 0, live: 0, skipped: 0, errors: [] as string[] };
+  const report = { orphans: 0, linked: 0, released: 0, refreshed: 0, applied: 0, notes: 0, ghosts: 0, ghostsClosed: 0, leadsToConfirm: 0, leadsConfirmed: 0, live: 0, skipped: 0, errors: [] as string[] };
 
   const old = new Date(Date.now() - 2 * 60_000).toISOString();
   const { data: pending } = await admin.from("gf_order_requests").select("id,store_id,order_id,external_id").eq("status", "pending").lt("created_at", old).limit(50);
@@ -129,6 +131,11 @@ async function run(req: NextRequest) {
     if (ghost.closed) report.ghostsClosed++;
     else if (ghost.error) report.errors.push(`${c.guide_code} (de más): ${ghost.error}`);
   });
+  // 5. Ventas cerradas en Leads que GF tiene en «Por llamar»: se confirman (pocas; con su propia lectura).
+  const leads = await confirmLeadsSalesInGf(admin);
+  report.leadsToConfirm = leads.candidates;
+  report.leadsConfirmed = leads.confirmed;
+  report.errors.push(...leads.errors);
   return NextResponse.json(report);
 }
 export async function GET(req: NextRequest) { return run(req); }

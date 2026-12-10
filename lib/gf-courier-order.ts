@@ -143,12 +143,14 @@ export function gfNotesInSync(note: string | null, gf: string | null | undefined
 
 /**
  * ¿La guía GF nace «Confirmada»? (owner, 20-11-2026: «los que solo tienen guía automática y no tienen una acción concreta de
- * programación… van a ser llamados»). Sí si una persona la creó (Mesa de ruta, Repro Lima) o el pedido trae un día acordado
- * («Programar envío» o el acuerdo de Repro Lima). La guía automática sin día no: en GF pasa por «Por llamar» si su motorizado
- * sale solo con confirmados (Alexis).
+ * programación… van a ser llamados»). Sí si una persona la creó (Mesa de ruta, Repro Lima), si el pedido trae un día acordado
+ * («Programar envío» o el acuerdo de Repro Lima) o si la venta la cerró una vendedora en Leads (`order_sales`; owner,
+ * 10-12-2026: «algo que cierre en Leads Tania Millones o Rosario Millones Albornoz o cualquiera de ellas debería entrar
+ * directamente como confirmado a GF Courier»). La guía automática de un pedido que nadie cerró en Leads (formulario web,
+ * chatbot) y sin día no: en GF pasa por «Por llamar» si su motorizado sale solo con confirmados (Alexis).
  */
-export function gfGuideConfirmed(input: { actor: string | null; scheduledDate: string | null | undefined }): boolean {
-  return Boolean(input.actor) || Boolean(input.scheduledDate);
+export function gfGuideConfirmed(input: { actor: string | null; scheduledDate: string | null | undefined; closedInLeads?: boolean }): boolean {
+  return Boolean(input.actor) || Boolean(input.scheduledDate) || Boolean(input.closedInLeads);
 }
 
 /**

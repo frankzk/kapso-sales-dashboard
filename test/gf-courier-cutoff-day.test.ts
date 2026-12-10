@@ -35,7 +35,7 @@ describe("guía GF: hoy no se le pide a GF (#KP211416)", () => {
     expect(guide).toContain("const asked = gfRequestedDay(day, today);");
     expect(guide).toContain("scheduledFor: asked,");
     expect(guide).not.toContain("scheduledFor: day,");
-    expect(guide).toContain("confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day }),");
+    expect(guide).toContain("confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day, closedInLeads }),");
     expect(guide).toContain("nextDayNote: adopted ? null : gfNextDayNote({ asked, estimated: gf.estimated_delivery_date, today })");
   });
 
