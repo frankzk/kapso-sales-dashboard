@@ -706,12 +706,12 @@ begin
   end if;
   if has_function_privilege('authenticated', 'public.lima_repro_claim(uuid,uuid,uuid,text,timestamptz,integer,boolean)', 'EXECUTE')
      or has_function_privilege('anon', 'public.lima_repro_claim(uuid,uuid,uuid,text,timestamptz,integer,boolean)', 'EXECUTE')
-     or has_function_privilege('authenticated', 'public.lima_repro_record(uuid,uuid,uuid,text,text,text,timestamptz,date,text,jsonb,text,text,text,text,integer)', 'EXECUTE')
-     or has_function_privilege('anon', 'public.lima_repro_record(uuid,uuid,uuid,text,text,text,timestamptz,date,text,jsonb,text,text,text,text,integer)', 'EXECUTE') then
+     or has_function_privilege('authenticated', 'public.lima_repro_record(uuid,uuid,uuid,text,text,text,timestamptz,date,text,jsonb,text,text,text,text,integer,text)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.lima_repro_record(uuid,uuid,uuid,text,text,text,timestamptz,date,text,jsonb,text,text,text,text,integer,text)', 'EXECUTE') then
     raise exception 'authenticated or anon can execute the Repro Lima RPCs';
   end if;
   if not (has_function_privilege('service_role', 'public.lima_repro_claim(uuid,uuid,uuid,text,timestamptz,integer,boolean)', 'EXECUTE')
-          and has_function_privilege('service_role', 'public.lima_repro_record(uuid,uuid,uuid,text,text,text,timestamptz,date,text,jsonb,text,text,text,text,integer)', 'EXECUTE')) then
+          and has_function_privilege('service_role', 'public.lima_repro_record(uuid,uuid,uuid,text,text,text,timestamptz,date,text,jsonb,text,text,text,text,integer,text)', 'EXECUTE')) then
     raise exception 'service_role cannot execute the Repro Lima RPCs';
   end if;
 end $$;
