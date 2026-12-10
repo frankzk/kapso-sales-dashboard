@@ -86,7 +86,10 @@ function StackedBar({
   height = "h-4",
   onPick,
   label,
+  late = 0,
 }: {
+  /** Cuántas Entregas son cargas atrasadas: su parte va rayada. */
+  late?: number;
   counts: Record<RepartoOutcome, number>;
   total: number;
   outcomes: readonly RepartoOutcome[];
@@ -112,9 +115,13 @@ function StackedBar({
               {...(onPick ? { type: "button" as const, onClick: () => onPick(o), tabIndex: -1 } : {})}
               aria-hidden
               onMouseEnter={() => setHover({ outcome: o, left: center })}
-              className="h-full min-w-[3px] transition-[flex-basis] duration-200 ease-out first:rounded-l-sm last:rounded-r-sm motion-reduce:transition-none"
+              className="flex h-full min-w-[3px] overflow-hidden transition-[flex-basis] duration-200 ease-out first:rounded-l-sm last:rounded-r-sm motion-reduce:transition-none"
               style={{ flexBasis: `${pct}%`, backgroundColor: REPARTO_OUTCOME_SHADE[o] }}
-            />
+            >
+              {o === "entregado" && late > 0 && (
+                <span className="ml-auto h-full" style={{ flexBasis: `${(late / counts[o]) * 100}%`, backgroundImage: lateStripes(REPARTO_OUTCOME_SHADE[o]) }} />
+              )}
+            </Seg>
           );
         })}
       </div>
@@ -185,10 +192,10 @@ function BranchRow({
           {late > 0 && <span className="shrink-0 font-normal tabular-nums text-warn-fg">· {fmt(late)} atrasadas</span>}
         </span>
         <span aria-hidden className="col-span-3 row-start-2 block h-2 sm:col-span-1 sm:col-start-2 sm:row-start-1">
-          <span className="block h-full overflow-hidden rounded-sm bg-wash transition-[width] duration-200 ease-out motion-reduce:transition-none" style={{ width: `${Math.max(scale * 100, 12)}%` }}>
+          <span className="block h-full overflow-hidden rounded-sm bg-wash transition-[width] duration-200 ease-out motion-reduce:transition-none" style={{ width: `max(6px, ${scale * 100}%)` }}>
             <span
               className="flex h-full overflow-hidden rounded-sm transition-[width] duration-200 ease-out motion-reduce:transition-none"
-              style={{ width: `${Math.max(pct, count ? 1.5 : 0)}%` }}
+              style={{ width: count ? `max(4px, ${pct}%)` : 0 }}
             >
               <span className="h-full" style={{ flexBasis: `${100 - latePct}%`, backgroundColor: REPARTO_OUTCOME_SHADE[outcome] }} />
               {late > 0 && <span className="h-full" style={{ flexBasis: `${latePct}%`, backgroundImage: lateStripes(REPARTO_OUTCOME_SHADE[outcome]) }} />}
@@ -322,6 +329,7 @@ function TotalBand({
             outcomes={VIEW_OUTCOMES[view]}
             view={view}
             label="Todo el Perú"
+            late={lateTotal}
             onPick={(o) => onSelect({ coverage: "total", outcome: o })}
           />
           <ul className="grid grid-cols-1 gap-0.5 sm:flex sm:flex-wrap sm:gap-1">
