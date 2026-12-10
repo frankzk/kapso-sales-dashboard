@@ -14,6 +14,7 @@ import {
 } from "react";
 import { cn } from "@/components/ui";
 import {
+  IconActivity,
   IconBot,
   IconChat,
   IconClipboard,
@@ -45,6 +46,13 @@ interface NavItem {
  * Provincia» y gana al Master por el prefijo más largo.
  */
 const REPRO_LIMA_ITEM: NavItem = { href: "/dashboard/pedidos/repro-lima", label: "Repro Lima", icon: IconTruck };
+/**
+ * «Repartos del día» (MOM §17.1.2): qué salió un día y en qué quedó, en Lima,
+ * Provincia y Agencia. Lo ve quien ve reportes (todo menos solo vendedora o
+ * motorizado) y la vendedora que trabaja Repro Lima. Gana al Master por el
+ * prefijo más largo.
+ */
+const REPARTOS_ITEM: NavItem = { href: "/dashboard/pedidos/repartos", label: "Repartos del día", icon: IconActivity };
 /**
  * «Lista negra» (MOM §41 y §41.11): las dos listas que frenan el contra
  * entrega, en una página. La ve todo el equipo que ve pedidos; cambiarla pide
@@ -97,6 +105,7 @@ export function navItems(
       PAGO_DIFERENCIA_ITEM,
       { href: "/dashboard/envios", label: "Repro Provincia", icon: IconTruck },
       ...(canReproLima ? [REPRO_LIMA_ITEM] : []),
+      ...(canReproLima ? [REPARTOS_ITEM] : []),
       { href: "/dashboard/envios/recuperacion", label: "Recuperar devueltos", icon: IconChat },
       // Liquidaciones y Liquidaciones 2 fuera del menú desde el 22-09-2026 (a
       // pedido de operación); las páginas siguen en su URL.
@@ -129,6 +138,7 @@ export function navItems(
     PAGO_DIFERENCIA_ITEM,
     { href: "/dashboard/envios", label: "Repro Provincia", icon: IconTruck },
     ...(canReproLima ? [REPRO_LIMA_ITEM] : []),
+    REPARTOS_ITEM,
     // Primer contacto con la clienta cuya guía volvió (MOM §11.1). Va acá y no
     // dentro de Envíos porque es una COLA que se drena, no una vista de guías.
     { href: "/dashboard/envios/recuperacion", label: "Recuperar devueltos", icon: IconChat },

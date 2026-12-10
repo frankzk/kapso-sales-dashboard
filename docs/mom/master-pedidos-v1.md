@@ -16855,6 +16855,86 @@ pedidos y salidas que ya leía. Si la lectura del panel falla, el panel lo dice
 y ofrece reintentar, y el marcador de Repro Lima no se muestra; ninguna de las
 dos pantallas deja de funcionar.
 
+### 17.1.2 Repartos del día: qué salió y en qué quedó, en todo el Perú (owner, 10-12-2026)
+
+**El pedido** (owner, 10-12-2026): «¿hay alguna sección donde pueda ver los
+resultados de los repartos del día? De Lima, provincia, todo el Perú». «Entrega
+Lima» (§17.1.1) solo mira Lima y por ventanas de días; Rutas solo el reparto
+propio. **«Repartos del día»** (`/dashboard/pedidos/repartos`, en el menú
+después de Repro Provincia) lee un día de Lima y lo parte por cobertura (Lima,
+Provincia, Agencia y, si hay, Por revisar) y por courier. Solo lee: no crea
+estados, subetapas ni tipos de evento, y `MOM_RESOLUTION_VERSION` no cambia.
+
+**La unidad es la salida** (`shipments`), no el pedido: un reintento es otra
+salida, que sale otro día. Una salida sin courier («por definir») no cuenta:
+todavía no salió con nadie. La cobertura es la del pedido
+(`order_master.coverage`).
+
+**Dos pestañas** (owner: «las dos, en pestañas»):
+
+- **«Salieron ese día»**: las salidas cuya señal de despacho cae ese día (la
+  de §17.1.1, `dispatchSignalAt`) y en qué quedó cada una hoy. No la mueve
+  una carga atrasada de un courier.
+  - **Solo lo que salió de verdad** (`repartoLeft`). La señal cae al escaneo
+    «listo despacho» cuando el courier no escribe su salida, y ese escaneo no
+    prueba que la caja dejó la empresa. El 09-12-2026 había 55 guías de GF
+    Courier armadas ese día que seguían en la empresa (`custody_state =
+    empresa`, sin `dispatched_at`), y en el último mes 328 anuladas sin haber
+    salido. Cuenta como salida lo que tiene su despacho o la custodia
+    entregada, lo entregado, lo devuelto y la caja que ya no está en la
+    empresa. Aliclik exige su `dispatched_at`, y en Shalom y Olva la caja va a
+    la agencia al crear la guía (§17.1.1). Lo que tiene la señal y no salió se
+    dice aparte («N cajas listas ese día no salieron») y no se suma.
+  - **En qué quedó** (`repartoOutcome`), una sola cosa por salida, en este
+    orden:
+
+    | Resultado | Qué lo decide |
+    | --- | --- |
+    | Entregadas | `delivery_status = entregado` (en Agencia, la clienta la recogió) |
+    | Devueltas | volvió o está volviendo: `returned_at`, custodia `devuelto` o `retorno`, el retorno de la agencia (`retorno_iniciado`, `devuelto_al_origen`) o Swayp 8, 9 y 12 |
+    | Cerradas sin entrega | `delivery_status = anulado` sin retorno |
+    | Con novedad | la guía sigue viva y el courier reportó una visita fallida: GF Courier por su `INCIDENT`/`REFUSED` (`gfCourierChainReason`), Aliclik por `REFUSED`, `RESCHEDULED` o `NOT_RESPOND` o su sub estado (`aliclikChainReason`), Swayp por su estado 6. El motivo va en palabras |
+    | En agencia | espera a la clienta (`disponible_para_recojo`, `cliente_notificado`, `pendiente_de_recojo`) |
+    | En camino | lo demás: sigue con el courier, sin entrega ni novedad |
+
+- **«Movimientos del día»**: lo que se registró ese día con cualquier
+  salida, una sola cosa por salida, la más final (`repartoDayEvent`):
+  la entrega (cerrada `entregado` ese día, `closed_at`), la devolución
+  (`returned_at` ese día), el cierre sin entrega (cerrada `anulado` ese día,
+  solo si salió) y la novedad (guía viva con novedad cuyo último reporte del
+  courier, `last_report_at`, fue ese día).
+  - **Carga atrasada.** Una entrega de una salida de hace más de 15 días
+    (`LATE_LOAD_DAYS`) no se entregó ese día: el courier la reportó tarde o se
+    cargó su Excel. Suma en «Movimientos» —es lo que se registró— pero va
+    marcada «Carga atrasada» y un aviso dice cuántas son y de qué courier. Es
+    el caso del 09-12-2026: Tanders cargó 599 entregas de salidas de
+    septiembre, y «Lo que pasó ese día» habría dicho 664 entregas en Lima.
+
+**La pantalla** (DESIGN.md › Repartos del día). El día con «‹ ›», «Hoy»,
+«Ayer» y un campo de fecha (nunca un día futuro); las dos pestañas con su
+número. Arriba «Todo el Perú» con su barra apilada y cada resultado con su
+cifra y su porcentaje; debajo, cada cobertura se abre en sus resultados como
+ramas con su barra. Toda cifra abre, debajo, la lista de esas salidas
+(pedido, cliente, destino, courier, resultado con su motivo y la hora); el
+pedido abre su ficha encima (`OrderLink`). Después, «Por courier»: cada
+courier dentro de su cobertura, con su barra y una cifra por resultado (la
+columna «En agencia» aparece solo si algún courier tiene alguna) que también
+abre su lista. Las ramas de cada cobertura se miden contra la cobertura más
+grande del día, así que el embudo se angosta; el porcentaje sigue siendo dentro
+de su cobertura y una cifra mayor que cero nunca se lee «0 %» («<1 %»). En
+«Movimientos», las cargas atrasadas se marcan en la rama de Entregas (la parte
+rayada de su barra y «· N atrasadas»), en la leyenda de «Todo el Perú» y en la
+fila de su courier.
+
+**Quién la ve.** Lo mismo que «Entrega Lima»: quien no es solo vendedora ni
+solo motorizado, o quien trabaja Repro Lima (`repro_lima.manage`), en sus
+tiendas. Lee con la sesión de quien mira (`lib/repartos-dia-access.ts`): las
+políticas de `shipments` y `order_master` deciden qué tiendas ve. Si la lectura
+falla, la pantalla lo dice y ofrece reintentar; nunca muestra ceros en su lugar.
+
+La regla vive en `lib/repartos-dia.ts` (pura) y sus pruebas en
+`test/repartos-dia.test.ts`. Sin migraciones.
+
 ### 17.2 LTV : CPA (13-10-2026)
 
 El dueño eligió esta métrica para saber si el negocio se sostiene: lo que vende
