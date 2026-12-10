@@ -85,6 +85,24 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 10-12-2026 · Repro Lima: la guía de GF Courier que vuelve a salir muestra la ruta y la novedad de hoy (0381, MOM §9.5)
+
+**Migración 0381_order_departures_courier_route: ya aplicada en producción (10-12-2026).**
+`gf_order_departures` se borra y se vuelve a crear con una columna más,
+`last_route_at` (la última salida «en ruta» que reportó el courier), e incluye
+esa salida en `last_departure_at`. Mismos permisos. Quien la llama sin leer la
+columna nueva no cambia.
+
+- Arreglo (#KP209850): GF volvió a sacar la misma guía el 10/12 y la fila seguía
+  con «sáb 05/12 · En ruta», «Trabado · 5 días» y «0 intentos». Ahora el día de
+  la ruta y el reloj del trabado En curso cuentan desde la última salida, la
+  fila dice «Novedad en la ruta» con la novedad del courier, y los intentos de
+  GF Courier se cuentan por sus estados (en ruta → intento de entrega).
+- Los intentos viven en `order_master.attempt_count`: cada pedido se corrige con
+  su próximo recálculo (el próximo aviso de GF o el barrido del Master).
+- Verificar: `select * from gf_order_departures(array['d7f256d8-db78-430a-93ca-f6c37414168c']::uuid[])`
+  da `last_route_at` del 10/12; en Repro Lima, #KP209850 dice «Hoy · Novedad en la ruta» sin «Trabado».
+
 ### 10-12-2026 · Repro Lima: lo atendido hoy queda atendido y la gestión guarda su paso (0380, MOM §9.5)
 
 **Migración 0380_lima_repro_record_from_step: ya aplicada en producción (10-12-2026).**

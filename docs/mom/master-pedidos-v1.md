@@ -4958,6 +4958,13 @@ contesta» las dos veces, y la fila decía 0).
   traía (las reprogramaciones del equipo). Caso: los 11 «Por reprogramar Lima»
   del 11 y 12/10 con «0 intentos» y la Devolución de Swayp o el Returned de
   Tanders en su Actividad.
+- **GF Courier, por sus estados (10-12-2026, #KP209850).** La API de GF no
+  deja un número en la guía: cada vuelta de la guía de «en ruta» a un intento
+  de entrega (`courier_status` con `previous_status = 'en_ruta'` y
+  `new_operational = 'intento_de_entrega'`, reconocido por la guía) es una
+  visita fallida, y la entrega es otra. La misma guía puede salir varias
+  veces. Una incidencia que GF cambia sin volver a salir no suma. Ver «La guía
+  de GF Courier que vuelve a salir» (§9.5).
 - **Grupo GF: también el cuaderno histórico (v1.30).** Los intentos del
   motorizado propio salen de las paradas de las rutas (`delivery_stops`),
   además de los eventos `stop_reported`: 4.745 de las 5.652 paradas reportadas
@@ -8514,6 +8521,38 @@ cerrar»):
   «+N resueltos hoy» decía 0.
 - Cada mini bloque **filtra la lista** de abajo dentro de su paso (`hoy=faltan`
   o `hoy=atendidos` en la URL); tocarlo otra vez lo quita.
+
+#### La guía de GF Courier que vuelve a salir (owner, 10-12-2026, 0381)
+
+Owner, 10-12-2026, sobre #KP209850: «esta salió hoy, pero da a entender en la
+línea como si la novedad fuese la del 5 de diciembre y no la de hoy». GF
+Courier reprogramó la guía S2 al 10/12, la volvió a poner en ruta ese día y
+reportó «No contesta (visita 2)» a las 10:54. La fila seguía con «sáb 05/12 ·
+En ruta», «Trabado · 5 días» y «0 intentos»: `shipments.dispatched_at` guarda
+la PRIMERA salida de la guía y la entrada a En curso no cambia cuando la misma
+guía vuelve a salir. Regla:
+
+- **La última salida a ruta que reporta el courier** cuenta. Cada vuelta a «en
+  ruta» ya queda como `courier_status` con `new_status = 'en_ruta'`;
+  `gf_order_departures` (0381) la incluye en `last_departure_at` y la devuelve
+  sola en `last_route_at` (sin los resultados de Grupo GF, que no son
+  salidas). En Repro Lima es `lastRouteAt`.
+- **El día de la ruta** de la fila (`limaRouteDay`) es el más reciente entre
+  la caja de Grupo GF, `dispatched_at`, la entrada a En curso y esa última
+  salida. Con la novedad del courier, la fila dice **«Hoy · Novedad en la
+  ruta»** (o el día de esa ruta), no «En ruta». La «Ruta vencida sin reporte»
+  también cuenta desde ahí.
+- **El reloj del trabado En curso** (`limaStuck`) corre desde esa última
+  salida cuando es posterior a la entrada a la subetapa: la novedad de hoy no
+  está trabada; si nadie la gestiona, lo está con un día de reparto entero
+  (§9.6, umbral de «Novedad con la clienta»). Antes de salir no cambia nada.
+- **Los intentos** de GF Courier se cuentan por sus estados (§9.3,
+  `courierVisitAttempts`): cada vuelta de la guía de «en ruta» a un intento de
+  entrega es una visita, y la entrega es otra. #KP209850 tiene 3: 30/11 (la
+  primera guía), 05/12 y 10/12 (S2). El Master lo recalcula con el próximo
+  aviso del pedido.
+
+No crea estados ni cambia la etapa del Master ni `MOM_RESOLUTION_VERSION`.
 
 #### Almacén: «Reintentos por salir» (fase 1, entrega 1c, 13-10-2026)
 

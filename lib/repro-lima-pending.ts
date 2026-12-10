@@ -93,6 +93,12 @@ export interface LimaPendingOrder {
   hasPriorDispatch: boolean;
   lastDepartureAt: string | null;
   /**
+   * La última vez que el courier reportó la salida «en ruta» (`gf_order_departures.last_route_at`, 0381, 10-12-2026,
+   * #KP209850): GF Courier vuelve a sacar la misma guía otro día y `dispatchedAt` sigue en la primera salida. Es el
+   * día de la ruta de la fila y desde cuándo corre el reloj del trabado en curso. Sin ese reporte, null.
+   */
+  lastRouteAt?: string | null;
+  /**
    * «Por reprogramar Lima» cuya caja nunca salió (owner, 18-11-2026, #KP206971):
    * su courier anuló la guía antes de recogerla, con la caja en la empresa, y
    * no hay ninguna salida previa ni intento (`limaBoxNeverLeft`). No es un no

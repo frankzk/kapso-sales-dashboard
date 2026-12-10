@@ -565,11 +565,14 @@ export function courierNovelty(row: LimaPendingOrder): boolean {
 /**
  * El día en que salió a ruta: el más reciente entre la caja de Grupo GF de su
  * salida viva (el día de la ruta del motorizado), la salida
- * (`dispatched_at`) y la entrada a En curso. El más reciente, para que una
- * salida nueva nunca se lea como una ruta vieja.
+ * (`dispatched_at`), la entrada a En curso y la última salida «en ruta» que
+ * reportó el courier (`lastRouteAt`, 10-12-2026, #KP209850: GF Courier vuelve a
+ * sacar la misma guía otro día). El más reciente, para que una salida nueva
+ * nunca se lea como una ruta vieja.
  */
 export function limaRouteDay(row: LimaPendingOrder): string | null {
-  const days = [row.ops?.lastGfBox?.day ?? null, limaDay(row.dispatchedAt), limaDay(row.macroSince)].filter((d): d is string => Boolean(d));
+  // También la última salida «en ruta» que reportó el courier (#KP209850): la guía que GF vuelve a sacar otro día.
+  const days = [row.ops?.lastGfBox?.day ?? null, limaDay(row.dispatchedAt), limaDay(row.macroSince), limaDay(row.lastRouteAt)].filter((d): d is string => Boolean(d));
   return days.length ? days.sort()[days.length - 1]! : null;
 }
 
@@ -1252,7 +1255,8 @@ export function courierNowText(row: LimaPendingOrder): string | null {
  *   Courier; uno que pasó, «Vencido · vie 13/11». Sin día, «Guía creada».
  * - **Asignado hoy**: «Hoy», con el motorizado que GF le asignó.
  * - **En ruta** y **Retornando**: el día de la ruta (`limaRouteDay`): «Hoy» o
- *   «dom 15/11».
+ *   «dom 15/11». Con una novedad del courier, «Novedad en la ruta» (10-12-2026,
+ *   #KP209850): la novedad es de la última salida, no de la primera.
  */
 export function courierRouteText(row: LimaPendingOrder, cls: Pick<LimaRowClass, "courier" | "agendaDay" | "routeDay">, today: string): { day: string; detail: string; overdue: boolean } | null {
   if (!cls.courier) return null;
@@ -1267,7 +1271,8 @@ export function courierRouteText(row: LimaPendingOrder, cls: Pick<LimaRowClass, 
   }
   if (cls.courier === "asignado_hoy") return { day: "Hoy", detail: row.gfAssigned?.rider ? `Asignado a ${row.gfAssigned.rider}` : "Asignado", overdue: false };
   const day = cls.routeDay ?? limaRouteDay(row);
-  const detail = cls.courier === "retornando" ? "Retornando" : "En ruta";
+  // La novedad es de esa ruta (owner, 10-12-2026, #KP209850): la fila no la deja leerse como una ruta en curso.
+  const detail = cls.courier === "retornando" ? "Retornando" : courierNovelty(row) ? "Novedad en la ruta" : "En ruta";
   if (!day) return { day: detail, detail: "Sin día de ruta", overdue: false };
   return { day: day === today ? "Hoy" : programDayLabel(day), detail, overdue: false };
 }

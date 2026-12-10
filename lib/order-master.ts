@@ -291,6 +291,9 @@ interface EventRecord {
   occurred_at: string;
   actor: string | null;
   courier: string | null;
+  /** La guía y el estado anterior del `courier_status`: las visitas de GF Courier (`courierVisitAttempts`). */
+  guide_code?: string | null;
+  previous_status?: string | null;
   new_status: string | null;
   new_operational: string | null;
   reason?: string | null;
@@ -527,7 +530,7 @@ async function fetchEvents(admin: SupabaseClient, ids: string[]): Promise<EventR
     const { rows, error } = await readAllPages<EventRecord>((from, to) =>
       admin
         .from("order_events")
-        .select("order_id,shipment_id,kind,occurred_at,actor,courier,new_status,new_operational,reason,note,payload,source")
+        .select("order_id,shipment_id,kind,occurred_at,actor,courier,guide_code,previous_status,new_status,new_operational,reason,note,payload,source")
         .order("id")
         .range(from, to)
         .in("order_id", batch),
@@ -1673,7 +1676,7 @@ export async function recomputeOrderMaster(
       // pedido que luego salió con Aliclik) inventaría un costo.
       attempt_count:
         state.attemptCount +
-        // Swayp y Tanders no mandan el número: se deduce de sus estados, y solo
+        // Swayp, Tanders y GF Courier no mandan el número: se deduce de sus estados, y solo
         // suma lo que pase de lo que ya traía la guía (las reprogramaciones).
         guides.reduce(
           (sum, g) => sum + Math.max(0, courierVisitAttempts(g, orderEvents) - (g.aliclik_attempts ?? g.reroute_attempts ?? 0)),

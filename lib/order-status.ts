@@ -568,14 +568,26 @@ const TANDERS_VISITED = new Set(["DELIVERED", "RETURNING", "RETURNED"]);
  *    alcanza a ver la Novedad antes de la Devolución.
  *  - Tanders: solo da el estado actual. Llegar a «Delivered», «Returning» o
  *    «Returned» exige haber ido a la puerta: es una visita.
+ *  - GF Courier (`gf_courier`, 10-12-2026, #KP209850): cada vuelta de la guía
+ *    de «en ruta» a un intento de entrega es una visita fallida, y la entrega
+ *    es otra. La misma guía puede salir varias veces (GF la reprograma): cada
+ *    salida con su visita suma. Su `courier_status` no lleva `shipment_id`: se
+ *    reconoce por la guía.
  *
  * Los demás couriers no informan visitas: 0. Pura.
  */
 export function courierVisitAttempts(
-  guide: { id: string; courier: string | null; delivery_status: string | null; reported_status?: string | null; swayp_state?: number | null },
-  events: readonly { kind: string; shipment_id?: string | null; payload?: unknown }[],
+  guide: { id: string; courier: string | null; delivery_status: string | null; reported_status?: string | null; swayp_state?: number | null; guide_code?: string | null },
+  events: readonly { kind: string; shipment_id?: string | null; payload?: unknown; guide_code?: string | null; previous_status?: string | null; new_operational?: string | null }[],
 ): number {
   const courier = (guide.courier ?? "").toLowerCase();
+  if (courier === "gf_courier") {
+    const code = guide.guide_code?.trim();
+    const failed = code
+      ? events.filter((e) => e.kind === "courier_status" && e.guide_code === code && e.previous_status === "en_ruta" && e.new_operational === "intento_de_entrega").length
+      : 0;
+    return failed + (guide.delivery_status === "entregado" ? 1 : 0);
+  }
   if (courier === "fenix") {
     const states = events
       .filter((e) => e.kind === "courier_status" && e.shipment_id === guide.id)
