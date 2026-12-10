@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 10-12-2026 · Repro Lima: la guía GF reprogramada no vuelve a «Novedad del courier» al asignarse (sin migración, MOM §9.5)
+
+Al asignar a un motorizado la guía que GF reprogramó, GF manda `order.status_changed` con el mismo estado
+(`INCIDENT` → `INCIDENT`, `NO_ANSWER`). Eso anulaba la reprogramación (`gfRescheduleAfterIncident`) y el pedido volvía a
+«Novedad del courier» la mañana en que salía: 14 pedidos el 10-12-2026 (#KP207558, #KP209907…). Ahora un aviso con el
+mismo código y subestado que el anterior no cuenta como cambio.
+
+Verificar en producción: #KP207558 (si sigue sin salir) aparece con «GF Courier lo reprogramó después de la novedad:
+vuelve a salir hoy con la misma guía» y no en «Novedad del courier».
+
 ### 09-12-2026 · Leads: «Reasignar cita» también durante los 10 minutos del mensaje de la clienta (0379, MOM «Bloques por asesora»)
 
 **Migración 0379_lead_reassign_reply_hold: ya aplicada en producción (09-12-2026).** Reescribe solo

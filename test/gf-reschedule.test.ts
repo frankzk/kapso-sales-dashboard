@@ -34,6 +34,37 @@ describe("gfRescheduleAfterIncident", () => {
     expect(gfRescheduleAfterIncident([status("2026-11-19T18:11:36Z"), date("2026-11-20T15:06:06Z", null)])).toBeNull();
   });
 
+  // Owner, 10-12-2026, #KP207558: GF lo reprogramó al 10/12 y esa mañana, al asignarlo a Roycker, mandó dos avisos
+  // `INCIDENT` → `INCIDENT` (NO_ANSWER). Anulaban el cambio de fecha y el pedido volvía a «Novedad del courier» el día
+  // que salía (14 pedidos ese día).
+  const st = (at: string, code: string, sub: string | null) => ({ type: "order.status_changed", received_at: at, status_code: code, status_sub: sub });
+  it("#KP207558: el aviso con el mismo estado (GF asigna el motorizado) no anula la reprogramación", () => {
+    expect(gfRescheduleAfterIncident([
+      st("2026-12-07T15:36:25Z", "OUT_FOR_DELIVERY", null),
+      st("2026-12-08T20:11:54Z", "INCIDENT", "NO_ANSWER"),
+      { type: "order.returned_to_warehouse", received_at: "2026-12-09T16:02:59Z" },
+      date("2026-12-09T16:15:17Z", "2026-12-10"),
+      st("2026-12-10T13:29:26Z", "INCIDENT", "NO_ANSWER"),
+      st("2026-12-10T14:54:49Z", "INCIDENT", "NO_ANSWER"),
+    ])).toEqual({ date: "2026-12-10", at: "2026-12-09T16:15:17Z" });
+  });
+
+  it("en desorden también: compara cada estado con el anterior en el tiempo", () => {
+    expect(gfRescheduleAfterIncident([
+      st("2026-12-10T14:54:49Z", "INCIDENT", "no_answer"),
+      date("2026-12-09T16:15:17Z", "2026-12-10"),
+      st("2026-12-08T20:11:54Z", "INCIDENT", "NO_ANSWER"),
+    ])).toEqual({ date: "2026-12-10", at: "2026-12-09T16:15:17Z" });
+  });
+
+  it("un estado distinto después del cambio de fecha sí lo anula: salió otra vez u otra incidencia", () => {
+    const base = [st("2026-12-08T20:11:54Z", "INCIDENT", "NO_ANSWER"), date("2026-12-09T16:15:17Z", "2026-12-10")];
+    expect(gfRescheduleAfterIncident([...base, st("2026-12-10T15:36:25Z", "OUT_FOR_DELIVERY", null)])).toBeNull();
+    expect(gfRescheduleAfterIncident([...base, st("2026-12-10T15:36:25Z", "INCIDENT", "REJECTED")])).toBeNull();
+    // Sin estado legible no se puede comparar: cuenta como cambio, como antes.
+    expect(gfRescheduleAfterIncident([...base, status("2026-12-10T15:36:25Z")])).toBeNull();
+  });
+
   it("sin un cambio de estado conocido no se sabe de cuándo es la fecha: no cuenta", () => {
     expect(gfRescheduleAfterIncident([date("2026-11-20T15:06:06Z", "2026-11-24")])).toBeNull();
     expect(gfRescheduleAfterIncident([])).toBeNull();

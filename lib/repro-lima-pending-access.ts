@@ -443,7 +443,8 @@ async function loadGfGuideDays(admin: Admin, guides: ReadonlyMap<string, string>
 async function loadGfReschedules(admin: Admin, guides: ReadonlyMap<string, string>): Promise<Map<string, string>> {
   const rows = await inBatchesOf500([...guides.keys()], async (batch) => {
     const { data, error } = await admin.from("gf_webhook_events")
-      .select("tracking_id,type,received_at,new_date:payload->data->>new_date")
+      // El estado de cada aviso: uno igual al anterior no anula la reprogramación (10-12-2026, #KP207558).
+      .select("tracking_id,type,received_at,new_date:payload->data->>new_date,status_code:payload->data->status->>code,status_sub:payload->data->status->>sub_status")
       .in("tracking_id", batch)
       .in("type", ["order.status_changed", "order.delivery_date_changed"]);
     if (error) throw new Error(`No pudimos leer los avisos de GF Courier: ${error.message}`);

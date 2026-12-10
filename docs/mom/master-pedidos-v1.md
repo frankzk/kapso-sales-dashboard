@@ -7976,7 +7976,14 @@ de la última llamada (`lima_repro_calls.note`, en la misma consulta).
       La fila dice «GF Courier lo reprogramó después de la novedad: vuelve a
       salir el mar 24/11 con la misma guía». Si GF manda un estado después
       (salió otra vez, otra visita fallida, una anulación), el cambio de fecha
-      ya no cuenta y manda ese estado. Si pasa un día de reparto entero
+      ya no cuenta y manda ese estado. **Un aviso con el mismo estado que el
+      anterior no es un cambio** (owner, 10-12-2026, #KP207558): al asignar la
+      guía reprogramada a un motorizado, GF manda `order.status_changed` con la
+      incidencia igual (`INCIDENT` → `INCIDENT`, `NO_ANSWER`), y eso devolvía a
+      «Novedad del courier» el pedido la misma mañana en que salía (14 pedidos
+      el 10-12-2026). Ahora se compara el código y el subestado de cada aviso
+      con el anterior; si son iguales, la reprogramación sigue. Un aviso sin
+      estado legible cuenta como cambio, como antes. Si pasa un día de reparto entero
       después del día de GF sin noticias, es una guía sin recoger (No
       entregados): «GF Courier debía volver a sacarlo el mar 24/11 con la
       misma guía y no salió». El 21-11-2026 eran 22 pedidos con

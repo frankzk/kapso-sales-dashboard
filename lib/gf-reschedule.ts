@@ -15,12 +15,32 @@
 // otra visita fallida, una anulación) lo deja sin efecto. Sin cambio de estado
 // conocido no se puede saber si la fecha es de antes o de después de la novedad:
 // no cuenta.
+//
+// EL AVISO REPETIDO NO ES UN CAMBIO (owner, 10-12-2026, #KP207558). Cuando GF
+// asigna la guía reprogramada a un motorizado («asignado a Roycker para la ruta
+// del 10/12», «falta que el motorizado lo reciba») manda `order.status_changed`
+// con el MISMO estado que ya tenía (`INCIDENT` → `INCIDENT`, `NO_ANSWER`): la
+// incidencia sigue viva hasta que sale. Ese aviso anulaba el cambio de fecha y el
+// pedido volvía a «Novedad del courier» justo la mañana en que salía: 14 pedidos
+// el 10-12-2026, todos con salida ese día. Ahora un aviso de estado igual al
+// anterior (código y subestado) no cuenta; uno sin estado legible sí (como antes).
 
 export interface GfWebhookTimelineRow {
   type: string;
   received_at: string | null;
   /** `payload.data.new_date` del aviso (`YYYY-MM-DD`), solo en `order.delivery_date_changed`. */
   new_date?: string | null;
+  /** `payload.data.status.code` del aviso, solo en `order.status_changed` (p. ej. `INCIDENT`). */
+  status_code?: string | null;
+  /** `payload.data.status.sub_status` (p. ej. `NO_ANSWER`). */
+  status_sub?: string | null;
+}
+
+/** El estado que dice un aviso `order.status_changed` («INCIDENT:NO_ANSWER»), o null si no trae código. */
+function statusKey(e: GfWebhookTimelineRow): string | null {
+  const code = (e.status_code ?? "").trim().toUpperCase();
+  if (!code) return null;
+  return `${code}:${(e.status_sub ?? "").trim().toUpperCase()}`;
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -29,10 +49,18 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 export function gfRescheduleAfterIncident(events: readonly GfWebhookTimelineRow[]): { date: string; at: string } | null {
   let lastStatus: number | null = null;
   let reschedule: { date: string; at: string; time: number } | null = null;
-  for (const e of events) {
-    const time = Date.parse(e.received_at ?? "");
-    if (!Number.isFinite(time)) continue;
+  // En orden de llegada, para comparar cada estado con el anterior.
+  const timed = events
+    .map((e) => ({ e, time: Date.parse(e.received_at ?? "") }))
+    .filter((x) => Number.isFinite(x.time))
+    .sort((a, b) => a.time - b.time);
+  let previousKey: string | null = null;
+  for (const { e, time } of timed) {
     if (e.type === "order.status_changed") {
+      const key = statusKey(e);
+      // El mismo estado otra vez (GF asigna el motorizado con la incidencia viva): no es un cambio.
+      if (key !== null && key === previousKey) continue;
+      previousKey = key;
       if (lastStatus === null || time > lastStatus) lastStatus = time;
     } else if (e.type === "order.delivery_date_changed") {
       const date = (e.new_date ?? "").slice(0, 10);
