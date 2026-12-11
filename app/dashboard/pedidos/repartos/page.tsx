@@ -28,7 +28,7 @@ export default async function RepartosDiaPage({ searchParams }: { searchParams: 
   let data: RepartosDia | null = null;
   let error: string | null = null;
   try {
-    data = await getRepartosDia(day, today);
+    data = await getRepartosDia(day, today, stores.map((store) => store.id));
   } catch (caught) {
     console.error("No se pudieron leer los repartos del día", caught);
     error = caught instanceof Error ? caught.message : "No se pudieron leer los repartos del día.";

@@ -17024,7 +17024,7 @@ todavía no salió con nadie. La cobertura es la del pedido
     | Entregadas | `delivery_status = entregado` (en Agencia, la clienta la recogió) |
     | Devueltas | volvió o está volviendo: `returned_at`, custodia `devuelto` o `retorno`, el retorno de la agencia (`retorno_iniciado`, `devuelto_al_origen`) o Swayp 8, 9 y 12 |
     | Cerradas sin entrega | `delivery_status = anulado` sin retorno |
-    | Con novedad | la guía sigue viva y el courier reportó una visita fallida: GF Courier por su `INCIDENT`/`REFUSED` (`gfCourierChainReason`), Aliclik por `REFUSED`, `RESCHEDULED` o `NOT_RESPOND` o su sub estado (`aliclikChainReason`), Swayp por su estado 6. El motivo va en palabras |
+    | Con novedad | la guía sigue viva y el courier reportó una visita fallida: GF Courier por su `INCIDENT`/`REFUSED` (`gfCourierChainReason`), Aliclik por `REFUSED`, `RESCHEDULED` o `NOT_RESPOND` o su sub estado (`aliclikChainReason`), Swayp por su estado 6. Desde el 11-12-2026 también cuando su estado ya no lo dice pero su historial sí (abajo). El motivo va en palabras, y un reprogramado dice a qué día («Reprogramado al 17/12») |
     | En agencia | espera a la clienta (`disponible_para_recojo`, `cliente_notificado`, `pendiente_de_recojo`) |
     | En camino | lo demás: sigue con el courier, sin entrega ni novedad |
 
@@ -17040,6 +17040,47 @@ todavía no salió con nadie. La cobertura es la del pedido
     marcada «Carga atrasada» y un aviso dice cuántas son y de qué courier. Es
     el caso del 09-12-2026: Tanders cargó 599 entregas de salidas de
     septiembre, y «Lo que pasó ese día» habría dicho 664 entregas en Lima.
+
+**Aliclik: el día de entrega y los reprogramados (owner, 11-12-2026).** «Creo
+que se están quedando "en camino" los reprogramados» y «los de Aliclik del 9 de
+diciembre los tomas en base a la fecha de despacho y no en base a la fecha de
+entrega: todo Aliclik figura en proceso». Las dos cosas eran ciertas:
+
+- **El reprogramado se borraba.** #KP209625 (AUR5X257317623633, AUTOECOM):
+  Aliclik la recogió el 09/12; ese día a las 19:15 reportó «no contesta»
+  (`NOT_RESPOND`), el 10/12 «reprogramado» (`RESCHEDULED`) al 17/12, y el 11/12
+  su estado volvió a `PENDING_DELIVERY`. El tablero solo miraba el estado
+  vigente y la tenía «en camino». Ahora lee el **historial de la guía**: cada
+  `courier_status` con `new_operational` `entregado`, `intento_de_entrega` o
+  `reprogramado` (por `guide_code`). Una guía viva con un intento fallido en su
+  historial es «Con novedad» con el motivo de su último intento
+  (`repartoAttemptReason`: el estado de Aliclik que trae la nota, leído con
+  `aliclikChainReason`; «Visita fallida» si no dice más), y un reprogramado
+  dice a qué día si Aliclik lo sabe. En «Movimientos», la novedad del día es
+  el intento fallido que el courier reportó ese día (antes, la guía viva con
+  novedad cuyo último reporte caía ese día, que se sigue usando sin historial).
+- **Aliclik recoge un día y entrega otro.** En Provincia la entrega es días
+  después, y una reprogramación la mueve. Para Aliclik, los **días de reparto**
+  de una salida (`repartoDays`) son los de sus intentos (entregado, visita
+  fallida, reprogramado) y, si sigue viva, el día de entrega que Aliclik le
+  tiene: `shipping.scheduleDate` de su último aviso (`aliclik_webhook_events`,
+  la columna «Entrega» de su panel; en #KP209625, 17/12; `dispatchDate` es su
+  «Despacho», 08/12). Sin intentos ni fecha, el día de su cierre o el de su
+  salida. Una guía puede estar en varios días (salió a entregar el 09/12, el
+  10/12 y el 17/12). Los demás couriers siguen con el día de su salida: GF
+  Courier reparte el mismo día, y Shalom y Olva van a la agencia. Los avisos
+  de Aliclik se guardan desde el 10-12-2026: antes de eso no hay fecha
+  programada, y una guía recogida sin intento todavía queda en el día de su
+  salida.
+- **La entrega de Aliclik** cuenta el día en que Aliclik dijo «entregado» por
+  primera vez (su `courier_status`), no `closed_at`, que se corre con cada
+  relectura de una guía ya entregada.
+- La hora de cada fila es la de su intento ese día; sin intento, la de su
+  salida.
+
+Con esto, el 09/12 Aliclik Provincia pasó de 12 entregadas y 39 «en camino» a
+61 entregadas, 65 con novedad, 12 cerradas sin entrega y 34 en camino (las
+recogidas ese día sin intento todavía).
 
 **La pantalla** (DESIGN.md › Repartos del día). El día con «‹ ›», «Hoy»,
 «Ayer» y un campo de fecha (nunca un día futuro); las dos pestañas con su

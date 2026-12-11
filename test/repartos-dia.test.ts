@@ -8,7 +8,9 @@ import {
   isRepartoDay,
   limaDayOf,
   repartoDayBounds,
+  repartoAttemptReason,
   repartoDayEvent,
+  repartoDays,
   repartoLeft,
   repartoNovelty,
   repartoOutcome,
@@ -111,6 +113,73 @@ describe("en qué quedó cada salida (repartoOutcome)", () => {
   it("Agencia: la que espera a la clienta está «En agencia»; lo demás, en camino", () => {
     expect(repartoOutcome(ship({ id: "1", courier: "shalom", deliveryStatus: "pendiente", pickupState: "disponible_para_recojo" })).outcome).toBe("en_agencia");
     expect(repartoOutcome(ship({ id: "2", courier: "shalom", deliveryStatus: "pendiente", pickupState: "en_transito" })).outcome).toBe("en_ruta");
+  });
+});
+
+describe("Aliclik: el día de entrega y los reprogramados (owner, 11-12-2026)", () => {
+  // #KP209625 · AUR5X257317623633: Aliclik la recogió el 09/12; ese día a las
+  // 19:15 «no contesta», el 10/12 «reprogramado» al 17/12, y el 11/12 su estado
+  // volvió a PENDING_DELIVERY. El tablero la tenía «en camino».
+  const kp209625 = ship({
+    id: "1",
+    courier: "aliclik",
+    deliveryStatus: "en_ruta",
+    reportedStatus: "PENDING_DELIVERY · IN_AGENCY · CONFIRMED",
+    dispatchedAt: "2026-12-10T02:00:01Z",
+    attempts: [
+      { at: "2026-12-10T00:15:27Z", kind: "intento_de_entrega", note: "Aliclik: pendiente · NOT_RESPOND · PICKED · CONFIRMED." },
+      { at: "2026-12-10T18:27:57Z", kind: "reprogramado", note: "Aliclik: en_ruta · RESCHEDULED · PICKED · CONFIRMED." },
+    ],
+    scheduledOn: "2026-12-17",
+  });
+
+  it("un reprogramado que volvió a PENDING_DELIVERY no está «en camino»: con novedad y a qué día", () => {
+    expect(repartoOutcome(kp209625)).toEqual({ outcome: "novedad", reason: "Reprogramado al 17/12" });
+  });
+
+  it("sus días de reparto son los de sus intentos y el de entrega que le tiene Aliclik, no el de recojo", () => {
+    expect(repartoDays(kp209625)).toEqual(["2026-12-09", "2026-12-10", "2026-12-17"]);
+    // Provincia: recogida el 08/12, Aliclik la entrega el 11/12 y no hay intento todavía.
+    const provincia = ship({ id: "2", courier: "aliclik", dispatchedAt: "2026-12-08T15:00:00Z", scheduledOn: "2026-12-11" });
+    expect(repartoDays(provincia)).toEqual(["2026-12-11"]);
+    // Sin intentos ni fecha de Aliclik: su salida.
+    expect(repartoDays(ship({ id: "3", courier: "aliclik", dispatchedAt: "2026-12-08T15:00:00Z" }))).toEqual(["2026-12-08"]);
+    // Entregada: el día de su entrega, aunque la fecha programada fuera otra.
+    const delivered = ship({
+      id: "4",
+      courier: "aliclik",
+      deliveryStatus: "entregado",
+      dispatchedAt: "2026-12-07T15:00:00Z",
+      closedAt: "2026-12-11T10:00:00Z",
+      attempts: [{ at: "2026-12-09T20:00:00Z", kind: "entregado", note: "Aliclik: entregado · DELIVERED · PICKED · CONFIRMED." }],
+      scheduledOn: "2026-12-09",
+    });
+    expect(repartoDays(delivered)).toEqual(["2026-12-09"]);
+    // …y en «Movimientos» cuenta el día en que el courier dijo «entregado», no el `closed_at` que se corre.
+    expect(repartoDayEvent(delivered, "2026-12-09")?.outcome).toBe("entregado");
+    expect(repartoDayEvent(delivered, "2026-12-11")).toBeNull();
+  });
+
+  it("GF Courier y los demás: el día de su salida", () => {
+    expect(repartoDays(ship({ id: "1", attempts: [{ at: "2026-12-10T20:00:00Z", kind: "intento_de_entrega", note: null }] }))).toEqual(["2026-12-09"]);
+  });
+
+  it("la novedad del día sale del historial: el «no contesta» del 09/12 aunque hoy diga otra cosa", () => {
+    expect(repartoDayEvent(kp209625, "2026-12-09")).toEqual({ outcome: "novedad", at: "2026-12-10T00:15:27Z", reason: "No contesta" });
+    expect(repartoDayEvent(kp209625, "2026-12-10")?.reason).toBe("Reprogramado al 17/12");
+  });
+
+  it("el motivo de un intento, en palabras", () => {
+    expect(repartoAttemptReason({ at: "2026-12-09T20:00:00Z", kind: "intento_de_entrega", note: "Aliclik: pendiente · REFUSED · PICKED · CONFIRMED." }, {})).toBe("Rechazó el pedido");
+    expect(repartoAttemptReason({ at: "2026-12-09T20:00:00Z", kind: "intento_de_entrega", note: "GF Courier: anulado · Novedad." }, {})).toBe("Visita fallida");
+    expect(repartoAttemptReason({ at: "2026-12-09T20:00:00Z", kind: "reprogramado", note: null }, {})).toBe("Reprogramado");
+  });
+
+  it("en el tablero, el día 09/12 la incluye aunque su salida diga 10/12", () => {
+    const board = buildRepartosDia({ day: "2026-12-09", today: "2026-12-11", cohort: [kp209625], events: [kp209625], orders: new Map() });
+    expect(board.salieron.rows).toHaveLength(1);
+    expect(board.salieron.rows[0]).toMatchObject({ outcome: "novedad", reason: "Reprogramado al 17/12", at: "2026-12-10T00:15:27Z" });
+    expect(board.movimientos.rows[0]).toMatchObject({ outcome: "novedad", reason: "No contesta" });
   });
 });
 
@@ -225,6 +294,9 @@ describe("piezas que no se tocan", () => {
   it("lee con la sesión de quien mira (RLS) y la página pide el mismo acceso que «Entrega Lima»", () => {
     const access = readFileSync("lib/repartos-dia-access.ts", "utf8");
     expect(access).toContain('.is("closed_at", null)');
+    // Los intentos del historial y la fecha de entrega de Aliclik (sus avisos).
+    expect(access).toContain('from("aliclik_webhook_events")');
+    expect(access).toContain('.eq("kind", "courier_status")');
     expect(access).toContain('import "server-only"');
     expect(access).toContain("createServerSupabase");
     expect(access).not.toContain("createAdminSupabase");
