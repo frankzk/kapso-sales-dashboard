@@ -36,6 +36,7 @@ import {
 import { anuraWebhookTokenValid } from "@/lib/anura/token";
 import { env } from "@/lib/env";
 import { ANURA_CALL_COLUMNS, recordAnuraLeadFact, recordAnuraOrderFact, type AnuraCallRow } from "@/lib/anura/calls";
+import { anuraCallCountsAsNoAnswer } from "@/lib/repro-provincia-anura";
 import { RECORDING_CALL_COLUMNS, recordingExpiresAt, saveAnuraRecording, type RecordingCallRow } from "@/lib/anura/recording";
 import {
   ANURA_MISSED_CALL_HANDOFF,
@@ -206,6 +207,18 @@ async function applyToRow(
       } else {
         const factError = await recordAnuraOrderFact(admin, updated, now);
         if (factError) detail += ` (historial del pedido: ${factError.slice(0, 120)})`;
+        // Sin respuesta → «No contesta» en la guía Pendiente del pedido, una vez
+        // por día (owner, 11-12-2026, lib/repro-provincia-anura-server.ts). Nunca
+        // tumba el aviso: la llamada ya quedó aplicada.
+        if (anuraCallCountsAsNoAnswer(updated)) {
+          try {
+            const { registerAnuraNoAnswerOnGuide } = await import("@/lib/repro-provincia-anura-server");
+            const attempt = await registerAnuraNoAnswerOnGuide(admin, updated, now);
+            if (attempt) detail += ` (${attempt})`;
+          } catch (e) {
+            detail += ` (gestión automática: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)})`;
+          }
+        }
       }
     }
     return {

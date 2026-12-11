@@ -85,6 +85,22 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 11-12-2026 · Repro Provincia: dos «No contesta» en días distintos cierran la incidencia, y la llamada con Anura los cuenta sola (sin migración, MOM §11 y §8.7)
+
+- Regla (owner, 11-12-2026): en una guía Pendiente cuenta un «No contesta» por día de Lima; el segundo día anula la guía
+  y descarta la recuperación con «No contestó en 2 días distintos (Repro Provincia).». Eran 7 y la anulación reabría la
+  recuperación. Las guías con 2 o más intentos de antes se cierran con su próximo «No contesta».
+- Un segundo «No contesta» el mismo día (a mano o desde Anura) se anota y no suma.
+- Al terminar una llamada de pedido con Anura sin respuesta (ocupado, no contestó con 15 s o más de timbre, o buzón),
+  el webhook registra el «No contesta» en la guía Pendiente de ese pedido a nombre de quien llamó.
+- No toca la recuperación de guías ya anuladas ni el agente de voz. No cancela nada en Aliclik.
+
+Verificar en producción: llamar con Anura a un pedido con guía Pendiente y no contestar 20 s → la ficha muestra
+«Intento 1» y la nota «registrado por Kapta»; volver a llamar el mismo día → sigue en «Intento 1»; el registro del aviso
+(`anura_webhook_events.detail`) termina en «(gestión automática: …)».
+
+**Marcha atrás.** Revertir el commit: vuelve el tope de 7 y Anura deja de registrar. Las gestiones ya registradas quedan.
+
 ### 10-12-2026 · Repro Provincia: buscador por nombre y todas las guías, y la hora de Aliclik en la cola (sin migración, MOM §11)
 
 - El buscador encuentra por guía de Aliclik o GF, guía Swayp, número de pedido de Aliclik, código de salida, tracking de

@@ -218,8 +218,10 @@ describe("qué queda: un hecho, no una gestión", () => {
 
   it("la gestión se sigue registrando en la mesa de confirmación", () => {
     expect(s).toContain("se sigue registrando en la mesa de confirmación (§6.1)");
-    expect(s).toContain("Kapta no sube la gestión sola cuando la clienta no contesta (Rentabilify sí lo hace).");
-    expect(s).toContain("no recalcula el pedido ni cuenta en «Gestión por persona»");
+    // Owner, 11-12-2026: la excepción de Repro Provincia (MOM §11).
+    expect(s).toContain("**Con una excepción desde el 11-12-2026**");
+    expect(s).toContain("Kapta registra ahí el «No contesta» a nombre de quien llamó, un intento por día de Lima");
+    expect(s).toContain("Fuera de eso, el hecho no recalcula el pedido ni cuenta.");
     expect(s).toContain("no en `voice_calls`");
     expect(s).toContain("ni en `shipment_calls` (las gestiones)");
   });

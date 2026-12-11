@@ -46,6 +46,9 @@ import {
   isCallable,
   isFenixCity,
   isValidStatus,
+  limaCalendarDayBounds,
+  noAnswerCountedToday,
+  REPRO_NO_ANSWER_CLOSE_REASON,
   nextShipmentTransition,
   normalizeCity,
   rescheduleGuideCode,
@@ -836,9 +839,48 @@ export async function registerRerouteCall(
     }
   }
 
+  // DOS «NO CONTESTA» EN DÍAS DISTINTOS Y AHÍ QUEDÓ (owner, 11-12-2026). Si hoy
+  // (día de Lima) ya se contó un «No contesta» en esta guía —a mano o solo,
+  // desde Anura—, el segundo queda anotado y no suma: no se gasta el último
+  // intento llamando dos veces el mismo día.
+  if (input.disposition === "no_contesta" && cur.delivery_status === "pendiente") {
+    const { startIso, endIso } = limaCalendarDayBounds();
+    const { data: todayCalls } = await admin
+      .from("shipment_calls")
+      .select("kind,new_status,occurred_at")
+      .eq("shipment_id", shipmentId)
+      .eq("kind", "call")
+      .gte("occurred_at", startIso)
+      .lt("occurred_at", endIso);
+    if (noAnswerCountedToday((todayCalls as { kind: string; new_status: string | null; occurred_at: string }[]) ?? [])) {
+      const keepFollowup = input.nextFollowupAt ?? null;
+      if (keepFollowup) await admin.from("shipments").update({ next_followup_at: keepFollowup }).eq("id", shipmentId);
+      await admin.from("shipment_calls").insert({
+        shipment_id: shipmentId,
+        store_id: ctx.storeId,
+        agent: ctx.userId,
+        kind: "call",
+        // No es un intento: nulo, como «programar».
+        new_status: null,
+        note: ["No contesta (hoy ya contaba un intento; este no suma).", input.note?.trim()].filter(Boolean).join(" "),
+        next_followup_at: keepFollowup,
+      });
+      revalidatePath("/dashboard/envios");
+      return {
+        notice: `Anotado. Hoy ya se contó un «No contesta» en esta guía: sigue en ${attemptLabel(cur.reroute_attempts ?? 0)} y vuelve mañana.`,
+      };
+    }
+  }
+
   const t = nextShipmentTransition(cur.delivery_status, input.disposition, cur.reroute_attempts ?? 0);
   // when the queue keeps this shipment, carry the agent's next-call date
   const nextFollowup = t.closed ? null : input.nextFollowupAt ?? null;
+  // El «No contesta» que agota los intentos cierra la incidencia: también
+  // descarta la recuperación, como «Cliente cancela», para que el pedido no
+  // vuelva en el acto a la cola con otra ventana de llamadas.
+  const closeReason =
+    cancelReason?.reason ??
+    (input.disposition === "no_contesta" && t.status === "anulado" ? REPRO_NO_ANSWER_CLOSE_REASON : null);
 
   const { error: updErr } = await admin
     .from("shipments")
@@ -873,7 +915,7 @@ export async function registerRerouteCall(
   // Reproprovincia» y a la cola, con 7 días más de llamadas. Si la anulación la
   // deja activa, se descarta con el mismo hecho que «Cliente no quiere».
   let discardFailed: string | null = null;
-  if (cancelReason && cur.order_id) {
+  if (closeReason && cur.order_id) {
     const { data: after } = await admin
       .from("shipments")
       .select("id,store_id,courier,guide_code,delivery_status,status_category,order_id,reported_status,closed_at,returned_at,updated_at")
@@ -885,8 +927,8 @@ export async function registerRerouteCall(
         storeId: ctx.storeId,
         orderId: cur.order_id,
         actor: ctx.userId,
-        reason: cancelReason.reason,
-        payload: { via: "cliente_cancela", shipment_id: shipmentId },
+        reason: closeReason,
+        payload: { via: cancelReason ? "cliente_cancela" : "sin_respuesta", shipment_id: shipmentId },
       });
       discardFailed = error ?? null;
     }
@@ -912,7 +954,9 @@ export async function registerRerouteCall(
   } else if (t.status === "anulado") {
     notice = cancelReason
       ? "Registrado — Anulado. El pedido pasa a cierre con el motivo y no vuelve a la cola de llamadas."
-      : "Registrado — Anulado.";
+      : closeReason
+        ? `Registrado — Anulado. ${REPRO_NO_ANSWER_CLOSE_REASON} El pedido pasa a cierre y no vuelve a la cola.`
+        : "Registrado — Anulado.";
   } else {
     notice = `Registrado — ${attemptLabel(t.attempts)}.`;
   }

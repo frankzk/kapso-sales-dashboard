@@ -48,7 +48,9 @@ describe("el último intento avisa antes de anular", () => {
   it("se calcula con la misma constante que la transición y lo dice en ámbar", () => {
     expect(ui).toContain("const lastAttemptWillCancel =");
     expect(ui).toContain('disposition === "no_contesta" &&');
-    expect(ui).toContain("(shipment.reroute_attempts ?? 0) >= MAX_INTENTOS;");
+    expect(ui).toContain("noAnswerClosesGuide(shipment.reroute_attempts);");
+    // Si hoy ya se contó un «No contesta», el de ahora no suma y no anula.
+    expect(ui).toContain("!noAnswerToday &&");
     expect(ui).toContain("{lastAttemptWillCancel && (");
     expect(ui).toContain("Es el último intento.</b>");
     expect(ui).toContain('"Registrar y anular la guía"');

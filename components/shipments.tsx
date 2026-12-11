@@ -68,6 +68,8 @@ import {
   ALICLIK_MAX_INTENTOS,
   CLAIM_TTL_MINUTES,
   MAX_INTENTOS,
+  noAnswerClosesGuide,
+  noAnswerCountedToday,
   matchesAliclikRouteFilter,
   normalizeCity,
   reprogramCourierOf,
@@ -2673,12 +2675,19 @@ function ShipmentDrawer({
   // del PEDIDO de la guía, como en la ficha del pedido. Sin pedido vinculado, no hay botón.
   const anuraOrderId = shipment?.order_id ?? null;
   const anura = useAnuraOrderPanel(anuraOrderId ?? "", Boolean(anuraOrderId));
-  // Con los intentos agotados, un «No contesta» más anula la guía
-  // (`nextShipmentTransition`). El cajón lo dice antes de registrarlo.
+  // Dos «No contesta» en días distintos cierran la incidencia (owner,
+  // 11-12-2026). Si hoy ya se contó uno, el de ahora se anota y no suma; si no,
+  // y es el último, anula la guía (`nextShipmentTransition`). El cajón lo dice
+  // antes de registrarlo.
+  const noAnswerToday =
+    shipment?.delivery_status === "pendiente" && detail && !("error" in detail)
+      ? noAnswerCountedToday(detail.calls)
+      : false;
   const lastAttemptWillCancel =
     disposition === "no_contesta" &&
     shipment?.delivery_status === "pendiente" &&
-    (shipment.reroute_attempts ?? 0) >= MAX_INTENTOS;
+    !noAnswerToday &&
+    noAnswerClosesGuide(shipment.reroute_attempts);
   const fenixReason = shipment ? currentFenixReason(shipment) : null;
   const callAdviceNow = useMemo(() => {
     if (!detail || "error" in detail) return null;
@@ -2905,7 +2914,7 @@ function ShipmentDrawer({
   // «No contesta» con los intentos agotados anula la guía: la opción lo dice
   // antes de elegirla, no solo el aviso de después.
   const noAnswerCancels =
-    shipment?.delivery_status === "pendiente" && (shipment.reroute_attempts ?? 0) >= MAX_INTENTOS;
+    shipment?.delivery_status === "pendiente" && !noAnswerToday && noAnswerClosesGuide(shipment.reroute_attempts);
   /** La consecuencia de cada resultado, escrita bajo su opción. */
   const dispositionHint = (key: RerouteDisposition): string => {
     switch (key) {
@@ -2915,8 +2924,10 @@ function ShipmentDrawer({
         return "Vuelve a la cola el día que elijas. No suma intento.";
       case "no_contesta":
         return noAnswerCancels
-          ? "Es el último intento: anula la guía."
-          : shipment?.delivery_status === "en_ruta"
+          ? "Es el último intento: anula la guía y cierra la incidencia."
+          : noAnswerToday
+            ? "Hoy ya se contó un intento: se anota y no suma."
+            : shipment?.delivery_status === "en_ruta"
             ? "Vuelve a Pendiente con el mismo intento."
             : `Suma un intento: van ${shipment?.reroute_attempts ?? 0} de ${MAX_INTENTOS}.`;
       case "cancela":
@@ -4092,8 +4103,9 @@ function ShipmentDrawer({
                       pedido. */}
                   {lastAttemptWillCancel && (
                     <Banner tone="warn">
-                      <b className="font-semibold">Es el último intento.</b> Con {MAX_INTENTOS} llamadas sin respuesta,
-                      registrar este «No contesta» <b className="font-semibold">anula la guía</b> y el pedido pasa a cierre.
+                      <b className="font-semibold">Es el último intento.</b> Con {MAX_INTENTOS} días distintos sin respuesta,
+                      registrar este «No contesta» <b className="font-semibold">anula la guía</b> y el pedido pasa a cierre, sin
+                      recuperación.
                     </Banner>
                   )}
                   {/* ANULAR LA VENTA SE CONFIRMA, COMO EL DESCARTE. «Cliente

@@ -176,7 +176,9 @@ export function statusSince(
 export function attemptLabel(attempts: number | null | undefined): string {
   const n = attempts ?? 0;
   if (n <= 0) return "Sin llamar";
-  return `Intento ${Math.min(n, MAX_INTENTOS)}`;
+  // Sin tope: con el cambio a 2 (11-12-2026) quedaron guías con 3 a 7 intentos
+  // de antes, y recortarlas a «Intento 2» escondería lo que ya se llamó.
+  return `Intento ${n}`;
 }
 
 /** Whether the shipment already has at least one logged customer call. */
@@ -763,9 +765,10 @@ export function getFenixDeliverySchedule(
 }
 
 // ---------------------------------------------------------------------------
-// Gestión decision flow — up to 7 call attempts ("intentos") in Pendiente.
+// Gestión decision flow — 2 «No contesta» en días distintos en Pendiente.
 //
-//   Pendiente:  no_contesta → Intento N+1 ; en el 7º sin respuesta → Anulado
+//   Pendiente:  no_contesta → Intento 1 ; el 2º (otro día) → Anulado y fin
+//               (un 2º «No contesta» el MISMO día de Lima no suma: se anota)
 //               confirma    → En ruta (sale a reparto Swayp, mismo intento)
 //               cancela     → Anulado
 //   En ruta:    no_contesta → vuelve a Pendiente al mismo intento
@@ -779,7 +782,44 @@ export function getFenixDeliverySchedule(
 // una que nunca salió del almacén.
 // ---------------------------------------------------------------------------
 
-export const MAX_INTENTOS = 7;
+/**
+ * Cuántos «No contesta» cierran una incidencia de Repro Provincia.
+ *
+ * Owner, 11-12-2026: «basta con 2 intentos en días distintos y ahí quedó»
+ * («por la cantidad tampoco podemos estar llamando muchas veces la misma
+ * incidencia»). Eran 7. Cada día de Lima cuenta una vez
+ * (`noAnswerCountedToday`); el que llega al tope anula la guía y descarta la
+ * recuperación (`REPRO_NO_ANSWER_CLOSE_REASON`): no vuelve a la cola.
+ */
+export const MAX_INTENTOS = 2;
+
+/** El motivo del descarte cuando se agotan los «No contesta» (MOM §11). */
+export const REPRO_NO_ANSWER_CLOSE_REASON = `No contestó en ${MAX_INTENTOS} días distintos (Repro Provincia).`;
+
+/**
+ * ¿Ya se contó hoy un «No contesta» en esta guía? Es la fila `call` que deja
+ * `nextShipmentTransition` con `new_status = pendiente` (solo «No contesta» la
+ * escribe así; «programar» deja nulo y el agente de voz también). El día es el
+ * de Lima.
+ */
+export function noAnswerCountedToday(
+  calls: readonly { kind?: string | null; new_status?: string | null; occurred_at?: string | null }[],
+  now: Date = new Date(),
+): boolean {
+  const { startIso, endIso } = limaCalendarDayBounds(now);
+  const start = Date.parse(startIso);
+  const end = Date.parse(endIso);
+  return calls.some((c) => {
+    if (c.kind !== "call" || c.new_status !== "pendiente") return false;
+    const t = Date.parse(c.occurred_at ?? "");
+    return Number.isFinite(t) && t >= start && t < end;
+  });
+}
+
+/** Con `attempts` contados, ¿el próximo «No contesta» cierra la guía? */
+export function noAnswerClosesGuide(attempts: number | null | undefined): boolean {
+  return (attempts ?? 0) + 1 >= MAX_INTENTOS;
+}
 
 /** The disposition an agent records at the end of a gestión call. */
 export type RerouteDisposition =
@@ -822,10 +862,10 @@ export function nextShipmentTransition(
         // Swayp couldn't reach them → back to the queue at the SAME intento
         return { status: "pendiente", attempts, deliveredSource: null, closed: false };
       }
-      // pending: advance the intento; failing past intento 7 gives up → anulado
+      // pending: advance the intento; the MAX_INTENTOS-th no-answer gives up → anulado
       {
         const next = attempts + 1;
-        if (next > MAX_INTENTOS) {
+        if (next >= MAX_INTENTOS) {
           return { status: "anulado", attempts: MAX_INTENTOS, deliveredSource: null, closed: true };
         }
         return { status: "pendiente", attempts: next, deliveredSource: null, closed: false };

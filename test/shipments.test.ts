@@ -37,6 +37,9 @@ import {
   nextShipmentTransition,
   courierReportTransition,
   MAX_INTENTOS,
+  noAnswerClosesGuide,
+  noAnswerCountedToday,
+  REPRO_NO_ANSWER_CLOSE_REASON,
   FENIX_CITIES,
   reconcileDeliveryStatus,
   maxDeliveryDate,
@@ -157,8 +160,8 @@ describe("delivery status model", () => {
     expect(attemptLabel(0)).toBe("Sin llamar");
     expect(attemptLabel(null)).toBe("Sin llamar");
     expect(attemptLabel(3)).toBe("Intento 3");
-    expect(attemptLabel(7)).toBe("Intento 7");
-    expect(attemptLabel(99)).toBe("Intento 7"); // clamped to MAX_INTENTOS
+    expect(attemptLabel(1)).toBe("Intento 1");
+    expect(attemptLabel(7)).toBe("Intento 7"); // guías de antes del tope de 2: no se recortan
   });
 
   it("distinguishes guides with a logged call", () => {
@@ -582,16 +585,26 @@ describe("getFenixDeliverySchedule", () => {
 });
 
 describe("nextShipmentTransition (gestión flow)", () => {
-  it("pending: no_contesta advances the intento", () => {
-    const r = nextShipmentTransition("pendiente", "no_contesta", 2);
+  it("pending: el primer no_contesta suma un intento", () => {
+    const r = nextShipmentTransition("pendiente", "no_contesta", 0);
     expect(r.status).toBe("pendiente");
-    expect(r.attempts).toBe(3);
+    expect(r.attempts).toBe(1);
     expect(r.closed).toBe(false);
   });
-  it("pending: failing past intento 7 gives up → anulado", () => {
-    const r = nextShipmentTransition("pendiente", "no_contesta", MAX_INTENTOS);
+  // Owner, 11-12-2026: «basta con 2 intentos en días distintos y ahí quedó».
+  it("pending: el segundo no_contesta (MAX_INTENTOS = 2) anula", () => {
+    expect(MAX_INTENTOS).toBe(2);
+    const r = nextShipmentTransition("pendiente", "no_contesta", MAX_INTENTOS - 1);
     expect(r.status).toBe("anulado");
+    expect(r.attempts).toBe(MAX_INTENTOS);
     expect(r.closed).toBe(true);
+    expect(noAnswerClosesGuide(1)).toBe(true);
+    expect(noAnswerClosesGuide(0)).toBe(false);
+  });
+  it("pending: una guía de antes con más intentos también se cierra con el próximo", () => {
+    const r = nextShipmentTransition("pendiente", "no_contesta", 5);
+    expect(r.status).toBe("anulado");
+    expect(noAnswerClosesGuide(5)).toBe(true);
   });
   it("pending: confirma → en_ruta keeping the intento", () => {
     const r = nextShipmentTransition("pendiente", "confirma", 4);
@@ -991,5 +1004,22 @@ describe("los DOS botones de guía Fenix resuelven el nombre igual", () => {
     expect(server).toContain(
       'if (!effectiveOrderName(current.order_name, linkedOrderName)?.trim()) {',
     );
+  });
+});
+
+// Owner, 11-12-2026: un «No contesta» por día de Lima; el segundo del mismo día no suma.
+describe("noAnswerCountedToday", () => {
+  const now = new Date("2026-12-11T20:00:00Z"); // 15:00 en Lima
+  it("cuenta solo la fila de «No contesta» (call → pendiente) del día de Lima", () => {
+    expect(noAnswerCountedToday([{ kind: "call", new_status: "pendiente", occurred_at: "2026-12-11T14:00:00Z" }], now)).toBe(true);
+    // 23:30 del día anterior en Lima (04:30Z de hoy) no es hoy.
+    expect(noAnswerCountedToday([{ kind: "call", new_status: "pendiente", occurred_at: "2026-12-11T04:30:00Z" }], now)).toBe(false);
+    // «Programar», el agente de voz y lo anotado sin sumar dejan nulo: no cuentan.
+    expect(noAnswerCountedToday([{ kind: "call", new_status: null, occurred_at: "2026-12-11T14:00:00Z" }], now)).toBe(false);
+    expect(noAnswerCountedToday([{ kind: "state_change", new_status: "pendiente", occurred_at: "2026-12-11T14:00:00Z" }], now)).toBe(false);
+  });
+  it("el motivo del cierre pasa el mínimo del descarte", () => {
+    expect(REPRO_NO_ANSWER_CLOSE_REASON).toBe("No contestó en 2 días distintos (Repro Provincia).");
+    expect(REPRO_NO_ANSWER_CLOSE_REASON.length).toBeGreaterThanOrEqual(8);
   });
 });

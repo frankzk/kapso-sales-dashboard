@@ -2819,10 +2819,14 @@ nada instalado, y Kapta solo hace salidas.
   («confirma», «no contesta», «reprograma»…) se sigue registrando en la mesa de
   confirmación (§6.1) —o, desde Repro Provincia, en «Registrar o programar
   llamada» de la ficha de la guía—, y la tarjeta de la llamada lleva hasta ella (el aviso
-  de la ficha, solo si la llamada dejó su hecho y es de ese pedido). Kapta no
-  sube la gestión sola cuando la clienta no contesta (Rentabilify sí lo hace).
-  El hecho no recalcula el pedido ni cuenta en «Gestión por persona», que sigue
-  contando lo mismo que antes. Por eso las llamadas viven en una tabla propia y
+  de la ficha, solo si la llamada dejó su hecho y es de ese pedido). **Con una
+  excepción desde el 11-12-2026** (owner: «¿cómo hacemos para que se cuente la
+  gestión en automático?»): si la llamada termina sin respuesta (ocupado, no
+  contestó tras 15 s de timbre o buzón) y el pedido tiene una guía Pendiente
+  en Repro Provincia, Kapta registra ahí el «No contesta» a nombre de quien
+  llamó, un intento por día de Lima (§11, «Dos «No contesta» en días
+  distintos»). Ese sí cuenta en «Gestión por persona», como si lo hubiera
+  registrado ella. Fuera de eso, el hecho no recalcula el pedido ni cuenta. Por eso las llamadas viven en una tabla propia y
   no en `voice_calls` (las llamadas de los agentes de voz, que «Gestión por
   persona» cuenta como agente) ni en `shipment_calls` (las gestiones).
 - **Grabaciones.** El enlace de la grabación que manda Anura **vence a los 30
@@ -9535,7 +9539,7 @@ Aliclik».
   `lib/aliclik-intent-release.ts`). La etiqueta se lee por vocabulario y no por
   posición (`parseAliclikLabel`), porque descarta los campos vacíos. El reporte de Aliclik hace falta porque
   Kapta también escribe `anulado` o `transferido` sin cancelar nada allá (la
-  gestión «cliente cancela», el séptimo «no contesta», el paso a Swayp), y esa
+  gestión «cliente cancela», el último «no contesta», el paso a Swayp), y esa
   guía puede seguir viva en Aliclik.
 - **Nunca se suelta un `pending`** (lo resuelven el barrido y la caducidad de
   abajo), ni una intención sin número o cuyo número no aparece en las salidas,
@@ -9739,6 +9743,42 @@ lib/shipments.ts): la guía de Aliclik o de GF (`guide_code`), la guía Swayp
 código de salida (`output_code`, KP…-S02), el tracking de Olva, el pedido (con
 o sin «#»), el celular (con o sin el 51) y el nombre del cliente, con sus
 palabras en cualquier orden. Trae hasta 50, la última actualizada primero.
+
+**Dos «No contesta» en días distintos y ahí quedó (owner, 11-12-2026: «en este
+caso de reprogramación de provincia basta con 2 intentos en días distintos y
+ahí quedó»; «por la cantidad tampoco podemos estar llamando muchas veces la
+misma incidencia»).** Eran 7 intentos y, al anularse, la guía reabría la
+recuperación con más días de llamadas. Desde el 11-12-2026, en una guía
+**Pendiente** de Repro Provincia:
+
+- Cada día de Lima cuenta **un** «No contesta» (`noAnswerCountedToday`,
+  lib/shipments.ts: la fila `call` con `new_status = pendiente` de hoy). Un
+  segundo «No contesta» el mismo día —a mano o desde Anura— se anota en la
+  guía («hoy ya contaba un intento; este no suma») y no gasta el intento. La
+  guía sale de «Sin contactar hoy» y vuelve mañana, como antes.
+- El segundo, en otro día (`MAX_INTENTOS = 2`, `noAnswerClosesGuide`), **anula
+  la guía y descarta la recuperación** con el motivo «No contestó en 2 días
+  distintos (Repro Provincia).» (`REPRO_NO_ANSWER_CLOSE_REASON`,
+  `discardRecovery`, `payload.via = "sin_respuesta"`): el pedido cae a cierre
+  y no vuelve a la cola. El cajón lo avisa antes, en ámbar. No cancela nada en
+  Aliclik (como antes con el séptimo).
+- Las guías que ya tenían 2 o más intentos se cierran con su próximo «No
+  contesta», y la cola muestra su número real («Intento 5»), sin recortarlo.
+- **Lo cuenta Kapta, sin que nadie lo registre**, cuando una llamada con Anura
+  de un pedido termina sin respuesta (§8.7): «Ocupado», «No contestó» que
+  timbró 15 s o más (`ANURA_NO_ANSWER_MIN_RING_S`: Anura marca CANCEL también
+  cuando la asesora cuelga al segundo; el 11-12-2026, 27 de 104 timbraron menos
+  de 10 s) o «Contestó» que fue el buzón (`anuraCallReading` →
+  `posible_buzon`). Va sobre la guía Pendiente de ese pedido, a nombre de quien
+  llamó, con la misma regla de un intento por día
+  (`registerAnuraNoAnswerOnGuide`, lib/repro-provincia-anura-server.ts, desde el
+  webhook de Anura; concurrencia optimista sobre estado e intentos). Así cuenta
+  en «Gestión por persona». Si contestó de verdad, la persona registra lo que
+  dijo la clienta; Kapta no lo adivina.
+- **Fuera de esta regla:** la recuperación de una guía ya anulada («Por
+  recuperar», §11.1 y §11.8), donde también llama el agente de voz, sigue como
+  estaba; y «No contesta» en una guía En ruta (Swayp no la ubicó) vuelve a
+  Pendiente sin sumar.
 
 Lo que Aliclik **no** manda es quién hizo el cambio. Su contrato no trae ni
 autor ni motivo libre, así que el historial puede decir qué pasó y cuándo, pero
@@ -12212,11 +12252,12 @@ ceremonia, porque el coste de equivocarse es el mismo:
     a Devolución pendiente de inventario). No anula la venta en la tienda.
     Si el descarte fallara, la acción lo dice en vez de dar la anulación por
     buena. No sube `MOM_RESOLUTION_VERSION`: el resolvedor es el mismo.
-- **El último intento.** Con los {MAX_INTENTOS} intentos agotados, registrar un
-  «No contesta» más **anula la guía** (`nextShipmentTransition`). El cajón lo
+- **El último intento.** El «No contesta» que llega a `MAX_INTENTOS` (2 en
+  días distintos desde el 11-12-2026, §11) **anula la guía** y descarta la
+  recuperación (`nextShipmentTransition`, `noAnswerClosesGuide`). El cajón lo
   dice antes, en ámbar, y el botón pasa a «Registrar y anular la guía»: la
   guía se cerraba en silencio mientras la pantalla solo mostraba «Llamadas
-  7 / 7».
+  7 / 7». Si hoy ya se contó uno, no avisa: el de ahora no suma.
 - **Descartar la recuperación** ya lo hacía (§11 y `lib/recovery-discard.ts`):
   motivo de 8 caracteres como mínimo, visible junto al campo, y segundo clic
   que nombra el pedido.
@@ -12292,7 +12333,8 @@ reprogramar para más tarde el mismo día—, ayer no (`isTodayOrLaterDelivery`)
 
 Y los topes de intentos se leen de una constante, no de un texto: la métrica del
 cajón, la columna de la cola y los mensajes del servidor muestran `MAX_INTENTOS`
-(7 llamadas) y `ALICLIK_MAX_INTENTOS` (3 intentos de Aliclik), las mismas que
+(2 «No contesta» en días distintos; eran 7 hasta el 11-12-2026) y
+`ALICLIK_MAX_INTENTOS` (3 intentos de Aliclik), las mismas que
 aplican la transición y la ventana de reprogramación. El mínimo del motivo de
 descarte sale igual de `DISCARD_REASON_MIN`.
 

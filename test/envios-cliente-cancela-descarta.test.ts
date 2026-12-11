@@ -54,7 +54,8 @@ describe("«Cliente cancela / anula» descarta la recuperación", () => {
   it("descarta solo si la anulación deja la recuperación activa, con el mismo hecho que «Cliente no quiere»", () => {
     expect(body).toContain('if (decidida?.recovery === "activa") {');
     expect(body).toContain("await discardRecovery(admin, {");
-    expect(body).toContain('payload: { via: "cliente_cancela", shipment_id: shipmentId },');
+    // Desde el 11-12-2026 también lo hace el último «No contesta» (MOM §11): el motivo lo dice.
+    expect(body).toContain('payload: { via: cancelReason ? "cliente_cancela" : "sin_respuesta", shipment_id: shipmentId },');
     // Después de anular y anotar la llamada (el ancla de la ventana), antes de
     // recalcular el Master: así el pedido se recalcula una vez y ya descartado.
     const discard = body.indexOf("await discardRecovery(admin, {");
