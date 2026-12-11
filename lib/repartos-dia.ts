@@ -107,7 +107,33 @@ export interface RepartoShipment {
   closedAt: string | null;
   returnedAt: string | null;
   lastReportAt: string | null;
+  /**
+   * Lo que el courier dijo de cada intento de ESTA guía (`order_events`
+   * `courier_status` con su `guide_code`): entregado, visita fallida o
+   * reprogramado, con su hora. Aliclik vuelve su estado a `PENDING_DELIVERY`
+   * al día siguiente de un «no contesta» o un «reprogramado» (#KP209625,
+   * 10-12-2026): solo el historial lo recuerda.
+   */
+  attempts?: readonly RepartoAttempt[];
+  /**
+   * El día de entrega que tiene Aliclik para la guía (`shipping.scheduleDate`
+   * de su último aviso, día de Lima): su columna «Entrega». Una
+   * reprogramación lo mueve (#KP209625: del 10/12 al 17/12).
+   */
+  scheduledOn?: string | null;
 }
+
+/** Un intento de entrega según el courier (`order_events.new_operational`). */
+export interface RepartoAttempt {
+  at: string;
+  kind: RepartoAttemptKind;
+  /** La nota del evento: «Aliclik: pendiente · NOT_RESPOND · PICKED · CONFIRMED.». */
+  note: string | null;
+}
+
+/** Los `new_operational` de `courier_status` que dicen un intento de entrega. */
+export const REPARTO_ATTEMPT_KINDS = ["entregado", "intento_de_entrega", "reprogramado"] as const;
+export type RepartoAttemptKind = (typeof REPARTO_ATTEMPT_KINDS)[number];
 
 /** Lo que el tablero lee del pedido (`order_master`). */
 export interface RepartoOrder {
@@ -277,20 +303,92 @@ export function repartoNovelty(shipment: RepartoShipment): string | null {
   return null;
 }
 
+/** «17/12». */
+function shortDay(day: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(day);
+  return m ? `${m[2]}/${m[1]}` : day;
+}
+
 /**
- * En qué quedó una salida, con lo que dice su guía hoy. Pura. El orden manda:
- * lo entregado, lo que vuelve, lo cerrado sin entrega, la novedad, la espera
- * en agencia y, si nada de eso, en camino.
+ * El porqué de un intento fallido, en palabras. En Aliclik la nota trae su
+ * estado («Aliclik: pendiente · NOT_RESPOND · …»), que se lee con
+ * `aliclikChainReason`; un reprogramado dice a qué día, si Aliclik lo sabe.
+ * Pura.
+ */
+export function repartoAttemptReason(attempt: RepartoAttempt, shipment: Pick<RepartoShipment, "scheduledOn">): string {
+  const said = /^\s*[^:]+:\s*[^·]*·\s*([A-Z_]+)/.exec(attempt.note ?? "")?.[1] ?? "";
+  const reason = said ? (REASON_LABEL[aliclikChainReason(said)] ?? OTHER_REASON) : null;
+  const rescheduled = attempt.kind === "reprogramado" || reason === REASON_LABEL.reprogramado;
+  if (rescheduled) {
+    const day = limaDayOf(attempt.at);
+    return shipment.scheduledOn && day && shipment.scheduledOn > day ? `Reprogramado al ${shortDay(shipment.scheduledOn)}` : "Reprogramado";
+  }
+  return reason && reason !== OTHER_REASON ? reason : "Visita fallida";
+}
+
+/** El último intento fallido de la guía, o null. */
+function lastFailedAttempt(shipment: RepartoShipment): RepartoAttempt | null {
+  let last: RepartoAttempt | null = null;
+  for (const attempt of shipment.attempts ?? []) {
+    if (attempt.kind === "entregado") continue;
+    if (!last || attempt.at > last.at) last = attempt;
+  }
+  return last;
+}
+
+/**
+ * En qué quedó una salida, con lo que dice su guía hoy y lo que el courier
+ * dijo antes. Pura. El orden manda: lo entregado, lo que vuelve, lo cerrado
+ * sin entrega, la novedad (la de su estado o, si la guía sigue viva, el último
+ * intento fallido de su historial: un reprogramado de Aliclik que volvió a
+ * «PENDING_DELIVERY» no está «en camino»), la espera en agencia y, si nada
+ * de eso, en camino.
  */
 export function repartoOutcome(shipment: RepartoShipment): { outcome: RepartoOutcome; reason: string | null } {
   const status = norm(shipment.deliveryStatus);
   if (status === "entregado") return { outcome: "entregado", reason: null };
   if (isReturning(shipment)) return { outcome: "devuelto", reason: null };
   if (status === "anulado") return { outcome: "anulado", reason: null };
+  const failed = lastFailedAttempt(shipment);
   const novelty = repartoNovelty(shipment);
-  if (novelty) return { outcome: "novedad", reason: novelty };
+  if (novelty) {
+    // El estado vigente dice la novedad; el historial, si fue reprogramación y a qué día.
+    const rescheduled = failed && (failed.kind === "reprogramado" || novelty === REASON_LABEL.reprogramado);
+    return { outcome: "novedad", reason: rescheduled ? repartoAttemptReason(failed, shipment) : novelty };
+  }
+  if (failed) return { outcome: "novedad", reason: repartoAttemptReason(failed, shipment) };
   if (AGENCY_WAITING.has(norm(shipment.pickupState))) return { outcome: "en_agencia", reason: null };
   return { outcome: "en_ruta", reason: null };
+}
+
+/**
+ * Los días de reparto de una salida (días de Lima). Para casi todos los
+ * couriers es el día en que salió (`dispatchSignalAt`): GF Courier reparte el
+ * mismo día, y Shalom y Olva van a la agencia. Aliclik no: recoge un día y
+ * entrega otro (en Provincia, días después), y reprograma. Sus días son los de
+ * sus intentos —entregado, visita fallida o reprogramado, de su historial— y,
+ * si la guía sigue viva, el día de entrega que Aliclik le tiene
+ * (`scheduledOn`). Sin nada de eso, el día de su cierre o el de su salida.
+ * Pura (owner, 11-12-2026: «los de Aliclik los tomas en base a la fecha de
+ * despacho y no en base a la fecha de entrega»).
+ */
+export function repartoDays(shipment: RepartoShipment): string[] {
+  const left = limaDayOf(repartoDispatchAt(shipment));
+  if (norm(shipment.courier) !== "aliclik") return left ? [left] : [];
+  const days = new Set<string>();
+  for (const attempt of shipment.attempts ?? []) {
+    const day = limaDayOf(attempt.at);
+    if (day) days.add(day);
+  }
+  const status = norm(shipment.deliveryStatus);
+  const alive = status !== "entregado" && status !== "anulado" && !isReturning(shipment);
+  if (alive && shipment.scheduledOn && isRepartoDay(shipment.scheduledOn)) days.add(shipment.scheduledOn);
+  if (!days.size) {
+    const closed = (status === "entregado" || status === "anulado") && shipment.dispatchedAt ? limaDayOf(shipment.closedAt) : null;
+    const fallback = closed ?? left;
+    if (fallback) days.add(fallback);
+  }
+  return [...days].sort();
 }
 
 /**
@@ -304,9 +402,15 @@ export function repartoDayEvent(
 ): { outcome: RepartoOutcome; at: string; reason: string | null } | null {
   const status = norm(shipment.deliveryStatus);
   if (status === "entregado") {
-    // Tanders y Shalom no escriben `closed_at`: la entrega del pedido con ese courier.
+    // La primera vez que el courier dijo «entregado» (el `closed_at` de Aliclik
+    // se corre con cada relectura de una guía ya entregada); si no, el cierre;
+    // y Tanders y Shalom, que no escriben `closed_at`, la entrega del pedido con
+    // ese courier.
+    const firstDelivered = (shipment.attempts ?? []).filter((a) => a.kind === "entregado").map((a) => a.at).sort()[0] ?? null;
     const deliveredAt =
-      shipment.closedAt ?? (order?.deliveredAt && norm(order.deliveredCourier) === norm(shipment.courier) ? order.deliveredAt : null);
+      firstDelivered ??
+      shipment.closedAt ??
+      (order?.deliveredAt && norm(order.deliveredCourier) === norm(shipment.courier) ? order.deliveredAt : null);
     if (limaDayOf(deliveredAt) === day) return { outcome: "entregado", at: deliveredAt!, reason: null };
   }
   if (limaDayOf(shipment.returnedAt) === day) return { outcome: "devuelto", at: shipment.returnedAt!, reason: null };
@@ -316,6 +420,12 @@ export function repartoDayEvent(
     if (repartoLeft(shipment) && left && Date.parse(left) <= Date.parse(shipment.closedAt!)) return { outcome: "anulado", at: shipment.closedAt!, reason: null };
     return null;
   }
+  // La novedad del día: un intento fallido que el courier reportó ese día (su
+  // historial), y si no hay, la guía viva con novedad reportada ese día.
+  const failedThatDay = (shipment.attempts ?? [])
+    .filter((a) => a.kind !== "entregado" && limaDayOf(a.at) === day)
+    .sort((a, b) => b.at.localeCompare(a.at))[0];
+  if (failedThatDay) return { outcome: "novedad", at: failedThatDay.at, reason: repartoAttemptReason(failedThatDay, shipment) };
   if (status !== "entregado" && status !== "anulado" && limaDayOf(shipment.lastReportAt) === day) {
     const novelty = repartoNovelty(shipment);
     if (novelty) return { outcome: "novedad", at: shipment.lastReportAt!, reason: novelty };
@@ -470,15 +580,17 @@ export function buildRepartosDia(input: {
   let notLeft = 0;
   for (const shipment of input.cohort) {
     if (seen.has(shipment.id) || !repartoHasCourier(shipment)) continue;
-    const left = repartoDispatchAt(shipment);
-    if (limaDayOf(left) !== day) continue;
+    if (!repartoDays(shipment).includes(day)) continue;
     seen.add(shipment.id);
+    const left = repartoDispatchAt(shipment);
     if (!repartoLeft(shipment)) {
       notLeft += 1;
       continue;
     }
     const { outcome, reason } = repartoOutcome(shipment);
-    salieronRows.push(rowOf(shipment, shipment.orderId ? input.orders.get(shipment.orderId) : undefined, outcome, reason, left, false));
+    // La hora del día: la de su intento ese día (Aliclik), si no, la de su salida.
+    const attemptThatDay = (shipment.attempts ?? []).filter((a) => limaDayOf(a.at) === day).map((a) => a.at).sort().pop();
+    salieronRows.push(rowOf(shipment, shipment.orderId ? input.orders.get(shipment.orderId) : undefined, outcome, reason, attemptThatDay ?? left, false));
   }
   salieronRows.sort((a, b) => OUTCOME_ORDER(a.outcome) - OUTCOME_ORDER(b.outcome) || (a.at ?? "").localeCompare(b.at ?? ""));
 

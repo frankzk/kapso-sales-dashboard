@@ -598,7 +598,7 @@ function SelectionList({
   const [shown, setShown] = useState(LIST_PAGE);
   const ref = useRef<HTMLElement>(null);
   const visible = rows.slice(0, shown);
-  const timeHead = view === "salieron" ? "Salió" : "Hora";
+  const timeHead = "Hora";
   useEffect(() => {
     setShown(LIST_PAGE);
   }, [selection]);

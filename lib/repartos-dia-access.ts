@@ -1,8 +1,13 @@
 import "server-only";
 import { createServerSupabase } from "@/lib/db";
 import {
+  REPARTO_ATTEMPT_KINDS,
   buildRepartosDia,
+  limaDayOf,
   repartoDayBounds,
+  shiftRepartoDay,
+  type RepartoAttempt,
+  type RepartoAttemptKind,
   type RepartoOrder,
   type RepartoShipment,
   type RepartosDia,
@@ -133,7 +138,113 @@ async function readDeliveredWithoutClose(sb: Sb, orderIds: string[]): Promise<Re
 
 const between = (column: string, startIso: string, endIso: string) => `and(${column}.gte.${startIso},${column}.lt.${endIso})`;
 
-export async function getRepartosDia(day: string, today: string): Promise<RepartosDia> {
+/** Lo que el courier dijo ese día de un intento de entrega: qué guías tocan. */
+async function readAttemptGuidesOfDay(sb: Sb, storeIds: string[], startIso: string, endIso: string): Promise<string[]> {
+  const out = new Set<string>();
+  for (let from = 0; from < MAX_ROWS; from += PAGE) {
+    const { data, error } = await sb
+      .from("order_events")
+      .select("guide_code")
+      .in("store_id", storeIds)
+      .eq("kind", "courier_status")
+      .in("new_operational", [...REPARTO_ATTEMPT_KINDS])
+      .gte("occurred_at", startIso)
+      .lt("occurred_at", endIso)
+      .order("occurred_at", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(`No se pudieron leer los intentos del día: ${error.message}`);
+    const rows = (data ?? []) as Row[];
+    for (const row of rows) if (text(row.guide_code)) out.add(String(row.guide_code));
+    if (rows.length < PAGE) break;
+  }
+  return [...out];
+}
+
+/**
+ * Las guías de Aliclik que Aliclik tiene para entregar ese día
+ * (`shipping.scheduleDate` de sus avisos, `aliclik_webhook_events`, desde el
+ * 10-12-2026). Que sigan en ese día lo decide su último aviso.
+ */
+async function readAliclikScheduledGuides(sb: Sb, storeIds: string[], startIso: string, endIso: string): Promise<string[]> {
+  const out = new Set<string>();
+  const since = repartoDayBounds(shiftRepartoDay(limaDayOf(startIso)!, -60)).startIso;
+  for (let from = 0; from < MAX_ROWS; from += PAGE) {
+    const { data, error } = await sb
+      .from("aliclik_webhook_events")
+      .select("order_number")
+      .in("store_id", storeIds)
+      .gte("received_at", since)
+      .gte("payload->shipping->>scheduleDate", startIso)
+      .lt("payload->shipping->>scheduleDate", endIso)
+      .order("received_at", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(`No se pudieron leer las entregas programadas de Aliclik: ${error.message}`);
+    const rows = (data ?? []) as Row[];
+    for (const row of rows) if (text(row.order_number)) out.add(String(row.order_number));
+    if (rows.length < PAGE) break;
+  }
+  return [...out];
+}
+
+/** Las salidas de esas guías. */
+async function readShipmentsByGuide(sb: Sb, guideCodes: string[]): Promise<RepartoShipment[]> {
+  const out: RepartoShipment[] = [];
+  for (let i = 0; i < guideCodes.length; i += 200) {
+    const { data, error } = await sb.from("shipments").select(SHIPMENT_COLUMNS).in("guide_code", guideCodes.slice(i, i + 200));
+    if (error) throw new Error(`No se pudieron leer las guías del día: ${error.message}`);
+    out.push(...((data ?? []) as unknown as Row[]).map(shipmentOf));
+  }
+  return out;
+}
+
+/** El historial de intentos de cada guía de esos pedidos, por `guide_code`. */
+async function readAttempts(sb: Sb, orderIds: string[]): Promise<Map<string, RepartoAttempt[]>> {
+  const out = new Map<string, RepartoAttempt[]>();
+  const ids = [...new Set(orderIds)];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await sb
+      .from("order_events")
+      .select("guide_code,occurred_at,new_operational,note")
+      .in("order_id", ids.slice(i, i + 150))
+      .eq("kind", "courier_status")
+      .in("new_operational", [...REPARTO_ATTEMPT_KINDS])
+      .limit(5000);
+    if (error) throw new Error(`No se pudo leer el historial de intentos: ${error.message}`);
+    for (const row of (data ?? []) as Row[]) {
+      const guide = text(row.guide_code);
+      const at = text(row.occurred_at);
+      const kind = text(row.new_operational) as RepartoAttemptKind | null;
+      if (!guide || !at || !kind) continue;
+      const list = out.get(guide) ?? [];
+      list.push({ at, kind, note: text(row.note) });
+      out.set(guide, list);
+    }
+  }
+  return out;
+}
+
+/** El último día de entrega que avisó Aliclik por guía (`shipping.scheduleDate`). */
+async function readAliclikScheduledOn(sb: Sb, guideCodes: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < guideCodes.length; i += 200) {
+    const { data, error } = await sb
+      .from("aliclik_webhook_events")
+      .select("order_number,received_at,schedule:payload->shipping->>scheduleDate")
+      .in("order_number", guideCodes.slice(i, i + 200))
+      .order("received_at", { ascending: false })
+      .limit(5000);
+    if (error) throw new Error(`No se pudieron leer las entregas programadas de Aliclik: ${error.message}`);
+    for (const row of (data ?? []) as Row[]) {
+      const guide = text(row.order_number);
+      const day = limaDayOf(text(row.schedule));
+      // Lo más nuevo primero: el primer aviso con fecha es el vigente.
+      if (guide && day && !out.has(guide)) out.set(guide, day);
+    }
+  }
+  return out;
+}
+
+export async function getRepartosDia(day: string, today: string, storeIds: string[]): Promise<RepartosDia> {
   const sb = await createServerSupabase();
   const { startIso, endIso } = repartoDayBounds(day);
   // «Salieron»: cualquier señal de despacho en el día; `buildRepartosDia` se
@@ -152,16 +263,33 @@ export async function getRepartosDia(day: string, today: string): Promise<Repart
     between("returned_at", startIso, endIso),
     `and(last_report_at.gte.${startIso},last_report_at.lt.${endIso},delivery_status.in.(pendiente,en_ruta))`,
   ].join(",");
-  const [cohort, events, deliveredOrders] = await Promise.all([
+  const [cohort, events, deliveredOrders, attemptGuides, scheduledGuides] = await Promise.all([
     readShipments(sb, cohortFilter, "las salidas del día"),
     readShipments(sb, eventFilter, "los movimientos del día"),
     readDeliveredOrderIds(sb, startIso, endIso),
+    readAttemptGuidesOfDay(sb, storeIds, startIso, endIso),
+    readAliclikScheduledGuides(sb, storeIds, startIso, endIso),
   ]);
   // Tanders y Shalom no escriben `closed_at`: sus entregas del día se buscan por
   // el pedido entregado ese día (`order_master.delivered_at`).
   const lateClosers = await readDeliveredWithoutClose(sb, deliveredOrders);
   events.push(...lateClosers);
-  const orderIds = [...cohort, ...events].map((s) => s.orderId).filter((id): id is string => !!id);
-  const orders = await readOrders(sb, orderIds);
-  return buildRepartosDia({ day, today, cohort, events, orders });
+  // Las guías con un intento ese día (entregado, visita fallida, reprogramado)
+  // y las que Aliclik tiene para entregar ese día: entran a las dos vistas; el
+  // día de cada una lo decide `repartoDays` y lo registrado, `repartoDayEvent`.
+  const known = new Set([...cohort, ...events].map((s) => s.guideCode).filter(Boolean));
+  const extra = await readShipmentsByGuide(sb, [...new Set([...attemptGuides, ...scheduledGuides])].filter((g) => !known.has(g)));
+  cohort.push(...extra);
+  events.push(...extra);
+  const all = [...cohort, ...events];
+  const orderIds = all.map((s) => s.orderId).filter((id): id is string => !!id);
+  const aliclikGuides = [...new Set(all.filter((s) => s.courier === "aliclik" && s.guideCode).map((s) => s.guideCode!))];
+  const [orders, attempts, scheduledOn] = await Promise.all([
+    readOrders(sb, orderIds),
+    readAttempts(sb, orderIds),
+    readAliclikScheduledOn(sb, aliclikGuides),
+  ]);
+  const enrich = (s: RepartoShipment): RepartoShipment =>
+    s.guideCode ? { ...s, attempts: attempts.get(s.guideCode) ?? [], scheduledOn: s.courier === "aliclik" ? (scheduledOn.get(s.guideCode) ?? null) : null } : s;
+  return buildRepartosDia({ day, today, cohort: cohort.map(enrich), events: events.map(enrich), orders });
 }
