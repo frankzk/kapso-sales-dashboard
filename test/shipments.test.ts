@@ -44,6 +44,8 @@ import {
   effectiveOrderName,
   rescheduleGuideCode,
   shipmentRequiresCourierResult,
+  aliclikUpdatedLabel,
+  shipmentSearchFilters,
   shipmentSearchTerms,
   CLAIM_TTL_MINUTES,
   SHIPMENT_CLAIM_HEARTBEAT_MS,
@@ -74,6 +76,51 @@ describe("shipmentSearchTerms", () => {
       text: "#KP122570",
       phoneTerms: [],
     });
+  });
+});
+
+// Owner, 10-12-2026: «necesito que el buscador me permita buscar por celular, nombre, guía, y no sé qué otra cosa más».
+describe("shipmentSearchFilters", () => {
+  it("busca el texto en cada número de guía, el pedido, el celular y el nombre", () => {
+    const f = shipmentSearchFilters("aur5x2282104");
+    for (const col of ["guide_code", "swayp_guide", "external_order_number", "output_code", "olva_tracking", "order_name", "customer_phone", "customer_name"]) {
+      expect(f).toContain(`${col}.ilike.%aur5x2282104%`);
+    }
+  });
+
+  it("el celular también con o sin 51", () => {
+    const f = shipmentSearchFilters("987 654 321");
+    expect(f).toContain("customer_phone.ilike.%987654321%");
+    expect(f).toContain("customer_phone.ilike.%51987654321%");
+  });
+
+  it("el nombre con varias palabras, en cualquier orden", () => {
+    const f = shipmentSearchFilters("Quispe  Ana");
+    expect(f).toContain("customer_name.ilike.%Quispe Ana%");
+    expect(f).toContain("and(customer_name.ilike.%quispe%,customer_name.ilike.%ana%)");
+    // Una sola palabra no necesita el «todas»; los números no cuentan como palabras del nombre.
+    expect(shipmentSearchFilters("quispe").some((x) => x.startsWith("and("))).toBe(false);
+    expect(shipmentSearchFilters("#KP 211626").some((x) => x.startsWith("and("))).toBe(false);
+  });
+
+  it("nada que rompa el .or(): sin comas ni paréntesis, y menos de 2 letras no busca", () => {
+    expect(shipmentSearchFilters("ana, (quispe)").join("|")).not.toMatch(/,\s*\(|\(quispe\)/);
+    expect(shipmentSearchFilters("a")).toEqual([]);
+  });
+});
+
+// Owner, 10-12-2026: «aquí me falta la fecha de la última actualización de Aliclik» (bajo «Motivo anterior»).
+describe("aliclikUpdatedLabel", () => {
+  const now = Date.parse("2026-12-10T22:30:00Z"); // jue 10/12, 17:30 en Lima
+  it("hoy, ayer o el día, en hora de Lima", () => {
+    expect(aliclikUpdatedLabel({ courier: "aliclik", api_updated_at: "2026-12-10T22:35:00Z" }, now)).toBe("hoy 17:35");
+    expect(aliclikUpdatedLabel({ courier: "aliclik", api_updated_at: "2026-12-09T13:20:00Z" }, now)).toBe("ayer 08:20");
+    expect(aliclikUpdatedLabel({ courier: "aliclik", api_updated_at: "2026-12-07T23:20:00Z" }, now)).toMatch(/^lun 07\/12 18:20$/);
+  });
+  it("sin la fecha de la API o sin Aliclik, nada (la hora del Excel no es la de Aliclik)", () => {
+    expect(aliclikUpdatedLabel({ courier: "aliclik", api_updated_at: null, last_report_at: "2026-12-10T15:00:00Z" } as never, now)).toBeNull();
+    expect(aliclikUpdatedLabel({ courier: "aliclik" }, now)).toBeNull();
+    expect(aliclikUpdatedLabel({ courier: "fenix", api_updated_at: "2026-12-10T22:35:00Z" }, now)).toBeNull();
   });
 });
 

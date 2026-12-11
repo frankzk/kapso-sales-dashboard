@@ -409,6 +409,62 @@ export function shipmentSearchTerms(query: string): {
   return { text, phoneTerms: [...phoneTerms] };
 }
 
+/**
+ * Los filtros del buscador de Repro Provincia (owner, 10-12-2026: «necesito que el buscador me permita buscar por
+ * celular, nombre, guía, y no sé qué otra cosa más puede ser»), para `.or()` de PostgREST. Busca el texto en:
+ *   · la guía (`guide_code`: AUR5X… de Aliclik, KENKU-KP… de GF), la guía Swayp (`swayp_guide`, 5000…), el número de
+ *     pedido de Aliclik (`external_order_number`), el código de salida (`output_code`, KP…-S02) y el tracking de Olva;
+ *   · el pedido (`order_name`, con o sin «#»);
+ *   · el celular, también con o sin el 51 (`shipmentSearchTerms`);
+ *   · el nombre del cliente: el texto entero y, con varias palabras, todas en cualquier orden («quispe ana»).
+ * El texto ya viene sin `, ( ) * %` (`shipmentSearchTerms`), que romperían el `.or()`. Puro.
+ */
+/**
+ * Cuándo cambió el pedido en Aliclik por última vez, para la cola de Repro Provincia (owner, 10-12-2026: «aquí me
+ * falta la fecha de la última actualización de Aliclik»): «hoy 17:35», «ayer 08:20» o «lun 07/12 18:20», en hora de
+ * Lima. Sale del `updatedAt` de la API (`api_updated_at`); sin él, del último reporte importado (`last_report_at`).
+ * Null si la guía no es de Aliclik o no hay fecha. Puro.
+ */
+export function aliclikUpdatedLabel(
+  shipment: { courier?: string | null; api_updated_at?: string | null },
+  nowMs: number = Date.now(),
+): string | null {
+  if (shipment.courier !== "aliclik") return null;
+  // Solo el `updatedAt` de Aliclik: `last_report_at` es cuándo miramos nosotros
+  // (el Excel lo pone en la hora de la subida), no cuándo cambió el pedido (MOM §11).
+  const t = Date.parse(shipment.api_updated_at ?? "");
+  if (!Number.isFinite(t)) return null;
+  const day = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+  const hour = new Date(t).toLocaleTimeString("es-PE", { timeZone: "America/Lima", hour: "2-digit", minute: "2-digit", hour12: false });
+  if (day(t) === day(nowMs)) return `hoy ${hour}`;
+  if (day(t) === day(nowMs - 86_400_000)) return `ayer ${hour}`;
+  const weekday = new Date(t).toLocaleDateString("es-PE", { timeZone: "America/Lima", weekday: "short" }).replace(".", "");
+  // «07/12» armado a mano: el formato de fecha de es-PE da «7/12» en algunos entornos.
+  const [, mm, dd] = day(t).split("-");
+  return `${weekday} ${dd}/${mm} ${hour}`;
+}
+
+export function shipmentSearchFilters(query: string): string[] {
+  const { text, phoneTerms } = shipmentSearchTerms(query);
+  if (text.length < 2) return [];
+  const like = `%${text}%`;
+  const filters = [
+    `guide_code.ilike.${like}`,
+    `swayp_guide.ilike.${like}`,
+    `external_order_number.ilike.${like}`,
+    `output_code.ilike.${like}`,
+    `olva_tracking.ilike.${like}`,
+    `order_name.ilike.${like}`,
+    `customer_phone.ilike.${like}`,
+    `customer_name.ilike.${like}`,
+    ...phoneTerms.map((phone) => `customer_phone.ilike.%${phone}%`),
+  ];
+  // El nombre en otro orden o con una palabra de por medio: todas las palabras, cada una en cualquier parte.
+  const words = [...new Set(text.toLowerCase().split(" ").filter((w) => w.length >= 2 && !/\d/.test(w)))].slice(0, 4);
+  if (words.length >= 2) filters.push(`and(${words.map((w) => `customer_name.ilike.%${w}%`).join(",")})`);
+  return filters;
+}
+
 function stripAccents(s: string): string {
   return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }

@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 10-12-2026 · Repro Provincia: buscador por nombre y todas las guías, y la hora de Aliclik en la cola (sin migración, MOM §11)
+
+- El buscador encuentra por guía de Aliclik o GF, guía Swayp, número de pedido de Aliclik, código de salida, tracking de
+  Olva, pedido, celular (con o sin 51) y nombre del cliente (palabras en cualquier orden).
+- Debajo del «Motivo anterior» de cada guía de Aliclik: «Aliclik · hoy 17:35», la última vez que cambió en Aliclik.
+- Webhook de Aliclik configurado el 10-12-2026 en el panel de Aliclik (Kenku); entra también lo de Aurela.
+
+Verificar en producción: buscar en `/dashboard/envios` por dos palabras del nombre de un cliente (en desorden), por una guía Swayp y por un celular sin el 51; la cola Pendiente
+muestra «Aliclik · …» debajo del motivo.
+
 ### 10-12-2026 · Repro Lima: la guía de GF Courier que vuelve a salir muestra la ruta y la novedad de hoy (0381, MOM §9.5)
 
 **Migración 0381_order_departures_courier_route: ya aplicada en producción (10-12-2026).**

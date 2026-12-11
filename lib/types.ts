@@ -495,6 +495,8 @@ export interface ShipmentRow {
   next_followup_at: string | null;
   source_batch_id: string | null;
   last_report_at: string | null;
+  /** El `updatedAt` de Aliclik que vio la API: la última vez que el pedido cambió en Aliclik (10-12-2026, en la cola). */
+  api_updated_at?: string | null;
   suggested_order_gid: string | null;
   suggested_store_id: string | null;
   suggested_order_name: string | null;

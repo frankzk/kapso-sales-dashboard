@@ -27,7 +27,7 @@ import {
   isVoiceAgentKey,
   computeReprogramStats,
   limaCalendarDayBounds,
-  shipmentSearchTerms,
+  shipmentSearchFilters,
   type ReproDayAgentCount,
   type ReproDayCall,
   type ReprogramChildRow,
@@ -131,7 +131,9 @@ const SHIPMENT_QUEUE_COLUMNS =
   "customer_name,customer_phone,product,district,province,city,region," +
   "fenix_eligible,fenix_shipment_id,swayp_guide,swayp_state,created_via,delivered_source," +
   "aliclik_attempts,aliclik_service_date,reroute_attempts,reroute_outcome," +
-  "claimed_by,claimed_at,next_followup_at,reported_status,closed_at,returned_at,updated_at";
+  "claimed_by,claimed_at,next_followup_at,reported_status,closed_at,returned_at,updated_at," +
+  // La última vez que el pedido cambió en Aliclik, bajo «Motivo anterior» (owner, 10-12-2026).
+  "api_updated_at";
 
 const SHIPMENT_LIST_COLUMNS = `${SHIPMENT_QUEUE_COLUMNS},shipment_calls(count)`;
 // Lo mínimo para DECIDIR una recuperable sin traer la fila entera: lo que mira
@@ -959,19 +961,12 @@ export async function getReviewShipments(storeIds: string[]): Promise<ShipmentRo
   return withCurrentFenixEligibility(sb, rows);
 }
 
-/** Global search across all accessible shipments (RLS-scoped) by guide code
- *  (aliclik OR fenix), order name (#KP…) or customer phone. */
+/** Global search across all accessible shipments (RLS-scoped): guía (Aliclik, GF, Swayp, salida, Olva), pedido,
+ *  celular o nombre del cliente (`shipmentSearchFilters`, 10-12-2026). */
 export async function searchShipmentsQuery(query: string): Promise<ShipmentRow[]> {
-  const { text: q, phoneTerms } = shipmentSearchTerms(query);
-  if (q.length < 2) return [];
+  const filters = shipmentSearchFilters(query);
+  if (!filters.length) return [];
   const sb = await createServerSupabase();
-  const like = `%${q}%`;
-  const filters = [
-    `guide_code.ilike.${like}`,
-    `order_name.ilike.${like}`,
-    `customer_phone.ilike.${like}`,
-    ...phoneTerms.map((phone) => `customer_phone.ilike.%${phone}%`),
-  ];
   const fetchRows = (columns: string) => sb
     .from("shipments")
     .select(columns)

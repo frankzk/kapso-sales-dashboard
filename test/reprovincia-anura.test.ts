@@ -42,3 +42,19 @@ describe("Repro Provincia: Llamar con Anura", () => {
     expect(read("DESIGN.md")).toContain("**Ficha de la guía en Repro Provincia** (`components/shipments.tsx`, 10-12-2026)");
   });
 });
+
+describe("Repro Provincia: buscador y hora de Aliclik (10-12-2026)", () => {
+  it("la lista lee la hora de Aliclik y la muestra bajo el motivo; el buscador dice qué busca", () => {
+    expect(read("lib/shipments-access.ts")).toContain('"api_updated_at";');
+    expect(read("lib/shipments-access.ts")).toContain("const filters = shipmentSearchFilters(query);");
+    expect(ui).toContain("const updated = aliclikUpdatedLabel(s);");
+    expect(ui).toContain('placeholder="Buscar guía, pedido, celular o nombre…"');
+  });
+
+  it("el MOM y DESIGN lo documentan", () => {
+    const mom = flat(read("docs/mom/master-pedidos-v1.md"));
+    expect(mom).toContain("**La cola lo dice (owner, 10-12-2026: «aquí me falta la fecha de la última actualización de Aliclik»).**");
+    expect(mom).toContain("**El buscador (owner, 10-12-2026:");
+    expect(read("DESIGN.md")).toContain("«Aliclik · hoy 17:35» en 12 px `ink-500` tabular");
+  });
+});

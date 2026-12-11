@@ -57,6 +57,7 @@ import { esNumeroDeGuiaSwayp } from "@/lib/swayp-guide";
 import {
   COURIER_REPORT_RESULTS,
   attemptLabel,
+  aliclikUpdatedLabel,
   esPorRecuperar,
   evaluateAliclikReschedule,
   getFenixDeliverySchedule,
@@ -1543,8 +1544,8 @@ function ShipmentSearch({ value, onChange }: { value: string; onChange: (next: s
         enterKeyHint="search"
         aria-keyshortcuts="/"
         title="Atajo: /"
-        placeholder="Buscar guía, pedido o celular…"
-        aria-label="Buscar guía, pedido, guía Swayp o celular"
+        placeholder="Buscar guía, pedido, celular o nombre…"
+        aria-label="Buscar por guía (Aliclik, GF, Swayp u Olva), pedido, celular o nombre del cliente"
         className={cn(FIELD_BOX, "h-9 w-full pl-8 pr-9 pointer-coarse:h-11 [&::-webkit-search-cancel-button]:hidden")}
       />
       {value && (
@@ -1956,17 +1957,26 @@ const ShipmentTable = memo(function ShipmentTable({
                 <td className={cn(TD, CELL_X)}>
                   {(() => {
                     const m = motivoParaMostrar(s);
-                    if (!m) return <span className={SUBLINE}>—</span>;
+                    // Cuándo cambió el pedido en Aliclik por última vez (10-12-2026).
+                    const updated = aliclikUpdatedLabel(s);
+                    if (!m) return updated ? <p className={SUBLINE}>Aliclik · {updated}</p> : <span className={SUBLINE}>—</span>;
                     return (
-                      <p
-                        title={m.texto}
-                        className={cn(
-                          "line-clamp-2 break-words text-[13px] leading-5",
-                          !m.consta ? "text-ink-500" : m.vioElProducto ? "font-medium text-crit-fg" : "text-ink-700",
+                      <>
+                        <p
+                          title={m.texto}
+                          className={cn(
+                            "line-clamp-2 break-words text-[13px] leading-5",
+                            !m.consta ? "text-ink-500" : m.vioElProducto ? "font-medium text-crit-fg" : "text-ink-700",
+                          )}
+                        >
+                          {keepDots(m.texto)}
+                        </p>
+                        {updated && (
+                          <p className={cn(SUBLINE, "tabular-nums")} title="Última actualización del pedido en Aliclik">
+                            Aliclik · {updated}
+                          </p>
                         )}
-                      >
-                        {keepDots(m.texto)}
-                      </p>
+                      </>
                     );
                   })()}
                 </td>
@@ -2098,6 +2108,9 @@ const ShipmentTable = memo(function ShipmentTable({
                     >
                       {keepDots(m.texto)}
                     </span>
+                  )}
+                  {aliclikUpdatedLabel(s) && (
+                    <span className="block text-[12px] leading-4 tabular-nums text-ink-500">Aliclik · {aliclikUpdatedLabel(s)}</span>
                   )}
                   {s.courier === "aliclik" && s.status_category === "pending" && (
                     <span className="mt-1 block">

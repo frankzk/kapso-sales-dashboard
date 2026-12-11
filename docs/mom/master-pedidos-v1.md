@@ -9719,6 +9719,27 @@ donde vive el motivo: «anulado» a secas no distingue si lo mató su LLAMADA
 Se fecha con el `updatedAt` de Aliclik, no con el nuestro: uno es cuándo pasó,
 el otro cuándo nos enteramos.
 
+**La cola lo dice (owner, 10-12-2026: «aquí me falta la fecha de la última
+actualización de Aliclik»).** En Repro Provincia, debajo del «Motivo anterior»
+de cada guía de Aliclik va «Aliclik · hoy 17:35» («ayer 08:20», «lun 07/12
+18:20»): el `updatedAt` que vio la API (`shipments.api_updated_at`), en hora de
+Lima (`aliclikUpdatedLabel`, lib/shipments.ts). Nunca `last_report_at`: ese es
+cuándo miramos nosotros, y el Excel lo pone en la hora de la subida. Sin
+`updatedAt` (94 de 5.830 guías de Aliclik del último mes) no se pinta nada, y la
+cola tampoco pide `last_report_at`. Desde el 10-12-2026 Aliclik avisa
+cada cambio por su webhook (`/api/webhooks/aliclik/<tienda>`, el de Kenku sirve
+a las dos tiendas: el pedido se busca en todas), y la relectura de cada 20
+minutos queda de respaldo.
+
+**El buscador (owner, 10-12-2026: «necesito que el buscador me permita buscar
+por celular, nombre, guía, y no sé qué otra cosa más»).** Busca en todas las
+guías de las tiendas que la persona ve (`shipmentSearchFilters`,
+lib/shipments.ts): la guía de Aliclik o de GF (`guide_code`), la guía Swayp
+(`swayp_guide`), el número de pedido de Aliclik (`external_order_number`), el
+código de salida (`output_code`, KP…-S02), el tracking de Olva, el pedido (con
+o sin «#»), el celular (con o sin el 51) y el nombre del cliente, con sus
+palabras en cualquier orden. Trae hasta 50, la última actualizada primero.
+
 Lo que Aliclik **no** manda es quién hizo el cambio. Su contrato no trae ni
 autor ni motivo libre, así que el historial puede decir qué pasó y cuándo, pero
 no quién. Para eso hay que preguntarles con el nº de guía y la hora.

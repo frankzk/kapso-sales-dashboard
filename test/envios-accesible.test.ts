@@ -67,7 +67,7 @@ describe("el cajón y el modal son diálogos", () => {
 
 describe("cada control tiene nombre", () => {
   it("búsqueda, «✕» y los selects/notas de llamada", () => {
-    expect(src).toContain('aria-label="Buscar guía, pedido, guía Swayp o celular"');
+    expect(src).toContain('aria-label="Buscar por guía (Aliclik, GF, Swayp u Olva), pedido, celular o nombre del cliente"');
     expect(src).toContain('aria-label="Limpiar búsqueda"');
     expect(src).toContain('aria-label="Cerrar"');
     // Los dos grupos de resultado (la llamada y la llamada de recuperación)
