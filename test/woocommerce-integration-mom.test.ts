@@ -142,7 +142,8 @@ describe("MOM §38.12", () => {
     // 38.17: retiro previo al despacho de una salida GF que bloqueaba la anulación.
     // 38.18: terminar una venta Woo con retorno y stock pendientes.
     // 38.19: adelanto pagado en la web (test/woo-web-advance.test.ts).
-    expect(heads.at(-1)).toBe(19);
+    // 38.20: «Pago por WhatsApp» para agencia (test/shopify.test.ts, test/swayp-por-confirmar-auto.test.ts).
+    expect(heads.at(-1)).toBe(20);
   });
 });
 

@@ -128,6 +128,8 @@ export interface PcAutoCandidate {
     macro_stage: string | null;
     macro_substage: string | null;
     coverage: string | null;
+    /** La operación del Master: un pedido de agencia en un distrito con contra entrega (MOM §38.20) no sale solo. */
+    macro_operation?: string | null;
     swayp_availability: string | null;
     address: string | null;
     reference: string | null;
@@ -181,7 +183,9 @@ export function evaluarPorConfirmarAuto(
   const m = c.master;
 
   if (m.macro_stage !== "por_confirmar" || !SUBETAPAS.has(m.macro_substage ?? "")) return no("stage");
-  if (m.coverage !== "provincia_cod") return no("not_provincia_cod");
+  // La cobertura y también la operación (11-12-2026, MOM §38.20): el «Pago por WhatsApp» de la web es agencia aunque su
+  // distrito sea contra entrega en Kapta.
+  if (m.coverage !== "provincia_cod" || (m.macro_operation != null && m.macro_operation !== "provincia_cod")) return no("not_provincia_cod");
   if (m.swayp_availability !== "ok") return no("not_swayp_ok");
 
   const horas = (now.getTime() - Date.parse(o.created_at)) / 3_600_000;

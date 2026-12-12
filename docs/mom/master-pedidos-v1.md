@@ -30057,6 +30057,37 @@ El dato es `order_master.web_advance_amount` (0360), que escribe el recálculo
 con `wooWebAdvance` del payload; null sin adelanto web. Un adelanto por Yape o
 por un link de Flow de Kapta no la lleva.
 
+### 38.20 Pago por WhatsApp para agencia (11-12-2026, cod-core 0.10.81)
+
+**Lo que manda la tienda** (contrato: `docs/kapta/pago-whatsapp.md` del repo de
+WooCommerce de Kenku): fuera de **su** cobertura del contra entrega, además de
+«Pagar el total online» y «Yapea S/ 30 ahora» (§38.19), la web ofrece
+**«Completar el pago por WhatsApp»** (prueba A/B por celular, de 06:00 a 22:00).
+El pedido llega como un contra entrega: pasarela `cod`, «Por confirmar», sin
+ningún pago, con `_kapta_pago_whatsapp` = `si` (en `note_attributes`,
+`kapta_pago_whatsapp`), la nota «// PAGO POR WHATSAPP - COBRAR ADELANTO O TOTAL
+ANTES DE ENVIAR» y el grupo de la prueba en `_cod_prueba_pago_whatsapp`
+(`raw->'woo'->'meta_data'`). La clienta escribe por WhatsApp para pagar.
+
+**Qué hace Kapta (revisión del 11-12-2026):** la operación no sale de la
+pasarela sino de `shipping_mode` y de la cobertura de Kapta (`classifyOperation`),
+y **la cobertura de la web y la de Kapta no son la misma lista**: cod-core quitó
+Huancayo y Sullana del contra entrega el 05-11-2026, y de los adelantos web de 15
+días, 6 (Puno, Abancay, El Tambo, Sullana, Querecotillo) tenían `provincia_cod`
+en Kapta y llegaron a agencia solo porque una persona creó la guía de Shalom.
+Un pedido «Pago por WhatsApp» de esos distritos entraría como contra entrega:
+la mesa de confirmación lo confirmaría como tal, y Chatby y el Swayp automático
+lo mirarían. Por eso **`kapta_pago_whatsapp = si` es `shipping_mode = agency`**
+(`deriveOrderFlags`, `lib/shopify.ts`): Agencia en el Master, fuera de la
+confirmación automática de Chatby (`no_provincia_cod`) y del Swayp automático, y
+el cobro de agencia de siempre (adelanto o total, §12). No crea estados ni
+migración.
+
+**Lo que no hace Kapta:** no pasa el pedido de WooCommerce a «Procesando» al
+validar un pago (solo anula, §38.15, y crea las ventas del bot en «Procesando»).
+El Purchase que la tienda retiene hasta ese cambio no sale solo: queda como
+decisión del owner.
+
 ## 40. Panel de automatizaciones (04-11-2026)
 
 **Decisión del owner (04-11-2026).** «Un panel de configuración con todas las

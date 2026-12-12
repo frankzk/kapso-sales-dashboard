@@ -111,6 +111,8 @@ describe("quién sale solo", () => {
     ["stage", { master: { macro_substage: "swayp_no_entrego" } }],
     ["stage", { master: { macro_stage: "por_despachar" } }],
     ["not_provincia_cod", { master: { coverage: "lima_cod" } }],
+    // «Pago por WhatsApp» de la web (MOM §38.20): agencia aunque el distrito sea contra entrega en Kapta.
+    ["not_provincia_cod", { master: { macro_operation: "agencia" } }],
     ["not_swayp_ok", { master: { swayp_availability: "sin_stock" } }],
     ["old_order", { order: { created_at: "2026-10-11T12:00:00Z" } }],
     ["invalid_order", { order: { cancelled_at: "2026-10-12T21:00:00Z" } }],
