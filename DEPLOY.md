@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 12-12-2026 · Kapta: el «Pago por WhatsApp» sigue la cobertura de Kapta y puede salir por Aliclik (sin migración, MOM §38.20)
+
+- Owner, 12-12-2026 (#KP213138, Cerro Colorado): donde Aliclik tiene contra entrega, el pedido de «Pago por WhatsApp»
+  puede salir por Aliclik. `kapta_pago_whatsapp` ya no pone `shipping_mode = agency`: manda la cobertura de Kapta.
+- Datos: el único pedido afectado (#KP213138, `provincia_cod`) volvió a `shipping_mode` nulo y el barrido lo recalculó a Provincia COD
+  el 12-12-2026. Los demás con la marca tenían cobertura de agencia y no cambian.
+- Verificar: `select o.shipping_mode, m.macro_operation from orders o join order_master m on m.order_id = o.id where o.name = '#KP213138'`
+  da nulo / `provincia_cod`, y en la ficha la Mesa de ruta ofrece Aliclik.
+
 ### 11-12-2026 · Kapta: el «Pago por WhatsApp» de la web entra como agencia (sin migración, MOM §38.20)
 
 - Contrato de la tienda: `docs/kapta/pago-whatsapp.md` (kenkupe-woo, cod-core 0.10.81). El pedido llega como un

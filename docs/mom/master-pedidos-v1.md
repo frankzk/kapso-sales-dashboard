@@ -30069,19 +30069,24 @@ ningún pago, con `_kapta_pago_whatsapp` = `si` (en `note_attributes`,
 ANTES DE ENVIAR» y el grupo de la prueba en `_cod_prueba_pago_whatsapp`
 (`raw->'woo'->'meta_data'`). La clienta escribe por WhatsApp para pagar.
 
-**Qué hace Kapta (revisión del 11-12-2026):** la operación no sale de la
-pasarela sino de `shipping_mode` y de la cobertura de Kapta (`classifyOperation`),
-y **la cobertura de la web y la de Kapta no son la misma lista**: cod-core quitó
-Huancayo y Sullana del contra entrega el 05-11-2026, y de los adelantos web de 15
-días, 6 (Puno, Abancay, El Tambo, Sullana, Querecotillo) tenían `provincia_cod`
-en Kapta y llegaron a agencia solo porque una persona creó la guía de Shalom.
-Un pedido «Pago por WhatsApp» de esos distritos entraría como contra entrega:
-la mesa de confirmación lo confirmaría como tal, y Chatby y el Swayp automático
-lo mirarían. Por eso **`kapta_pago_whatsapp = si` es `shipping_mode = agency`**
-(`deriveOrderFlags`, `lib/shopify.ts`): Agencia en el Master, fuera de la
-confirmación automática de Chatby (`no_provincia_cod`) y del Swayp automático, y
-el cobro de agencia de siempre (adelanto o total, §12). No crea estados ni
-migración.
+**Qué hace Kapta (owner, 12-12-2026): manda la cobertura de Kapta, no la de la
+web.** La operación sale de `shipping_mode` y de la cobertura de Kapta
+(`classifyOperation`), y las dos listas no son la misma **a propósito**: la web
+quitó el contra entrega de distritos con baja entrega (Huancayo y Sullana el
+05-11-2026), aunque Aliclik sí llega; ahí se prefiere vender por los otros
+canales (leads, carritos abandonados), con una asesora. Owner, 12-12-2026, sobre
+#KP213138 (Cerro Colorado, Arequipa): «Cuando Aliclik sí tiene cobertura de
+contra entrega, permítenos enviar por Aliclik». Por eso `kapta_pago_whatsapp`
+**no cambia la modalidad**: en un distrito de contra entrega para Kapta el
+pedido es Provincia COD y puede salir por Aliclik (la asesora lo confirma como
+cualquier contra entrega); en uno de agencia, el cobro de agencia de siempre
+(adelanto o total, §12). La nota «// PAGO POR WHATSAPP…» queda para la asesora.
+Del 11 al 12-12-2026 la marca se leía como `shipping_mode = agency` (#1356): un
+pedido (#KP213138) quedó en Agencia y se devolvió a la cobertura de Kapta. La
+confirmación automática de Chatby no lo confirma sola: el mensaje de la tienda
+(«Quiero completar el pago de mi pedido… para recogerlo en Shalom») no dice
+«confirmo» ni que paga al recibir. El Swayp automático (apagado) mira, además de
+la cobertura, la operación del Master.
 
 **Lo que no hace Kapta:** no pasa el pedido de WooCommerce a «Procesando» al
 validar un pago (solo anula, §38.15, y crea las ventas del bot en «Procesando»).

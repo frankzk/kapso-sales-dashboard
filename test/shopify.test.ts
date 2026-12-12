@@ -157,15 +157,11 @@ describe("small helpers", () => {
     });
   });
 
-  it("«Completar el pago por WhatsApp» de la web es agencia, aunque el distrito sea contra entrega en Kapta (MOM §38.20)", () => {
-    // cod-core 0.10.81: pasarela `cod`, sin shipping_mode, con `_kapta_pago_whatsapp` = "si" (→ kapta_pago_whatsapp).
-    expect(deriveOrderFlags([], { kapta_pago_whatsapp: "si" }).shipping_mode).toBe("agency");
-    expect(deriveOrderFlags([], { kapta_pago_whatsapp: " Sí " }).shipping_mode).toBe("agency");
-    expect(deriveOrderFlags(["cod"], { kapta_pago_whatsapp: "si", shipping_mode: "cod" }).shipping_mode).toBe("agency");
-    // Sin la marca (o con «no»), lo de siempre.
-    expect(deriveOrderFlags([], { kapta_pago_whatsapp: "no" }).shipping_mode).toBeNull();
-    expect(deriveOrderFlags([], {}).shipping_mode).toBeNull();
-    expect(deriveOrderFlags(["cod"], { kapta_pago_whatsapp: "" }).shipping_mode).toBe("cod");
+  it("«Completar el pago por WhatsApp» no cambia la modalidad: manda la cobertura de Kapta (owner, 12-12-2026, MOM §38.20)", () => {
+    // #KP213138 (Cerro Colorado, Arequipa): la web no ofrece contra entrega ahí, Aliclik sí. Puede salir por Aliclik.
+    expect(deriveOrderFlags(["easysell_cod_form"], { kapta_pago_whatsapp: "si", kapta_channel: "web_formulario" }).shipping_mode).toBeNull();
+    expect(deriveOrderFlags([], { kapta_pago_whatsapp: "si", shipping_mode: "agencia" }).shipping_mode).toBe("agency");
+    expect(deriveOrderFlags(["cod"], { kapta_pago_whatsapp: "si" }).shipping_mode).toBe("cod");
   });
 });
 
