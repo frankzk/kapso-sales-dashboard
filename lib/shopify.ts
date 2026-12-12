@@ -176,8 +176,12 @@ export function deriveOrderFlags(
   const stock_por_validar =
     lower.includes(TAGS.stockPorValidar) ||
     TRUTHY.has((attrs[NOTE_ATTR.stockPorValidar] ?? "").toLowerCase());
-  const shipping_mode =
-    normalizeShippingMode(attrs[NOTE_ATTR.shippingMode]) ?? shippingFromTags(lower);
+  // «Completar el pago por WhatsApp» (MOM §38.20, 11-12-2026): la web solo lo ofrece fuera de su contra entrega, así
+  // que es agencia aunque la cobertura de Kapta diga contra entrega (Huancayo, Sullana, Puno, Abancay…). Sin esto,
+  // Chatby y el Swayp automático lo tratarían como contra entrega.
+  const shipping_mode = TRUTHY.has((attrs[NOTE_ATTR.pagoWhatsapp] ?? "").trim().toLowerCase())
+    ? "agency"
+    : normalizeShippingMode(attrs[NOTE_ATTR.shippingMode]) ?? shippingFromTags(lower);
   const kapso_conversation_id = attrs[NOTE_ATTR.conversationId] || null;
   return { promo_applied, stock_por_validar, shipping_mode, kapso_conversation_id };
 }

@@ -22,6 +22,8 @@ export const NOTE_ATTR = {
   source: "source",
   shippingMode: "shipping_mode",
   stockPorValidar: "stock_por_validar",
+  /** «Completar el pago por WhatsApp» de la web (cod-core 0.10.81, MOM §38.20): pedido de agencia sin pago. */
+  pagoWhatsapp: "kapta_pago_whatsapp",
 } as const;
 
 export const WHATSAPP_BOT_SOURCE = "whatsapp-bot";

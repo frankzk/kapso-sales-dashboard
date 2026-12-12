@@ -85,6 +85,17 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 11-12-2026 · Kapta: el «Pago por WhatsApp» de la web entra como agencia (sin migración, MOM §38.20)
+
+- Contrato de la tienda: `docs/kapta/pago-whatsapp.md` (kenkupe-woo, cod-core 0.10.81). El pedido llega como un
+  contra entrega (`cod`, «Por confirmar») con `kapta_pago_whatsapp = si`.
+- Kapta: `kapta_pago_whatsapp = si` → `orders.shipping_mode = agency` (`deriveOrderFlags`). Así es Agencia en el Master,
+  y Chatby y el Swayp automático no lo tratan como contra entrega en los distritos donde la cobertura de Kapta dice
+  contra entrega y la de la web no (Huancayo, Sullana, Puno, Abancay…).
+- Sin pedidos con la marca todavía: no hay nada que recalcular.
+- Verificar con el primer pedido: `select o.shipping_mode, m.macro_operation from orders o join order_master m on m.order_id = o.id`
+  `where o.raw->'note_attributes' @> '[{"name":"kapta_pago_whatsapp"}]'` da `agency` / `agencia`.
+
 ### 11-12-2026 · Repro Provincia: dos «No contesta» en días distintos cierran la incidencia, y la llamada con Anura los cuenta sola (sin migración, MOM §11 y §8.7)
 
 - Regla (owner, 11-12-2026): en una guía Pendiente cuenta un «No contesta» por día de Lima; el segundo día anula la guía

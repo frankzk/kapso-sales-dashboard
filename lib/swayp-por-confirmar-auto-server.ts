@@ -134,7 +134,7 @@ async function cargarCandidatos(
   const { data: masters, error } = await admin
     .from("order_master")
     .select(
-      "order_id,store_id,macro_stage,macro_substage,coverage,swayp_availability,address,reference,district,province,region,latitude,longitude,confirmation_next_contact_on,customer_phone,order_created_at",
+      "order_id,store_id,macro_stage,macro_substage,coverage,macro_operation,swayp_availability,address,reference,district,province,region,latitude,longitude,confirmation_next_contact_on,customer_phone,order_created_at",
     )
     .in("store_id", storeIds)
     .eq("macro_stage", "por_confirmar")
