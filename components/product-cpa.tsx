@@ -6,11 +6,22 @@
 // números vienen calculados del servidor (lib/producto-cpa.ts); aquí solo se
 // enseñan y se confirma.
 
-import { useState, useTransition } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { formatCurrency } from "@/lib/metrics";
-import { REDUCE_ABOVE, SCALE_BELOW, type CampaignProductRow, type ProductCpa, type ProductCpaRow, type StoreProductCpa } from "@/lib/producto-cpa";
+import {
+  REDUCE_ABOVE,
+  SCALE_BELOW,
+  campaignAssigned,
+  type CampaignProductRow,
+  type ProductBreakdownLine,
+  type ProductChoice,
+  type ProductCpa,
+  type ProductCpaRow,
+  type StoreProductCpa,
+} from "@/lib/producto-cpa";
 import { confirmCampaignProducts, removeCampaignProduct } from "@/app/dashboard/producto-cpa-actions";
+import { searchPromotedProducts } from "@/app/dashboard/actions";
 import { pctText } from "@/components/figures";
 import { cn } from "@/components/ui";
 import { Badge, Banner, FIELD_BOX, OpsButton } from "@/components/ops-ui";
@@ -21,6 +32,8 @@ const TH = "px-3 py-2 text-xs font-semibold text-ink-600";
 const TD = "px-3 py-2 align-top tabular-nums";
 /** Campañas que se ven antes de «Ver todas». */
 const FIRST_CAMPAIGNS = 15;
+/** Anuncios del desglose de un producto que se ven antes de «Ver todos». */
+const FIRST_ADS = 8;
 const RATIO_TONE = { escalar: "text-ok-fg", mantener: "text-ink-900", reducir: "text-warn-fg" } as const;
 
 function money(n: number, currency: string): string {
@@ -60,8 +73,82 @@ function SignalBadge({ row }: { row: ProductCpaRow }) {
   return <span className="text-[13px] text-ink-500">{row.orders ? "—" : "Sin pedidos"}</span>;
 }
 
+/** Una tabla del desglose: campañas o anuncios del producto, con su gasto, sus pedidos atribuidos y su CPA atribuido. */
+function BreakdownTable({ title, lines, cur, ads }: { title: string; lines: ProductBreakdownLine[]; cur: string; ads?: boolean }) {
+  const [all, setAll] = useState(false);
+  const shown = ads && !all ? lines.slice(0, FIRST_ADS) : lines;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h5 className="text-xs font-semibold text-ink-700">{title}</h5>
+      <table className="w-full text-[13px]">
+        <thead>
+          <tr className="border-b border-line text-left text-xs text-ink-500">
+            <th scope="col" className="py-1 pr-3 font-medium">{ads ? "Anuncio" : "Campaña"}</th>
+            <th scope="col" className="py-1 pr-3 text-right font-medium">Gasto</th>
+            <th scope="col" className="py-1 pr-3 text-right font-medium" title="Pedidos que llegaron por esta campaña o anuncio y llevan el producto">
+              Pedidos
+            </th>
+            <th scope="col" className="py-1 text-right font-medium" title="Gasto ÷ esos pedidos">
+              CPA atribuido
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((line) => (
+            <tr key={line.id} className="border-b border-line/60 last:border-0">
+              <td className="py-1.5 pr-3 align-top">
+                <div className="break-words text-ink-900">{line.name ?? (ads ? "Anuncio sin nombre" : "Campaña sin nombre")}</div>
+                {ads && line.campaignName && <div className="break-words text-xs text-ink-500">{line.campaignName}</div>}
+              </td>
+              <td className="py-1.5 pr-3 text-right align-top tabular-nums">{money(line.spend, cur)}</td>
+              <td className={cn("py-1.5 pr-3 text-right align-top tabular-nums", line.attributedOrders ? "font-medium text-ink-900" : "text-ink-500")}>
+                {nf.format(line.attributedOrders)}
+              </td>
+              <td className="py-1.5 text-right align-top tabular-nums">{line.attributedCpa != null ? formatCurrency(line.attributedCpa, cur) : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {ads && lines.length > FIRST_ADS && (
+        <div>
+          <OpsButton size="sm" variant="ghost" onClick={() => setAll((v) => !v)} className="pointer-coarse:h-11">
+            {all ? "Ver menos" : `Ver los ${nf.format(lines.length)} anuncios`}
+          </OpsButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * El desglose de un producto (owner, 13-12-2026): qué campaña y qué anuncio le trajeron los pedidos. Cuenta solo los
+ * pedidos atribuidos (por el lead del anuncio o el `utm` de la web), como el «CPA atribuido».
+ */
+function ProductBreakdown({ row, cur }: { row: ProductCpaRow; cur: string }) {
+  return (
+    <div className="flex flex-col gap-4 rounded-lg bg-wash px-3 py-3">
+      {row.byCampaign.length > 0 && <BreakdownTable title="Por campaña" lines={row.byCampaign} cur={cur} />}
+      {row.byAd.length > 0 && <BreakdownTable title="Por anuncio" lines={row.byAd} cur={cur} ads />}
+      {row.campaignOnlyOrders > 0 && (
+        <p className="text-xs text-ink-500">
+          {nf.format(row.campaignOnlyOrders)} {row.campaignOnlyOrders === 1 ? "pedido llegó" : "pedidos llegaron"} con la campaña pero sin el anuncio
+          (la web solo dijo la campaña): cuentan en su campaña, no en un anuncio.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ProductTable({ store }: { store: StoreProductCpa }) {
   const cur = store.currency;
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const toggle = (key: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const unassigned = Math.max(0, store.spend - store.assignedSpend);
   if (!store.rows.length) {
     return (
@@ -88,8 +175,12 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
           </tr>
         </thead>
         <tbody>
-          {store.rows.map((row) => (
-            <tr key={row.key} className="border-b border-line">
+          {store.rows.map((row) => {
+            const expandable = row.byCampaign.length > 0 || row.byAd.length > 0;
+            const isOpen = open.has(row.key);
+            return (
+            <Fragment key={row.key}>
+            <tr className={cn("border-b border-line", isOpen && "border-b-0")}>
               <td className={cn(TD, "pl-0")}>
                 <div className="font-medium text-ink-900">{row.title}</div>
                 {/* En el teléfono la decisión va aquí: sin desplazar la tabla. */}
@@ -119,6 +210,16 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
                     {row.pendingCampaigns === 1 ? "campaña sin confirmar que parece suya" : "campañas sin confirmar que parecen suyas"}
                   </div>
                 )}
+                {expandable && (
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => toggle(row.key)}
+                    className="mt-1 inline-flex min-h-6 items-center text-xs font-medium text-brand-700 hover:text-brand-800 pointer-coarse:min-h-11"
+                  >
+                    {isOpen ? "Ocultar campañas y anuncios" : "Ver qué campaña y qué anuncio venden"}
+                  </button>
+                )}
               </td>
               <td className={cn(TD, "text-right")}>{money(row.spend, cur)}</td>
               <td className={cn(TD, "text-right")}>{nf.format(row.orders)}</td>
@@ -135,7 +236,16 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
                 {row.attributedOrders > 0 && <div className="text-xs text-ink-500">{nf.format(row.attributedOrders)} ped.</div>}
               </td>
             </tr>
-          ))}
+            {isOpen && (
+              <tr className="border-b border-line">
+                <td colSpan={8} className="pb-3 pl-0 pr-0">
+                  <ProductBreakdown row={row} cur={cur} />
+                </td>
+              </tr>
+            )}
+            </Fragment>
+            );
+          })}
           {unassigned > 0.5 && (
             <tr className="border-b border-line text-ink-600">
               <td className={cn(TD, "pl-0")}>
@@ -148,6 +258,199 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
           )}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** Sin tildes ni mayúsculas, para buscar «shilajit» o «8 en 1» como se escriba. */
+function plain(text: string): string {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+type PickerOption = ProductChoice & { source: "vendido" | "catalogo" };
+
+/**
+ * Buscador del producto de una campaña (owner, 13-12-2026: «escribir como si fuese un buscador»). Mientras se escribe
+ * filtra los productos vendidos en el periodo y, desde 2 letras, busca también en el catálogo de la tienda
+ * (`searchPromotedProducts`, el mismo de «Anuncios de Meta»): así aparece un producto que no se vendió estos días.
+ */
+function ProductPicker({
+  storeId,
+  label,
+  choices,
+  pending,
+  onSave,
+  onCancel,
+}: {
+  storeId: string;
+  label: string;
+  choices: readonly ProductChoice[];
+  pending: boolean;
+  onSave: (productName: string, skus: string[]) => void;
+  onCancel: (() => void) | null;
+}) {
+  const listId = useId();
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<PickerOption | null>(null);
+  const [openList, setOpenList] = useState(true);
+  const [active, setActive] = useState(-1);
+  const [remote, setRemote] = useState<PickerOption[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const version = useRef(0);
+  const q = query.trim();
+
+  const local = useMemo<PickerOption[]>(() => {
+    const words = plain(q).split(/\s+/).filter(Boolean);
+    return choices
+      .filter((c) => {
+        const hay = plain(`${c.productName} ${c.skus.join(" ")}`);
+        return words.every((w) => hay.includes(w));
+      })
+      .map((c) => ({ ...c, source: "vendido" as const }));
+  }, [choices, q]);
+
+  useEffect(() => {
+    const v = ++version.current;
+    setSearchError(null);
+    if (q.length < 2 || (picked && picked.productName === q)) {
+      setRemote([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await searchPromotedProducts([storeId], q);
+        if (v !== version.current) return;
+        setRemote(result.products.map((p) => ({ productName: p.title, skus: p.skus, orders: 0, source: "catalogo" as const })));
+        if (result.error) setSearchError(result.error);
+      } catch {
+        if (v === version.current) setSearchError("No se pudo buscar en el catálogo de la tienda.");
+      } finally {
+        if (v === version.current) setSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q, storeId, picked]);
+
+  // El catálogo sin repetir lo que ya está entre los vendidos.
+  const seen = new Set(local.map((o) => plain(o.productName)));
+  const options: PickerOption[] = [...local, ...remote.filter((o) => !seen.has(plain(o.productName)))];
+  const choose = (o: PickerOption) => {
+    setPicked(o);
+    setQuery(o.productName);
+    setOpenList(false);
+    setActive(-1);
+  };
+  const showList = openList && !picked && (options.length > 0 || searching || q.length >= 2);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="relative w-full max-w-[420px]">
+          <input
+            type="text"
+            role="combobox"
+            aria-label={label}
+            aria-expanded={showList}
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
+            placeholder="Escribe el producto o su SKU…"
+            value={query}
+            disabled={pending}
+            autoFocus
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPicked(null);
+              setOpenList(true);
+              setActive(-1);
+            }}
+            onFocus={() => setOpenList(true)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setOpenList(true);
+                setActive((i) => Math.min(options.length - 1, i + 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActive((i) => Math.max(0, i - 1));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                if (picked) onSave(picked.productName, picked.skus);
+                else if (active >= 0 && options[active]) choose(options[active]!);
+              } else if (e.key === "Escape") {
+                setOpenList(false);
+              }
+            }}
+            className={cn(FIELD_BOX, "h-9 w-full px-3 pointer-coarse:h-11")}
+          />
+          {showList && (
+            <ul
+              id={listId}
+              role="listbox"
+              aria-label="Productos"
+              className="absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-lg bg-white py-1 shadow-lg ring-1 ring-line-strong"
+            >
+              {options.map((o, i) => {
+                const firstCatalog = o.source === "catalogo" && (i === 0 || options[i - 1]!.source !== "catalogo");
+                return (
+                  <Fragment key={`${o.source}-${o.productName}-${i}`}>
+                    {i === 0 && o.source === "vendido" && (
+                      <li role="presentation" className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-500">
+                        Vendidos en el periodo
+                      </li>
+                    )}
+                    {firstCatalog && (
+                      <li role="presentation" className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-ink-500">
+                        Catálogo de la tienda
+                      </li>
+                    )}
+                    <li
+                      id={`${listId}-${i}`}
+                      role="option"
+                      aria-selected={i === active}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => choose(o)}
+                      className={cn(
+                        "cursor-pointer px-3 py-2 text-[13px] leading-5 text-ink-900 pointer-coarse:py-3",
+                        i === active ? "bg-brand-50" : "hover:bg-wash",
+                      )}
+                    >
+                      <span>{o.productName}</span>
+                      <span className="ml-1.5 text-xs text-ink-500">
+                        {o.source === "vendido" ? `${nf.format(o.orders)} ${o.orders === 1 ? "pedido" : "pedidos"}` : o.skus.length ? `SKU ${o.skus.join(", ")}` : ""}
+                      </span>
+                    </li>
+                  </Fragment>
+                );
+              })}
+              {searching && <li role="presentation" className="px-3 py-2 text-[13px] text-ink-500">Buscando en el catálogo…</li>}
+              {!searching && q.length >= 2 && options.length === 0 && (
+                <li role="presentation" className="px-3 py-2 text-[13px] text-ink-500">
+                  Ningún producto con «{q}». Prueba con otra palabra o con el SKU.
+                </li>
+              )}
+              {searchError && <li role="presentation" className="px-3 py-2 text-[13px] text-crit-fg">{searchError}</li>}
+            </ul>
+          )}
+        </div>
+        <OpsButton
+          size="sm"
+          variant="primary"
+          disabled={pending || !picked}
+          onClick={() => picked && onSave(picked.productName, picked.skus)}
+          className="h-9 pointer-coarse:h-11"
+        >
+          Guardar
+        </OpsButton>
+        {onCancel && (
+          <OpsButton size="sm" variant="ghost" disabled={pending} onClick={onCancel} className="h-9 pointer-coarse:h-11">
+            Cancelar
+          </OpsButton>
+        )}
+      </div>
     </div>
   );
 }
@@ -168,7 +471,6 @@ function CampaignProductCell({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [choosing, setChoosing] = useState(false);
-  const [choice, setChoice] = useState("");
   const [error, setError] = useState<string | null>(null);
   const editable = canAssign && !locked;
   const save = (productName: string, skus: string[]) =>
@@ -197,39 +499,14 @@ function CampaignProductCell({
       : "sin pedidos atribuidos";
 
   const picker = (
-    <div className="flex flex-wrap items-center gap-2">
-      <select
-        aria-label={`Producto de la campaña ${row.campaignName ?? row.campaignId}`}
-        value={choice}
-        onChange={(e) => setChoice(e.target.value)}
-        className={cn(FIELD_BOX, "h-8 max-w-[280px] px-2.5 pointer-coarse:h-11")}
-        disabled={pending}
-      >
-        <option value="">Elige el producto…</option>
-        {store.choices.map((c, i) => (
-          <option key={`${c.productName}-${i}`} value={String(i)}>
-            {c.productName} ({nf.format(c.orders)})
-          </option>
-        ))}
-      </select>
-      <OpsButton
-        size="sm"
-        variant="primary"
-        disabled={pending || choice === ""}
-        onClick={() => {
-          const c = store.choices[Number(choice)];
-          if (c) save(c.productName, c.skus);
-        }}
-        className="pointer-coarse:h-11"
-      >
-        Guardar
-      </OpsButton>
-      {row.confirmed || row.leader ? (
-        <OpsButton size="sm" variant="ghost" disabled={pending} onClick={() => setChoosing(false)} className="pointer-coarse:h-11">
-          Cancelar
-        </OpsButton>
-      ) : null}
-    </div>
+    <ProductPicker
+      storeId={storeId}
+      label={`Producto de la campaña ${row.campaignName ?? row.campaignId}`}
+      choices={store.choices}
+      pending={pending}
+      onSave={save}
+      onCancel={row.confirmed || row.leader ? () => setChoosing(false) : null}
+    />
   );
 
   return (
@@ -299,13 +576,27 @@ function CampaignProductCell({
   );
 }
 
+type CampaignTab = "todos" | "asignados" | "por_asignar";
+const CAMPAIGN_TABS: readonly { key: CampaignTab; label: string }[] = [
+  { key: "todos", label: "Todos" },
+  { key: "asignados", label: "Asignados" },
+  { key: "por_asignar", label: "Por asignar" },
+];
+
 function CampaignTable({ store, canAssign, locked }: { store: StoreProductCpa; canAssign: boolean; locked: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [all, setAll] = useState(false);
+  const [tab, setTab] = useState<CampaignTab>("todos");
   const [error, setError] = useState<string | null>(null);
   const suggested = store.campaigns.filter((c) => c.suggested && c.leader);
-  const shown = all ? store.campaigns : store.campaigns.slice(0, FIRST_CAMPAIGNS);
+  const counts: Record<CampaignTab, number> = {
+    todos: store.campaigns.length,
+    asignados: store.campaigns.filter(campaignAssigned).length,
+    por_asignar: store.campaigns.filter((c) => !campaignAssigned(c)).length,
+  };
+  const listed = tab === "todos" ? store.campaigns : store.campaigns.filter((c) => campaignAssigned(c) === (tab === "asignados"));
+  const shown = all ? listed : listed.slice(0, FIRST_CAMPAIGNS);
   const confirmAll = () =>
     startTransition(async () => {
       setError(null);
@@ -333,7 +624,33 @@ function CampaignTable({ store, canAssign, locked }: { store: StoreProductCpa; c
           {error}
         </p>
       )}
+      {/* Owner, 13-12-2026: «3 tabs, todos, asignados y por asignar». */}
+      <div role="tablist" aria-label="Campañas" className="inline-flex w-fit gap-0.5 rounded-lg bg-wash p-0.5 ring-1 ring-inset ring-line">
+        {CAMPAIGN_TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            onClick={() => {
+              setTab(t.key);
+              setAll(false);
+            }}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium pointer-coarse:h-11",
+              tab === t.key ? "bg-white text-ink-900 shadow-sm ring-1 ring-line" : "text-ink-600 hover:text-ink-900",
+            )}
+          >
+            {t.label}
+            <span className={cn("tabular-nums", tab === t.key ? "text-ink-600" : "text-ink-500")}>{nf.format(counts[t.key])}</span>
+          </button>
+        ))}
+      </div>
+      {!listed.length && (
+        <p className="text-sm text-ink-600">{tab === "asignados" ? "Ninguna campaña tiene su producto todavía." : "Todas las campañas tienen su producto."}</p>
+      )}
       {/* En el teléfono cada campaña va en bloque: nombre y gasto arriba, producto debajo a todo el ancho. */}
+      {listed.length > 0 && (
       <table className="block w-full text-sm sm:table">
         <thead className="hidden sm:table-header-group">
           <tr className="border-b border-line text-left">
@@ -357,10 +674,11 @@ function CampaignTable({ store, canAssign, locked }: { store: StoreProductCpa; c
           ))}
         </tbody>
       </table>
-      {store.campaigns.length > FIRST_CAMPAIGNS && (
+      )}
+      {listed.length > FIRST_CAMPAIGNS && (
         <div>
           <OpsButton size="sm" variant="ghost" onClick={() => setAll((v) => !v)} className="pointer-coarse:h-11">
-            {all ? "Ver menos" : `Ver las ${nf.format(store.campaigns.length)} campañas`}
+            {all ? "Ver menos" : `Ver las ${nf.format(listed.length)} campañas`}
           </OpsButton>
         </div>
       )}

@@ -135,6 +135,15 @@ export interface ProductCpaRow {
   campaigns: number;
   /** Anuncios con este producto puesto en el propio anuncio que gastaron. */
   ads: number;
+  /**
+   * El desglose (owner, 13-12-2026: «saber exactamente cuál campaña es la que está funcionando… y qué anuncio es el
+   * que está trayendo las ventas»): cada campaña y cada anuncio que gastó para este producto, con sus pedidos
+   * atribuidos que lo llevan y su CPA atribuido. Ordenados por pedidos y luego por gasto.
+   */
+  byCampaign: ProductBreakdownLine[];
+  byAd: ProductBreakdownLine[];
+  /** Pedidos atribuidos a una campaña sin saber el anuncio (la web con solo `utm_id`): no entran en `byAd`. */
+  campaignOnlyOrders: number;
   /** El producto no se vendió en el periodo: se reconoce solo por el nombre confirmado. */
   unsold: boolean;
   /**
@@ -150,6 +159,21 @@ export interface ProductCpaRow {
    * confirmarlas, así que no se da (`signal` null).
    */
   undecided: boolean;
+}
+
+/** Una campaña o un anuncio del desglose de un producto. */
+export interface ProductBreakdownLine {
+  /** El id de la campaña o del anuncio. */
+  id: string;
+  /** El nombre de la campaña, o el del anuncio. */
+  name: string | null;
+  /** En un anuncio: el nombre de su campaña. */
+  campaignName: string | null;
+  /** El gasto que puso en este producto, en la moneda de la tienda. */
+  spend: number;
+  /** Sus pedidos atribuidos de los días completos que llevan el producto. */
+  attributedOrders: number;
+  attributedCpa: number | null;
 }
 
 export interface ProductChoice {
@@ -192,6 +216,14 @@ export interface ProductCpa {
   stores: StoreProductCpa[];
   /** Falta la 0370: solo cuenta el producto puesto en cada anuncio. */
   confirmationsMissing: boolean;
+}
+
+/**
+ * Una campaña ASIGNADA (pestañas de «Producto de cada campaña», owner, 13-12-2026): con su producto confirmado, o con
+ * cada anuncio trayendo el suyo («Por anuncio»). Las demás están «por asignar».
+ */
+export function campaignAssigned(row: Pick<CampaignProductRow, "confirmed" | "adLevelSpend" | "spend">): boolean {
+  return row.confirmed != null || row.adLevelSpend >= row.spend;
 }
 
 export type ProductCpaResult = { status: "ok"; data: ProductCpa } | { status: "error"; message: string };
@@ -415,7 +447,11 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
         input.currency,
       );
     const add = (m: Map<string, number>, currency: string, spend: number) => m.set(currency, (m.get(currency) ?? 0) + spend);
-    const productSpend = new Map<string, { byCurrency: Map<string, number>; campaigns: Set<string>; ads: Set<string> }>();
+    type SpendByCurrency = Map<string, number>;
+    const productSpend = new Map<
+      string,
+      { byCurrency: SpendByCurrency; campaigns: Set<string>; ads: Set<string>; byCampaign: Map<string, SpendByCurrency>; byAd: Map<string, SpendByCurrency> }
+    >();
     const campaignSpend = new Map<string, { byCurrency: Map<string, number>; adLevel: Map<string, number> }>();
     const totalSpend = new Map<string, number>();
     const assignedSpend = new Map<string, number>();
@@ -436,14 +472,35 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
       if (!assigned) continue;
       add(assignedSpend, currency, spend);
       let p = productSpend.get(assigned.key);
-      if (!p) productSpend.set(assigned.key, (p = { byCurrency: new Map(), campaigns: new Set(), ads: new Set() }));
+      if (!p) productSpend.set(assigned.key, (p = { byCurrency: new Map(), campaigns: new Set(), ads: new Set(), byCampaign: new Map(), byAd: new Map() }));
       add(p.byCurrency, currency, spend);
+      if (campaignId) {
+        const m = p.byCampaign.get(campaignId) ?? new Map<string, number>();
+        add(m, currency, spend);
+        p.byCampaign.set(campaignId, m);
+      }
+      if (adId) {
+        const m = p.byAd.get(adId) ?? new Map<string, number>();
+        add(m, currency, spend);
+        p.byAd.set(adId, m);
+      }
       if (assigned.source === "anuncio" && adId) p.ads.add(adId);
       if (assigned.source === "campaña" && campaignId) p.campaigns.add(campaignId);
     }
 
     // ── Los pedidos atribuidos: a qué producto van ──────────────────────────
     const attributedByKey = new Map<string, Set<string>>();
+    /** Por producto: los pedidos atribuidos de cada campaña y de cada anuncio, y los que solo traen campaña. */
+    const attributedByCampaign = new Map<string, Map<string, Set<string>>>();
+    const attributedByAd = new Map<string, Map<string, Set<string>>>();
+    const campaignOnly = new Map<string, Set<string>>();
+    const addTo = (outer: Map<string, Map<string, Set<string>>>, key: string, id: string, orderId: string) => {
+      const inner = outer.get(key) ?? new Map<string, Set<string>>();
+      const set = inner.get(id) ?? new Set<string>();
+      set.add(orderId);
+      inner.set(id, set);
+      outer.set(key, inner);
+    };
     const byCampaign = new Map<string, OrderRow[]>();
     for (const a of attributed) {
       if (a.campaignId) {
@@ -457,10 +514,35 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
       const set = attributedByKey.get(assigned.key) ?? new Set<string>();
       set.add(a.order.id!);
       attributedByKey.set(assigned.key, set);
+      if (a.campaignId) addTo(attributedByCampaign, assigned.key, a.campaignId, a.order.id!);
+      if (a.adId) addTo(attributedByAd, assigned.key, a.adId, a.order.id!);
+      else {
+        const only = campaignOnly.get(assigned.key) ?? new Set<string>();
+        only.add(a.order.id!);
+        campaignOnly.set(assigned.key, only);
+      }
     }
 
     // ── Filas por producto ──────────────────────────────────────────────────
     const unknown = new Set<string>();
+    const nameOfCampaign = new Map<string, string>();
+    for (const a of Object.values(inputs.ads)) {
+      if (a.campaignId && a.campaignName && !nameOfCampaign.has(a.campaignId)) nameOfCampaign.set(a.campaignId, a.campaignName);
+    }
+    /** Las líneas del desglose: el gasto de cada una y sus pedidos atribuidos, por pedidos y luego por gasto. */
+    const breakdown = (
+      spendBy: Map<string, SpendByCurrency>,
+      ordersBy: Map<string, Set<string>> | undefined,
+      label: (id: string) => { name: string | null; campaignName: string | null },
+    ): ProductBreakdownLine[] =>
+      [...new Set([...spendBy.keys(), ...(ordersBy?.keys() ?? [])])]
+        .map((id) => {
+          const converted = spendBy.has(id) ? toStore(spendBy.get(id)!) : { amount: 0, unknown: [] as string[] };
+          const lineSpend = round2(converted.amount);
+          const lineOrders = ordersBy?.get(id)?.size ?? 0;
+          return { id, ...label(id), spend: lineSpend, attributedOrders: lineOrders, attributedCpa: lineOrders ? round2(lineSpend / lineOrders) : null };
+        })
+        .sort((a, b) => b.attributedOrders - a.attributedOrders || b.spend - a.spend || a.id.localeCompare(b.id));
     const rows: ProductCpaRow[] = [...productSpend.entries()]
       .map(([key, p]) => {
         const converted = toStore(p.byCurrency);
@@ -485,6 +567,12 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
           attributedCpa: attributedOrders ? round2(spend / attributedOrders) : null,
           campaigns: p.campaigns.size,
           ads: p.ads.size,
+          byCampaign: breakdown(p.byCampaign, attributedByCampaign.get(key), (id) => ({ name: nameOfCampaign.get(id) ?? null, campaignName: null })),
+          byAd: breakdown(p.byAd, attributedByAd.get(key), (id) => ({
+            name: inputs.ads[id]?.adName ?? null,
+            campaignName: inputs.ads[id]?.campaignId ? nameOfCampaign.get(inputs.ads[id]!.campaignId!) ?? null : null,
+          })),
+          campaignOnlyOrders: campaignOnly.get(key)?.size ?? 0,
           unsold: !info.group,
           pendingSpend: 0,
           pendingCampaigns: 0,

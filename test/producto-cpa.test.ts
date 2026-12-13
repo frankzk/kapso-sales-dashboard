@@ -13,6 +13,7 @@ import {
   SCALE_BELOW,
   signalOf,
   attributedOrders,
+  campaignAssigned,
   productCpa,
   productCpaResult,
   type AttributedOrder,
@@ -602,5 +603,70 @@ describe("productCpaResult", () => {
   it("sin la migración, calcula con lo que hay y avisa", () => {
     const out = productCpaResult({ ...base, confirmations: { status: "sin_migracion" } });
     expect(out?.status === "ok" && out.data.confirmationsMissing).toBe(true);
+  });
+});
+
+describe("el desglose por campaña y por anuncio (owner, 13-12-2026)", () => {
+  it("dice qué campaña y qué anuncio trajeron los pedidos del producto, con su CPA atribuido", () => {
+    // El aceite en dos campañas: «CBO Aceite» (dos anuncios) y «Prueba creativos» (con el aceite puesto en el anuncio).
+    const ads: Record<string, AdMeta> = {
+      ...ADS,
+      [AD_ACEITE_1]: ad(CAMP_ACEITE, "CBO Aceite", { adName: "aceite video 1" }),
+      [AD_ACEITE_2]: ad(CAMP_ACEITE, "CBO Aceite", { adName: "aceite video 2" }),
+      [AD_SUELTO]: ad(CAMP_SUELTA, "Prueba creativos", { adName: "aceite carrusel", promotedProductName: "Aceite de Comino Negro", promotedSkus: ["ACE-1"] }),
+    };
+    const a1 = repeat(4, () => order("2026-12-02", [ACEITE]));
+    const a2 = repeat(1, () => order("2026-12-03", [ACEITE]));
+    const suelto = repeat(2, () => order("2026-12-03", [ACEITE]));
+    const soloCampana = repeat(1, () => order("2026-12-04", [ACEITE]));
+    const out = run({
+      ads,
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 120 },
+        { adId: AD_ACEITE_2, currency: "PEN", spend: 80 },
+        { adId: AD_SUELTO, currency: "PEN", spend: 50 },
+      ])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: [...a1, ...a2, ...suelto, ...soloCampana],
+      attributed: [
+        ...a1.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_1)),
+        ...a2.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_2)),
+        ...suelto.map((o) => attributed(o, CAMP_SUELTA, AD_SUELTO)),
+        // La web solo dijo la campaña (utm_id): cuenta en la campaña, no en un anuncio.
+        ...soloCampana.map((o) => attributed(o, CAMP_ACEITE, null)),
+      ],
+    });
+    const row = out.stores[0]!.rows[0]!;
+    expect(row).toMatchObject({ spend: 250, attributedOrders: 8, campaignOnlyOrders: 1 });
+    expect(row.byCampaign).toEqual([
+      { id: CAMP_ACEITE, name: "CBO Aceite", campaignName: null, spend: 200, attributedOrders: 6, attributedCpa: 33.33 },
+      { id: CAMP_SUELTA, name: "Prueba creativos", campaignName: null, spend: 50, attributedOrders: 2, attributedCpa: 25 },
+    ]);
+    expect(row.byAd).toEqual([
+      { id: AD_ACEITE_1, name: "aceite video 1", campaignName: "CBO Aceite", spend: 120, attributedOrders: 4, attributedCpa: 30 },
+      { id: AD_SUELTO, name: "aceite carrusel", campaignName: "Prueba creativos", spend: 50, attributedOrders: 2, attributedCpa: 25 },
+      { id: AD_ACEITE_2, name: "aceite video 2", campaignName: "CBO Aceite", spend: 80, attributedOrders: 1, attributedCpa: 80 },
+    ]);
+    // Las sumas cuadran con la fila.
+    expect(row.byCampaign.reduce((n, l) => n + l.spend, 0)).toBe(row.spend);
+    expect(row.byCampaign.reduce((n, l) => n + l.attributedOrders, 0)).toBe(row.attributedOrders);
+  });
+
+  it("un anuncio que gastó sin pedidos también sale, al final y sin CPA", () => {
+    const out = run({
+      cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "PEN", spend: 90 }])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: repeat(3, () => order("2026-12-02", [ACEITE])),
+    });
+    expect(out.stores[0]!.rows[0]!.byAd).toEqual([{ id: AD_ACEITE_1, name: null, campaignName: "CBO Aceite", spend: 90, attributedOrders: 0, attributedCpa: null }]);
+  });
+});
+
+describe("pestañas de «Producto de cada campaña» (owner, 13-12-2026)", () => {
+  it("asignada: con producto confirmado o con todos sus anuncios con producto; si no, por asignar", () => {
+    expect(campaignAssigned({ confirmed: { productName: "X", skus: [], confirmedAt: null }, adLevelSpend: 0, spend: 100 })).toBe(true);
+    expect(campaignAssigned({ confirmed: null, adLevelSpend: 100, spend: 100 })).toBe(true);
+    expect(campaignAssigned({ confirmed: null, adLevelSpend: 40, spend: 100 })).toBe(false);
+    expect(campaignAssigned({ confirmed: null, adLevelSpend: 0, spend: 100 })).toBe(false);
   });
 });
