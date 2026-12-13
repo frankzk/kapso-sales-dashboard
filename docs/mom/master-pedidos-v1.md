@@ -17957,8 +17957,32 @@ siendo la misma. Si no, dice «Confirma sus campañas» en vez de decidir.
 anuncio; no se puede confirmar. Si las ventas del periodo no se pudieron leer
 enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
 
-Pruebas: `test/producto-cpa.test.ts` (y `test/consolidado-origen.test.ts` para
-el lugar de la celda).
+**Buscador, pestañas y desglose (owner, 13-12-2026).**
+
+- **Buscar el producto.** «Dame la posibilidad de escribir como si fuese un
+  buscador»: el producto de una campaña se elige escribiendo (nombre o SKU, sin
+  tildes ni mayúsculas). La lista muestra primero los vendidos en el periodo
+  (con sus pedidos) y, desde 2 letras, el **catálogo de la tienda**
+  (`searchPromotedProducts`, el mismo de «Anuncios de Meta»: WooCommerce o
+  Shopify según la tienda). Así aparece un producto que no se vendió en el
+  periodo: el «8 en 1 Ultra Shilajit» no salía el 12/12 porque su última venta
+  fue el 09/12. Se guarda con su nombre y sus SKU, como antes.
+- **Pestañas.** «Producto de cada campaña» tiene **Todos**, **Asignados** y
+  **Por asignar**, con su cantidad. Asignada = con producto confirmado o con
+  todos sus anuncios con producto («Por anuncio», `campaignAssigned`).
+- **Desglose por campaña y por anuncio.** «Saber exactamente cuál campaña es la
+  que está funcionando… y qué anuncio es el que está trayendo las ventas»: cada
+  producto se abre con «Ver qué campaña y qué anuncio venden» y muestra, por
+  campaña y por anuncio, su gasto en ese producto, sus pedidos atribuidos que lo
+  llevan y su **CPA atribuido** (gasto ÷ esos pedidos), ordenados por pedidos y
+  luego por gasto (`byCampaign`, `byAd`). Las campañas suman el gasto y los
+  pedidos atribuidos de la fila. Un pedido de la web que solo dijo la campaña
+  (`utm_id`, sin anuncio) cuenta en su campaña y se avisa aparte
+  (`campaignOnlyOrders`). Son pedidos atribuidos: la venta que el anuncio empujó
+  por otro lado no se ve, igual que en el «CPA atribuido».
+
+Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts` (y
+`test/consolidado-origen.test.ts` para el lugar de la celda).
 
 ## 18. Implementación incremental
 

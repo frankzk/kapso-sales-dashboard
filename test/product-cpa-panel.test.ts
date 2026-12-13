@@ -1,0 +1,66 @@
+// El panel «CPA por producto» (owner, 13-12-2026): pestañas de campañas, el desglose por campaña y anuncio, y el
+// buscador del producto con el catálogo de la tienda.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("@/app/dashboard/producto-cpa-actions", () => ({ confirmCampaignProducts: vi.fn(), removeCampaignProduct: vi.fn() }));
+vi.mock("@/app/dashboard/actions", () => ({ searchPromotedProducts: vi.fn() }));
+
+import { ProductCpaPanel } from "@/components/product-cpa";
+import type { CampaignProductRow, ProductCpa, ProductCpaRow } from "@/lib/producto-cpa";
+
+const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
+
+const productRow = (over: Partial<ProductCpaRow> = {}): ProductCpaRow => ({
+  key: "s:ACE-1", title: "Aceite de Comino Negro", spend: 250, orders: 10, revenue: 2000, ticket: 200, cpa: 25, ratio: 0.125,
+  signal: "escalar", attributedOrders: 8, attributedCpa: 31.25, campaigns: 2, ads: 1,
+  byCampaign: [{ id: "c1", name: "CBO Aceite", campaignName: null, spend: 200, attributedOrders: 6, attributedCpa: 33.33 }],
+  byAd: [{ id: "a1", name: "aceite video 1", campaignName: "CBO Aceite", spend: 120, attributedOrders: 4, attributedCpa: 30 }],
+  campaignOnlyOrders: 1, unsold: false, pendingSpend: 0, pendingCampaigns: 0, undecided: false, ...over,
+});
+const campaign = (id: string, over: Partial<CampaignProductRow> = {}): CampaignProductRow => ({
+  campaignId: id, campaignName: `Campaña ${id}`, spend: 100, adLevelSpend: 0, confirmed: null, leader: null, attributedOrders: 0, suggested: false, ...over,
+});
+const data = (rows: ProductCpaRow[], campaigns: CampaignProductRow[]): ProductCpa => ({
+  confirmationsMissing: false,
+  stores: [{
+    storeId: "dcab8bf5-23ec-49f5-8e20-f75a8f978297", currency: "PEN", window: { from: "2026-12-12", to: "2026-12-12" }, cut: false,
+    spend: 300, assignedSpend: 250, rows, campaigns, choices: [], unknownCurrencies: [],
+  }],
+});
+const render = (d: ProductCpa) => renderToStaticMarkup(createElement(ProductCpaPanel, { data: d, storeNames: {}, canAssign: true, single: true }));
+
+describe("CPA por producto: el panel", () => {
+  it("las tres pestañas con su cantidad: Todos, Asignados y Por asignar", () => {
+    const html = render(data([productRow()], [
+      campaign("111111111111", { confirmed: { productName: "Aceite", skus: [], confirmedAt: null } }),
+      campaign("222222222222", { adLevelSpend: 100 }),
+      campaign("333333333333"),
+    ]));
+    expect(html).toContain('role="tablist" aria-label="Campañas"');
+    expect(html).toMatch(/aria-selected="true"[^>]*>Todos<span[^>]*>3<\/span>/);
+    expect(html).toMatch(/>Asignados<span[^>]*>2<\/span>/);
+    expect(html).toMatch(/>Por asignar<span[^>]*>1<\/span>/);
+  });
+
+  it("cada producto ofrece ver qué campaña y qué anuncio venden (plegado al abrir)", () => {
+    const html = render(data([productRow()], [campaign("111111111111")]));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Ver qué campaña y qué anuncio venden");
+    // Sin desglose (sin campañas ni anuncios), no hay botón.
+    expect(render(data([productRow({ byCampaign: [], byAd: [] })], []))).not.toContain("Ver qué campaña y qué anuncio venden");
+  });
+
+  it("el buscador reemplaza la lista desplegable y busca también en el catálogo de la tienda", () => {
+    const src = read("components/product-cpa.tsx");
+    expect(src).not.toContain("<select");
+    expect(src).toContain('role="combobox"');
+    expect(src).toContain("searchPromotedProducts([storeId], q)");
+    expect(src).toContain("Catálogo de la tienda");
+    expect(src).toContain('placeholder="Escribe el producto o su SKU…"');
+  });
+});

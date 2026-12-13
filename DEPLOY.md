@@ -85,6 +85,14 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 13-12-2026 · CPA por producto: buscador con el catálogo, pestañas de campañas y desglose por campaña y anuncio (sin migración, MOM §17.8)
+
+- El producto de una campaña se elige escribiendo: primero lo vendido en el periodo y, desde 2 letras, el catálogo de la
+  tienda (`searchPromotedProducts`). Antes era una lista con solo lo vendido en el periodo (el 8 en 1 Shilajit no salía).
+- «Producto de cada campaña» con pestañas Todos / Asignados / Por asignar.
+- Cada producto se abre con su desglose por campaña y por anuncio: gasto, pedidos atribuidos y CPA atribuido.
+- Verificar: Tablero → CPA por producto → «Elegir producto», escribir «shilajit»: aparece en «Catálogo de la tienda».
+
 ### 13-12-2026 · Kapta: el «Pago por WhatsApp» con el pago validado pasa a «Procesando» en WooCommerce (sin migración, MOM §38.20)
 
 - Owner, 13-12-2026: la tienda retiene el Purchase de Meta hasta «Procesando». Cron nuevo `/api/cron/woo-pago-whatsapp`
