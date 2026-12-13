@@ -168,7 +168,8 @@ describe("DEPLOY.md y los crons", () => {
     // La entrada de pedidos va dentro de /api/cron/sync. §38.14 revisa webhooks;
     // §38.18 recupera el cierre de stock tras retorno e inventario humanos.
     // §38.18 añade el cierre de stock tras recepción, separado de la entrada.
-    expect(vercel.crons.filter((c) => /woo/i.test(c.path)).map((c) => c.path).sort()).toEqual(["/api/cron/woo-sale-returns", "/api/cron/woo-webhooks"]);
+    // §38.20 pasa a «Procesando» el «Pago por WhatsApp» con el pago validado.
+    expect(vercel.crons.filter((c) => /woo/i.test(c.path)).map((c) => c.path).sort()).toEqual(["/api/cron/woo-pago-whatsapp", "/api/cron/woo-sale-returns", "/api/cron/woo-webhooks"]);
     expect(read("lib/ingest.ts")).toContain("const woo = await syncWooOrders(admin, storeId);");
   });
 });
