@@ -662,6 +662,7 @@ export const TIMELINE_LABEL: Record<string, string> = {
   customer_name_update_requested: "Corrección de nombre solicitada",
   customer_name_updated: "Nombre del cliente corregido",
   reactivated_woocommerce: "Reactivado en WooCommerce",
+  woo_processing_kapta: "Procesando en WooCommerce (pago validado)",
   courier_assigned: "Courier asignado",
   guide_registered: "Guía registrada",
   guide_created: "Guía creada",

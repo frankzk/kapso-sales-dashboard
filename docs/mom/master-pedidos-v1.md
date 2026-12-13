@@ -30088,10 +30088,24 @@ confirmación automática de Chatby no lo confirma sola: el mensaje de la tienda
 «confirmo» ni que paga al recibir. El Swayp automático (apagado) mira, además de
 la cobertura, la operación del Master.
 
-**Lo que no hace Kapta:** no pasa el pedido de WooCommerce a «Procesando» al
-validar un pago (solo anula, §38.15, y crea las ventas del bot en «Procesando»).
-El Purchase que la tienda retiene hasta ese cambio no sale solo: queda como
-decisión del owner.
+**«Procesando» con el pago validado (owner, 13-12-2026: «pásalo a Procesando
+cuando se valide el pago»).** La tienda retiene el Purchase de Meta mientras el
+pedido siga en «Por confirmar» sin pagar. Kapta, cada 10 minutos
+(`/api/cron/woo-pago-whatsapp`, `lib/woo-pago-whatsapp.ts` y
+`lib/woo-pago-whatsapp-server.ts`), pasa a **«Procesando»** en WooCommerce cada
+pedido con `kapta_pago_whatsapp = si` cuyo primer pago ya está **validado** en
+Kapta (`payment_state` `adelanto_validado`, `diferencia_cargada` o
+`pago_completo`; «adelanto cargado» todavía no), venga de donde venga la
+validación (Validar pagos, link de Flow, Yape, comprobante). Antes **relee** el
+pedido en WooCommerce y solo lo pasa desde «Por confirmar» (`cod-pending`): uno
+anulado allí no se toca, y uno que ya está en «Procesando» o «Completado» solo
+se anota. El hecho de la Actividad es «Procesando en WooCommerce (pago
+validado)» (`woo_processing_kapta`, uno por pedido: `operation_id` fijo), y la
+fila local se actualiza por el camino de la entrada. Una contra entrega en
+«Procesando» sigue `financial_status = pending` en Kapta (§38.4): no se lee como
+cobrada. Hasta 25 pedidos por pasada; lo que no se pudo pasar se reintenta en la
+siguiente. Kapta no pasa a ningún otro estado. El que sale por Aliclik contra
+entrega no tiene pago validado: no se pasa.
 
 ## 40. Panel de automatizaciones (04-11-2026)
 

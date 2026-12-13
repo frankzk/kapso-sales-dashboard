@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 13-12-2026 · Kapta: el «Pago por WhatsApp» con el pago validado pasa a «Procesando» en WooCommerce (sin migración, MOM §38.20)
+
+- Owner, 13-12-2026: la tienda retiene el Purchase de Meta hasta «Procesando». Cron nuevo `/api/cron/woo-pago-whatsapp`
+  (`2,12,22,32,42,52 * * * *`): los pedidos con `kapta_pago_whatsapp = si` y el primer pago validado en Kapta pasan de
+  «Por confirmar» (`cod-pending`) a «Procesando» (relee antes; un anulado no se toca). Hecho `woo_processing_kapta`.
+- Al desplegar: 5 pedidos con el adelanto validado siguen en «Por confirmar» y pasan en la primera pasada (sale su Purchase).
+- Probar sin escribir: `GET /api/cron/woo-pago-whatsapp?dry=1` con el secreto del cron.
+- Verificar: `select count(*) from order_events where kind = 'woo_processing_kapta'` y el pedido en wp-admin en «Procesando».
+
 ### 12-12-2026 · Kapta: el «Pago por WhatsApp» sigue la cobertura de Kapta y puede salir por Aliclik (sin migración, MOM §38.20)
 
 - Owner, 12-12-2026 (#KP213138, Cerro Colorado): donde Aliclik tiene contra entrega, el pedido de «Pago por WhatsApp»

@@ -119,7 +119,9 @@ describe("vercel.json", () => {
     //     25-11-2026): Shopify cerró y cada pasada terminaba en error.
     // 44: pedirle la ubicación al agente de IA (Grok), 10 y 20 minutos después
     //     de cada pasada de los reintentos de Lima (0377, MOM §42.13, 08-12-2026).
-    expect(crons).toHaveLength(44);
+    // 45: el «Pago por WhatsApp» con el pago validado pasa a «Procesando» en WooCommerce, cada 10 minutos
+    //     (MOM §38.20, 13-12-2026).
+    expect(crons).toHaveLength(45);
     for (const c of crons) {
       expect(c.path.startsWith("/api/cron/")).toBe(true);
       expect(c.schedule.trim().split(/\s+/)).toHaveLength(5);
