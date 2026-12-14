@@ -8,7 +8,8 @@ import "server-only";
 //
 // Una vez por día: la clave de idempotencia de Resend es la organización y el día. La línea de log no lleva correos.
 
-import { asService, createAdminSupabase } from "@/lib/db";
+import { createAdminSupabase } from "@/lib/db";
+import { asService } from "@/lib/service-context";
 import { defaultRange } from "@/lib/access";
 import { env } from "@/lib/env";
 import { tzParts } from "@/lib/metrics";

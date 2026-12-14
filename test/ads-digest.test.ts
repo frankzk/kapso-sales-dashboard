@@ -75,6 +75,7 @@ describe("el envío: una vez al día, a los dueños, con las lecturas del tabler
     expect(src).toContain("idempotencyKey: `ads-digest-${orgId}-${day}`");
     expect(src).toContain("export const ADS_DIGEST_DAYS = 4;");
     expect(src).toContain("await asService(() =>");
+    expect(src).toContain('import { asService } from "@/lib/service-context";');
     const crons = JSON.parse(read("vercel.json")).crons as { path: string; schedule: string }[];
     expect(crons.find((c) => c.path === "/api/cron/ads-digest")?.schedule).toBe("37 13 * * *");
     expect(read("app/api/cron/ads-digest/route.ts")).toContain("internalAuthorized(req)");
@@ -91,7 +92,9 @@ describe("el envío: una vez al día, a los dueños, con las lecturas del tabler
 
   it("el contexto de servicio solo existe dentro de asService", async () => {
     vi.resetModules();
-    const { asService, inServiceContext } = await import("@/lib/db");
+    vi.doMock("server-only", () => ({}));
+    const { inServiceContext } = await import("@/lib/db");
+    const { asService } = await import("@/lib/service-context");
     expect(inServiceContext()).toBe(false);
     await asService(async () => {
       await new Promise((r) => setTimeout(r, 1));
@@ -99,5 +102,7 @@ describe("el envío: una vez al día, a los dueños, con las lecturas del tabler
     });
     expect(inServiceContext()).toBe(false);
     expect(read("lib/db.ts")).toContain("if (inServiceContext()) return createAdminSupabase();");
+    // lib/db.ts no importa nada de Node: también lo procesa el empaquetador del navegador.
+    expect(read("lib/db.ts")).not.toMatch(/^import .*node:async_hooks/m);
   });
 });

@@ -18021,7 +18021,7 @@ Kapta: no se guarda en otro lado) un correo por organización:
 - El rango es **«3 días»** del tablero (hoy y los 3 anteriores); la cuenta usa
   solo los días con el gasto completo. Lo calcula con las **mismas lecturas del
   tablero de la tienda** (`loadStoreProductCpa`), dentro de un contexto de
-  servicio (`asService`, `lib/db.ts`) que solo usa este cron, ya autorizado con
+  servicio (`asService`, `lib/service-context.ts`) que solo usa este cron, ya autorizado con
   su secreto.
 - Una vez por día: la clave de idempotencia de Resend es la organización y el
   día. Remitente `Kapta <reportes@kenku.pe>` con la clave de Resend de la

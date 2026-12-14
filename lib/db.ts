@@ -4,27 +4,24 @@
 //   - createAdminSupabase(): service-role, BYPASSES RLS. Use only in trusted
 //     ingestion paths (webhooks, cron) for writes.
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createServerClient } from "@supabase/ssr";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { SESSION_FETCH_TIMEOUT_MS, fetchWithTimeout } from "@/lib/fetch-timeout";
 
 /**
- * Contexto de servicio (14-12-2026): dentro de `asService`, `createServerSupabase()` devuelve el cliente de servicio.
- * Lo usa SOLO un cron ya autorizado con su secreto (el resumen diario del gasto, lib/ads-digest-server.ts) para leer
- * con las MISMAS funciones del tablero, sin sesión de usuario. Fuera de `asService` nada cambia.
+ * Contexto de servicio (14-12-2026): dentro de `asService` (lib/service-context.ts), `createServerSupabase()` devuelve
+ * el cliente de servicio. Lo usa SOLO un cron ya autorizado con su secreto (el resumen diario del gasto,
+ * lib/ads-digest-server.ts) para leer con las MISMAS funciones del tablero, sin sesión de usuario. Fuera de
+ * `asService` nada cambia. El contexto vive en su propio módulo de servidor y se publica con un símbolo global: este
+ * archivo también lo procesa el empaquetador del navegador, que no admite `node:async_hooks`.
  */
-const serviceContext = new AsyncLocalStorage<true>();
-
-/** Corre `fn` con lecturas de servicio. Solo para crons autorizados. */
-export function asService<T>(fn: () => Promise<T>): Promise<T> {
-  return serviceContext.run(true, fn);
-}
+export const SERVICE_CONTEXT_KEY = Symbol.for("kapta.serviceContext");
 
 /** ¿Estamos dentro de `asService`? */
 export function inServiceContext(): boolean {
-  return serviceContext.getStore() === true;
+  const ctx = (globalThis as Record<symbol, { getStore(): unknown } | undefined>)[SERVICE_CONTEXT_KEY];
+  return ctx?.getStore() === true;
 }
 
 /** RLS-scoped client bound to the current request's auth cookies. */
