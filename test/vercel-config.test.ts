@@ -121,7 +121,8 @@ describe("vercel.json", () => {
     //     de cada pasada de los reintentos de Lima (0377, MOM §42.13, 08-12-2026).
     // 45: el «Pago por WhatsApp» con el pago validado pasa a «Procesando» en WooCommerce, cada 10 minutos
     //     (MOM §38.20, 13-12-2026).
-    expect(crons).toHaveLength(45);
+    // 46: el resumen diario del gasto en Meta por correo, a las 8:37 de Lima (MOM §17.8, 14-12-2026).
+    expect(crons).toHaveLength(46);
     for (const c of crons) {
       expect(c.path.startsWith("/api/cron/")).toBe(true);
       expect(c.schedule.trim().split(/\s+/)).toHaveLength(5);

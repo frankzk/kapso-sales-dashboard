@@ -158,6 +158,10 @@
       "schedule": "2,12,22,32,42,52 * * * *"
     },
     {
+      "path": "/api/cron/ads-digest",
+      "schedule": "37 13 * * *"
+    },
+    {
       "path": "/api/cron/prepay-list",
       "schedule": "11 * * * *"
     },

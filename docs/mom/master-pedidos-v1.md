@@ -18005,9 +18005,33 @@ enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
   14-12-2026 marcaba 1 de 25 anuncios comparables de Kenku. Si no se puede leer,
   no se marca ninguno.
 
+**Resumen diario por correo (owner, 14-12-2026: «me lo puedes mandar por
+email»).** Cada mañana a las **8:37 de Lima** (`/api/cron/ads-digest`,
+`lib/ads-digest.ts` y `lib/ads-digest-server.ts`) Kapta manda a los **dueños de
+la organización** (`memberships.role = 'owner'`, el correo de su cuenta de
+Kapta: no se guarda en otro lado) un correo por organización:
+
+- Asunto: «Gasto Meta 11 dic al 13 dic: escalar N · reducir N · S/ N sin
+  producto · N con fatiga».
+- Por tienda: el gasto y cuánto tiene producto; **Escalar** y **Reducir** con su
+  CPA ÷ ticket y la acción de cada producto; **Mantener** en una línea; los
+  **anuncios con fatiga**; **Por asignar** (el gasto sin producto y hasta 5
+  campañas, con «Kapta sugiere su producto» si hay sugerencia); y el enlace al
+  tablero con el rango.
+- El rango es **«3 días»** del tablero (hoy y los 3 anteriores); la cuenta usa
+  solo los días con el gasto completo. Lo calcula con las **mismas lecturas del
+  tablero de la tienda** (`loadStoreProductCpa`), dentro de un contexto de
+  servicio (`asService`, `lib/db.ts`) que solo usa este cron, ya autorizado con
+  su secreto.
+- Una vez por día: la clave de idempotencia de Resend es la organización y el
+  día. Remitente `Kapta <reportes@kenku.pe>` con la clave de Resend de la
+  organización («Correo · Resend», §46). Sin clave o sin dueños, no manda nada.
+  Una tienda que no se pudo calcular lo dice en el correo. `?dry=1` lo arma sin
+  mandarlo.
+
 Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts`,
-`test/ad-decisions.test.ts` (y `test/consolidado-origen.test.ts` para el lugar
-de la celda).
+`test/ad-decisions.test.ts`, `test/ads-digest.test.ts` (y
+`test/consolidado-origen.test.ts` para el lugar de la celda).
 
 ## 18. Implementación incremental
 

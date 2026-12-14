@@ -4,13 +4,32 @@
 //   - createAdminSupabase(): service-role, BYPASSES RLS. Use only in trusted
 //     ingestion paths (webhooks, cron) for writes.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createServerClient } from "@supabase/ssr";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { SESSION_FETCH_TIMEOUT_MS, fetchWithTimeout } from "@/lib/fetch-timeout";
 
+/**
+ * Contexto de servicio (14-12-2026): dentro de `asService`, `createServerSupabase()` devuelve el cliente de servicio.
+ * Lo usa SOLO un cron ya autorizado con su secreto (el resumen diario del gasto, lib/ads-digest-server.ts) para leer
+ * con las MISMAS funciones del tablero, sin sesión de usuario. Fuera de `asService` nada cambia.
+ */
+const serviceContext = new AsyncLocalStorage<true>();
+
+/** Corre `fn` con lecturas de servicio. Solo para crons autorizados. */
+export function asService<T>(fn: () => Promise<T>): Promise<T> {
+  return serviceContext.run(true, fn);
+}
+
+/** ¿Estamos dentro de `asService`? */
+export function inServiceContext(): boolean {
+  return serviceContext.getStore() === true;
+}
+
 /** RLS-scoped client bound to the current request's auth cookies. */
 export async function createServerSupabase(): Promise<SupabaseClient> {
+  if (inServiceContext()) return createAdminSupabase();
   // Imported dynamically so that admin-only consumers (cron, webhooks, tests)
   // can use createAdminSupabase() without pulling in the next/headers runtime.
   const { cookies } = await import("next/headers");
