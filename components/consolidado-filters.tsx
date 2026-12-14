@@ -12,7 +12,7 @@ import { ChoiceChip, choiceChipClass, FIELD_BOX, OpsButton } from "@/components/
 import { ChoicePill } from "@/components/facet-pill";
 import { IconChevronDown } from "@/components/icons";
 
-export type PeriodLink = { label: string; href: string; active: boolean };
+export type PeriodLink = { label: string; href: string; active: boolean; title?: string };
 
 const NavContext = createContext<{ go: (href: string) => void; pending: boolean }>({
   go: () => {},
@@ -74,7 +74,7 @@ export function ConsolidadoFilters({
       <div role="group" aria-label="Periodo" className="flex flex-wrap items-center gap-1.5">
         <span className="flex flex-wrap items-center gap-1.5">
           {periods.map((p) => (
-            <ChoiceChip key={p.label} label={p.label} active={p.active} onClick={() => go(p.href)} />
+            <ChoiceChip key={p.label} label={p.label} active={p.active} onClick={() => go(p.href)} title={p.title} />
           ))}
         </span>
         <span aria-hidden className="mx-1 hidden h-5 w-px bg-line-strong sm:block" />

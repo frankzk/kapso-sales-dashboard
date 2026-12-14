@@ -29,6 +29,7 @@ import {
   getWaNumbers,
   parseRange,
   previousRange,
+  getAdFatigue,
 } from "@/lib/access";
 import { periodCpaResult } from "@/lib/periodo-cpa";
 import { attributedOrders, productCpaResult } from "@/lib/producto-cpa";
@@ -221,6 +222,8 @@ async function ConsolidatedContent({
     stores,
     ads: adNames,
     attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
+    // Los anuncios con fatiga (MOM §17.8, owner 14-12-2026): avisa «rota el creativo» en el desglose.
+    fatigue: await getAdFatigue(stores),
   });
 
   const first = stores[0]!;

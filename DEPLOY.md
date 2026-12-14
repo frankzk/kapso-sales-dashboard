@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 14-12-2026 · Tablero: «3 días», la acción de cada producto y la fatiga de cada anuncio (sin migración, MOM §17.8)
+
+- Chip «3 días»: hoy y los 3 días anteriores.
+- CPA por producto: «Escalar» sugiere subir la campaña con el mejor CPA atribuido; «Reducir», bajar primero el
+  anuncio más caro (o el que gastó sin pedidos). Va bajo el producto y marcado en el desglose.
+- «Fatiga» en los anuncios del desglose: el CTR de los últimos 3 días cayó 30 % o más contra los 7 anteriores y la
+  frecuencia diaria no bajó (lee `meta_ad_insights_daily`, 10 días).
+- Verificar: Tablero → «3 días» → CPA por producto → un producto «Escalar» o «Reducir» dice su acción.
+
 ### 13-12-2026 · CPA por producto: buscador con el catálogo, pestañas de campañas y desglose por campaña y anuncio (sin migración, MOM §17.8)
 
 - El producto de una campaña se elige escribiendo: primero lo vendido en el periodo y, desde 2 letras, el catálogo de la

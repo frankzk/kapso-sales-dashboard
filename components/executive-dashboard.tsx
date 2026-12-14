@@ -676,12 +676,15 @@ export function ExecutiveDashboard({
     const d = tzParts(new Date(Date.parse(now) - offset * 86_400_000).toISOString(), timezone).date;
     return { from: d, to: d };
   };
-  const presets: { label: string; r: DateRange }[] = [
+  // «3 días» (owner, 14-12-2026): hoy y los 3 días anteriores («hoy, últimos 3 días sería 10, 11, 12 y 13»).
+  const lastThree = defaultRange(4, timezone, now);
+  const presets: { label: string; r: DateRange; title?: string }[] = [
     { label: "Hoy", r: localDay(0) },
     { label: "Ayer", r: localDay(1) },
+    { label: "3 días", r: lastThree, title: `Hoy y los 3 días anteriores (${rangeLabel(lastThree)})` },
     ...[7, 30, 90].map((d) => ({ label: `${d} días`, r: defaultRange(d, timezone, now) })),
   ];
-  const periods: PeriodLink[] = presets.map(({ label, r }) => ({ label, href: hrefFor(r), active: sameRange(r) }));
+  const periods: PeriodLink[] = presets.map(({ label, r, title }) => ({ label, href: hrefFor(r), active: sameRange(r), title }));
   const months = recentMonths(timezone, now, "2025-01", 12);
   const monthRange = (m: string, i: number) => (i === 0 ? (monthView(m, timezone, now)?.range ?? fullMonthRange(m)) : fullMonthRange(m));
   const monthChips: PeriodLink[] = months.slice(0, 2).map((m, i) => {
