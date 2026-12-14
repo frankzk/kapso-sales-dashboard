@@ -9,8 +9,24 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { SESSION_FETCH_TIMEOUT_MS, fetchWithTimeout } from "@/lib/fetch-timeout";
 
+/**
+ * Contexto de servicio (14-12-2026): dentro de `asService` (lib/service-context.ts), `createServerSupabase()` devuelve
+ * el cliente de servicio. Lo usa SOLO un cron ya autorizado con su secreto (el resumen diario del gasto,
+ * lib/ads-digest-server.ts) para leer con las MISMAS funciones del tablero, sin sesión de usuario. Fuera de
+ * `asService` nada cambia. El contexto vive en su propio módulo de servidor y se publica con un símbolo global: este
+ * archivo también lo procesa el empaquetador del navegador, que no admite `node:async_hooks`.
+ */
+export const SERVICE_CONTEXT_KEY = Symbol.for("kapta.serviceContext");
+
+/** ¿Estamos dentro de `asService`? */
+export function inServiceContext(): boolean {
+  const ctx = (globalThis as Record<symbol, { getStore(): unknown } | undefined>)[SERVICE_CONTEXT_KEY];
+  return ctx?.getStore() === true;
+}
+
 /** RLS-scoped client bound to the current request's auth cookies. */
 export async function createServerSupabase(): Promise<SupabaseClient> {
+  if (inServiceContext()) return createAdminSupabase();
   // Imported dynamically so that admin-only consumers (cron, webhooks, tests)
   // can use createAdminSupabase() without pulling in the next/headers runtime.
   const { cookies } = await import("next/headers");

@@ -24,10 +24,12 @@ function wait(ms: number) {
 export async function resendRequest<T>(
   key: string,
   path: string,
-  init: { method?: "GET" | "POST"; json?: unknown; form?: FormData } = {},
+  init: { method?: "GET" | "POST"; json?: unknown; form?: FormData; idempotencyKey?: string } = {},
   fetchImpl: ResendFetch = fetch,
 ): Promise<ResendResult<T>> {
   const headers: Record<string, string> = { Authorization: `Bearer ${key}`, "User-Agent": "kapta-dashboard" };
+  // Resend no repite un envío con la misma clave en 24 horas (el reintento de un cron no manda dos correos).
+  if (init.idempotencyKey) headers["Idempotency-Key"] = init.idempotencyKey;
   let body: BodyInit | undefined;
   if (init.form) body = init.form;
   else if (init.json !== undefined) {

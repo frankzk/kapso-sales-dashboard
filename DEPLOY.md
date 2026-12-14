@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 14-12-2026 · Resumen diario del gasto en Meta por correo a los dueños (sin migración, MOM §17.8)
+
+- Cron nuevo `/api/cron/ads-digest` (`37 13 * * *`, 8:37 de Lima): por organización con clave de Resend, el CPA por
+  producto de cada tienda con el rango «3 días» (escalar, reducir, acciones, fatiga, gasto sin producto) a los dueños
+  (`memberships.role = 'owner'`). Remitente `Kapta <reportes@kenku.pe>`. Una vez por día (idempotencia de Resend).
+- `lib/service-context.ts` + `lib/db.ts`: `asService` hace que `createServerSupabase()` use el cliente de servicio SOLO dentro de este cron, para
+  leer con las mismas funciones del tablero.
+- Probar sin mandar: `GET /api/cron/ads-digest?dry=1` con el secreto del cron.
+- Verificar: llega el correo a las 8:37; en los logs, `[ads-digest]` con `sent: true`.
+
 ### 14-12-2026 · Tablero: «3 días», la acción de cada producto y la fatiga de cada anuncio (sin migración, MOM §17.8)
 
 - Chip «3 días»: hoy y los 3 días anteriores.
