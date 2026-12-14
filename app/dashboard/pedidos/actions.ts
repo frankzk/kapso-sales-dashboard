@@ -41,7 +41,7 @@ import {
 } from "@/lib/order-comment-photos";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
-import { kapsoInboxUrl, kapsoThreadMessages, type OrderKapsoConversation } from "@/lib/order-kapso";
+import { kapsoInboxUrl, kapsoThreadMessages, orderKapsoMediaHref, type OrderKapsoConversation } from "@/lib/order-kapso";
 import { getStoreCreds } from "@/lib/ingest";
 import { normalizePhone } from "@/lib/phone";
 import {
@@ -426,7 +426,8 @@ export async function loadOrderKapso(orderId: string): Promise<OrderKapsoConvers
       status: "ok",
       conversationId: found.conversationId,
       inboxUrl: kapsoInboxUrl(found.creds.kapso_project_id, found.conversationId),
-      messages: kapsoThreadMessages(transcript),
+      // Las fotos de la clienta se ven en el hilo (owner 14-12-2026), por la ruta de Kapta.
+      messages: kapsoThreadMessages(transcript, undefined, { mediaHref: (url) => orderKapsoMediaHref(orderId, url) }),
       source: found.source,
     };
   } catch (cause) {

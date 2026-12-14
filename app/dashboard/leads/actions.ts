@@ -1,4 +1,5 @@
 "use server";
+import { kapsoAttachmentText, kapsoBlobUrl } from "@/lib/kapso-attachment";
 import { getLeadStoreDistribution } from "@/lib/lead-store-distribution-access";
 export async function loadLeadStoreDistribution(scope: string[]) {
   return getLeadStoreDistribution(scope);
@@ -1756,15 +1757,21 @@ export interface LeadConversation {
 }
 
 function toLeadConversationMessages(parsed: ConversationMessage[]): LeadConversationMessage[] {
-  return parsed.map((m) => ({
-    id: m.id,
-    direction: m.dir,
-    at: new Date(m.t).toISOString(),
-    text: m.text,
-    mediaKind: m.mediaKind,
-    mediaUrl: m.mediaUrl,
-    status: m.status,
-  }));
+  return parsed.map((m) => {
+    // El texto que Kapso pone a un archivo («Image attached (…) URL: …») no se
+    // muestra bajo la foto: solo el pie que escribió la persona (14-12-2026).
+    const attached = kapsoAttachmentText(m.text);
+    const mediaKind = m.mediaKind ?? attached?.kind ?? null;
+    return {
+      id: m.id,
+      direction: m.dir,
+      at: new Date(m.t).toISOString(),
+      text: attached && mediaKind ? attached.caption : m.text,
+      mediaKind,
+      mediaUrl: m.mediaUrl ?? (mediaKind && kapsoBlobUrl(attached?.url) ? attached!.url : null),
+      status: m.status,
+    };
+  });
 }
 
 /** Webhooks are the primary lifecycle signal. Transcript polling also repairs

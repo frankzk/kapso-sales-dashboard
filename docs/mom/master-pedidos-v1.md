@@ -19301,10 +19301,31 @@ estables:
      de Lima, y «Este pedido» en el mensaje que nombra su número). Kapso no
      dice si escribió el bot o una persona: el lado de la tienda dice
      «Tienda» (con la plantilla, si fue una). Un envío que WhatsApp no
-     entregó sale en rojo. Los adjuntos dicen solo su tipo («Imagen»,
+     entregó sale en rojo. Los adjuntos dicen su tipo («Imagen»,
      «Audio»…); se abren con «Abrir en Kapso» (la bandeja del proyecto de la
      tienda, si la tienda lo tiene). La cifra de la pestaña es cuántos
      mensajes escribió la clienta.
+   - **Las fotos de la conversación se ven en el hilo (14-12-2026, owner con
+     #AUR902984: «puedes mostrar la vista previa de la imagen? sin tener que
+     abrir la url en otra pestaña?»).** Antes el globo mostraba el texto que
+     Kapso pone a un archivo («Image attached (…) [Size… | Type…] URL:
+     https://app.kapso.ai/rails/active_storage/…»). Ahora:
+     - la foto (o el sticker) sale **dentro del globo**, en miniatura; un clic
+       la **amplía ahí mismo** y otro la achica. Si no carga, queda el rótulo
+       «Imagen · no se pudo cargar». Audio, video y documentos siguen como
+       rótulo con enlace;
+     - el texto de Kapso **no se muestra**: solo el pie que escribió la
+       persona, si escribió uno (`kapsoAttachmentText`,
+       `lib/kapso-attachment.ts`). Lo mismo en el chat de Leads, bajo la foto;
+     - la foto la trae Kapta por `/api/pedidos/<pedido>/kapso-media`, con la
+       clave de Kapso de la tienda del pedido (nunca sale al navegador), solo
+       a quien puede leer el pedido (RLS sobre `order_master`) y solo si es un
+       archivo guardado en Kapso (https, `app.kapso.ai`,
+       `/rails/active_storage/`; `kapsoBlobUrl`). La clave solo viaja mientras
+       el pedido sigue en Kapso (el CDN de almacenamiento no la recibe), lo que
+       podría ejecutarse se entrega como descarga, y nada se guarda en Kapta
+       (caché privada de una hora en el navegador). El chat de Leads usa la
+       misma entrega (`lib/kapso-media-relay.ts`). No cambia ningún estado.
    - **Cuándo se lee:** al abrir la ficha de ese pedido, con la clave de Kapso
      de su tienda (en el servidor) y «Actualizar»; nunca en segundo plano. No
      se guarda nada en Kapta. La ve quien ya puede ver el pedido (RLS).

@@ -85,6 +85,12 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 14-12-2026 · Ficha → Kapso: las fotos de la clienta se ven en el hilo (sin migración, MOM §25)
+
+- Nada que configurar: usa la clave de Kapso que ya tiene cada tienda.
+- Después del deploy: abrir la ficha de #AUR902984 → pestaña «Kapso». El voucher de las 22:23 sale como foto dentro del globo (un clic la amplía) y ya no el texto «Image attached … URL: …». En Leads, bajo la foto, tampoco.
+- Si una foto no carga, el globo dice «Imagen · no se pudo cargar»: revisar en los logs de Vercel `/api/pedidos/<pedido>/kapso-media` (502 = Kapso no la entregó).
+
 ### 14-12-2026 · Resumen diario del gasto en Meta por correo a los dueños (sin migración, MOM §17.8)
 
 - Cron nuevo `/api/cron/ads-digest` (`37 13 * * *`, 8:37 de Lima): por organización con clave de Resend, el CPA por
