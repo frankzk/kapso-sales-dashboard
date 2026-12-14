@@ -104,6 +104,16 @@ describe("kapsoThreadMessages con fotos", () => {
     expect(JSON.stringify(plain)).not.toContain("active_storage");
   });
 
+  it("un audio sale por la misma ruta y sin el texto de Kapso", () => {
+    const audio = BLOB.replace("image_431ce8e72d0f.jpeg", "audio_9a1b.ogg");
+    const [m] = kapsoThreadMessages(
+      [msg({ mediaKind: "audio", mediaUrl: audio, text: `Audio attached (audio_9a1b.ogg) [Size: 12.3 KB | Type: audio/ogg; codecs=opus] URL: ${audio}` })],
+      undefined,
+      { mediaHref: href },
+    );
+    expect(m).toMatchObject({ media: "audio", text: "", mediaUrl: href(audio) });
+  });
+
   it("un texto común no cambia", () => {
     const [m] = kapsoThreadMessages([msg({ text: "Cuando puedo recoger" })], undefined, { mediaHref: href });
     expect(m).toMatchObject({ media: null, text: "Cuando puedo recoger", mediaUrl: null });
@@ -173,6 +183,16 @@ describe("el hilo y el MOM", () => {
     );
   });
 
+  it("el audio se escucha en el hilo, solo del mismo origen, y baja al darle play", () => {
+    const panel = read("components/order-chatby-panel.tsx");
+    expect(panel).toContain('message.media === "audio" && message.mediaUrl?.startsWith("/") ? (');
+    expect(panel).toContain("<ChatAudio src={message.mediaUrl} />");
+    expect(panel).toMatch(/<audio\s+controls\s+preload="none"/);
+    expect(panel).toContain("Audio · no se pudo reproducir");
+    expect(read("next.config.ts")).toContain(`"media-src 'self'"`);
+    expect(kapsoMediaContentType("audio/ogg; codecs=opus")).toBe("audio/ogg");
+  });
+
   it("el chat de Leads tampoco muestra el texto de Kapso bajo la foto", () => {
     expect(read("app/dashboard/leads/actions.ts")).toContain("text: attached && mediaKind ? attached.caption : m.text,");
     expect(read("app/api/leads/[leadId]/media/route.ts")).toContain("return relayKapsoMedia(target, creds.kapso_api_key);");
@@ -182,5 +202,6 @@ describe("el hilo y el MOM", () => {
     const mom = read("docs/mom/master-pedidos-v1.md").replace(/\s+/g, " ");
     expect(mom).toContain("Las fotos de la conversación se ven en el hilo (14-12-2026, owner con #AUR902984");
     expect(mom).toContain("`/api/pedidos/<pedido>/kapso-media`");
+    expect(mom).toContain("**los audios se escuchan en el globo**");
   });
 });

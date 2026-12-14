@@ -19312,12 +19312,16 @@ estables:
      https://app.kapso.ai/rails/active_storage/…»). Ahora:
      - la foto (o el sticker) sale **dentro del globo**, en miniatura; un clic
        la **amplía ahí mismo** y otro la achica. Si no carga, queda el rótulo
-       «Imagen · no se pudo cargar». Audio, video y documentos siguen como
-       rótulo con enlace;
+       «Imagen · no se pudo cargar»;
+     - **los audios se escuchan en el globo** (owner, mismo día: «muestra
+       también los audios dentro del chat»): un reproductor que descarga el
+       audio recién al darle play, por la misma ruta. Si no se puede
+       reproducir, «Audio · no se pudo reproducir». Video y documentos siguen
+       como rótulo con enlace;
      - el texto de Kapso **no se muestra**: solo el pie que escribió la
        persona, si escribió uno (`kapsoAttachmentText`,
        `lib/kapso-attachment.ts`). Lo mismo en el chat de Leads, bajo la foto;
-     - la foto la trae Kapta por `/api/pedidos/<pedido>/kapso-media`, con la
+     - la foto y el audio los trae Kapta por `/api/pedidos/<pedido>/kapso-media`, con la
        clave de Kapso de la tienda del pedido (nunca sale al navegador), solo
        a quien puede leer el pedido (RLS sobre `order_master`) y solo si es un
        archivo guardado en Kapso (https, `app.kapso.ai`,
