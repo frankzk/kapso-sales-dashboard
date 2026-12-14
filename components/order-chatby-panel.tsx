@@ -12,7 +12,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/components/ui";
 import { Badge, Banner, FIELD, OpsButton, SECTION_CARD, SectionHead, Skeleton, opsButtonClass } from "@/components/ops-ui";
-import { IconAlert, IconArrowUpRight, IconChat, IconCheck, IconCopy, IconImage, IconMapPin, IconRepeat } from "@/components/icons";
+import { IconAlert, IconArrowUpRight, IconChat, IconCheck, IconCopy, IconImage, IconMapPin, IconMic, IconRepeat } from "@/components/icons";
 import { copyLabel, useCopyToClipboard } from "@/components/copy-button";
 import { createOrderChatbyUpload, loadOrderChatby, sendOrderChatbyReply, sendOrderKapsoReply } from "@/app/dashboard/pedidos/actions";
 import { createBrowserSupabase } from "@/lib/supabase-browser";
@@ -108,6 +108,35 @@ function ChatImage({ src, onLoad }: { src: string; onLoad?: () => void }) {
   );
 }
 
+/**
+ * El audio del mensaje, para escucharlo en el hilo (owner 14-12-2026: «muestra
+ * también los audios dentro del chat»). Como la foto, solo de este origen (la
+ * pestaña «Kapso» lo pide a /api/pedidos/<id>/kapso-media; la CSP solo deja
+ * reproducir lo de Kapta). Se descarga recién al darle play. Si no se puede
+ * reproducir, queda el rótulo «Audio».
+ */
+function ChatAudio({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <p className="mb-0.5 flex items-center gap-1.5 font-medium text-ink-600">
+        <IconMic aria-hidden className="size-4 shrink-0" />
+        Audio · no se pudo reproducir
+      </p>
+    );
+  }
+  return (
+    <audio
+      controls
+      preload="none"
+      src={src}
+      aria-label="Audio del chat"
+      onError={() => setFailed(true)}
+      className="mb-1 block h-10 w-64 max-w-full"
+    />
+  );
+}
+
 function Bubble({
   message,
   current,
@@ -170,6 +199,8 @@ function Bubble({
         {message.media && (
           message.media === "imagen" && message.mediaUrl?.startsWith("/") ? (
             <ChatImage src={message.mediaUrl} onLoad={onMediaLoad} />
+          ) : message.media === "audio" && message.mediaUrl?.startsWith("/") ? (
+            <ChatAudio src={message.mediaUrl} />
           ) : message.mediaUrl ? (
             <a
               href={message.mediaUrl}

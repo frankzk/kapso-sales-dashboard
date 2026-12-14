@@ -85,6 +85,11 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 14-12-2026 · Ficha → Kapso: los audios se escuchan en el hilo (sin migración, MOM §25)
+
+- Nada que configurar: misma ruta que las fotos (`/api/pedidos/<pedido>/kapso-media`).
+- Después del deploy: en un pedido cuya clienta mandó una nota de voz por Kapso, el globo trae un reproductor; el audio se descarga recién al darle play. Si falla: «Audio · no se pudo reproducir».
+
 ### 14-12-2026 · Ficha → Kapso: las fotos de la clienta se ven en el hilo (sin migración, MOM §25)
 
 - Nada que configurar: usa la clave de Kapso que ya tiene cada tienda.
