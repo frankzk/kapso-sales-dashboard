@@ -18,9 +18,9 @@ const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8"
 const productRow = (over: Partial<ProductCpaRow> = {}): ProductCpaRow => ({
   key: "s:ACE-1", title: "Aceite de Comino Negro", spend: 250, orders: 10, revenue: 2000, ticket: 200, cpa: 25, ratio: 0.125,
   signal: "escalar", attributedOrders: 8, attributedCpa: 31.25, campaigns: 2, ads: 1,
-  byCampaign: [{ id: "c1", name: "CBO Aceite", campaignName: null, spend: 200, attributedOrders: 6, attributedCpa: 33.33 }],
-  byAd: [{ id: "a1", name: "aceite video 1", campaignName: "CBO Aceite", spend: 120, attributedOrders: 4, attributedCpa: 30 }],
-  campaignOnlyOrders: 1, unsold: false, pendingSpend: 0, pendingCampaigns: 0, undecided: false, ...over,
+  byCampaign: [{ id: "c1", name: "CBO Aceite", campaignName: null, spend: 200, attributedOrders: 6, attributedCpa: 33.33, fatigue: null }],
+  byAd: [{ id: "a1", name: "aceite video 1", campaignName: "CBO Aceite", spend: 120, attributedOrders: 4, attributedCpa: 30, fatigue: null }],
+  campaignOnlyOrders: 1, action: null, fatiguedAds: 0, unsold: false, pendingSpend: 0, pendingCampaigns: 0, undecided: false, ...over,
 });
 const campaign = (id: string, over: Partial<CampaignProductRow> = {}): CampaignProductRow => ({
   campaignId: id, campaignName: `Campaña ${id}`, spend: 100, adLevelSpend: 0, confirmed: null, leader: null, attributedOrders: 0, suggested: false, ...over,

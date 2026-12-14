@@ -639,13 +639,13 @@ describe("el desglose por campaña y por anuncio (owner, 13-12-2026)", () => {
     const row = out.stores[0]!.rows[0]!;
     expect(row).toMatchObject({ spend: 250, attributedOrders: 8, campaignOnlyOrders: 1 });
     expect(row.byCampaign).toEqual([
-      { id: CAMP_ACEITE, name: "CBO Aceite", campaignName: null, spend: 200, attributedOrders: 6, attributedCpa: 33.33 },
-      { id: CAMP_SUELTA, name: "Prueba creativos", campaignName: null, spend: 50, attributedOrders: 2, attributedCpa: 25 },
+      { id: CAMP_ACEITE, name: "CBO Aceite", campaignName: null, spend: 200, attributedOrders: 6, attributedCpa: 33.33, fatigue: null },
+      { id: CAMP_SUELTA, name: "Prueba creativos", campaignName: null, spend: 50, attributedOrders: 2, attributedCpa: 25, fatigue: null },
     ]);
     expect(row.byAd).toEqual([
-      { id: AD_ACEITE_1, name: "aceite video 1", campaignName: "CBO Aceite", spend: 120, attributedOrders: 4, attributedCpa: 30 },
-      { id: AD_SUELTO, name: "aceite carrusel", campaignName: "Prueba creativos", spend: 50, attributedOrders: 2, attributedCpa: 25 },
-      { id: AD_ACEITE_2, name: "aceite video 2", campaignName: "CBO Aceite", spend: 80, attributedOrders: 1, attributedCpa: 80 },
+      { id: AD_ACEITE_1, name: "aceite video 1", campaignName: "CBO Aceite", spend: 120, attributedOrders: 4, attributedCpa: 30, fatigue: null },
+      { id: AD_SUELTO, name: "aceite carrusel", campaignName: "Prueba creativos", spend: 50, attributedOrders: 2, attributedCpa: 25, fatigue: null },
+      { id: AD_ACEITE_2, name: "aceite video 2", campaignName: "CBO Aceite", spend: 80, attributedOrders: 1, attributedCpa: 80, fatigue: null },
     ]);
     // Las sumas cuadran con la fila.
     expect(row.byCampaign.reduce((n, l) => n + l.spend, 0)).toBe(row.spend);
@@ -658,7 +658,7 @@ describe("el desglose por campaña y por anuncio (owner, 13-12-2026)", () => {
       confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
       orders: repeat(3, () => order("2026-12-02", [ACEITE])),
     });
-    expect(out.stores[0]!.rows[0]!.byAd).toEqual([{ id: AD_ACEITE_1, name: null, campaignName: "CBO Aceite", spend: 90, attributedOrders: 0, attributedCpa: null }]);
+    expect(out.stores[0]!.rows[0]!.byAd).toEqual([{ id: AD_ACEITE_1, name: null, campaignName: "CBO Aceite", spend: 90, attributedOrders: 0, attributedCpa: null, fatigue: null }]);
   });
 });
 

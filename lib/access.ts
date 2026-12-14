@@ -36,6 +36,8 @@ import {
 } from "@/lib/consolidado-origen";
 import type { WaNumber } from "@/lib/wa-numbers";
 import { addDays, localMidnightUtc } from "@/lib/local-day";
+import { readAllPages } from "@/lib/postgrest-pages";
+import { adFatigue, fatigueFrom, type AdFatigue, type AdDailyInsight } from "@/lib/ad-fatigue";
 import {
   cpaWindow,
   lastCompleteSpendDay,
@@ -965,6 +967,37 @@ export async function getMetaSpend(storeId: string, range: DateRange): Promise<n
 /** Historical Meta totals by ad. The database aggregates the daily rows and
  * preserves their RLS. Query failures are explicit: a marketing report must
  * never turn a technical error into a misleading zero-spend result. */
+/**
+ * Los anuncios con fatiga de estas tiendas (MOM §17.8, owner 14-12-2026): los últimos 3 días completos contra los 7
+ * anteriores, en el día local de cada tienda. Best-effort: si no se puede leer, mapa vacío (la fatiga es un aviso).
+ */
+export async function getAdFatigue(stores: readonly { id: string; timezone: string }[], nowIso = new Date().toISOString()): Promise<Map<string, AdFatigue>> {
+  const out = new Map<string, AdFatigue>();
+  if (!stores.length) return out;
+  const sb = await createServerSupabase();
+  for (const store of stores) {
+    const today = tzParts(nowIso, store.timezone || "America/Lima").date;
+    const { rows, error } = await readAllPages<{ ad_id: string | null; date: string; impressions: number | null; reach: number | null; inline_link_clicks: number | null }>(
+      (from, to) =>
+        sb
+          .from("meta_ad_insights_daily")
+          .select("ad_id,date,impressions,reach,inline_link_clicks")
+          .eq("store_id", store.id)
+          .gte("date", fatigueFrom(today))
+          .lt("date", today)
+          .order("date")
+          .order("ad_id")
+          .range(from, to),
+    );
+    if (error) continue;
+    const insights: AdDailyInsight[] = rows
+      .filter((r) => r.ad_id)
+      .map((r) => ({ adId: r.ad_id!, date: String(r.date).slice(0, 10), impressions: Number(r.impressions) || 0, reach: Number(r.reach) || 0, linkClicks: Number(r.inline_link_clicks) || 0 }));
+    for (const [adId, f] of adFatigue(insights, today)) out.set(adId, f);
+  }
+  return out;
+}
+
 export async function getMetaAdPerformance(
   storeId: string,
   range: DateRange,

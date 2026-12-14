@@ -22,6 +22,7 @@ import {
 } from "@/lib/producto-cpa";
 import { confirmCampaignProducts, removeCampaignProduct } from "@/app/dashboard/producto-cpa-actions";
 import { searchPromotedProducts } from "@/app/dashboard/actions";
+import { fatigueText } from "@/lib/ad-fatigue";
 import { pctText } from "@/components/figures";
 import { cn } from "@/components/ui";
 import { Badge, Banner, FIELD_BOX, OpsButton } from "@/components/ops-ui";
@@ -74,7 +75,20 @@ function SignalBadge({ row }: { row: ProductCpaRow }) {
 }
 
 /** Una tabla del desglose: campañas o anuncios del producto, con su gasto, sus pedidos atribuidos y su CPA atribuido. */
-function BreakdownTable({ title, lines, cur, ads }: { title: string; lines: ProductBreakdownLine[]; cur: string; ads?: boolean }) {
+function BreakdownTable({
+  title,
+  lines,
+  cur,
+  ads,
+  target,
+}: {
+  title: string;
+  lines: ProductBreakdownLine[];
+  cur: string;
+  ads?: boolean;
+  /** La línea de la acción sugerida, para marcarla. */
+  target?: { id: string; kind: "subir" | "bajar" } | null;
+}) {
   const [all, setAll] = useState(false);
   const shown = ads && !all ? lines.slice(0, FIRST_ADS) : lines;
   return (
@@ -97,7 +111,17 @@ function BreakdownTable({ title, lines, cur, ads }: { title: string; lines: Prod
           {shown.map((line) => (
             <tr key={line.id} className="border-b border-line/60 last:border-0">
               <td className="py-1.5 pr-3 align-top">
-                <div className="break-words text-ink-900">{line.name ?? (ads ? "Anuncio sin nombre" : "Campaña sin nombre")}</div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="break-words text-ink-900">{line.name ?? (ads ? "Anuncio sin nombre" : "Campaña sin nombre")}</span>
+                  {target?.id === line.id && (
+                    <Badge tone={target.kind === "subir" ? "ok" : "warn"}>{target.kind === "subir" ? "Subir" : "Bajar primero"}</Badge>
+                  )}
+                  {line.fatigue && (
+                    <Badge tone="warn" title={fatigueText(line.fatigue)}>
+                      Fatiga
+                    </Badge>
+                  )}
+                </div>
                 {ads && line.campaignName && <div className="break-words text-xs text-ink-500">{line.campaignName}</div>}
               </td>
               <td className="py-1.5 pr-3 text-right align-top tabular-nums">{money(line.spend, cur)}</td>
@@ -127,8 +151,29 @@ function BreakdownTable({ title, lines, cur, ads }: { title: string; lines: Prod
 function ProductBreakdown({ row, cur }: { row: ProductCpaRow; cur: string }) {
   return (
     <div className="flex flex-col gap-4 rounded-lg bg-wash px-3 py-3">
-      {row.byCampaign.length > 0 && <BreakdownTable title="Por campaña" lines={row.byCampaign} cur={cur} />}
-      {row.byAd.length > 0 && <BreakdownTable title="Por anuncio" lines={row.byAd} cur={cur} ads />}
+      {row.byCampaign.length > 0 && (
+        <BreakdownTable
+          title="Por campaña"
+          lines={row.byCampaign}
+          cur={cur}
+          target={row.action?.level === "campaña" ? { id: row.action.id, kind: row.action.kind } : null}
+        />
+      )}
+      {row.byAd.length > 0 && (
+        <BreakdownTable
+          title="Por anuncio"
+          lines={row.byAd}
+          cur={cur}
+          ads
+          target={row.action?.level === "anuncio" ? { id: row.action.id, kind: row.action.kind } : null}
+        />
+      )}
+      {row.fatiguedAds > 0 && (
+        <p className="text-xs text-warn-fg">
+          «Fatiga»: en los últimos 3 días el CTR cayó 30 % o más y la frecuencia diaria no bajó. Pasa el cursor sobre la etiqueta para ver los
+          números; rota el creativo.
+        </p>
+      )}
       {row.campaignOnlyOrders > 0 && (
         <p className="text-xs text-ink-500">
           {nf.format(row.campaignOnlyOrders)} {row.campaignOnlyOrders === 1 ? "pedido llegó" : "pedidos llegaron"} con la campaña pero sin el anuncio
@@ -201,6 +246,16 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
                     .filter(Boolean)
                     .join(SEP)}
                 </div>
+                {row.action && (
+                  <div className={cn("mt-1 max-w-[52ch] text-xs leading-5", row.action.kind === "subir" ? "text-ok-fg" : "text-warn-fg")}>
+                    {row.action.text}
+                  </div>
+                )}
+                {row.fatiguedAds > 0 && (
+                  <div className="text-xs text-warn-fg">
+                    {nf.format(row.fatiguedAds)} {row.fatiguedAds === 1 ? "anuncio con fatiga: rota el creativo" : "anuncios con fatiga: rota los creativos"}
+                  </div>
+                )}
                 {row.pendingSpend > 0 && (
                   <div
                     className="text-xs text-warn-fg"

@@ -17981,8 +17981,33 @@ enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
   (`campaignOnlyOrders`). Son pedidos atribuidos: la venta que el anuncio empujó
   por otro lado no se ve, igual que en el «CPA atribuido».
 
-Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts` (y
-`test/consolidado-origen.test.ts` para el lugar de la celda).
+**Decidir el gasto (owner, 14-12-2026).**
+
+- **«3 días».** Junto a Hoy, Ayer y 7 días, el tablero tiene **«3 días»**: hoy y
+  los 3 días anteriores (owner: «hoy, últimos 3 días sería 10, 11, 12 y 13 de
+  diciembre»). Sirve para no decidir con un solo día.
+- **La acción de cada producto** (`productAction`). «Escalar» → «Sube el
+  presupuesto de «campaña»: el mejor CPA atribuido (S/ X por pedido, N
+  pedidos). Hasta 20 % por día para no reiniciar el aprendizaje de Meta.»: la
+  campaña con el CPA atribuido más bajo entre las que tienen 2 pedidos o más (si
+  ninguna, la que trae los pedidos). «Reducir» → primero el **anuncio** que más
+  gastó sin pedidos atribuidos («Pausa o baja…»); si todos tienen, el de CPA
+  atribuido más alto («Baja primero…»); sin anuncios, la campaña más cara.
+  «Mantener» o sin decisión: ninguna. La acción va bajo el producto y su línea
+  lleva «Subir» o «Bajar primero» en el desglose.
+- **Fatiga de un anuncio** (`lib/ad-fatigue.ts`). La propuesta era «frecuencia
+  sobre 3 con el CPA que sube o el CTR que baja», pero Meta nos da la frecuencia
+  por día (mediana 1.15 en Kenku) y la de 7 días no se puede sumar. Regla: en los
+  últimos 3 días completos el **CTR de enlace cayó al 70 % o menos** del de los 7
+  días anteriores **y la frecuencia diaria no bajó**, con 3.000 impresiones o más
+  en cada tramo. Hoy no cuenta. El anuncio lleva **«Fatiga»** (con los números
+  al pasar el cursor) y el producto dice cuántos tiene: «rota el creativo». El
+  14-12-2026 marcaba 1 de 25 anuncios comparables de Kenku. Si no se puede leer,
+  no se marca ninguno.
+
+Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts`,
+`test/ad-decisions.test.ts` (y `test/consolidado-origen.test.ts` para el lugar
+de la celda).
 
 ## 18. Implementación incremental
 

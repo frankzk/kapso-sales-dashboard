@@ -36,6 +36,7 @@ import type { AdMeta } from "@/lib/meta-ads";
 import type { OriginSalesResult } from "@/lib/consolidado-origen";
 import { cpaStoreState, type CpaStoreInput, type PeriodCpaInputs } from "@/lib/periodo-cpa";
 import type { LeadRow, OrderRow } from "@/lib/types";
+import type { AdFatigue } from "@/lib/ad-fatigue";
 
 /** CPA ÷ ticket por debajo de esto: escalar (owner, 06-12-2026). */
 export const SCALE_BELOW = 0.16;
@@ -144,6 +145,10 @@ export interface ProductCpaRow {
   byAd: ProductBreakdownLine[];
   /** Pedidos atribuidos a una campaña sin saber el anuncio (la web con solo `utm_id`): no entran en `byAd`. */
   campaignOnlyOrders: number;
+  /** La acción sugerida para su gasto (`ProductAction`), o null. */
+  action: ProductAction | null;
+  /** Cuántos de sus anuncios tienen fatiga. */
+  fatiguedAds: number;
   /** El producto no se vendió en el periodo: se reconoce solo por el nombre confirmado. */
   unsold: boolean;
   /**
@@ -174,7 +179,28 @@ export interface ProductBreakdownLine {
   /** Sus pedidos atribuidos de los días completos que llevan el producto. */
   attributedOrders: number;
   attributedCpa: number | null;
+  /** En un anuncio: su fatiga (lib/ad-fatigue.ts), o null. */
+  fatigue: AdFatigue | null;
 }
+
+/**
+ * Qué hacer con el gasto del producto (owner, 14-12-2026: «convertir el desglose en acciones»):
+ * - «Escalar» → subir el presupuesto de la campaña con el mejor CPA atribuido (con 2 pedidos o más; si ninguna los
+ *   tiene, la de más pedidos).
+ * - «Reducir» → bajar o pausar primero el anuncio más caro: el que más gastó sin pedidos atribuidos o, si todos
+ *   tienen, el de CPA atribuido más alto. Sin anuncios, la campaña más cara.
+ * «Mantener» o sin decisión: ninguna.
+ */
+export interface ProductAction {
+  kind: "subir" | "bajar";
+  level: "campaña" | "anuncio";
+  id: string;
+  name: string | null;
+  text: string;
+}
+
+/** Pedidos atribuidos que necesita una campaña para ser «la mejor» al escalar. */
+export const ACTION_MIN_ORDERS = 2;
 
 export interface ProductChoice {
   productName: string;
@@ -238,6 +264,8 @@ export interface ProductCpaInputs {
   /** Todas las ventas del periodo con sus líneas (`getSalesProductOrders`). */
   orders: readonly OrderRow[];
   attributed: readonly AttributedOrder[];
+  /** Los anuncios con fatiga (lib/ad-fatigue.ts), por id. Sin el dato, ninguno. */
+  fatigue?: ReadonlyMap<string, AdFatigue>;
 }
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -325,6 +353,59 @@ function mostUsed(counts: Map<string, number>): string {
   let bestN = -1;
   for (const [text, n] of counts) if (n > bestN) [best, bestN] = [text, n];
   return best;
+}
+
+function money(currency: string): (n: number) => string {
+  return (n: number) => {
+    try {
+      return new Intl.NumberFormat("es-PE", { style: "currency", currency, maximumFractionDigits: 2 }).format(n);
+    } catch {
+      return `${currency} ${n.toFixed(2)}`;
+    }
+  };
+}
+
+/** La acción sugerida para el gasto de un producto (`ProductAction`). Pure. */
+export function productAction(
+  row: Pick<ProductCpaRow, "signal" | "byCampaign" | "byAd">,
+  fmt: (n: number) => string = money("PEN"),
+): ProductAction | null {
+  const label = (l: ProductBreakdownLine) => `«${l.name ?? l.id}»`;
+  if (row.signal === "escalar") {
+    const withOrders = row.byCampaign.filter((l) => l.attributedOrders > 0 && l.attributedCpa != null);
+    if (!withOrders.length) return null;
+    const solid = withOrders.filter((l) => l.attributedOrders >= ACTION_MIN_ORDERS);
+    const best = solid.length
+      ? [...solid].sort((a, b) => a.attributedCpa! - b.attributedCpa! || b.attributedOrders - a.attributedOrders)[0]!
+      : [...withOrders].sort((a, b) => b.attributedOrders - a.attributedOrders || a.attributedCpa! - b.attributedCpa!)[0]!;
+    return {
+      kind: "subir",
+      level: "campaña",
+      id: best.id,
+      name: best.name,
+      text: `Sube el presupuesto de ${label(best)}: ${solid.length > 1 ? "el mejor CPA atribuido" : "la que trae los pedidos"} (${fmt(best.attributedCpa!)} por pedido, ${best.attributedOrders} ${best.attributedOrders === 1 ? "pedido" : "pedidos"}). Hasta 20 % por día para no reiniciar el aprendizaje de Meta.`,
+    };
+  }
+  if (row.signal === "reducir") {
+    const pool = row.byAd.length ? row.byAd : row.byCampaign;
+    const level: ProductAction["level"] = row.byAd.length ? "anuncio" : "campaña";
+    const spending = pool.filter((l) => l.spend > 0);
+    if (!spending.length) return null;
+    const empty = spending.filter((l) => l.attributedOrders === 0).sort((a, b) => b.spend - a.spend);
+    if (empty.length) {
+      const worst = empty[0]!;
+      return { kind: "bajar", level, id: worst.id, name: worst.name, text: `Pausa o baja ${level === "anuncio" ? "el anuncio" : "la campaña"} ${label(worst)}: gastó ${fmt(worst.spend)} sin pedidos atribuidos.` };
+    }
+    const worst = [...spending].sort((a, b) => b.attributedCpa! - a.attributedCpa! || b.spend - a.spend)[0]!;
+    return {
+      kind: "bajar",
+      level,
+      id: worst.id,
+      name: worst.name,
+      text: `Baja primero ${level === "anuncio" ? "el anuncio" : "la campaña"} ${label(worst)}: el más caro (${fmt(worst.attributedCpa!)} por pedido).`,
+    };
+  }
+  return null;
 }
 
 /** El CPA por producto de cada tienda con el CPA del periodo en «ok». Pure. */
@@ -540,7 +621,7 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
           const converted = spendBy.has(id) ? toStore(spendBy.get(id)!) : { amount: 0, unknown: [] as string[] };
           const lineSpend = round2(converted.amount);
           const lineOrders = ordersBy?.get(id)?.size ?? 0;
-          return { id, ...label(id), spend: lineSpend, attributedOrders: lineOrders, attributedCpa: lineOrders ? round2(lineSpend / lineOrders) : null };
+          return { id, ...label(id), spend: lineSpend, attributedOrders: lineOrders, attributedCpa: lineOrders ? round2(lineSpend / lineOrders) : null, fatigue: null as AdFatigue | null };
         })
         .sort((a, b) => b.attributedOrders - a.attributedOrders || b.spend - a.spend || a.id.localeCompare(b.id));
     const rows: ProductCpaRow[] = [...productSpend.entries()]
@@ -573,6 +654,8 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
             campaignName: inputs.ads[id]?.campaignId ? nameOfCampaign.get(inputs.ads[id]!.campaignId!) ?? null : null,
           })),
           campaignOnlyOrders: campaignOnly.get(key)?.size ?? 0,
+          action: null,
+          fatiguedAds: 0,
           unsold: !info.group,
           pendingSpend: 0,
           pendingCampaigns: 0,
@@ -580,6 +663,10 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
         };
       })
       .sort((a, b) => b.spend - a.spend || a.title.localeCompare(b.title));
+    for (const row of rows) {
+      for (const line of row.byAd) line.fatigue = inputs.fatigue?.get(line.id) ?? null;
+      row.fatiguedAds = row.byAd.filter((l) => l.fatigue).length;
+    }
     const rowByKey = new Map(rows.map((r) => [r.key, r]));
 
     // ── Campañas: lo confirmado y lo que sugieren sus pedidos ───────────────
@@ -646,6 +733,7 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
         row.undecided = true;
       }
     }
+    for (const row of rows) row.action = productAction(row, money(input.currency));
 
     const total = toStore(totalSpend);
     total.unknown.forEach((c) => unknown.add(c));
@@ -689,6 +777,7 @@ export function productCpaResult(args: {
   stores: ProductCpaInputs["stores"];
   ads: Record<string, AdMeta>;
   attributed: readonly AttributedOrder[];
+  fatigue?: ReadonlyMap<string, AdFatigue>;
 }): ProductCpaResult | null {
   if (args.cpa.status === "sin_ventas" || args.origin.status !== "ok") return null;
   if (args.cpa.status === "error") return { status: "error", message: args.cpa.message };
@@ -703,6 +792,7 @@ export function productCpaResult(args: {
       confirmations: args.confirmations.status === "ok" ? args.confirmations.rows : null,
       orders: args.orders,
       attributed: args.attributed,
+      fatigue: args.fatigue,
     }),
   };
 }
