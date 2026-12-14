@@ -58,7 +58,7 @@ export function kapsoAttachmentText(text: string | null | undefined): KapsoAttac
     .replace(/^\s*(?:caption|pie(?: de foto)?)\s*:\s*/i, "")
     .trim();
   return {
-    kind: KIND[word.toLowerCase()] ?? "document",
+    kind: KIND[(word ?? "").toLowerCase()] ?? "document",
     fileName: fileName?.trim() || null,
     url: url ?? null,
     caption,
