@@ -11,6 +11,7 @@
 
 import type { ConversationMessage, MediaKind } from "@/lib/kapso";
 import type { ChatbyMediaKind, ChatbyMessage } from "@/lib/chatby-conversation";
+import { kapsoAttachmentText, kapsoBlobUrl } from "@/lib/kapso-attachment";
 
 /** Cuántos mensajes se muestran, los más recientes. */
 export const KAPSO_THREAD_LIMIT = 100;
@@ -42,28 +43,52 @@ const MEDIA: Record<MediaKind, ChatbyMediaKind> = {
 };
 
 /**
+ * El archivo de un mensaje de Kapso, pedido por Kapta (owner 14-12-2026: ver la
+ * foto sin abrir otra pestaña): la ruta lo trae con la clave de la tienda solo
+ * a quien puede ver el pedido (app/api/pedidos/[orderId]/kapso-media). PURA.
+ */
+export function orderKapsoMediaHref(orderId: string, mediaUrl: string): string {
+  return `/api/pedidos/${encodeURIComponent(orderId)}/kapso-media?u=${encodeURIComponent(mediaUrl)}`;
+}
+
+/**
  * Los mensajes de Kapso con la forma del hilo de Chatby: la clienta («cliente»)
  * o la tienda («otro»: el bot o una persona, Kapso no los distingue), del más
- * antiguo al más nuevo, los últimos `limit`. Sin enlaces a los archivos: se ven
- * en Kapso. Un envío que WhatsApp no entregó sale en rojo. PURA.
+ * antiguo al más nuevo, los últimos `limit`. Un envío que WhatsApp no entregó
+ * sale en rojo. PURA.
+ *
+ * Los archivos (owner 14-12-2026, #AUR902984): el texto que Kapso les pone
+ * («Image attached (…) [Size: … | Type: …] URL: https://app.kapso.ai/…») no se
+ * muestra, solo el pie que escribió la persona. Con `mediaHref`, el archivo
+ * guardado en Kapso sale con la dirección de Kapta que lo entrega (la foto se
+ * ve en el hilo); sin ella, o si no es un archivo de Kapso, sin enlace.
  */
-export function kapsoThreadMessages(messages: readonly ConversationMessage[], limit = KAPSO_THREAD_LIMIT): ChatbyMessage[] {
+export function kapsoThreadMessages(
+  messages: readonly ConversationMessage[],
+  limit = KAPSO_THREAD_LIMIT,
+  opts: { mediaHref?: (mediaUrl: string) => string } = {},
+): ChatbyMessage[] {
   return [...messages]
     .sort((a, b) => a.t - b.t)
     .slice(-limit)
-    .map((m, i) => ({
-      id: m.id ?? `kapso-${m.t}-${i}`,
-      kind: m.dir === "inbound" ? "cliente" : "otro",
-      at: Number.isFinite(m.t) && m.t > 0 ? new Date(m.t).toISOString() : null,
-      text: m.text ?? "",
-      template: m.templateName ?? null,
-      button: false,
-      media: m.mediaKind ? MEDIA[m.mediaKind] : null,
-      mediaUrl: null,
-      error: m.dir === "outbound" && m.status === "failed",
-      agent: null,
-      location: null,
-    }));
+    .map((m, i) => {
+      const attached = kapsoAttachmentText(m.text);
+      const kind = m.mediaKind ?? attached?.kind ?? null;
+      const stored = kind ? [m.mediaUrl, attached?.url].find((u) => kapsoBlobUrl(u)) ?? null : null;
+      return {
+        id: m.id ?? `kapso-${m.t}-${i}`,
+        kind: m.dir === "inbound" ? "cliente" : "otro",
+        at: Number.isFinite(m.t) && m.t > 0 ? new Date(m.t).toISOString() : null,
+        text: attached && kind ? attached.caption : (m.text ?? ""),
+        template: m.templateName ?? null,
+        button: false,
+        media: kind ? MEDIA[kind] : null,
+        mediaUrl: stored && opts.mediaHref ? opts.mediaHref(stored) : null,
+        error: m.dir === "outbound" && m.status === "failed",
+        agent: null,
+        location: null,
+      } satisfies ChatbyMessage;
+    });
 }
 
 /** La conversación en la bandeja de Kapso. PURA. */

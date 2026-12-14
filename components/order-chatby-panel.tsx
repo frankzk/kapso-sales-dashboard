@@ -55,14 +55,69 @@ function speaker(message: ChatbyMessage): string | null {
   return null;
 }
 
+/**
+ * La foto del mensaje dentro del hilo (owner 14-12-2026, #AUR902984: «sin tener
+ * que abrir la url en otra pestaña»). Solo de este origen: la pestaña «Kapso»
+ * la pide a /api/pedidos/<id>/kapso-media, que la trae con la clave de la
+ * tienda; la CSP no deja cargar imágenes de afuera. Un clic la amplía ahí mismo
+ * y otro la achica. Si no carga, queda el rótulo «Imagen».
+ */
+function ChatImage({ src, onLoad }: { src: string; onLoad?: () => void }) {
+  const [state, setState] = useState<"cargando" | "lista" | "error">("cargando");
+  const [big, setBig] = useState(false);
+  if (state === "error") {
+    return (
+      <p className="mb-0.5 flex items-center gap-1.5 font-medium text-ink-600">
+        <IconImage aria-hidden className="size-4 shrink-0" />
+        Imagen · no se pudo cargar
+      </p>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => setBig((v) => !v)}
+      aria-expanded={big}
+      aria-label={big ? "Achicar la imagen" : "Ampliar la imagen"}
+      title={big ? "Clic para achicar" : "Clic para ampliar"}
+      className={cn(
+        "mb-1 block max-w-full overflow-hidden rounded-md ring-1 ring-line transition-shadow hover:ring-brand-500",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500",
+        big ? "cursor-zoom-out" : "cursor-zoom-in",
+        state === "cargando" && "animate-pulse bg-line",
+      )}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt="Imagen del chat"
+        loading="lazy"
+        decoding="async"
+        onLoad={() => {
+          setState("lista");
+          onLoad?.();
+        }}
+        onError={() => setState("error")}
+        className={cn(
+          "block max-w-full object-contain",
+          // Mientras carga, el espacio de una foto (el hilo no salta tanto al llegar).
+          state === "cargando" ? "h-40 w-48 opacity-0" : cn("h-auto w-auto", big ? "max-h-[70vh]" : "max-h-60"),
+        )}
+      />
+    </button>
+  );
+}
+
 function Bubble({
   message,
   current,
   speakerOf = speaker,
+  onMediaLoad,
 }: {
   message: ChatbyMessage;
   current: boolean;
   speakerOf?: (message: ChatbyMessage) => string | null;
+  onMediaLoad?: () => void;
 }) {
   const time = chatbyLimaTime(message.at);
   const stamp = time ? (
@@ -113,7 +168,9 @@ function Bubble({
           </p>
         )}
         {message.media && (
-          message.mediaUrl ? (
+          message.media === "imagen" && message.mediaUrl?.startsWith("/") ? (
+            <ChatImage src={message.mediaUrl} onLoad={onMediaLoad} />
+          ) : message.mediaUrl ? (
             <a
               href={message.mediaUrl}
               target="_blank"
@@ -163,13 +220,28 @@ export function ConversationThread({
   speakerOf?: (message: ChatbyMessage) => string | null;
 }) {
   const endRef = useRef<HTMLDivElement>(null);
+  // ¿Se está leyendo lo último? Mientras sí, una foto que termina de cargar
+  // (y empuja el hilo hacia arriba) no tapa los mensajes de abajo.
+  const atEndRef = useRef(true);
   // Lo último está abajo, como en WhatsApp: el hilo abre ahí.
   useEffect(() => {
+    atEndRef.current = true;
     endRef.current?.scrollIntoView({ block: "nearest" });
   }, [messages]);
+  const keepEnd = useCallback(() => {
+    if (atEndRef.current) endRef.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   let lastDay: string | null = null;
   return (
-    <div className="max-h-[60vh] space-y-2 overflow-y-auto rounded-lg bg-wash p-3 sm:p-4" role="log" aria-label="Mensajes de WhatsApp">
+    <div
+      className="max-h-[60vh] space-y-2 overflow-y-auto rounded-lg bg-wash p-3 sm:p-4"
+      role="log"
+      aria-label="Mensajes de WhatsApp"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atEndRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      }}
+    >
       {messages.map((message) => {
         const day = chatbyLimaDay(message.at);
         const showDay = day !== null && day !== lastDay;
@@ -183,7 +255,12 @@ export function ConversationThread({
                 </span>
               </p>
             )}
-            <Bubble message={message} current={chatbyMentionsOrder(message, orderName)} speakerOf={speakerOf} />
+            <Bubble
+              message={message}
+              current={chatbyMentionsOrder(message, orderName)}
+              speakerOf={speakerOf}
+              onMediaLoad={keepEnd}
+            />
           </Fragment>
         );
       })}
