@@ -85,6 +85,30 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 15-12-2026 · GF Courier: releer una guía no la «mueve» (sin migración, MOM §19.2 y §29.17)
+
+- Una guía de GF Courier que GF no cambió solo recibe `api_report_at` («la miramos»). Ya no se le escribe `last_report_at`, que movía `updated_at`: su pedido dejaba de estar al día y el Master lo recalculaba cada 20 minutos (~1.100 pedidos por vuelta).
+- `last_report_at` se mueve solo cuando GF dice algo distinto de lo guardado. La cola de `/api/cron/gf-reconcile` se ordena por `api_report_at` (nulos primero).
+- Qué se ve distinto: en Repartos del día → Movimientos, la novedad de una guía GF viva sale el día en que GF la reportó, no «hoy» todos los días; en el Master, el «último movimiento» de un pedido con guía GF deja de ser «hace minutos»; en Envíos, las guías GF vivas dejan de estar siempre arriba.
+- Transición: las guías vivas al publicar quedan con `last_report_at` y `updated_at` del momento de la publicación hasta que GF las cambie. Para fechar bien las novedades desde el primer día hay un ajuste de datos de una sola vez (`scripts/sql/gf_last_report_backfill.sql`, con su vista previa): **solo con la aprobación del owner**.
+- Verificar tras el deploy: (1) el informe de la pasada sigue con `sealed` ≈ `refreshed` − `applied` y `errors: []`; (2) todas las guías GF vivas tienen `api_report_at` de hace menos de 25 minutos; (3) casi ninguna tiene `updated_at` de la última hora (solo las que GF cambió); (4) los recálculos del Master por hora bajan (de ~1.600 a unos cientos).
+- Si la pasada deja de rotar (guías vivas con `api_report_at` de hace más de una hora): revisar `errors` del informe; el orden de la cola es `api_report_at` ascendente.
+
+### 15-12-2026 · La pasada de GF Courier lee y sella por tandas (sin migración, MOM §29.17)
+
+- `/api/cron/gf-reconcile` (cada 20 min): la fila de cada guía se lee de a 25 y los relojes de lectura de las que no cambiaron van en una escritura por tanda (`lib/gf-read-ahead.ts`). Antes: una lectura y una escritura de `shipments` por guía, unas 3.000 y 3.000 por hora.
+- El informe trae `sealed`: cuántas guías se sellaron así. Debe parecerse a `refreshed` menos `applied`.
+- Verificar tras el deploy: todas las guías GF vivas siguen con `api_report_at` y `updated_at` de hace menos de 25 minutos; en Supabase, los GET y PATCH a `shipments` de los procesos bajan a unos cientos por hora.
+- Si `sealed` sale en 0 o hay errores «lectura por tandas»: la pasada volvió a leer y escribir guía por guía (más caro, pero correcto).
+
+### 15-12-2026 · Los barridos de Aliclik y de Kapso escriben solo lo que cambia (sin migración, MOM §19.2)
+
+- Por qué: en la factura de Vercel, cada consulta a la base es tiempo de función y un evento. El 14-12 estos dos procesos hacían 675.000 de los 2,4 millones de consultas del día, casi todas para reescribir lo mismo.
+- `/api/cron/aliclik-reconcile` (cada 20 min): el prefiltro trae la fila entera y el sello de lectura (`api_report_at`) va en una escritura por página. El informe trae `sealed`: cuántas guías se sellaron así.
+- `/api/cron/sync` (cada 5 min): el enriquecimiento de leads compara antes de escribir (`lib/lead-enrich-writes.ts`). El reloj de la rotación y el aviso de Yape se siguen escribiendo siempre.
+- Verificar tras el deploy: en los logs, `aliclik-reconcile` con `sealed` parecido a `unchanged` y `complete: true`; las guías de Aliclik siguen con `api_report_at` de hace menos de 25 minutos; en Supabase, los PATCH a `shipments` bajan de ~12.000 por hora a unos cientos.
+- Si `sealed` sale en 0 con `unchanged` alto: el barrido volvió a pedir y escribir guía por guía (más caro, pero correcto); revisar `soloMueveLaLectura`.
+
 ### 15-12-2026 · Publicar videos de Drive como anuncios en pausa en una campaña de Meta (0382, MOM §17.9)
 
 **Migración `0382_meta_publish_jobs.sql`: ya aplicada en producción (15-12-2026), antes del código.** Para otra base,

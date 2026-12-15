@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { gfCourier } from "@/lib/gf-courier";
 import { closeGhostGfGuide, confirmLeadsSalesInGf, createGfGuideFor, loadGfStore, syncGfNoteFor } from "@/lib/gf-courier-guide";
 import { applyGfSnapshot, GF_COURIER } from "@/lib/gf-courier-track";
+import { gfReadAhead } from "@/lib/gf-read-ahead";
 import { mapBounded } from "@/lib/lead-routing-batch";
 
 export const runtime = "nodejs";
@@ -13,7 +14,7 @@ export const maxDuration = 300;
 const NOTES_PER_RUN = 120;
 // Desde el 03-12-2026 (666 guías GF vivas) la pasada leía las guías de a una y se pasaba de sus 5 minutos en cada
 // vuelta: Vercel la cortaba y el paso 4 no llegaba a correr. Desde entonces empieza por las guías que llevan más tiempo
-// sin cambiar y deja de empezar lecturas nuevas pasado `STATES_BUDGET_MS`: lo que no alcance va primero en la siguiente
+// sin leerse y deja de empezar lecturas nuevas pasado `STATES_BUDGET_MS`: lo que no alcance va primero en la siguiente
 // pasada. Los webhooks de GF siguen siendo la vía principal; esto es la red de seguridad.
 // De a UNA otra vez desde el 07-12-2026: con 840 guías vivas, 4 lecturas a la vez durante los 200 s llenaban la base de
 // GF en cada pasada (:00, :20, :40). Cada lectura subía de ~1,2 s a ~6 s y las pantallas de GF (cotejo, escaneo, Reparto,
@@ -28,7 +29,8 @@ const LIVE_GUIDES_PER_RUN = 1000;
 //     reintentando la creación con la MISMA Idempotency-Key (GF devuelve la misma guía). Si GF no la tiene, se marca
 //     fallida para que se pueda volver a crear.
 //  2. ESTADOS: relee las guías GF vivas y aplica el estado actual, por si se perdió un webhook (de a una, las que llevan
-//     más tiempo sin cambiar primero, con tope de tiempo; ver `STATES_BUDGET_MS`).
+//     más tiempo sin leerse primero, con tope de tiempo; ver `STATES_BUDGET_MS`). Una guía que GF no cambió solo recibe
+//     el sello de lectura: su pedido no se recalcula.
 //  3. NOTAS: con la misma lectura, si la nota del pedido ya no es la que tiene GF, se la manda (owner, 20-11-2026: la nota
 //     sale en el rótulo de GF y a veces se escribe después de la guía automática).
 //  4. GUÍAS GF DE MÁS (owner, 24-11-2026, lib/gf-ghost-guide.ts): la guía GF abierta de un pedido que ya salió con otro
@@ -46,7 +48,7 @@ async function run(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const admin = createAdminSupabase();
   const startedAt = Date.now();
-  const report = { orphans: 0, linked: 0, released: 0, refreshed: 0, applied: 0, notes: 0, ghosts: 0, ghostsClosed: 0, leadsToConfirm: 0, leadsConfirmed: 0, live: 0, skipped: 0, errors: [] as string[] };
+  const report = { orphans: 0, linked: 0, released: 0, refreshed: 0, applied: 0, sealed: 0, notes: 0, ghosts: 0, ghostsClosed: 0, leadsToConfirm: 0, leadsConfirmed: 0, live: 0, skipped: 0, errors: [] as string[] };
 
   const old = new Date(Date.now() - 2 * 60_000).toISOString();
   const { data: pending } = await admin.from("gf_order_requests").select("id,store_id,order_id,external_id").eq("status", "pending").lt("created_at", old).limit(50);
@@ -64,9 +66,11 @@ async function run(req: NextRequest) {
     }
   }
 
-  // Las que llevan más tiempo sin cambiar, primero: las que se mueven ya las trae el webhook.
+  // Las que llevan más tiempo sin LEERSE, primero (y antes que todas, las que nunca se leyeron). Se ordena por el reloj
+  // de lectura, `api_report_at`, y no por `updated_at`: desde el 15-12-2026 releer una guía que no cambió ya no mueve
+  // `updated_at` (MOM §19.2), y con ese orden la pasada releería siempre las mismas.
   const { data: live } = await admin.from("shipments").select("store_id,guide_code,order_id").eq("courier", GF_COURIER)
-    .in("delivery_status", ["pendiente", "en_ruta"]).order("updated_at", { ascending: true }).limit(LIVE_GUIDES_PER_RUN);
+    .in("delivery_status", ["pendiente", "en_ruta"]).order("api_report_at", { ascending: true, nullsFirst: true }).limit(LIVE_GUIDES_PER_RUN);
   report.live = live?.length ?? 0;
   const orderIds = [...new Set((live ?? []).map((s) => s.order_id).filter(Boolean))] as string[];
   // La nota en la columna `shopify_note` (= raw->>note, 0098): no se trae el JSON crudo de 300 pedidos.
@@ -82,6 +86,10 @@ async function run(req: NextRequest) {
     tokens.set(storeId, (await loadGfStore(admin, storeId))?.token ?? null);
   }
   let notesStarted = 0;
+  // Las filas se leen de a 25 guías y el sello de las que no cambiaron va junto (15-12-2026, lib/gf-read-ahead.ts):
+  // eran una lectura y una escritura de `shipments` por guía, en cada pasada.
+  const position = new Map((live ?? []).map((s, i) => [s, i] as const));
+  const ahead = gfReadAhead(admin, (live ?? []).map((s) => s.guide_code as string | null), (message) => report.errors.push(message));
   await mapBounded(live ?? [], GF_CONCURRENCY, async (s) => {
     if (Date.now() - startedAt > STATES_BUDGET_MS) { report.skipped++; return; }
     const token = tokens.get(s.store_id);
@@ -89,7 +97,8 @@ async function run(req: NextRequest) {
     report.refreshed++;
     const current = await gfCourier.getOrder({ apiToken: token }, s.guide_code);
     if (!current.ok) { report.errors.push(`${s.guide_code}: ${current.error.code}`); return; }
-    const applied = await applyGfSnapshot(current.data, admin);
+    const known = await ahead.rowFor(position.get(s) ?? -1, current.data.tracking_id);
+    const applied = await applyGfSnapshot(current.data, admin, known ? { known, deferReadSeal: ahead.seal } : {});
     if (applied.outcome === "applied") report.applied++;
     // Tope por pasada: la primera vez hay ~200 guías vivas con nota y la pasada no debe pasar sus 5 minutos.
     // Se reserva el cupo ANTES de esperar, para que las lecturas en paralelo no lo pasen.
@@ -100,6 +109,9 @@ async function run(req: NextRequest) {
       else if (typeof note === "object") report.errors.push(`${s.guide_code} (nota): ${note.error}`);
     }
   });
+  // Lo que quedó juntado de la última tanda, antes de seguir: las guías leídas quedan selladas aunque lo de abajo falle.
+  await ahead.flush();
+  report.sealed = ahead.sealed();
   // 4. Guías GF de más: solo las de pedidos con una guía de otro courier creada después (pocas), con su propia lectura.
   const { data: gfOpen } = await admin.from("shipments").select("store_id,guide_code,order_id,created_at")
     .eq("courier", GF_COURIER).in("delivery_status", ["pendiente", "en_ruta"]).is("returned_at", null).not("guide_code", "is", null).limit(2000);
