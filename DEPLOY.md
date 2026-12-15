@@ -85,6 +85,13 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 15-12-2026 · La pasada de GF Courier lee y sella por tandas (sin migración, MOM §29.17)
+
+- `/api/cron/gf-reconcile` (cada 20 min): la fila de cada guía se lee de a 25 y los relojes de lectura de las que no cambiaron van en una escritura por tanda (`lib/gf-read-ahead.ts`). Antes: una lectura y una escritura de `shipments` por guía, unas 3.000 y 3.000 por hora.
+- El informe trae `sealed`: cuántas guías se sellaron así. Debe parecerse a `refreshed` menos `applied`.
+- Verificar tras el deploy: todas las guías GF vivas siguen con `api_report_at` y `updated_at` de hace menos de 25 minutos; en Supabase, los GET y PATCH a `shipments` de los procesos bajan a unos cientos por hora.
+- Si `sealed` sale en 0 o hay errores «lectura por tandas»: la pasada volvió a leer y escribir guía por guía (más caro, pero correcto).
+
 ### 15-12-2026 · Los barridos de Aliclik y de Kapso escriben solo lo que cambia (sin migración, MOM §19.2)
 
 - Por qué: en la factura de Vercel, cada consulta a la base es tiempo de función y un evento. El 14-12 estos dos procesos hacían 675.000 de los 2,4 millones de consultas del día, casi todas para reescribir lo mismo.

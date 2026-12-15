@@ -13,7 +13,7 @@ import { reconcileAliclikCustodyState, reconcileAliclikPreparationState } from "
 import { categoryOf, reconcileDeliveryStatus, statusAfterFailedAttempt } from "@/lib/shipments";
 import { sealReturn } from "@/lib/returned-source";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
-import { cambiosMateriales, soloSellos } from "@/lib/aliclik-snapshot-diff";
+import { cambiosMateriales, sinDiferencias, soloSellos } from "@/lib/aliclik-snapshot-diff";
 
 export const GF_COURIER = "gf_courier";
 export const GF_CREATED_VIA = "gf_courier_api";
@@ -26,16 +26,35 @@ export interface GfApplyResult {
   error?: string;
 }
 
-const COLUMNS =
+/** Las columnas de `shipments` que lee el aplicador; la pasada las trae de a varias guías (lib/gf-read-ahead.ts). */
+export const GF_TRACK_COLUMNS =
   "id,store_id,order_id,delivery_status,guide_code,preparation_state,custody_state,ready_at,custody_transferred_at," +
   "next_followup_at,returned_at,returned_source,closed_at,status_category,reported_status,delivered_source,dispatched_at,quoted_delivery_cost";
+const COLUMNS = GF_TRACK_COLUMNS;
 
-export async function applyGfSnapshot(order: GfOrder, admin: SupabaseClient = createAdminSupabase()): Promise<GfApplyResult> {
+/**
+ * Lo que la pasada de gf-reconcile le adelanta al aplicador (15-12-2026), igual que el barrido de Aliclik
+ * (`ApplySnapshotOptions`). `known` es la fila que la pasada ya leyó, junto con otras, segundos antes: solo sirve para
+ * concluir que la guía NO cambió. En ese caso los dos relojes de lectura (`last_report_at` y `api_report_at`) los
+ * escribe la pasada de una vez para varias guías (`deferReadSeal`). Cualquier cambio de verdad vuelve a leer la fila
+ * y sigue el camino de siempre: un aviso de GF que llegó entre medias no se pisa con una fila vieja.
+ */
+export interface GfApplyOptions {
+  known?: Record<string, any> | null;
+  /** Quien llama se compromete a dejar `last_report_at` y `api_report_at` en «ahora» para esa guía. */
+  deferReadSeal?: (shipmentId: string) => void;
+}
+
+export async function applyGfSnapshot(order: GfOrder, admin: SupabaseClient = createAdminSupabase(), opts: GfApplyOptions = {}): Promise<GfApplyResult> {
   const tracking = (order.tracking_id ?? "").trim();
   if (!tracking) return { ok: false, outcome: "error", error: "Snapshot sin tracking_id." };
-  const found = await admin.from("shipments").select(COLUMNS).eq("courier", GF_COURIER).eq("external_order_number", tracking).limit(1).maybeSingle();
-  if (found.error) return { ok: false, outcome: "error", error: found.error.message };
-  const shipment = found.data as Record<string, any> | null;
+  const known = opts.known ?? null;
+  let shipment: Record<string, any> | null = known;
+  if (!shipment) {
+    const found = await admin.from("shipments").select(COLUMNS).eq("courier", GF_COURIER).eq("external_order_number", tracking).limit(1).maybeSingle();
+    if (found.error) return { ok: false, outcome: "error", error: found.error.message };
+    shipment = found.data as Record<string, any> | null;
+  }
   if (!shipment) return { ok: false, outcome: "unknown_order" };
 
   const nowIso = new Date().toISOString();
@@ -43,6 +62,14 @@ export async function applyGfSnapshot(order: GfOrder, admin: SupabaseClient = cr
   const reported = gfReportedStatus(order.status?.code ?? "", order.status?.sub_status ?? null);
   // Un estado que no traducimos (LOST, o uno nuevo) NO toca la guía: se registra para revisarlo.
   if (!mapped.deliveryStatus) {
+    if (known) {
+      // Con la fila de la pasada: si la etiqueta ya es la guardada solo se mueven los relojes, que van juntos al final.
+      if (opts.deferReadSeal && sinDiferencias({ reported_status: reported }, known)) {
+        opts.deferReadSeal(known.id);
+        return { ok: true, outcome: "unchanged", shipmentId: known.id, orderId: known.order_id };
+      }
+      return applyGfSnapshot(order, admin);
+    }
     await admin.from("shipments").update({ reported_status: reported, last_report_at: nowIso, api_report_at: nowIso }).eq("id", shipment.id);
     return { ok: true, outcome: "unchanged", shipmentId: shipment.id, orderId: shipment.order_id };
   }
@@ -75,6 +102,17 @@ export async function applyGfSnapshot(order: GfOrder, admin: SupabaseClient = cr
   if (nextCustody && nextCustody !== shipment.custody_state) {
     patch.custody_state = nextCustody;
     if (nextCustody === "courier" && !shipment.custody_transferred_at) patch.custody_transferred_at = nowIso;
+  }
+
+  // CON LA FILA DE LA PASADA, SOLO SE DECIDE NO ESCRIBIR (15-12-2026). Sin cambios: los relojes de lectura los pone
+  // la pasada para varias guías a la vez (eran una lectura y una escritura por guía, ~1.100 guías cada 20 minutos).
+  // Con cualquier cambio: se relee la fila y se sigue abajo, como siempre.
+  if (known) {
+    if (opts.deferReadSeal && !cambiosMateriales(patch, known).length) {
+      opts.deferReadSeal(known.id);
+      return { ok: true, outcome: "unchanged", shipmentId: known.id, orderId: known.order_id };
+    }
+    return applyGfSnapshot(order, admin);
   }
 
   if (!cambiosMateriales(patch, shipment).length) {
