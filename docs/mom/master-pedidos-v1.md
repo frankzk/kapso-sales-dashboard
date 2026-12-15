@@ -17977,7 +17977,7 @@ enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
   todos sus anuncios con producto («Por anuncio», `campaignAssigned`).
 - **Desglose por campaña y por anuncio.** «Saber exactamente cuál campaña es la
   que está funcionando… y qué anuncio es el que está trayendo las ventas»: cada
-  producto se abre con «Ver qué campaña y qué anuncio venden» y muestra, por
+  producto se abre con «Ver de dónde salen sus pedidos» y muestra, por
   campaña y por anuncio, su gasto en ese producto, sus pedidos atribuidos que lo
   llevan y su **CPA atribuido** (gasto ÷ esos pedidos), ordenados por pedidos y
   luego por gasto (`byCampaign`, `byAd`). Las campañas suman el gasto y los
@@ -18033,6 +18033,40 @@ Kapta: no se guarda en otro lado) un correo por organización:
   organización («Correo · Resend», §46). Sin clave o sin dueños, no manda nada.
   Una tienda que no se pudo calcular lo dice en el correo. `?dry=1` lo arma sin
   mandarlo.
+
+**De dónde salen los demás pedidos (owner, 15-12-2026).** «Astaxantina tiene 23
+pedidos, pero por campaña solo pone 7: faltan 16 por mapear. ¿Dónde están esos?
+Igual pasa con todos los productos. La venta pudo haber llegado por llamada, por
+el lado de los leads: tiene que decir Leads · WhatsApp u orgánico… lo que
+estamos diferenciando es si el origen de la venta es por WhatsApp o por página
+web.» En el desglose, debajo de «Por campaña», el bloque **«De dónde salieron
+los otros N pedidos»** (`otherOrders`) toma cada pedido del producto en los días
+con gasto que **no** trajeron sus campañas (pedidos − pedidos atribuidos) y lo
+pone en UNA línea:
+
+- **Por dónde compró la clienta** (el grupo), por el canal de cierre del pedido
+  (§17.3, la vista `pedidos_canal`, `getOrderChannels`): asesora, bot de Kapso o
+  bot de carritos → **Leads · WhatsApp**; formulario contra entrega de la web →
+  **Página web**; recompra automática y «otros» → **Otros**. Si el canal no se
+  pudo leer, todo va a «Sin dato del canal» y se dice; nunca se adivina.
+- **Qué la trajo** (la línea), gana el primero: (1) una **campaña de Meta** que
+  Kapta conoce pero es de **otro producto** («es de «Thyroid Support»») o **sin
+  producto asignado**; (2) la marca del enlace de la web (`utm_*`) con la regla
+  «Llegó por» (§3, `orderArrival`): **«Anuncio de TikTok · campaña»**, «Anuncio
+  de Meta · campaña» (una campaña sin gasto en Kapta en el periodo), Google, un
+  correo u otra marca; (3) nada: quién lo cerró («Lo cerró una asesora (llamada
+  o chat)», «Lo cerró el bot de Kapso», «Lo cerró un bot de carritos»,
+  «Recompra automática») o, en la web, **«Orgánico: sin marca de anuncio»**.
+- Arriba, una frase: «23 pedidos llevan este producto: 7 por sus campañas y 16
+  por otro lado. De los 23, 7 por Leads · WhatsApp y 16 por la página web»
+  (`ordersByVia`, todos sus pedidos). Cada grupo dice su parte del total.
+- Si hay pedidos de **TikTok**, se avisa: Kapta no lee el gasto de TikTok, así
+  que el CPA de la fila (solo gasto de Meta) se queda corto. Medido el
+  15-12-2026: Kenku Perú tuvo 625 pedidos con marca de TikTok en 30 días; de los
+  16 de Astaxantina del 12 al 14 de diciembre, 9 eran de la campaña de TikTok
+  «Astaxantina | 26.09», 1 de «CBO Thyroid Support | 0712», 1 de un anuncio de
+  otro producto y 5 de Leads · WhatsApp (3 carritos de la web que cerró una
+  asesora y 2 que cerró el bot de Kapso).
 
 Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts`,
 `test/ad-decisions.test.ts`, `test/ads-digest.test.ts` (y

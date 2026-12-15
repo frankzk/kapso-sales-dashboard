@@ -12,6 +12,7 @@ import {
   getCampaignProducts,
   getMetaAdPerformance,
   getOrdersByIds,
+  getOrderChannels,
   getOriginSales,
   getPeriodCpaInputs,
   getSalesProductOrders,
@@ -28,7 +29,7 @@ export async function loadStoreProductCpa(
   const originPromise = getOriginSales([store.id], range);
   const performancePromise = getMetaAdPerformance(store.id, range);
   const cpaInputsPromise = getPeriodCpaInputs([store], range, performancePromise, originPromise);
-  const [origin, productOrders, cpaInputs, campaignLeads, webAdOrders, campaignProducts, performance, fatigue] = await Promise.all([
+  const [origin, productOrders, cpaInputs, campaignLeads, webAdOrders, campaignProducts, performance, fatigue, orderChannels] = await Promise.all([
     originPromise,
     getSalesProductOrders([store.id], range),
     cpaInputsPromise,
@@ -37,6 +38,7 @@ export async function loadStoreProductCpa(
     getCampaignProducts([store.id]),
     performancePromise,
     getAdFatigue([store], nowIso),
+    getOrderChannels([store.id], range),
   ]);
   const [campaignOrders, adNames] = await Promise.all([
     getOrdersByIds([store.id], campaignLeads.map((lead) => lead.order_id)),
@@ -51,5 +53,7 @@ export async function loadStoreProductCpa(
     ads: adNames,
     attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
     fatigue,
+    webOrders: webAdOrders,
+    channels: orderChannels,
   });
 }

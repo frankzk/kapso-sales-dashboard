@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { WebAdOrder } from "@/lib/cod-cart-attribution";
+import type { ClosingChannelKey } from "@/lib/closing-channel";
 import type { OriginSalesResult } from "@/lib/consolidado-origen";
 import type { AdMeta } from "@/lib/meta-ads";
 import type { CpaStoreInput } from "@/lib/periodo-cpa";
@@ -668,5 +669,98 @@ describe("pestañas de «Producto de cada campaña» (owner, 13-12-2026)", () =>
     expect(campaignAssigned({ confirmed: null, adLevelSpend: 100, spend: 100 })).toBe(true);
     expect(campaignAssigned({ confirmed: null, adLevelSpend: 40, spend: 100 })).toBe(false);
     expect(campaignAssigned({ confirmed: null, adLevelSpend: 0, spend: 100 })).toBe(false);
+  });
+});
+
+describe("de dónde salen los demás pedidos (owner, 15-12-2026)", () => {
+  // «Astaxantina tiene 23 pedidos, pero por campaña solo pone 7: faltan 16 por mapear. ¿Dónde están esos? … tiene que
+  // decir Leads · WhatsApp u orgánico».
+  const noUtm = { utmId: null, utmSource: null, utmMedium: null, utmCampaign: null, utmContent: null, utmTerm: null };
+  const web = (o: OrderRow, over: Partial<WebAdOrder["utm"]>): WebAdOrder => ({ order: o, utm: { ...noUtm, ...over } });
+  const setup = () => {
+    const own = repeat(3, () => order("2026-12-02", [ACEITE]));
+    const tiktok = repeat(4, () => order("2026-12-02", [ACEITE]));
+    const otherProduct = order("2026-12-03", [ACEITE, RALPHA]); // llegó por la campaña de R-alfa y llevó también aceite
+    const noProduct = order("2026-12-03", [ACEITE]); // una campaña de Meta sin producto, cerrada por una asesora
+    const advisor = repeat(2, () => order("2026-12-04", [ACEITE]));
+    const bot = order("2026-12-04", [ACEITE]);
+    const organic = order("2026-12-04", [ACEITE]);
+    const oldMeta = order("2026-12-05", [ACEITE]); // una campaña de Meta que no gastó en el periodo
+    const reorder = order("2026-12-05", [ACEITE]);
+    const outside = order("2026-12-06", [ACEITE]); // fuera de los días con gasto
+    const cancelled = order("2026-12-02", [ACEITE], { cancelled_at: "2026-12-03T10:00:00.000Z" });
+    const channels = new Map<string, ClosingChannelKey>([
+      ...[...own, ...tiktok, otherProduct, organic, oldMeta].map((o) => [o.id!, "web"] as [string, ClosingChannelKey]),
+      ...[noProduct, ...advisor].map((o) => [o.id!, "asesora"] as [string, ClosingChannelKey]),
+      [bot.id!, "bot_kapso"],
+      [reorder.id!, "recompra_auto"],
+      [outside.id!, "web"],
+      [cancelled.id!, "web"],
+    ]);
+    const inputs: Partial<ProductCpaInputs> = {
+      cpa: [cpaInput([
+        { adId: AD_ACEITE_1, currency: "PEN", spend: 150 },
+        { adId: AD_RALPHA, currency: "PEN", spend: 90 },
+        { adId: AD_SUELTO, currency: "PEN", spend: 30 },
+      ])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro"), confirmed(CAMP_RALPHA, "R-alfa Lipoico")],
+      orders: [...own, ...tiktok, otherProduct, noProduct, ...advisor, bot, organic, oldMeta, reorder, outside, cancelled],
+      attributed: [
+        ...own.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_1)),
+        attributed(otherProduct, CAMP_RALPHA, AD_RALPHA),
+        attributed(noProduct, CAMP_SUELTA, AD_SUELTO),
+      ],
+      webOrders: [
+        ...tiktok.map((o) => web(o, { utmSource: "tiktok", utmMedium: "paid", utmCampaign: "Aceite+%7C+26.09", utmId: "1877415529178881" })),
+        web(oldMeta, { utmSource: "facebook", utmMedium: "paid", utmCampaign: "CBO Aceite vieja", utmId: "120299999999999999" }),
+      ],
+      channels,
+    };
+    return inputs;
+  };
+  const aceite = (out: ReturnType<typeof run>) => out.stores[0]!.rows.find((r) => r.title === "Aceite de Comino Negro")!;
+
+  it("cada pedido que no trajeron sus campañas sale una vez: por WhatsApp, por la web u otros, y qué lo trajo", () => {
+    const out = run(setup());
+    const row = aceite(out);
+    expect(row).toMatchObject({ orders: 15, attributedOrders: 3 });
+    expect(row.otherOrders.map((l) => [l.via, l.kind, l.label, l.hint, l.orders])).toEqual([
+      ["whatsapp", "meta", "Campaña de Meta · Prueba creativos", "sin producto asignado", 1],
+      ["whatsapp", "sin_anuncio", "Lo cerró una asesora (llamada o chat)", null, 2],
+      ["whatsapp", "sin_anuncio", "Lo cerró el bot de Kapso", null, 1],
+      ["web", "tiktok", "Anuncio de TikTok · Aceite | 26.09", null, 4],
+      ["web", "meta", "Anuncio de Meta · CBO Aceite vieja", "campaña sin gasto en Kapta en el periodo", 1],
+      ["web", "meta", "Campaña de Meta · CBO R-alpha", "es de «R-alfa Lipoico»", 1],
+      ["web", "sin_anuncio", "Orgánico: sin marca de anuncio", null, 1],
+      ["otros", "sin_anuncio", "Recompra automática", null, 1],
+    ]);
+    // Suman lo que faltaba: pedidos − pedidos de sus campañas.
+    expect(row.otherOrders.reduce((n, l) => n + l.orders, 0)).toBe(row.orders - row.attributedOrders);
+    expect(out.stores[0]!.channelsMissing).toBe(false);
+    // Y todos sus pedidos, también los de sus campañas, por dónde compró la clienta.
+    expect(row.ordersByVia).toEqual({ whatsapp: 4, web: 10, otros: 1, sin_dato: 0 });
+  });
+
+  it("sin el canal de cierre lo dice: los anuncios se ven igual y el resto queda «sin dato»", () => {
+    const out = run({ ...setup(), channels: null });
+    const row = aceite(out);
+    expect(out.stores[0]!.channelsMissing).toBe(true);
+    expect(row.otherOrders.every((l) => l.via === "sin_dato")).toBe(true);
+    expect(row.ordersByVia).toEqual({ whatsapp: 0, web: 0, otros: 0, sin_dato: 15 });
+    expect(row.otherOrders.find((l) => l.kind === "tiktok")?.orders).toBe(4);
+    expect(row.otherOrders.find((l) => l.kind === "sin_anuncio")).toMatchObject({ label: "Sin marca de anuncio", orders: 5 });
+    expect(row.otherOrders.reduce((n, l) => n + l.orders, 0)).toBe(row.orders - row.attributedOrders);
+  });
+
+  it("si todos llegaron por sus campañas, no hay demás pedidos", () => {
+    const own = repeat(3, () => order("2026-12-02", [ACEITE]));
+    const out = run({
+      cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "PEN", spend: 150 }])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
+      orders: own,
+      attributed: own.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_1)),
+      channels: new Map(own.map((o) => [o.id!, "web"])),
+    });
+    expect(aceite(out).otherOrders).toEqual([]);
   });
 });

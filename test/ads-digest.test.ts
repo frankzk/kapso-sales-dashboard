@@ -10,12 +10,12 @@ const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8"
 
 const row = (over: Partial<ProductCpaRow>): ProductCpaRow => ({
   key: "k", title: "Producto", spend: 100, orders: 10, revenue: 1000, ticket: 100, cpa: 10, ratio: 0.1, signal: "escalar",
-  attributedOrders: 5, attributedCpa: 20, campaigns: 1, ads: 0, byCampaign: [], byAd: [], campaignOnlyOrders: 0, action: null,
+  attributedOrders: 5, attributedCpa: 20, campaigns: 1, ads: 0, byCampaign: [], byAd: [], campaignOnlyOrders: 0, otherOrders: [], ordersByVia: { whatsapp: 0, web: 0, otros: 0, sin_dato: 0 }, action: null,
   fatiguedAds: 0, unsold: false, pendingSpend: 0, pendingCampaigns: 0, undecided: false, ...over,
 });
 const store = (over: Partial<StoreProductCpa> = {}): StoreProductCpa => ({
   storeId: "dcab8bf5-23ec-49f5-8e20-f75a8f978297", currency: "PEN", window: { from: "2026-12-11", to: "2026-12-13" }, cut: true,
-  spend: 5780, assignedSpend: 5386, choices: [], unknownCurrencies: [],
+  spend: 5780, assignedSpend: 5386, choices: [], unknownCurrencies: [], channelsMissing: false,
   rows: [
     row({ key: "a", title: "Magnesio 12 en 1", spend: 1052, ratio: 0.14, signal: "escalar", action: { kind: "subir", level: "campaña", id: "c1", name: "CBO Magnesio", text: "Sube el presupuesto de «CBO Magnesio»: el mejor CPA atribuido (S/ 25.00 por pedido, 6 pedidos). Hasta 20 % por día para no reiniciar el aprendizaje de Meta." } }),
     row({ key: "b", title: "Ethiopian Black Seed Oil <60>", spend: 2058, ratio: 0.296, signal: "reducir", action: { kind: "bajar", level: "anuncio", id: "a9", name: "aceite 0903", text: "Baja primero el anuncio «aceite 0903»: el más caro (S/ 97.98 por pedido)." },
@@ -84,7 +84,7 @@ describe("el envío: una vez al día, a los dueños, con las lecturas del tabler
   it("lee el CPA por producto con las mismas funciones que el tablero de la tienda", () => {
     const page = read("app/dashboard/[storeId]/page.tsx");
     const loader = read("lib/producto-cpa-server.ts");
-    for (const fn of ["getOriginSales", "getMetaAdPerformance", "getPeriodCpaInputs", "getSalesProductOrders", "getCampaignLeadsForDashboard", "getWebAdOrders", "getCampaignProducts", "getOrdersByIds", "getAdNames", "getAdFatigue", "attributedOrders", "productCpaResult"]) {
+    for (const fn of ["getOriginSales", "getMetaAdPerformance", "getPeriodCpaInputs", "getSalesProductOrders", "getCampaignLeadsForDashboard", "getWebAdOrders", "getCampaignProducts", "getOrdersByIds", "getAdNames", "getAdFatigue", "getOrderChannels", "attributedOrders", "productCpaResult"]) {
       expect(page, fn).toContain(`${fn}(`);
       expect(loader, fn).toContain(`${fn}(`);
     }
