@@ -27,6 +27,13 @@ import { tzParts } from "@/lib/metrics";
 import { insertOrderIfAbsent } from "@/lib/order-sale";
 import { normalizePhone } from "@/lib/phone";
 import { webLocationLeadFields } from "@/lib/web-location";
+import {
+  LEAD_WRITE_STATE_CHUNK,
+  leadWriteNeeded,
+  loadLeadWriteState,
+  noteLeadWrite,
+  type LeadWriteStateMap,
+} from "@/lib/lead-enrich-writes";
 import { LEAD_VOICE_KIND } from "@/lib/voice-leads";
 import {
   DRAFT_GRACE_MINUTES,
@@ -704,9 +711,19 @@ async function enrichLeadsFromConversations(
     : null;
   let visionRemaining = YAPE_VISION_RUN_CAP;
 
-  let n = 0;
-  for (const convId of convIds) {
-    if (n++ >= LEAD_ENRICH_CAP) break;
+  // SOLO SE ESCRIBE LO QUE CAMBIA (15-12-2026, lib/lead-enrich-writes.ts). De
+  // a 20 conversaciones se lee lo que sus leads ya dicen, y cada update de abajo
+  // se manda solo si dejaría distinta alguna fila. Eran 172.000 updates al día
+  // repitiendo lo mismo cada 5 minutos, también de madrugada.
+  const turn = [...convIds].slice(0, LEAD_ENRICH_CAP);
+  let known: LeadWriteStateMap | null = null;
+  for (const [index, convId] of turn.entries()) {
+    if (index % LEAD_WRITE_STATE_CHUNK === 0) {
+      known = await loadLeadWriteState(admin, storeId, turn.slice(index, index + LEAD_WRITE_STATE_CHUNK));
+    }
+    // Lo que ya dice el lead de esta conversación. Null (no se pudo leer, o no
+    // hay fila) = se escribe como siempre.
+    const rows = known?.get(convId) ?? null;
     stats.candidates += 1;
     const sig = await fetchConversationSignals(k, convId);
     // Empty/API-unavailable conversations also yield the slot. Otherwise the
@@ -730,7 +747,8 @@ async function enrichLeadsFromConversations(
     if (sig.cart_value != null) patch.cart_value = sig.cart_value;
     if (sig.cart_item_count != null) patch.cart_item_count = sig.cart_item_count;
     if ((sig.cart_summary ?? "").trim()) patch.cart_summary = sig.cart_summary;
-    if (Object.keys(patch).length) {
+    const sinBorrador = (row: { draft_order_gid: string | null }) => row.draft_order_gid == null;
+    if (Object.keys(patch).length && leadWriteNeeded(rows, patch, sinBorrador)) {
       await admin
         .from("leads")
         .update(patch)
@@ -740,6 +758,8 @@ async function enrichLeadsFromConversations(
         // the draft (linkDraftOrdersToLeads) is the source of truth; this WhatsApp
         // parse is only the fallback for leads that have no draft.
         .is("draft_order_gid", null);
+      // La ubicación de la web, abajo, se compara con lo que ESTE update dejó.
+      noteLeadWrite(rows, patch, sinBorrador);
     }
 
     // La ubicación que eligió en la web antes de saltar al WhatsApp («Soy de
@@ -749,7 +769,7 @@ async function enrichLeadsFromConversations(
     // clienta, así que reemplaza a lo que hubiera; pero no a la dirección de un
     // borrador real, como el patch de arriba. Escritura aparte: si faltan las
     // columnas de 0013, el resto del enriquecimiento no se cae.
-    if (sig.web_location) {
+    if (sig.web_location && leadWriteNeeded(rows, webLocationLeadFields(sig.web_location), sinBorrador)) {
       await admin
         .from("leads")
         .update(webLocationLeadFields(sig.web_location))
@@ -763,7 +783,10 @@ async function enrichLeadsFromConversations(
     // changes, so a later page that can't read it must never blank it. Its own
     // statement (not the patch above) because the draft-order guard there is
     // about cart/district ownership and would skip leads that have a draft.
-    if ((sig.first_inbound_text ?? "").trim()) {
+    if (
+      (sig.first_inbound_text ?? "").trim() &&
+      leadWriteNeeded(rows, { first_inbound_text: sig.first_inbound_text }, (row) => row.first_inbound_text == null)
+    ) {
       await admin
         .from("leads")
         .update({ first_inbound_text: sig.first_inbound_text })
@@ -786,26 +809,34 @@ async function enrichLeadsFromConversations(
     // Se escribe solo cuando hay handle: un mensaje sin link no significa que
     // dejó de querer lo último que preguntó, así que no borra nada.
     if (sig.last_product_handle) {
-      await admin
-        .from("leads")
-        .update({ last_product_handle: sig.last_product_handle })
-        .eq("store_id", storeId)
-        .eq("kapso_conversation_id", convId);
+      const lastProduct = { last_product_handle: sig.last_product_handle };
+      // Mismo producto que ya figura: no hay nada que escribir.
+      if (leadWriteNeeded(rows, lastProduct)) {
+        await admin
+          .from("leads")
+          .update(lastProduct)
+          .eq("store_id", storeId)
+          .eq("kapso_conversation_id", convId);
+      }
     }
 
     // Source attribution: a Click-to-WhatsApp ad referral on the conversation's
     // first inbound message → stamp the lead's source (first-touch, sticky via
     // `is("source", null)`). Separate, self-contained write so a pending 0008
     // migration (columns absent) can't break the cart/district enrichment above.
-    if (sig.referral) {
-      await admin
-        .from("leads")
-        .update({
+    // (Ya atribuido = el filtro `source is null` no puede coincidir: no se manda.)
+    const referralPatch = sig.referral
+      ? {
           source: sig.referral.source,
           ad_id: sig.referral.ad_id,
           ad_headline: sig.referral.ad_headline,
           ctwa_clid: sig.referral.ctwa_clid,
-        })
+        }
+      : null;
+    if (referralPatch && leadWriteNeeded(rows, referralPatch, (row) => row.source == null)) {
+      await admin
+        .from("leads")
+        .update(referralPatch)
         .eq("store_id", storeId)
         .eq("kapso_conversation_id", convId)
         .is("source", null);

@@ -10138,6 +10138,11 @@ las proyecciones del lead que ya puede ver. El texto inicial histórico se
 procesa en lotes reanudables (1000 por tienda desde la 0331). La lista lo resuelve
 en lectura mientras avanza ese relleno. Las conversaciones abiertas se revisan
 por antigüedad del último intento, hasta el límite de enriquecimiento existente.
+Lo que se lee del chat (mensajes, distrito, carrito, ubicación de la web, primer
+mensaje, último producto, anuncio) se escribe en el lead solo si cambia algo:
+antes se reescribía igual cada 5 minutos, 172.000 updates al día (15-12-2026,
+`lib/lead-enrich-writes.ts`). El resultado en el lead es el mismo; la marca del
+intento de abajo y el aviso de Yape se siguen escribiendo en cada pasada.
 Los chats sin mensajes entrantes o cuya lectura falla también ceden el turno
 y vuelven a intentarse en la siguiente rotación; esa marca no afirma que se
 haya identificado un producto ni cambia evidencia anterior (11-11-2026). Usa
@@ -19083,6 +19088,17 @@ precisa es **qué escritura cuenta como cambio de la guía**.
   donde el detector la lee. Cualquier otra columna distinta —también desde una
   consola de SQL— sigue moviendo `updated_at`, y reescribir el mismo valor no lo
   mueve.
+  - **Una escritura por página, no por guía (15-12-2026, owner, con la factura
+    de Vercel).** El barrido de Aliclik pedía la fila de cada guía y le
+    escribía los sellos, una por una: medido el 14-12-2026 en los registros de
+    la base, 227.000 lecturas y 186.000 escrituras al día sobre `shipments`,
+    las mismas de madrugada que de día. Ahora las dos consultas que ya hacía
+    por página traen la fila entera, y el `api_report_at` de las guías sin
+    novedad se escribe de una vez para toda la página. La regla no cambia: el
+    sello sigue quedando al día en cada pasada, y esa fila adelantada solo
+    sirve para **no** escribir; cualquier cambio de verdad vuelve a leer la
+    guía y sigue el camino de siempre (`lib/aliclik-track.ts`,
+    `ApplySnapshotOptions`).
 - **`last_report_at` sí cuenta.** Lo escriben el Excel, Olva y Tanders, y los
   barridos de Olva y Shalom eligen qué guía leer después ordenando por
   `updated_at`: si dejara de moverlo, se quedarían releyendo siempre las mismas.
