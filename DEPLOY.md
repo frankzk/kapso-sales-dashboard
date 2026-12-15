@@ -130,6 +130,13 @@ estado de cada anuncio y avisa que los motivos se ven en Ads Manager.
 en Ads Manager. Las tablas pueden quedarse vacías o borrarse con
 `drop table meta_publish_items; drop table meta_publish_jobs;`.
 
+### 15-12-2026 · Vercel: las ramas de los agentes ya no construyen vista previa (sin migración)
+
+- `vercel.json` → `git.deploymentEnabled`: `claude/*`, `codex/*` y `agent/*` en `false`. Producción sigue saliendo de `main`, igual que antes.
+- Por qué: la factura de Vercel traía $60 al mes de builds; cada cambio se construía 3 o 4 veces y solo servía el de producción. El PR ya lo compila y prueba GitHub.
+- Qué cambia al trabajar: el PR ya no trae el chequeo «Vercel Preview Comments» ni enlace de vista previa. Para tener una, usar una rama con otro prefijo (`preview/…`).
+- Verificar: tras un push a una rama `claude/*`, en Vercel → Deployments no aparece un build nuevo de esa rama; al fusionar en `main`, sí el de producción.
+
 ### 14-12-2026 · Ficha → Kapso: los audios se escuchan en el hilo (sin migración, MOM §25)
 
 - Nada que configurar: misma ruta que las fotos (`/api/pedidos/<pedido>/kapso-media`).
