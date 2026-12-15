@@ -87,10 +87,11 @@ Verificar:
 
 ### 15-12-2026 · Publicar videos de Drive como anuncios en pausa en una campaña de Meta (0382, MOM §17.9)
 
-**Migración `0382_meta_publish_jobs.sql`: PENDIENTE de aplicar en producción, antes del código.** Crea
-`meta_publish_jobs` y `meta_publish_items` (RLS de solo lectura para quien administra la organización; las escrituras
-van por el servidor). Es aditiva: sin `drop`, no toca datos y se puede correr otra vez. Si el código sale antes, la
-página avisa «Falta aplicar la migración 0382» y no deja abrir una tanda; el resto de Kapta no cambia.
+**Migración `0382_meta_publish_jobs.sql`: ya aplicada en producción (15-12-2026), antes del código.** Para otra base,
+a mano y antes del código. Crea `meta_publish_jobs` y `meta_publish_items` (RLS de solo lectura para quien administra la
+organización; las escrituras van por el servidor). Es aditiva: no borra tablas ni datos y se puede correr otra vez. Si
+el código sale antes, la página avisa «Falta aplicar la migración 0382» y no deja abrir una tanda; el resto de Kapta no
+cambia.
 
 Es la primera vez que Kapta **escribe** en Meta. Todo lo que crea nace en pausa; no hay nada que active anuncios.
 
