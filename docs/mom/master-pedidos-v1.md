@@ -13420,6 +13420,28 @@ timeout o caída del proceso no libera la reserva ni repite el POST. Se conserva
 el número emitido antes del alta local; los resultados inciertos quedan para
 reconciliación humana. No se anulan guías externas automáticamente.
 
+**Un rechazo de Swayp no traba el pedido (15-12-2026, 0383).** #KP213504
+(Kenku, Arequipa): Swayp respondió HTTP 400 «No tienes autorización para usar
+los productos: AURE026» (el mismo código salió 164 veces hasta el 12-12; ese
+día también rechazó AURE024). Swayp no creó nada, pero la emisión quedaba en
+revisión y cada intento siguiente decía «Emisión previa o incierta: revisar
+antes de emitir otra guía», sin decir por qué. Ahora:
+
+- Una respuesta **4xx** de Swayp es un rechazo: la emisión pasa a `rejected`
+  (estado nuevo, 0383) con su error, su `source_key` se libera (le agrega
+  «#rechazada-<id>») y `swayp_emission_claim` no la cuenta como previa ni sus
+  productos como reservados. El aviso dice lo que dijo Swayp, sin su
+  envoltorio («Swayp la rechazó: «No tienes autorización para usar los
+  productos: AURE026».») y qué hacer: si es un producto no autorizado, que
+  Swayp lo habilite para la cuenta de Kapta o revisar su código en «Catálogo
+  de productos»; después se puede volver a intentar (`lib/swayp-emission.ts`).
+- Lo **incierto no cambia**: un timeout, un 5xx o una respuesta sin número de
+  guía siguen en revisión y frenan, porque Swayp pudo haber creado el paquete.
+  Cuando la reserva choca con una de esas, el aviso dice cuál intento, a qué
+  hora y qué respondió Swayp, y pide revisar en su panel antes de emitir otra.
+- Las emisiones que estaban en revisión por un 4xx, sin guía ni hija, pasaron a
+  `rejected` con la clave libre (tres pedidos el 15-12-2026).
+
 **Solo el automático exige que no quede otra salida viva (02-10-2026).** Su
 origen es una guía Aliclik ya anulada, y la reserva lo comprueba. Las emisiones
 por botón o voz no: la guía Swayp directa se escribe sobre la salida «por
