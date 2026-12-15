@@ -7,9 +7,14 @@
 // LO QUE SE FIJA AQUÍ:
 //   - el resultado en la base es EL MISMO con el camino de siempre y con el nuevo;
 //   - las filas se leen de a 25 guías y el sello de las que no cambiaron va en una escritura por tanda;
-//   - el sello son los mismos dos relojes (`last_report_at` y `api_report_at`): la cola de la pasada rota igual;
 //   - la fila adelantada solo sirve para NO escribir: un cambio de verdad relee la guía;
 //   - si la lectura por tandas falla, cada guía sigue el camino de siempre.
+//
+// Y LOS DOS RELOJES (owner, 15-12-2026: «Preparar recálculo GF»; MOM §19.2):
+//   - mirar una guía que GF no cambió solo escribe `api_report_at`: `updated_at` y `last_report_at` no se mueven, así
+//     que el pedido no queda desfasado ni se recalcula (eran ~1.100 pedidos recalculados cada 20 minutos);
+//   - `last_report_at` se mueve solo cuando GF dice algo distinto de lo guardado;
+//   - la cola de la pasada se ordena por `api_report_at`, que es el reloj que sí se mueve en cada lectura.
 // Sin red ni base real.
 
 import { readFileSync } from "node:fs";
@@ -78,7 +83,11 @@ interface Call {
   op: "select" | "update" | "insert" | "upsert";
   filters: [string, string, unknown][];
   patch?: Record<string, unknown>;
+  order?: [string, unknown];
 }
+
+/** Lo que el disparador de `shipments` no cuenta como cambio de la guía (0204). */
+const NO_MUEVE = new Set(["updated_at", "api_report_at", "api_updated_at"]);
 
 /** Doble de PostgREST con memoria: aplica los `update`, devuelve copias al leer y anota cada consulta. */
 function fakeDb(initial: Row[]) {
@@ -100,8 +109,11 @@ function fakeDb(initial: Row[]) {
       }
       const hit = rows.filter((r) => matches(r, q.filters));
       if (q.op === "update") {
-        // Como el disparador de la base: `last_report_at` mueve `updated_at`.
-        for (const r of hit) Object.assign(r, q.patch, "last_report_at" in (q.patch ?? {}) ? { updated_at: q.patch!.last_report_at } : {});
+        // Como el disparador de la base (0204): `updated_at` se mueve solo si cambia algo que no sea un sello de lectura.
+        for (const r of hit) {
+          const cambia = Object.entries(q.patch ?? {}).some(([k, v]) => !NO_MUEVE.has(k) && r[k] !== v);
+          Object.assign(r, q.patch, cambia ? { updated_at: new Date().toISOString() } : {});
+        }
         return { data: hit.map((r) => ({ ...r })), error: null };
       }
       if (q.op === "select") return { data: hit.map((r) => ({ ...r })), error: null };
@@ -114,7 +126,8 @@ function fakeDb(initial: Row[]) {
       const q: Call = { table, op: "select", filters: [] };
       const b: Record<string, unknown> = {};
       const same = () => b;
-      for (const m of ["select", "order", "limit", "not", "or", "lt", "match"]) b[m] = same;
+      for (const m of ["select", "limit", "not", "or", "lt", "match"]) b[m] = same;
+      b.order = (col: string, o: unknown) => { q.order = [col, o]; return b; };
       b.update = (patch: Record<string, unknown>) => { q.op = "update"; q.patch = patch; return b; };
       b.insert = (payload: Record<string, unknown>) => { q.op = "insert"; q.patch = payload; return b; };
       b.upsert = (payload: Record<string, unknown>) => { q.op = "upsert"; q.patch = payload; return b; };
@@ -129,9 +142,14 @@ function fakeDb(initial: Row[]) {
   return { admin: admin as never, rows, calls, events, on };
 }
 
-/** Las filas sin los relojes, que por definición son «ahora». */
-const sinRelojes = (rows: Row[]) => rows.map(({ last_report_at: _a, api_report_at: _b, updated_at: _c, ...rest }) => rest);
-const releidas = (rows: Row[]) => rows.filter((r) => r.last_report_at !== VIEJO && r.api_report_at !== VIEJO && r.updated_at !== VIEJO).map((r) => r.id).sort();
+/** Las filas sin el reloj de lectura, que es «ahora» en toda guía leída. */
+const sinLectura = (rows: Row[]) => rows.map(({ api_report_at: _a, ...rest }) => rest);
+/** Las que se miraron en GF: su reloj de lectura quedó al día. */
+const releidas = (rows: Row[]) => rows.filter((r) => r.api_report_at !== VIEJO).map((r) => r.id).sort();
+/** Las que el Master daría por desfasadas (`updated_at` movido, §19.1). */
+const movidas = (rows: Row[]) => rows.filter((r) => r.updated_at !== VIEJO).map((r) => r.id).sort();
+/** Las que GF «reportó»: su `last_report_at` se movió. */
+const reportadas = (rows: Row[]) => rows.filter((r) => r.last_report_at !== VIEJO).map((r) => r.id).sort();
 
 /** Una tanda con de todo. */
 const escenario = () => ({
@@ -186,16 +204,20 @@ describe("applyGfSnapshot con la fila de la pasada", () => {
       resAhora.push((await applyGfSnapshot(orderOf(guide, st.code, st.sub) as never, ahora.admin, { known, deferReadSeal: (id) => sellos.add(id) })).outcome);
     }
     resAhora.push((await applyGfSnapshot(orderOf("GF999999", "DELIVERED") as never, ahora.admin)).outcome);
-    const nowIso = new Date().toISOString();
     await (ahora.admin as unknown as { from: (t: string) => { update: (p: unknown) => { in: (c: string, v: string[]) => Promise<unknown> } } })
-      .from("shipments").update({ last_report_at: nowIso, api_report_at: nowIso }).in("id", [...sellos]);
+      .from("shipments").update({ api_report_at: new Date().toISOString() }).in("id", [...sellos]);
 
     expect(resAhora).toEqual(resAntes);
     expect(resAhora).toEqual(["unchanged", "unchanged", "applied", "unchanged", "unchanged", "applied", "unknown_order"]);
-    expect(sinRelojes(ahora.rows)).toEqual(sinRelojes(antes.rows));
-    // Los relojes quedaron al día en las mismas guías: todas las leídas.
-    expect(releidas(ahora.rows)).toEqual(releidas(antes.rows));
+    // Todo igual, también `last_report_at` y `updated_at`.
+    expect(ahora.rows).toEqual(antes.rows);
+    // El reloj de lectura quedó al día en todas las leídas…
     expect(releidas(ahora.rows)).toHaveLength(6);
+    // …y solo las que GF cambió (3: entregada, 5: etiqueta nueva, 6: salió a ruta) quedan «movidas» y «reportadas».
+    for (const db of [antes, ahora]) {
+      expect(movidas(db.rows)).toEqual(["ship-3", "ship-5", "ship-6"]);
+      expect(reportadas(db.rows)).toEqual(["ship-3", "ship-5", "ship-6"]);
+    }
     expect(ahora.events.map((e) => [e.guide_code, e.new_status])).toEqual(antes.events.map((e) => [e.guide_code, e.new_status]));
     expect(h.recompute.mock.calls.length).toBe(recalculosAntes);
 
@@ -224,6 +246,43 @@ describe("applyGfSnapshot con la fila de la pasada", () => {
     expect(h.recompute).not.toHaveBeenCalled();
     expect(db.rows[0]!.dispatched_at).toBe("2026-12-15T12:50:00+00:00");
     expect(sellos.size).toBe(0);
+    // Y no deja huella de cambio: solo «la miramos».
+    expect(db.on("shipments", "update").map((c) => Object.keys(c.patch!))).toEqual([["api_report_at"]]);
+    expect(movidas(db.rows)).toEqual([]);
+  });
+
+  it("un aviso repetido de GF no mueve la guía ni recalcula el pedido", async () => {
+    const { applyGfSnapshot } = await import("@/lib/gf-courier-track");
+    // El webhook no trae fila adelantada: relee GF y aplica. GF reporta la novedad a las 13:00…
+    const db = fakeDb([guia(1)]);
+    expect((await applyGfSnapshot(orderOf("GF000001", "INCIDENT", "NO_ANSWER") as never, db.admin)).outcome).toBe("applied");
+    const reportada = { ...db.rows[0]! };
+    expect(reportada).toMatchObject({ reported_status: "INCIDENT:NO_ANSWER", last_report_at: "2026-12-15T13:00:00.000Z", updated_at: "2026-12-15T13:00:00.000Z" });
+    const escrituras = db.on("shipments", "update").length;
+    h.recompute.mockClear();
+
+    // …y al día siguiente la pasada y dos avisos repetidos vuelven a leer lo mismo.
+    vi.setSystemTime(new Date("2026-12-16T15:20:00.000Z"));
+    for (let i = 0; i < 2; i++) {
+      expect((await applyGfSnapshot(orderOf("GF000001", "INCIDENT", "NO_ANSWER") as never, db.admin)).outcome).toBe("unchanged");
+    }
+    expect(db.on("shipments", "update").slice(escrituras).map((c) => Object.keys(c.patch!))).toEqual([["api_report_at"], ["api_report_at"]]);
+    // La novedad sigue fechada el día en que GF la reportó (Repartos del día la cuenta ESE día, no cada día).
+    expect(db.rows[0]).toEqual({ ...reportada, api_report_at: "2026-12-16T15:20:00.000Z" });
+    expect(db.events).toHaveLength(1);
+    expect(h.recompute).not.toHaveBeenCalled();
+  });
+
+  it("cuando GF dice algo distinto, la guía queda reportada «ahora» y el pedido se recalcula", async () => {
+    const { applyGfSnapshot } = await import("@/lib/gf-courier-track");
+    const db = fakeDb([guia(1)]);
+    const out = await applyGfSnapshot(orderOf("GF000001", "INCIDENT", "NO_ANSWER") as never, db.admin);
+    expect(out.outcome).toBe("applied");
+    expect(db.rows[0]).toMatchObject({
+      reported_status: "INCIDENT:NO_ANSWER", last_report_at: "2026-12-15T13:00:00.000Z",
+      api_report_at: "2026-12-15T13:00:00.000Z", updated_at: "2026-12-15T13:00:00.000Z",
+    });
+    expect(h.recompute).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -248,12 +307,24 @@ describe("la pasada de gf-reconcile", () => {
     expect(db.on("shipments", "select").filter((c) => c.filters.some(([k, col]) => k === "eq" && col === "external_order_number"))).toHaveLength(0);
     const sellos = db.on("shipments", "update");
     expect(sellos.map((c) => (c.filters[0]![2] as unknown[]).length)).toEqual([25, 25, 10]);
-    // Los dos relojes de siempre, y nada más.
-    for (const c of sellos) expect(Object.keys(c.patch!).sort()).toEqual(["api_report_at", "last_report_at"]);
-    // Todas quedaron leídas y con `updated_at` movido: la cola de la próxima pasada rota igual que antes.
+    // Solo el reloj de lectura.
+    for (const c of sellos) expect(Object.keys(c.patch!)).toEqual(["api_report_at"]);
+    // Todas quedaron leídas, y NINGUNA «movida»: ningún pedido queda desfasado para el barrido del Master.
     expect(releidas(db.rows)).toHaveLength(60);
-    expect(sinRelojes(db.rows)).toEqual(sinRelojes(filas));
+    expect(movidas(db.rows)).toEqual([]);
+    expect(reportadas(db.rows)).toEqual([]);
+    expect(sinLectura(db.rows)).toEqual(sinLectura(filas));
     expect(h.recompute).not.toHaveBeenCalled();
+  });
+
+  it("la cola va por el reloj de lectura: las que nunca se leyeron y las más viejas, primero", async () => {
+    const db = fakeDb([guia(1)]);
+    h.gf = new Map([["GF000001", { code: "OUT_FOR_DELIVERY", sub: null }]]);
+    await run(db);
+    const cola = db.on("shipments", "select").find((c) => c.order);
+    expect(cola!.order).toEqual(["api_report_at", { ascending: true, nullsFirst: true }]);
+    // Con `updated_at`, que ya no se mueve al releer, la pasada releería siempre las mismas 1.000.
+    expect(cola!.filters).toContainEqual(["in", "delivery_status", ["pendiente", "en_ruta"]]);
   });
 
   it("lo que cambió se aplica como siempre y el resto va en el sello de la tanda", async () => {
@@ -266,6 +337,8 @@ describe("la pasada de gf-reconcile", () => {
     expect(db.rows.find((r) => r.id === "ship-6")).toMatchObject({ delivery_status: "en_ruta", custody_state: "courier" });
     expect(db.rows.find((r) => r.id === "ship-5")!.reported_status).toBe("LOST");
     expect(releidas(db.rows)).toHaveLength(6);
+    expect(movidas(db.rows)).toEqual(["ship-3", "ship-5", "ship-6"]);
+    expect(reportadas(db.rows)).toEqual(["ship-3", "ship-5", "ship-6"]);
     expect(db.events.map((e) => e.new_status).sort()).toEqual(["en_ruta", "entregado"]);
   });
 
@@ -277,19 +350,30 @@ describe("la pasada de gf-reconcile", () => {
     const report = await run(db);
     expect(report).toMatchObject({ refreshed: 4, sealed: 0 });
     expect((report.errors as string[]).join(" ")).toContain("lectura por tandas: timeout");
-    // Una lectura y una escritura por guía, como antes: nada se queda sin sellar.
+    // Una lectura y una escritura por guía, como antes: nada se queda sin sellar. Y sigue siendo solo el sello.
     expect(db.on("shipments", "update")).toHaveLength(4);
+    for (const c of db.on("shipments", "update")) expect(Object.keys(c.patch!)).toEqual(["api_report_at"]);
     expect(releidas(db.rows)).toHaveLength(4);
+    expect(movidas(db.rows)).toEqual([]);
   });
 
   it("la ruta conserva su cola y sus topes, y sella antes de seguir", () => {
     const route = readFileSync(resolve(process.cwd(), "app/api/cron/gf-reconcile/route.ts"), "utf8");
-    expect(route).toContain('.order("updated_at", { ascending: true }).limit(LIVE_GUIDES_PER_RUN);');
+    expect(route).toContain('.order("api_report_at", { ascending: true, nullsFirst: true }).limit(LIVE_GUIDES_PER_RUN);');
+    expect(route).not.toContain('.order("updated_at"');
     expect(route).toContain("const known = await ahead.rowFor(position.get(s) ?? -1, current.data.tracking_id);");
     expect(route).toContain("known ? { known, deferReadSeal: ahead.seal } : {}");
     expect(route.indexOf("await ahead.flush();")).toBeLessThan(route.indexOf("// 4. Guías GF de más"));
     const ahead = readFileSync(resolve(process.cwd(), "lib/gf-read-ahead.ts"), "utf8");
     expect(ahead).toContain("export const GF_READ_AHEAD = 25;");
-    expect(ahead).toContain(".update({ last_report_at: nowIso, api_report_at: nowIso }).in(\"id\", ids);");
+    expect(ahead).toContain('.update({ api_report_at: new Date().toISOString() }).in("id", ids);');
+    expect(ahead).not.toContain("last_report_at: nowIso");
+  });
+
+  it("el MOM dice la regla de los dos relojes de GF", () => {
+    const mom = readFileSync(resolve(process.cwd(), "docs/mom/master-pedidos-v1.md"), "utf8");
+    expect(mom).toContain("**GF Courier: releer no es reportar (15-12-2026, owner).**");
+    expect(mom).toContain("La cola de `gf-reconcile` se ordena por");
+    expect(mom).toContain("**Releer no es reportar** (15-12-2026, §19.2)");
   });
 });

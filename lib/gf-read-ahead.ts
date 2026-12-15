@@ -9,9 +9,10 @@ import "server-only";
 //
 // QUÉ HACE. Trae las filas de a `GF_READ_AHEAD` guías justo antes de usarlas, y junta el sello de las que no
 // cambiaron para escribirlo de una vez al pasar a las siguientes. Lo demás sigue igual:
-//   - el sello son los MISMOS dos relojes de siempre, `last_report_at` y `api_report_at`. `last_report_at` mueve
-//     `updated_at`, que es lo que ordena la cola de la pasada (las que llevan más sin cambiar, primero): la rotación
-//     no cambia;
+//   - el sello es `api_report_at`, «cuándo la miramos» (MOM §19.2). No mueve `updated_at` (0204): una guía que GF no
+//     cambió no deja su pedido desfasado ni se recalcula. Hasta el 15-12-2026 el sello llevaba también
+//     `last_report_at`, que sí lo mueve: ver `lib/gf-courier-track.ts`, «los dos relojes de la guía»;
+//   - la cola de la pasada se ordena por ese mismo sello (las que llevan más sin leerse, primero), así que rota igual;
 //   - la fila adelantada solo sirve para NO escribir (`GfApplyOptions`): un cambio de verdad relee la guía;
 //   - si la lectura por tandas falla, la guía sigue el camino de siempre (su lectura y su escritura).
 
@@ -79,8 +80,7 @@ export function gfReadAhead(
     if (!pending.size) return;
     const ids = [...pending];
     pending.clear();
-    const nowIso = new Date().toISOString();
-    const { error } = await admin.from("shipments").update({ last_report_at: nowIso, api_report_at: nowIso }).in("id", ids);
+    const { error } = await admin.from("shipments").update({ api_report_at: new Date().toISOString() }).in("id", ids);
     if (error) {
       onError(`sello de lectura (${ids.length} guías): ${error.message}`);
       return;
