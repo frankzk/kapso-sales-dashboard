@@ -15,6 +15,8 @@ import {
   metaTokenPermissions,
   readPublishAd,
   readPublishAdSet,
+  videoSpecUnknown,
+  videoSpecWarnings,
   PUBLISH_PERMISSION,
   type PublishAd,
   type PublishAdSetDetail,
@@ -86,6 +88,8 @@ export interface PublishPlan {
   dailySpendCap: number | null;
   /** true: se pidió tope pero la campaña no lleva el presupuesto, así que no aplica. */
   capIgnored: boolean;
+  /** Permisos de página que el token no tiene (MOM §17.9, «Comprobaciones»): avisa, no frena. */
+  missingPagePermissions: string[];
 }
 
 const META_ID = /^\d{5,30}$/;
@@ -151,8 +155,21 @@ export async function resolvePublishPlan(creds: PublishCreds, input: PublishInpu
       adsetName,
       dailySpendCap: adset.campaignBudget ? cap : null,
       capIgnored: cap != null && !adset.campaignBudget,
+      missingPagePermissions: permissions.missingPage,
     },
   };
+}
+
+export interface PreviewVideo {
+  fileName: string;
+  adName: string;
+  size: number;
+  /** Según Drive; null si no lo dio. */
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  /** Lo que no encaja con los límites de Meta, en frases. Vacío: nada que avisar. */
+  warnings: string[];
 }
 
 /** Lo que «Revisar» le enseña a la persona antes de crear nada. */
@@ -164,17 +181,33 @@ export interface PublishPreview {
   modelAdName: string;
   summary: TemplateSummary | null;
   folderName: string;
-  videos: { fileName: string; adName: string; size: number }[];
+  videos: PreviewVideo[];
+  /** Videos con algún aviso de requisitos de Meta (MOM §17.9, «Comprobaciones»): avisa, no frena. */
+  warnedVideos: number;
+  /** Videos de los que Drive no dio medidas o duración: no se pudieron comparar. */
+  uncheckedVideos: number;
   totalBytes: number;
   /** Archivos de la carpeta que no son videos y no se publican. */
   skipped: number;
   adsetName: string;
   dailySpendCap: number | null;
   capIgnored: boolean;
+  /** Permisos de página que le faltan al token: los anuncios pueden salir rechazados. */
+  missingPagePermissions: string[];
 }
 
 export function publishPreview(plan: PublishPlan): PublishPreview {
-  const videos = plan.folder.videos.map((v, i) => ({ fileName: v.name, adName: plan.adNames[i]!, size: v.size }));
+  const videos = plan.folder.videos.map(
+    (v, i): PreviewVideo => ({
+      fileName: v.name,
+      adName: plan.adNames[i]!,
+      size: v.size,
+      durationMs: v.durationMs,
+      width: v.width,
+      height: v.height,
+      warnings: videoSpecWarnings(v),
+    }),
+  );
   return {
     campaignName: plan.adset.campaignName,
     campaignBudget: plan.adset.campaignBudget,
@@ -183,10 +216,13 @@ export function publishPreview(plan: PublishPlan): PublishPreview {
     summary: plan.ad.summary,
     folderName: plan.folder.name,
     videos,
+    warnedVideos: videos.filter((v) => v.warnings.length > 0).length,
+    uncheckedVideos: plan.folder.videos.filter(videoSpecUnknown).length,
     totalBytes: videos.reduce((sum, v) => sum + v.size, 0),
     skipped: plan.folder.skipped,
     adsetName: plan.adsetName,
     dailySpendCap: plan.dailySpendCap,
     capIgnored: plan.capIgnored,
+    missingPagePermissions: plan.missingPagePermissions,
   };
 }

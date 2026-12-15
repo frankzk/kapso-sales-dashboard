@@ -20,6 +20,10 @@ export interface DriveVideo {
   /** Bytes. */
   size: number;
   mimeType: string;
+  /** Medidas y duración según Drive. null: Drive no las dio (aún lo procesa, o no reconoce el formato). */
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
 }
 
 export interface DriveFolder {
@@ -157,6 +161,12 @@ async function driveGet(url: string, token: string, opts: DriveOpts | undefined,
   return res;
 }
 
+/** Un número mayor que cero, o null. Drive manda la duración como texto. */
+const positive = (v: unknown): number | null => {
+  const n = Number(v);
+  return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
+};
+
 /** Tope de videos de una carpeta que se leen: más que eso no es una tanda de anuncios. */
 export const DRIVE_FOLDER_MAX_VIDEOS = 200;
 
@@ -176,7 +186,7 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
   for (let page = 0; page < 10; page++) {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false`,
-      fields: "nextPageToken,files(id,name,mimeType,size)",
+      fields: "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata(width,height,durationMillis))",
       pageSize: "200",
       orderBy: "name",
       supportsAllDrives: "true",
@@ -185,7 +195,13 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
     if (pageToken) params.set("pageToken", pageToken);
     const body = (await (await driveGet(`${DRIVE_API}/files?${params}`, token, opts)).json()) as {
       nextPageToken?: string;
-      files?: { id?: string; name?: string; mimeType?: string; size?: string }[];
+      files?: {
+        id?: string;
+        name?: string;
+        mimeType?: string;
+        size?: string;
+        videoMediaMetadata?: { width?: number; height?: number; durationMillis?: string | number };
+      }[];
     };
     for (const file of body.files ?? []) {
       const size = Number(file.size);
@@ -194,7 +210,16 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
         skipped++;
         continue;
       }
-      videos.push({ id: file.id, name: file.name, size, mimeType: file.mimeType ?? "video/mp4" });
+      const media = file.videoMediaMetadata;
+      videos.push({
+        id: file.id,
+        name: file.name,
+        size,
+        mimeType: file.mimeType ?? "video/mp4",
+        width: positive(media?.width),
+        height: positive(media?.height),
+        durationMs: positive(media?.durationMillis),
+      });
     }
     pageToken = body.nextPageToken ?? "";
     if (!pageToken || videos.length >= DRIVE_FOLDER_MAX_VIDEOS) break;

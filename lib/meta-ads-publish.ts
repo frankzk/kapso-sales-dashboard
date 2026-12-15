@@ -147,10 +147,21 @@ const clone = <T,>(v: T): T => (v == null ? v : (JSON.parse(JSON.stringify(v)) a
 /** El permiso sin el que Meta rechaza cualquier escritura de anuncios. */
 export const PUBLISH_PERMISSION = "ads_management";
 
+/**
+ * Los permisos de página que piden las guías de Meta para crear anuncios a
+ * nombre de una página (el creativo lleva su `page_id`). Kapta no los puede
+ * probar sin escribir, así que su falta AVISA y no frena: si de verdad faltan,
+ * Meta rechaza el creativo y la fila lo dice. Las guías piden también
+ * `pages_show_list`, que es para listar páginas: Kapta no las lista.
+ */
+export const PAGE_PERMISSIONS = ["pages_manage_ads", "pages_read_engagement"] as const;
+
 export interface MetaTokenPermissions {
   granted: string[];
   /** true: el token puede crear conjuntos, creativos y anuncios. */
   canPublish: boolean;
+  /** Los de `PAGE_PERMISSIONS` que el token no tiene. Vacío: nada que avisar. */
+  missingPage: string[];
 }
 
 /** Qué permisos tiene el token guardado (`GET /me/permissions`). */
@@ -161,7 +172,12 @@ export async function metaTokenPermissions(token: string, opts?: MetaWriteOpts):
     .filter((p) => p?.status === "granted" && typeof p?.permission === "string")
     .map((p) => String(p.permission))
     .sort();
-  return { ok: true, granted, canPublish: granted.includes(PUBLISH_PERMISSION) };
+  return {
+    ok: true,
+    granted,
+    canPublish: granted.includes(PUBLISH_PERMISSION),
+    missingPage: PAGE_PERMISSIONS.filter((p) => !granted.includes(p)),
+  };
 }
 
 // ── Lecturas para elegir el modelo ─────────────────────────────────────────
@@ -516,6 +532,92 @@ export function adNameFromFile(fileName: string): string {
   return fileName.replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/\s+/g, " ").trim().slice(0, 250) || "Video";
 }
 
+// ── Requisitos del video ───────────────────────────────────────────────────
+
+/**
+ * Los límites que publica el centro de ayuda de Meta para un video de anuncio.
+ * Son los de las ubicaciones más comunes: el conjunto puede no usarlas todas,
+ * por eso lo que sale de aquí son AVISOS y nunca frenan una tanda.
+ */
+export const VIDEO_LIMITS = {
+  /** Peso máximo de un video. */
+  maxBytes: 4 * 1024 ** 3,
+  /** Duración mínima de cualquier ubicación. */
+  minMs: 1_000,
+  /** Stories de Facebook: de 1 segundo a 2 minutos. */
+  storiesMaxMs: 120_000,
+  /** Instagram (feed, Stories, explorar): hasta 60 minutos. */
+  instagramMaxMs: 60 * 60_000,
+  /** Feed de Facebook: hasta 241 minutos. */
+  feedMaxMs: 241 * 60_000,
+  /** De 9:16 (Stories y Reels) a 1.91:1 (el más horizontal del feed). */
+  minRatio: 9 / 16,
+  maxRatio: 1.91,
+  /** Ancho mínimo de Instagram Stories (600 × 1067). */
+  minWidth: 600,
+} as const;
+
+/** Margen de la proporción: un 1080 × 1936 sigue siendo un 9:16. */
+const RATIO_SLACK = 0.02;
+
+export interface VideoSpec {
+  name: string;
+  /** Bytes. */
+  size: number;
+  mimeType?: string | null;
+  width?: number | null;
+  height?: number | null;
+  durationMs?: number | null;
+}
+
+const clock = (ms: number): string => {
+  const total = Math.round(ms / 1000);
+  if (total >= 3600) return `${Math.round(total / 60)} min`;
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+};
+
+/**
+ * Qué no encaja de un video con los límites de Meta, en frases para la persona.
+ * Lista vacía: nada que avisar con lo que se sabe (una medida que falta no
+ * avisa: no se inventa). PURA.
+ */
+export function videoSpecWarnings(v: VideoSpec): string[] {
+  const out: string[] = [];
+  const L = VIDEO_LIMITS;
+
+  if (Number.isFinite(v.size) && v.size > L.maxBytes) {
+    out.push(`Pesa ${(v.size / 1024 ** 3).toFixed(1)} GB: Meta admite videos de hasta 4 GB.`);
+  }
+
+  const ext = /\.([A-Za-z0-9]{2,5})$/.exec(v.name ?? "")?.[1]?.toLowerCase() ?? "";
+  const mime = String(v.mimeType ?? "").toLowerCase();
+  const recommended = ext === "mp4" || ext === "mov" || mime === "video/mp4" || mime === "video/quicktime";
+  if (!recommended) out.push(`${ext ? `Es .${ext}` : "No es MP4 ni MOV"}: Meta recomienda subir los videos en MP4 o MOV.`);
+
+  const ms = v.durationMs;
+  if (ms != null && Number.isFinite(ms) && ms > 0) {
+    if (ms < L.minMs) out.push("Dura menos de 1 segundo: las ubicaciones de Meta piden al menos 1 segundo.");
+    else if (ms > L.feedMaxMs) out.push(`Dura ${clock(ms)}: el feed de Facebook admite hasta 241 minutos.`);
+    else if (ms > L.instagramMaxMs) out.push(`Dura ${clock(ms)}: Instagram admite hasta 60 minutos.`);
+    else if (ms > L.storiesMaxMs) out.push(`Dura ${clock(ms)}: las Stories de Facebook admiten hasta 2 minutos.`);
+  }
+
+  const { width: w, height: h } = v;
+  if (w != null && h != null && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+    const ratio = w / h;
+    const size = `${Math.round(w)} × ${Math.round(h)}`;
+    if (ratio < L.minRatio * (1 - RATIO_SLACK)) out.push(`Mide ${size}: es más vertical que 9:16, el formato de Stories y Reels.`);
+    else if (ratio > L.maxRatio * (1 + RATIO_SLACK)) out.push(`Mide ${size}: es más horizontal que 1.91:1, el más ancho que admite el feed.`);
+    if (w < L.minWidth) out.push(`Tiene ${Math.round(w)} px de ancho: Instagram Stories pide al menos 600.`);
+  }
+  return out;
+}
+
+/** true: Drive no dio todas las medidas, así que el video no se pudo comparar entero. PURA. */
+export function videoSpecUnknown(v: VideoSpec): boolean {
+  return !(v.width && v.height && v.durationMs);
+}
+
 // ── Escrituras ─────────────────────────────────────────────────────────────
 
 /**
@@ -694,6 +796,117 @@ export async function findAdByName(token: string, adsetId: string, name: string,
   if (!res.ok) return res;
   const wanted = name.slice(0, 250);
   return { ok: true, id: str(res.rows.find((a) => a?.name === wanted)?.id) };
+}
+
+// ── La revisión de Meta ────────────────────────────────────────────────────
+
+/**
+ * Lo que Meta dice de un anuncio ya creado (MOM §17.9, «Comprobaciones»). No es un estado de
+ * Kapta ni se guarda: se lee de Meta cada vez.
+ *   rejected   — Meta lo rechazó; `reasons` trae sus motivos, con sus palabras.
+ *   in_review  — está en revisión.
+ *   processing — Meta todavía lo está procesando.
+ *   issues     — Meta le ve un problema que impide o limita la entrega.
+ *   clear      — Meta no reporta rechazo ni problema (en pausa puede no haberlo revisado aún).
+ *   gone       — ya no está en el conjunto (alguien lo borró o lo archivó).
+ *   unknown    — Meta no dijo su estado.
+ */
+export type AdReviewState = "rejected" | "in_review" | "processing" | "issues" | "clear" | "gone" | "unknown";
+
+export interface AdReview {
+  state: AdReviewState;
+  /** El `effective_status` de Meta, tal cual. */
+  status: string | null;
+  /** Lo que dijo Meta, sin traducir ni resumir. */
+  reasons: string[];
+}
+
+const CLEAR_STATUSES = new Set(["ACTIVE", "PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED", "AD_PAUSED", "PREAPPROVED"]);
+
+/**
+ * Aplana lo que Meta manda en `ad_review_feedback`: `{ "Política": "explicación" }`.
+ * Lo de una sola ubicación viene anidado (`{ instagram: { … } }`) y sale con
+ * su nombre delante.
+ */
+function feedbackReasons(node: unknown, depth = 0): string[] {
+  if (typeof node === "string") return node.trim() ? [node.trim()] : [];
+  if (!node || typeof node !== "object" || depth > 3) return [];
+  if (Array.isArray(node)) return node.flatMap((n) => feedbackReasons(n, depth + 1));
+  return Object.entries(node as Record<string, unknown>).flatMap(([key, value]) => {
+    if (typeof value === "string") {
+      const text = value.trim();
+      return [text && text !== key ? `${key}: ${text}` : key];
+    }
+    return feedbackReasons(value, depth + 1).map((reason) => `${key} — ${reason}`);
+  });
+}
+
+const unique = (rows: string[]): string[] => [...new Set(rows.map((r) => r.replace(/\s+/g, " ").trim()).filter(Boolean))];
+
+/** El estado de revisión de una fila de `/{adset}/ads`. PURA. */
+export function adReviewOf(row: any): AdReview {
+  const status = str(row?.effective_status)?.toUpperCase() ?? null;
+  const feedback = row?.ad_review_feedback;
+  const global = unique(feedbackReasons(feedback?.global));
+  const placements = unique(feedbackReasons(feedback?.placement_specific));
+  const issues = unique(
+    (Array.isArray(row?.issues_info) ? row.issues_info : []).map((i: any) => {
+      const summary = str(i?.error_summary) ?? "";
+      const message = str(i?.error_message) ?? "";
+      return summary && message && !message.includes(summary) ? `${summary}: ${message}` : message || summary;
+    }),
+  );
+
+  if (status === "DELETED" || status === "ARCHIVED") return { state: "gone", status, reasons: [] };
+  if (status === "DISAPPROVED" || global.length) return { state: "rejected", status, reasons: unique([...global, ...placements, ...issues]) };
+  if (status === "PENDING_REVIEW") return { state: "in_review", status, reasons: [] };
+  if (status === "IN_PROCESS") return { state: "processing", status, reasons: [] };
+  if (status === "WITH_ISSUES" || status === "PENDING_BILLING_INFO" || placements.length || issues.length) {
+    return { state: "issues", status, reasons: unique([...placements, ...issues]) };
+  }
+  if (status && CLEAR_STATUSES.has(status)) return { state: "clear", status, reasons: [] };
+  return { state: "unknown", status, reasons: [] };
+}
+
+/** Un anuncio que Kapta creó y que ya no sale en la lista del conjunto. */
+export const AD_REVIEW_GONE: AdReview = { state: "gone", status: null, reasons: [] };
+
+/** Cuántos anuncios hay en cada estado de revisión. PURA. */
+export function countAdReviews(reviews: AdReview[]): Record<AdReviewState, number> {
+  const counts: Record<AdReviewState, number> = { rejected: 0, in_review: 0, processing: 0, issues: 0, clear: 0, gone: 0, unknown: 0 };
+  for (const review of reviews) counts[review.state] += 1;
+  return counts;
+}
+
+export interface AdSetReview {
+  /** Por id de anuncio. Un anuncio borrado o archivado no aparece: Meta no lo lista. */
+  ads: Map<string, AdReview>;
+  /** false: Meta no devolvió los motivos, solo el estado de cada anuncio. */
+  detail: boolean;
+}
+
+/**
+ * El estado de revisión de los anuncios de un conjunto. Solo lee. Si Meta no
+ * acepta los campos de motivo, vuelve a pedir solo el estado: saber que algo
+ * está rechazado vale más que no saber nada.
+ */
+export async function listAdSetReview(token: string, adsetId: string, opts?: MetaWriteOpts): Promise<MetaResult<AdSetReview>> {
+  const read = (fields: string) => graphList({ method: "GET", path: `${adsetId}/ads`, token, query: { fields, limit: "200" }, timeoutMs: 20_000 }, opts, 3);
+  let detail = true;
+  let res = await read("id,name,effective_status,ad_review_feedback,issues_info");
+  if (!res.ok && !res.transient) {
+    const basic = await read("id,name,effective_status");
+    if (!basic.ok) return basic;
+    res = basic;
+    detail = false;
+  }
+  if (!res.ok) return res;
+  const ads = new Map<string, AdReview>();
+  for (const row of res.rows) {
+    const id = str(row?.id);
+    if (id) ads.set(id, adReviewOf(row));
+  }
+  return { ok: true, ads, detail };
 }
 
 /** Dónde se revisa y se activa el conjunto nuevo. PURA. */

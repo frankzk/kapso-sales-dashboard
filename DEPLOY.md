@@ -96,8 +96,9 @@ Es la primera vez que Kapta **escribe** en Meta. Todo lo que crea nace en pausa;
 
 Antes de usarla, por tienda:
 1. **Token de Meta con `ads_management`** (Ajustes › Meta Ads). El que había pide solo `ads_read`. Lo ideal es un
-   *system user* con acceso a la cuenta publicitaria y a la página de Facebook de los anuncios. La página «Publicar
-   videos» lee los permisos del token y lo dice si falta.
+   *system user* con acceso a la cuenta publicitaria y a la página de Facebook de los anuncios, generado también con
+   `pages_manage_ads` y `pages_read_engagement`. La página «Publicar videos» lee los permisos del token: sin
+   `ads_management` no ofrece nada; sin los de página avisa y deja seguir.
 2. **Google Drive API activada** en el proyecto de Google de la cuenta de integración (`URPI_GOOGLE_CLIENT_EMAIL`, la
    misma de Programaciones Urpi). Si no lo está, «Revisar» responde con el enlace para activarla. Sin variables nuevas.
 3. **La carpeta compartida** como lector con ese correo (la página lo enseña), o «cualquier persona con el enlace».
@@ -113,8 +114,17 @@ Verificar después del deploy:
    el texto, la página y la URL del anuncio de modelo.
 4. `select status, error from meta_publish_items order by created_at desc limit 5;` → `done`, sin error.
 
+5. **Comprobaciones (MOM §17.9, sin migración ni variables nuevas).** En «Revisar», cada video trae su duración y sus
+   medidas («0:42 · 1080 × 1920 · 31 MB»); si Drive todavía no las calculó, lo dice y no avisa por ellas. Con un token
+   sin `pages_manage_ads` o `pages_read_engagement` sale el aviso «Al token le pueden faltar permisos de página» (no
+   bloquea). Al terminar la tanda de prueba aparece la línea «Revisión de Meta: …» y el botón «Actualizar revisión de
+   Meta»; si en su lugar sale «Meta no devolvió la revisión de los anuncios: …», copiar el mensaje: es una lectura y no
+   afecta lo creado.
+
 Las llamadas de escritura a Meta no se pudieron probar contra la API real antes del deploy (no había token con
-`ads_management`): el paso 3 es la prueba. Si Meta rechaza algo, el mensaje sale tal cual en la tanda.
+`ads_management`): el paso 3 es la prueba. Si Meta rechaza algo, el mensaje sale tal cual en la tanda. Lo mismo la
+lectura de la revisión (`ad_review_feedback`, `issues_info`): si Meta no acepta esos campos, la tanda se queda con el
+estado de cada anuncio y avisa que los motivos se ven en Ads Manager.
 
 **Marcha atrás.** Revertir el commit: la página y la ruta desaparecen. Lo creado en Meta se queda en pausa y se borra
 en Ads Manager. Las tablas pueden quedarse vacías o borrarse con

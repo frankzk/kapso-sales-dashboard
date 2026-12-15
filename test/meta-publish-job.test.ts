@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildVideoCreative, type MetaFail, type TemplateCreative } from "@/lib/meta-ads-publish";
+import { buildVideoCreative, PAGE_PERMISSIONS, VIDEO_LIMITS, type MetaFail, type TemplateCreative } from "@/lib/meta-ads-publish";
 import {
   PUBLISH_MAX_UPLOAD_STARTS,
   itemIsDue,
@@ -624,5 +624,35 @@ describe("0382 y MOM §17.9", () => {
     for (const word of ["en pausa", "ads_management", "pending", "uploading", "processing", "done", "failed", "0382"]) {
       expect(section).toContain(word);
     }
+  });
+
+  it("el MOM documenta las tres comprobaciones con los mismos límites y permisos que el código", () => {
+    const section = mom.slice(mom.indexOf("### 17.9"), mom.indexOf("\n## 18"));
+    expect(section).toContain("ninguna frena una tanda");
+    // Requisitos del video: los números del MOM son los de VIDEO_LIMITS.
+    expect(VIDEO_LIMITS.maxBytes).toBe(4 * 1024 ** 3);
+    expect(section).toContain("Más de 4 GB");
+    expect([VIDEO_LIMITS.storiesMaxMs, VIDEO_LIMITS.instagramMaxMs, VIDEO_LIMITS.feedMaxMs].map((ms) => ms / 60_000)).toEqual([2, 60, 241]);
+    expect(section).toContain("más de 2 minutos (Stories de Facebook), de 60 minutos (Instagram) o de 241 minutos (feed de Facebook)");
+    expect(VIDEO_LIMITS.maxRatio).toBe(1.91);
+    expect(section).toContain("Más vertical que 9:16 o más horizontal que 1.91:1");
+    expect(VIDEO_LIMITS.minWidth).toBe(600);
+    expect(section).toContain("Menos de 600 px de ancho");
+    // Permisos de página: los que se avisan son los que el MOM nombra.
+    for (const permission of PAGE_PERMISSIONS) expect(section).toContain(`\`${permission}\``);
+    // Revisión de Meta: cada estado que lee el código está en la tabla.
+    for (const status of ["DISAPPROVED", "PENDING_REVIEW", "IN_PROCESS", "WITH_ISSUES", "PENDING_BILLING_INFO", "PREAPPROVED", "DELETED", "ARCHIVED"]) {
+      expect(section).toContain(`\`${status}\``);
+    }
+    // Las etiquetas de la fila son las mismas en la pantalla y en el MOM.
+    const screen = readFileSync("components/meta-publish.tsx", "utf8");
+    for (const label of ["Rechazado por Meta", "En revisión", "Meta lo procesa", "Con problemas", "Ya no está en Meta"]) {
+      expect(screen).toContain(`label: "${label}"`);
+      expect(section).toContain(`«${label}»`);
+    }
+    for (const phrase of ["No es un estado de Kapta ni se guarda", "no es «aprobado»", "no se vuelve a subir solo"]) {
+      expect(section).toContain(phrase);
+    }
+    expect(section).toContain("effective_status,ad_review_feedback,issues_info");
   });
 });

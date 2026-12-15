@@ -55,7 +55,8 @@ export default async function PublishAdsPage({
   ]);
   const tablesMissing = isPublishMigrationMissing(jobs.error);
 
-  // Qué permisos tiene el token guardado: sin `ads_management` no se ofrece nada.
+  // Qué permisos tiene el token guardado: sin `ads_management` no se ofrece
+  // nada; sin los de página se ofrece, con un aviso.
   const permissions = creds ? await metaTokenPermissions(creds.token) : null;
 
   const jobRows = (jobs.data ?? []) as { id: string; adset_name: string; campaign_name: string | null; status: PublishJobView["status"]; created_at: string }[];
@@ -95,7 +96,11 @@ export default async function PublishAdsPage({
     storeName: store.name,
     hasToken: Boolean(creds),
     accounts: creds?.accounts ?? [],
-    permissions: !permissions ? null : permissions.ok ? { canPublish: permissions.canPublish, granted: permissions.granted } : { error: permissions.error },
+    permissions: !permissions
+      ? null
+      : permissions.ok
+        ? { canPublish: permissions.canPublish, granted: permissions.granted, missingPage: permissions.missingPage }
+        : { error: permissions.error },
     drive: { configured: driveConfigured(), shareEmail: driveShareEmail() },
     tablesMissing,
     recent,

@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  AD_REVIEW_GONE,
   adNameFromFile,
+  adReviewOf,
   adsManagerAdSetUrl,
   buildVideoCreative,
   copyAdSetPaused,
+  countAdReviews,
   createAdCreative,
   createPausedAd,
   findAdByName,
   finishVideoUpload,
+  listAdSetReview,
   listPublishAdSets,
   listPublishAds,
   listPublishCampaigns,
@@ -15,12 +19,16 @@ import {
   metaTokenPermissions,
   minorToMajor,
   nameAdSet,
+  PAGE_PERMISSIONS,
   readPublishAdSet,
   startVideoUpload,
   templateSummary,
   transferVideoChunk,
+  videoSpecUnknown,
+  videoSpecWarnings,
   videoStatus,
   videoThumbnail,
+  VIDEO_LIMITS,
   type TemplateCreative,
 } from "@/lib/meta-ads-publish";
 
@@ -146,7 +154,13 @@ describe("metaTokenPermissions", () => {
         ]).impl,
       ),
     );
-    expect(yes).toEqual({ ok: true, granted: ["ads_management", "ads_read"], canPublish: true });
+    expect(yes).toEqual({
+      ok: true,
+      granted: ["ads_management", "ads_read"],
+      canPublish: true,
+      // Puede publicar, pero se avisa: le faltan los dos permisos de página.
+      missingPage: ["pages_manage_ads", "pages_read_engagement"],
+    });
 
     const no = await metaTokenPermissions(
       "T",
@@ -164,6 +178,33 @@ describe("metaTokenPermissions", () => {
       ),
     );
     expect(no).toMatchObject({ ok: true, canPublish: false });
+  });
+
+  it("los permisos de página que faltan se avisan, uno por uno", async () => {
+    const read = (granted: string[]) =>
+      metaTokenPermissions("T", opts(fakeFetch([{ json: { data: granted.map((permission) => ({ permission, status: "granted" })) } }]).impl));
+
+    expect(PAGE_PERMISSIONS).toEqual(["pages_manage_ads", "pages_read_engagement"]);
+    expect(await read(["ads_management", "pages_manage_ads", "pages_read_engagement", "pages_show_list"])).toMatchObject({ canPublish: true, missingPage: [] });
+    expect(await read(["ads_management", "pages_read_engagement"])).toMatchObject({ canPublish: true, missingPage: ["pages_manage_ads"] });
+    // Un permiso rechazado cuenta como que falta.
+    const declined = await metaTokenPermissions(
+      "T",
+      opts(
+        fakeFetch([
+          {
+            json: {
+              data: [
+                { permission: "ads_management", status: "granted" },
+                { permission: "pages_manage_ads", status: "granted" },
+                { permission: "pages_read_engagement", status: "declined" },
+              ],
+            },
+          },
+        ]).impl,
+      ),
+    );
+    expect(declined).toMatchObject({ missingPage: ["pages_read_engagement"] });
   });
 });
 
@@ -608,5 +649,181 @@ describe("subida del video por trozos", () => {
     );
     expect(res).toEqual({ ok: true, url: "https://cdn.test/b.jpg" });
     expect(await videoThumbnail("T", "999", opts(fakeFetch([{ json: { data: [] } }]).impl))).toEqual({ ok: true, url: null });
+  });
+});
+
+describe("requisitos del video: avisan, no frenan", () => {
+  const ok = { name: "SBD_13.mp4", size: 31 * 1024 * 1024, mimeType: "video/mp4", width: 1080, height: 1920, durationMs: 42_000 };
+
+  it("un vertical 9:16 de 42 segundos en MP4 no tiene nada que avisar", () => {
+    expect(videoSpecWarnings(ok)).toEqual([]);
+    // Los formatos del feed también caben: cuadrado, 4:5 y horizontal 16:9.
+    expect(videoSpecWarnings({ ...ok, width: 1080, height: 1080 })).toEqual([]);
+    expect(videoSpecWarnings({ ...ok, width: 1080, height: 1350 })).toEqual([]);
+    expect(videoSpecWarnings({ ...ok, width: 1920, height: 1080 })).toEqual([]);
+    // Un 9:16 con unos píxeles de más sigue siendo un 9:16.
+    expect(videoSpecWarnings({ ...ok, width: 1080, height: 1936 })).toEqual([]);
+  });
+
+  it("pasa de 4 GB: lo dice con el peso", () => {
+    expect(videoSpecWarnings({ ...ok, size: VIDEO_LIMITS.maxBytes + 1024 ** 3 })).toEqual(["Pesa 5.0 GB: Meta admite videos de hasta 4 GB."]);
+    expect(videoSpecWarnings({ ...ok, size: VIDEO_LIMITS.maxBytes })).toEqual([]);
+  });
+
+  it("la duración avisa con el límite más amplio que rebasa, una sola vez", () => {
+    expect(videoSpecWarnings({ ...ok, durationMs: 400 })).toEqual(["Dura menos de 1 segundo: las ubicaciones de Meta piden al menos 1 segundo."]);
+    expect(videoSpecWarnings({ ...ok, durationMs: 120_000 })).toEqual([]);
+    expect(videoSpecWarnings({ ...ok, durationMs: 155_000 })).toEqual(["Dura 2:35: las Stories de Facebook admiten hasta 2 minutos."]);
+    expect(videoSpecWarnings({ ...ok, durationMs: 61 * 60_000 })).toEqual(["Dura 61 min: Instagram admite hasta 60 minutos."]);
+    expect(videoSpecWarnings({ ...ok, durationMs: 242 * 60_000 })).toEqual(["Dura 242 min: el feed de Facebook admite hasta 241 minutos."]);
+  });
+
+  it("más vertical que 9:16 o más horizontal que 1.91:1: lo dice con las medidas", () => {
+    expect(videoSpecWarnings({ ...ok, width: 1080, height: 2340 })).toEqual(["Mide 1080 × 2340: es más vertical que 9:16, el formato de Stories y Reels."]);
+    expect(videoSpecWarnings({ ...ok, width: 2560, height: 1080 })).toEqual(["Mide 2560 × 1080: es más horizontal que 1.91:1, el más ancho que admite el feed."]);
+  });
+
+  it("poca resolución: avisa por el ancho", () => {
+    expect(videoSpecWarnings({ ...ok, width: 480, height: 854 })).toEqual(["Tiene 480 px de ancho: Instagram Stories pide al menos 600."]);
+    expect(videoSpecWarnings({ ...ok, width: 600, height: 1067 })).toEqual([]);
+  });
+
+  it("otro formato: recomienda MP4 o MOV; el MOV de un iPhone pasa aunque Drive no sepa su tipo", () => {
+    expect(videoSpecWarnings({ ...ok, name: "clip.avi", mimeType: "video/x-msvideo" })).toEqual(["Es .avi: Meta recomienda subir los videos en MP4 o MOV."]);
+    expect(videoSpecWarnings({ ...ok, name: "clip.MOV", mimeType: "application/octet-stream" })).toEqual([]);
+    expect(videoSpecWarnings({ ...ok, name: "clip", mimeType: "video/quicktime" })).toEqual([]);
+    expect(videoSpecWarnings({ ...ok, name: "clip", mimeType: "video/webm" })).toEqual(["No es MP4 ni MOV: Meta recomienda subir los videos en MP4 o MOV."]);
+  });
+
+  it("varios problemas salen todos, cada uno en su frase", () => {
+    const all = videoSpecWarnings({ name: "largo.webm", size: 5 * 1024 ** 3, mimeType: "video/webm", width: 480, height: 1200, durationMs: 180_000 });
+    expect(all).toHaveLength(5);
+    expect(all.join(" ")).toContain("4 GB");
+    expect(all.join(" ")).toContain("MP4 o MOV");
+    expect(all.join(" ")).toContain("Dura 3:00");
+    expect(all.join(" ")).toContain("más vertical que 9:16");
+    expect(all.join(" ")).toContain("480 px de ancho");
+  });
+
+  it("lo que Drive no dio no se inventa: no avisa, y el video cuenta como sin comparar", () => {
+    const blind = { name: "SBD_13.mp4", size: 31 * 1024 * 1024, mimeType: "video/mp4", width: null, height: null, durationMs: null };
+    expect(videoSpecWarnings(blind)).toEqual([]);
+    expect(videoSpecUnknown(blind)).toBe(true);
+    expect(videoSpecUnknown({ ...ok, durationMs: null })).toBe(true);
+    expect(videoSpecUnknown(ok)).toBe(false);
+  });
+});
+
+describe("la revisión de Meta de cada anuncio", () => {
+  it("rechazado: trae los motivos con las palabras de Meta", () => {
+    const review = adReviewOf({
+      id: "1",
+      effective_status: "DISAPPROVED",
+      ad_review_feedback: { global: { "Atributos personales": "El anuncio no puede insinuar que conoces una condición de salud de la persona." } },
+    });
+    expect(review).toEqual({
+      state: "rejected",
+      status: "DISAPPROVED",
+      reasons: ["Atributos personales: El anuncio no puede insinuar que conoces una condición de salud de la persona."],
+    });
+  });
+
+  it("un motivo global cuenta como rechazo aunque el estado diga en pausa", () => {
+    const review = adReviewOf({ effective_status: "PAUSED", ad_review_feedback: { global: { "Salud y bienestar": "Promesa exagerada" } } });
+    expect(review.state).toBe("rejected");
+    expect(review.reasons).toEqual(["Salud y bienestar: Promesa exagerada"]);
+  });
+
+  it("en revisión, procesando y con problemas se distinguen", () => {
+    expect(adReviewOf({ effective_status: "PENDING_REVIEW" })).toEqual({ state: "in_review", status: "PENDING_REVIEW", reasons: [] });
+    expect(adReviewOf({ effective_status: "IN_PROCESS" }).state).toBe("processing");
+    expect(
+      adReviewOf({
+        effective_status: "WITH_ISSUES",
+        issues_info: [{ error_summary: "Video demasiado corto", error_message: "El video no cumple la duración mínima de la ubicación." }],
+      }),
+    ).toEqual({ state: "issues", status: "WITH_ISSUES", reasons: ["Video demasiado corto: El video no cumple la duración mínima de la ubicación."] });
+    expect(adReviewOf({ effective_status: "PENDING_BILLING_INFO" }).state).toBe("issues");
+  });
+
+  it("lo que falla en una sola ubicación es un problema, no un rechazo, y dice dónde", () => {
+    const review = adReviewOf({
+      effective_status: "PAUSED",
+      ad_review_feedback: { placement_specific: { instagram: { "Relación de aspecto": "No admitida en Stories" } } },
+    });
+    expect(review).toEqual({ state: "issues", status: "PAUSED", reasons: ["instagram — Relación de aspecto: No admitida en Stories"] });
+  });
+
+  it("en pausa o activo sin motivos: Meta no reporta rechazo", () => {
+    for (const status of ["PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED", "AD_PAUSED", "PREAPPROVED", "ACTIVE"]) {
+      expect(adReviewOf({ effective_status: status })).toEqual({ state: "clear", status, reasons: [] });
+    }
+    // Campos vacíos no son motivos.
+    expect(adReviewOf({ effective_status: "PAUSED", ad_review_feedback: { global: {} }, issues_info: [] }).state).toBe("clear");
+  });
+
+  it("borrado, archivado o sin estado: no se inventa un veredicto", () => {
+    expect(adReviewOf({ effective_status: "DELETED" }).state).toBe("gone");
+    expect(adReviewOf({ effective_status: "ARCHIVED" }).state).toBe("gone");
+    expect(adReviewOf({})).toEqual({ state: "unknown", status: null, reasons: [] });
+    expect(adReviewOf({ effective_status: "ALGO_NUEVO" })).toEqual({ state: "unknown", status: "ALGO_NUEVO", reasons: [] });
+  });
+
+  it("cuenta cuántos hay en cada estado", () => {
+    const counts = countAdReviews([
+      adReviewOf({ effective_status: "DISAPPROVED" }),
+      adReviewOf({ effective_status: "PENDING_REVIEW" }),
+      adReviewOf({ effective_status: "PAUSED" }),
+      adReviewOf({ effective_status: "PAUSED" }),
+      AD_REVIEW_GONE,
+    ]);
+    expect(counts).toEqual({ rejected: 1, in_review: 1, processing: 0, issues: 0, clear: 2, gone: 1, unknown: 0 });
+  });
+
+  it("lee el conjunto con los motivos, por id de anuncio, sin escribir nada", async () => {
+    const { impl, seen } = fakeFetch([
+      {
+        json: {
+          data: [
+            { id: "11", name: "SBD_1", effective_status: "PAUSED" },
+            { id: "12", name: "SBD_2", effective_status: "DISAPPROVED", ad_review_feedback: { global: { Salud: "Promesa de cura" } } },
+          ],
+        },
+      },
+    ]);
+    const res = await listAdSetReview("T", "777", opts(impl));
+    expect(res.ok && res.detail).toBe(true);
+    expect(res.ok && [...res.ads.keys()]).toEqual(["11", "12"]);
+    expect(res.ok && res.ads.get("12")).toEqual({ state: "rejected", status: "DISAPPROVED", reasons: ["Salud: Promesa de cura"] });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.method).toBe("GET");
+    const url = new URL(seen[0]!.url);
+    expect(url.pathname).toBe("/v21.0/777/ads");
+    expect(url.searchParams.get("fields")).toBe("id,name,effective_status,ad_review_feedback,issues_info");
+  });
+
+  it("si Meta no acepta los campos de motivo, se queda con el estado y lo dice", async () => {
+    const { impl, seen } = fakeFetch([
+      { status: 400, json: { error: { message: "(#100) Tried accessing nonexisting field (issues_info)", code: 100 } } },
+      { json: { data: [{ id: "12", name: "SBD_2", effective_status: "DISAPPROVED" }] } },
+    ]);
+    const res = await listAdSetReview("T", "777", opts(impl));
+    expect(res.ok && res.detail).toBe(false);
+    expect(res.ok && res.ads.get("12")).toEqual({ state: "rejected", status: "DISAPPROVED", reasons: [] });
+    expect(new URL(seen[1]!.url).searchParams.get("fields")).toBe("id,name,effective_status");
+  });
+
+  it("un fallo temporal no se disfraza: se devuelve para volver a intentar", async () => {
+    const { impl, seen } = fakeFetch([{ status: 400, json: { error: { message: "User request limit reached", code: 17 } } }]);
+    const res = await listAdSetReview("T", "777", opts(impl));
+    expect(res).toMatchObject({ ok: false, transient: true });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("si Meta rechaza también la lectura simple, devuelve ese error", async () => {
+    const { impl } = fakeFetch([{ status: 400, json: { error: { message: "Error validating access token", code: 190 } } }]);
+    const res = await listAdSetReview("T", "777", opts(impl));
+    expect(res).toMatchObject({ ok: false });
+    expect(!res.ok && res.error).toContain("Error validating access token");
   });
 });

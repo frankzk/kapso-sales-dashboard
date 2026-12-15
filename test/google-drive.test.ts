@@ -112,6 +112,30 @@ describe("readDriveFolder", () => {
     expect(seen.map((s) => s.url).join(" ")).not.toContain("GTOKEN");
   });
 
+  it("trae la duración y las medidas que Drive ya calculó; lo que falta queda en null", async () => {
+    const { impl, seen } = fakeFetch([
+      { json: { id: FOLDER, name: "Carpeta", mimeType: "application/vnd.google-apps.folder" } },
+      {
+        json: {
+          files: [
+            // Drive manda la duración como texto.
+            { id: "a", name: "a.mp4", mimeType: "video/mp4", size: "10", videoMediaMetadata: { width: 1080, height: 1920, durationMillis: "42500" } },
+            // Recién subido: Drive todavía no lo procesó.
+            { id: "b", name: "b.mp4", mimeType: "video/mp4", size: "10" },
+            { id: "c", name: "c.mp4", mimeType: "video/mp4", size: "10", videoMediaMetadata: { width: 0, height: 0, durationMillis: "" } },
+          ],
+        },
+      },
+    ]);
+    const folder = await readDriveFolder(FOLDER, "GTOKEN", { fetchImpl: impl });
+    expect(folder.videos.map((v) => [v.name, v.width, v.height, v.durationMs])).toEqual([
+      ["a.mp4", 1080, 1920, 42500],
+      ["b.mp4", null, null, null],
+      ["c.mp4", null, null, null],
+    ]);
+    expect(decodeURIComponent(seen[1]!.url)).toContain("videoMediaMetadata(width,height,durationMillis)");
+  });
+
   it("sigue las páginas de una carpeta grande", async () => {
     const { impl, seen } = fakeFetch([
       { json: { id: FOLDER, name: "Carpeta", mimeType: "application/vnd.google-apps.folder" } },

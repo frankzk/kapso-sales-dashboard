@@ -8,9 +8,14 @@
 
 import { listMetaAdAccounts } from "@/lib/meta-marketing";
 import {
+  AD_REVIEW_GONE,
+  countAdReviews,
+  listAdSetReview,
   listPublishAdSets,
   listPublishAds,
   listPublishCampaigns,
+  type AdReview,
+  type AdReviewState,
   type PublishAd,
   type PublishAdSet,
   type PublishCampaign,
@@ -169,7 +174,7 @@ export async function createPublish(storeId: string, input: PublishInput): Promi
   return { jobId };
 }
 
-type OpenedJob = { ok: true; store: PublishStore; job: PublishJob } | { ok: false; error: string };
+type OpenedJob = { ok: true; ctx: PublishContext; store: PublishStore; job: PublishJob } | { ok: false; error: string };
 
 async function jobOf(storeId: string, jobId: string): Promise<OpenedJob> {
   const ctx = await publishContext(storeId);
@@ -178,7 +183,7 @@ async function jobOf(storeId: string, jobId: string): Promise<OpenedJob> {
   const store = supabasePublishStore(ctx.admin);
   const job = await store.getJob(jobId).catch(() => null);
   if (!job || job.store_id !== storeId) return { ok: false, error: "No se encontró la tanda." };
-  return { ok: true, store, job };
+  return { ok: true, ctx, store, job };
 }
 
 export async function loadPublishJob(storeId: string, jobId: string): Promise<{ job: PublishJobView } | { error: string }> {
@@ -195,4 +200,35 @@ export async function retryPublish(storeId: string, jobId: string): Promise<{ jo
   const job = await o.store.getJob(jobId);
   if (!job) return { error: "No se encontró la tanda." };
   return { job: publishJobView(job, await o.store.listItems(jobId)) };
+}
+
+/** Lo que Meta dice ahora de cada anuncio creado por la tanda (MOM §17.9, «Comprobaciones»). */
+export interface PublishReview {
+  /** Por id de anuncio de Meta. */
+  ads: Record<string, AdReview>;
+  /** Cuántos anuncios hay en cada estado. */
+  counts: Record<AdReviewState, number>;
+  /** false: Meta devolvió el estado pero no los motivos. */
+  detail: boolean;
+  checkedAt: string;
+}
+
+/**
+ * La revisión de Meta de los anuncios ya creados. Solo lee, en vivo: no guarda
+ * nada ni cambia el estado de la tanda. Un anuncio que Kapta creó y que ya no
+ * sale en el conjunto se marca como borrado.
+ */
+export async function loadPublishReview(storeId: string, jobId: string): Promise<{ review: PublishReview } | { error: string }> {
+  const o = await jobOf(storeId, jobId);
+  if (!o.ok) return { error: o.error };
+  const checkedAt = new Date().toISOString();
+  const adIds = (await o.store.listItems(jobId)).flatMap((item) => (item.status === "done" && item.ad_id ? [item.ad_id] : []));
+  if (!o.job.new_adset_id || !adIds.length) return { review: { ads: {}, counts: countAdReviews([]), detail: true, checkedAt } };
+  const creds = await publishCreds(storeId, o.ctx.admin);
+  if (!creds) return { error: NO_TOKEN };
+  const res = await listAdSetReview(creds.token, o.job.new_adset_id);
+  if (!res.ok) return { error: `Meta no devolvió la revisión de los anuncios: ${res.error}` };
+  const ads: Record<string, AdReview> = {};
+  for (const id of adIds) ads[id] = res.ads.get(id) ?? AD_REVIEW_GONE;
+  return { review: { ads, counts: countAdReviews(Object.values(ads)), detail: res.detail, checkedAt } };
 }

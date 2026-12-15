@@ -6,22 +6,24 @@
 // nace en pausa: activar es de una persona, en Ads Manager.
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cn } from "@/components/ui";
 import { Badge, Banner, FIELD, OpsButton, SECTION_CARD, CARD_ZONE, SectionHead, Skeleton, Step, opsButtonClass, type BadgeTone } from "@/components/ops-ui";
 import { IconArrowLeft, IconArrowUpRight } from "@/components/icons";
-import type { PublishAdSet, PublishCampaign, TemplateSummary } from "@/lib/meta-ads-publish";
+import type { AdReview, AdReviewState, PublishAdSet, PublishCampaign, TemplateSummary } from "@/lib/meta-ads-publish";
 import type { PublishItemStatus, PublishItemView, PublishJobView } from "@/lib/meta-publish-job";
-import type { PublishPreview } from "@/lib/meta-publish-server";
+import type { PreviewVideo, PublishPreview } from "@/lib/meta-publish-server";
 import {
   createPublish,
   loadPublishAdSets,
   loadPublishAds,
   loadPublishCampaigns,
   loadPublishJob,
+  loadPublishReview,
   previewPublish,
   retryPublish,
   type PublishAdOption,
+  type PublishReview,
 } from "@/app/dashboard/[storeId]/publicar-anuncios/actions";
 
 export interface PublishJobSummary {
@@ -41,7 +43,7 @@ export interface MetaPublishData {
   hasToken: boolean;
   accounts: { id: string; name: string }[];
   /** Qué permisos tiene el token guardado; `error` si Meta no lo dejó leer. null sin token. */
-  permissions: { canPublish: boolean; granted: string[] } | { error: string } | null;
+  permissions: { canPublish: boolean; granted: string[]; missingPage: string[] } | { error: string } | null;
   drive: { configured: boolean; shareEmail: string | null };
   /** true: la base todavía no tiene las tablas de 0382. */
   tablesMissing: boolean;
@@ -72,6 +74,18 @@ function megabytes(bytes: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
 }
 
+/** «0:42 · 1080 × 1920 · 31 MB»: lo que Drive sabe del video; lo que no sabe, no sale. */
+function videoFacts(video: PreviewVideo): string {
+  const parts: string[] = [];
+  if (video.durationMs) {
+    const total = Math.round(video.durationMs / 1000);
+    parts.push(total >= 3600 ? `${Math.round(total / 60)} min` : `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`);
+  }
+  if (video.width && video.height) parts.push(`${Math.round(video.width)} × ${Math.round(video.height)}`);
+  parts.push(megabytes(video.size));
+  return parts.join(" · ");
+}
+
 function money(amount: number, currency: string | null): string {
   if (!currency) return amount.toLocaleString("es-PE", { maximumFractionDigits: 2 });
   try {
@@ -96,6 +110,20 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: str
       <div className="mt-1.5">{children}</div>
       {hint && <div className="mt-1.5 max-w-[68ch] text-[13px] leading-5 text-ink-500">{hint}</div>}
     </div>
+  );
+}
+
+/** «`a` y `b`», con cada permiso en su tipografía de código. */
+function PermissionList({ names }: { names: string[] }) {
+  return (
+    <>
+      {names.map((name, i) => (
+        <span key={name}>
+          {i > 0 ? (i === names.length - 1 ? " ni " : ", ") : ""}
+          <code>{name}</code>
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -182,6 +210,23 @@ export function MetaPublish({ data }: { data: MetaPublishData }) {
     );
   }
 
+  // Lo que conviene saber antes de empezar pero no impide hacerlo.
+  const missingPage = data.permissions && !("error" in data.permissions) && data.permissions.canPublish ? data.permissions.missingPage : [];
+  const notices: ReactNode[] = [];
+  if (missingPage.length && !job) {
+    notices.push(
+      <Banner key="page-perms" tone="warn" title="Al token le pueden faltar permisos de página">
+        El token guardado no tiene <PermissionList names={missingPage} />. Las guías de Meta piden <code>pages_manage_ads</code> y{" "}
+        <code>pages_read_engagement</code> para crear anuncios a nombre de una página. Puedes seguir: si de verdad hacen falta, Meta rechazará
+        los anuncios y cada fila dirá por qué. Para evitarlo, genera el token con esos permisos y cámbialo en{" "}
+        <Link href={settingsHref} className="font-medium text-brand-700 hover:underline">
+          Ajustes › Meta Ads
+        </Link>
+        .
+      </Banner>,
+    );
+  }
+
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5">
       <header>
@@ -197,6 +242,7 @@ export function MetaPublish({ data }: { data: MetaPublishData }) {
       </header>
 
       {blockers}
+      {!blockers.length && notices}
 
       {job ? (
         <JobPanel
@@ -589,8 +635,64 @@ function Reused({ summary, thumbnailUrl }: { summary: TemplateSummary; thumbnail
   );
 }
 
+/**
+ * Sombra arriba o abajo solo cuando la lista sigue en esa dirección: las filas
+ * no miden lo mismo (las que llevan aviso son más altas), así que cortar una a
+ * la mitad no alcanza para saber que hay más.
+ */
+const SCROLL_HINT: CSSProperties = {
+  background: [
+    "linear-gradient(#fff 30%, transparent) top / 100% 2.5rem no-repeat local",
+    "linear-gradient(transparent, #fff 70%) bottom / 100% 2.5rem no-repeat local",
+    "radial-gradient(farthest-side at 50% 0, rgb(26 31 54 / 0.16), transparent) top / 100% 0.75rem no-repeat scroll",
+    "radial-gradient(farthest-side at 50% 100%, rgb(26 31 54 / 0.16), transparent) bottom / 100% 0.75rem no-repeat scroll",
+  ].join(", "),
+};
+
 function Review({ preview, currency }: { preview: PublishPreview; currency: string | null }) {
   const count = preview.videos.length;
+
+  // Lo que conviene saber antes de crear. Ninguno frena: avisan.
+  const notes: [string, ReactNode][] = [];
+  if (preview.capIgnored) {
+    notes.push([
+      "cap",
+      "El tope no aplica: en esta campaña cada conjunto lleva su presupuesto, y el nuevo nace con el mismo que el de modelo. Ajústalo en Ads Manager antes de activarlo.",
+    ]);
+  }
+  if (preview.missingPagePermissions.length) {
+    notes.push([
+      "page",
+      <>
+        El token guardado no tiene <PermissionList names={preview.missingPagePermissions} />. Si Meta lo exige para esta página, los anuncios
+        saldrán con fallo; el conjunto nace en pausa y se pueden reintentar después de cambiar el token.
+      </>,
+    ]);
+  }
+  if (preview.warnedVideos) {
+    notes.push([
+      "videos",
+      `${preview.warnedVideos === 1 ? "1 video no encaja" : `${preview.warnedVideos} videos no encajan`} del todo con los requisitos de Meta: ${
+        preview.warnedVideos === 1 ? "está marcado" : "están marcados"
+      } abajo. No frena la tanda; depende de las ubicaciones del conjunto y la última palabra la tiene Meta al revisar cada anuncio.`,
+    ]);
+  }
+
+  // Lo demás que se leyó, en voz baja.
+  const facts: string[] = [];
+  if (preview.skipped) {
+    facts.push(preview.skipped === 1 ? "1 archivo de la carpeta no es un video y se deja fuera." : `${preview.skipped} archivos de la carpeta no son videos y se dejan fuera.`);
+  }
+  if (preview.uncheckedVideos) {
+    facts.push(
+      preview.uncheckedVideos === 1
+        ? "Drive todavía no da la duración o las medidas de 1 video: ese no se pudo comparar con los límites de Meta."
+        : `Drive todavía no da la duración o las medidas de ${preview.uncheckedVideos} videos: esos no se pudieron comparar con los límites de Meta.`,
+    );
+  } else if (!preview.warnedVideos) {
+    facts.push("Peso, formato, duración y medidas de los videos están dentro de los límites que publica Meta.");
+  }
+  facts.push("Duración y medidas, según Google Drive.");
   return (
     <div className="space-y-3">
       <div>
@@ -604,22 +706,34 @@ function Review({ preview, currency }: { preview: PublishPreview; currency: stri
           Todo en pausa.
         </p>
       </div>
-      {preview.capIgnored && (
-        <Banner tone="warn">
-          El tope no aplica: en esta campaña cada conjunto lleva su presupuesto, y el nuevo nace con el mismo que el de modelo. Ajústalo en Ads
-          Manager antes de activarlo.
+      {notes.length > 0 && (
+        <Banner tone="warn" title={notes.length === 1 ? "Un aviso antes de crear" : `${notes.length} avisos antes de crear`}>
+          {notes.length === 1 ? (
+            notes[0]![1]
+          ) : (
+            <ul className="list-disc space-y-1 pl-4">
+              {notes.map(([key, note]) => (
+                <li key={key}>{note}</li>
+              ))}
+            </ul>
+          )}
         </Banner>
       )}
-      {preview.skipped > 0 && (
-        <p className="text-[13px] text-ink-500">
-          {preview.skipped === 1 ? "1 archivo de la carpeta no es un video y se deja fuera." : `${preview.skipped} archivos de la carpeta no son videos y se dejan fuera.`}
-        </p>
-      )}
-      <ul className="max-h-[17.25rem] divide-y divide-line overflow-y-auto rounded-lg ring-1 ring-line">
+      {facts.length > 0 && <p className="max-w-[68ch] text-[13px] leading-5 text-ink-500">{facts.join(" ")}</p>}
+      <ul className="max-h-[17.25rem] divide-y divide-line overflow-y-auto rounded-lg ring-1 ring-line" style={SCROLL_HINT}>
         {preview.videos.map((video) => (
-          <li key={video.adName} className="flex items-baseline justify-between gap-3 px-3 py-2 text-[13px]">
-            <span className="min-w-0 break-all text-ink-900">{video.adName}</span>
-            <span className="shrink-0 tabular-nums text-ink-500">{megabytes(video.size)}</span>
+          <li key={video.adName} className="px-3 py-2 text-[13px]">
+            <div className="flex flex-col gap-x-3 gap-y-0.5 sm:flex-row sm:items-baseline sm:justify-between">
+              <span className="min-w-0 break-all text-ink-900">{video.adName}</span>
+              <span className="shrink-0 tabular-nums text-ink-500">{videoFacts(video)}</span>
+            </div>
+            {video.warnings.length > 0 && (
+              <ul className="mt-1 space-y-0.5 leading-5 text-warn-fg">
+                {video.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>
@@ -653,8 +767,21 @@ function JobPanel({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [review, setReview] = useState<PublishReview | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
   const stop = useRef(false);
   const active = useRef(false);
+
+  // La revisión de Meta se lee en vivo: al abrir la tanda, al terminar de subir y a pedido.
+  const checkReview = useCallback(async () => {
+    setReviewing(true);
+    const res = await loadPublishReview(storeId, job.id);
+    setReviewing(false);
+    if ("error" in res) return setReviewError(res.error);
+    setReviewError(null);
+    setReview(res.review);
+  }, [storeId, job.id]);
 
   const run = useCallback(async () => {
     if (active.current) return;
@@ -725,6 +852,11 @@ function JobPanel({
   };
 
   const { counts } = job;
+  const reviewable = Boolean(job.newAdsetId) && counts.done > 0;
+  useEffect(() => {
+    if (reviewable && !running) void checkReview();
+  }, [reviewable, running, checkReview]);
+
   const unfinished = job.status === "pending" || job.status === "running";
   const share = (n: number) => (counts.total ? (n / counts.total) * 100 : 0);
   const percent = Math.round(share(counts.done + counts.failed));
@@ -785,6 +917,7 @@ function JobPanel({
             nada.
           </Banner>
         )}
+        {reviewable && !running && <ReviewSummary review={review} error={reviewError} loading={reviewing} />}
 
         <div>
           <div className="flex items-baseline justify-between text-[13px] text-ink-500">
@@ -803,7 +936,7 @@ function JobPanel({
 
       <ul className={cn(CARD_ZONE, "mt-4 divide-y divide-line !pt-0")}>
         {job.items.map((item) => (
-          <ItemRow key={item.id} item={item} />
+          <ItemRow key={item.id} item={item} review={item.adId ? review?.ads[item.adId] : undefined} />
         ))}
       </ul>
 
@@ -819,6 +952,11 @@ function JobPanel({
               {retrying ? "Reabriendo…" : job.status === "failed" ? "Reintentar" : counts.failed === 1 ? "Reintentar el que falló" : `Reintentar los ${counts.failed} que fallaron`}
             </OpsButton>
           )}
+          {reviewable && (
+            <OpsButton onClick={() => void checkReview()} disabled={reviewing}>
+              {reviewing ? "Consultando a Meta…" : "Actualizar revisión de Meta"}
+            </OpsButton>
+          )}
           <OpsButton onClick={onClose}>{unfinished ? "Volver" : "Nueva tanda"}</OpsButton>
         </div>
       )}
@@ -826,8 +964,71 @@ function JobPanel({
   );
 }
 
-function ItemRow({ item }: { item: PublishItemView }) {
+/** Lo que se enseña en la fila; `clear` y `unknown` no añaden nada a «Anuncio en pausa». */
+const REVIEW_BADGE: Partial<Record<AdReviewState, { tone: BadgeTone; label: string }>> = {
+  rejected: { tone: "crit", label: "Rechazado por Meta" },
+  in_review: { tone: "info", label: "En revisión" },
+  processing: { tone: "info", label: "Meta lo procesa" },
+  issues: { tone: "warn", label: "Con problemas" },
+  gone: { tone: "neutral", label: "Ya no está en Meta" },
+};
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/**
+ * Qué dice Meta de los anuncios ya creados: un aviso por lo más grave que haya
+ * (qué hacer) y una línea con la cuenta entera (cómo está todo).
+ */
+function ReviewSummary({ review, error, loading }: { review: PublishReview | null; error: string | null; loading: boolean }) {
+  if (error) {
+    return (
+      <p role="alert" className="max-w-[68ch] text-[13px] leading-5 text-warn-fg">
+        {error} Lo creado no cambia: pulsa «Actualizar revisión de Meta» para volver a intentar.
+      </p>
+    );
+  }
+  if (!review) return loading ? <p className="text-[13px] text-ink-500">Consultando la revisión de Meta…</p> : null;
+
+  const { counts } = review;
+  const waiting = counts.in_review + counts.processing;
+  const at = new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", hour: "numeric", minute: "2-digit" }).format(new Date(review.checkedAt));
+  const tally = [
+    counts.rejected ? plural(counts.rejected, "rechazado", "rechazados") : "",
+    waiting ? `${waiting} en revisión` : "",
+    counts.issues ? `${counts.issues} con problemas` : "",
+    counts.gone ? (counts.gone === 1 ? "1 ya no está en Meta" : `${counts.gone} ya no están en Meta`) : "",
+    counts.clear ? `${counts.clear} sin rechazo` : "",
+  ].filter(Boolean);
+
+  return (
+    <>
+      {counts.rejected ? (
+        <Banner tone="crit" title={`Meta rechazó ${plural(counts.rejected, "anuncio", "anuncios")}`} role="status">
+          El motivo está en su fila, con las palabras de Meta. No vuelvas a subir ese video sin corregirlo: los rechazos repetidos pueden
+          restringir la cuenta publicitaria, y borrar el anuncio no quita la infracción. Si crees que es un error, pide otra revisión en Ads
+          Manager.
+        </Banner>
+      ) : counts.issues ? (
+        <Banner tone="warn" title={`Meta ve problemas en ${plural(counts.issues, "anuncio", "anuncios")}`} role="status">
+          El detalle está en su fila, con las palabras de Meta. Corrígelo en Ads Manager antes de activar.
+        </Banner>
+      ) : waiting ? (
+        <Banner tone="info" title={`Meta está revisando ${plural(waiting, "anuncio", "anuncios")}`} role="status">
+          La mayoría de las revisiones termina en menos de 24 horas. Vuelve a esta tanda y pulsa «Actualizar revisión de Meta».
+        </Banner>
+      ) : null}
+      <p className="max-w-[68ch] text-[13px] leading-5 text-ink-500">
+        Revisión de Meta ({at}): {tally.length ? `${tally.join(" · ")}.` : "Meta no devolvió el estado de los anuncios."}
+        {counts.clear > 0 && " «Sin rechazo» no es aprobado: mientras están en pausa Meta puede no haberlos revisado todavía, así que vuelve a mirar después de activarlos."}
+        {!review.detail && " Meta no devolvió los motivos, solo el estado: míralos en Ads Manager."}
+      </p>
+    </>
+  );
+}
+
+function ItemRow({ item, review }: { item: PublishItemView; review?: AdReview }) {
   const badge = ITEM_BADGE[item.status];
+  const reviewBadge = item.status === "done" && review ? REVIEW_BADGE[review.state] : undefined;
   const percent = Math.round(item.uploaded * 100);
   return (
     <li className="py-2.5">
@@ -838,8 +1039,16 @@ function ItemRow({ item }: { item: PublishItemView }) {
             {item.status === "uploading" ? `${percent}% de ${megabytes(item.size)}` : megabytes(item.size)}
           </span>
           <Badge tone={badge.tone}>{badge.label}</Badge>
+          {reviewBadge && <Badge tone={reviewBadge.tone}>{reviewBadge.label}</Badge>}
         </span>
       </div>
+      {reviewBadge && review && review.reasons.length > 0 && (
+        <ul className={cn("mt-1 space-y-0.5 break-words text-[13px] leading-5", review.state === "rejected" ? "text-crit-fg" : "text-warn-fg")}>
+          {review.reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
       {item.status === "uploading" && (
         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-wash">
           <div className="h-full rounded-full bg-brand-600 transition-[width] duration-500" style={{ width: `${percent}%` }} />
