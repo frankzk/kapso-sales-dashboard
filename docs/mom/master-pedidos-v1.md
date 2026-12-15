@@ -23647,7 +23647,11 @@ Desde el 03-12-2026 empieza por las que llevan más tiempo sin cambiar y deja de
 con 666 guías vivas, leerlas todas pasaba sus 5 minutos y Vercel la cortaba en cada vuelta (lo que no alcanza va primero
 en la siguiente). Las relee **de a una** (07-12-2026): de a 4, con 840 guías vivas, llenaba la base de GF en cada pasada
 (:00, :20, :40) y las pantallas de GF respondían «La base está ocupada»; de a una lee lo mismo por pasada (~150) sin
-atorar a GF. No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026;
+atorar a GF. Lo que pide a la base de Kapta va por tandas (15-12-2026, owner, con la factura de Vercel): la fila de cada
+guía se lee de a 25 y los relojes de lectura (`last_report_at` y `api_report_at`) de las que no cambiaron se escriben
+juntos, en vez de una lectura y una escritura por guía (unas 3.000 y 3.000 por hora). La regla no cambia: los relojes
+quedan al día en cada pasada, la cola rota igual, y una guía que sí cambió se vuelve a leer antes de escribirla
+(`lib/gf-read-ahead.ts`). No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026;
 ver «Venta cerrada en Leads»).
 
 | GF | Salida en Kapta |

@@ -5,6 +5,7 @@ import { env } from "@/lib/env";
 import { gfCourier } from "@/lib/gf-courier";
 import { closeGhostGfGuide, confirmLeadsSalesInGf, createGfGuideFor, loadGfStore, syncGfNoteFor } from "@/lib/gf-courier-guide";
 import { applyGfSnapshot, GF_COURIER } from "@/lib/gf-courier-track";
+import { gfReadAhead } from "@/lib/gf-read-ahead";
 import { mapBounded } from "@/lib/lead-routing-batch";
 
 export const runtime = "nodejs";
@@ -46,7 +47,7 @@ async function run(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const admin = createAdminSupabase();
   const startedAt = Date.now();
-  const report = { orphans: 0, linked: 0, released: 0, refreshed: 0, applied: 0, notes: 0, ghosts: 0, ghostsClosed: 0, leadsToConfirm: 0, leadsConfirmed: 0, live: 0, skipped: 0, errors: [] as string[] };
+  const report = { orphans: 0, linked: 0, released: 0, refreshed: 0, applied: 0, sealed: 0, notes: 0, ghosts: 0, ghostsClosed: 0, leadsToConfirm: 0, leadsConfirmed: 0, live: 0, skipped: 0, errors: [] as string[] };
 
   const old = new Date(Date.now() - 2 * 60_000).toISOString();
   const { data: pending } = await admin.from("gf_order_requests").select("id,store_id,order_id,external_id").eq("status", "pending").lt("created_at", old).limit(50);
@@ -82,6 +83,10 @@ async function run(req: NextRequest) {
     tokens.set(storeId, (await loadGfStore(admin, storeId))?.token ?? null);
   }
   let notesStarted = 0;
+  // Las filas se leen de a 25 guías y el sello de las que no cambiaron va junto (15-12-2026, lib/gf-read-ahead.ts):
+  // eran una lectura y una escritura de `shipments` por guía, en cada pasada.
+  const position = new Map((live ?? []).map((s, i) => [s, i] as const));
+  const ahead = gfReadAhead(admin, (live ?? []).map((s) => s.guide_code as string | null), (message) => report.errors.push(message));
   await mapBounded(live ?? [], GF_CONCURRENCY, async (s) => {
     if (Date.now() - startedAt > STATES_BUDGET_MS) { report.skipped++; return; }
     const token = tokens.get(s.store_id);
@@ -89,7 +94,8 @@ async function run(req: NextRequest) {
     report.refreshed++;
     const current = await gfCourier.getOrder({ apiToken: token }, s.guide_code);
     if (!current.ok) { report.errors.push(`${s.guide_code}: ${current.error.code}`); return; }
-    const applied = await applyGfSnapshot(current.data, admin);
+    const known = await ahead.rowFor(position.get(s) ?? -1, current.data.tracking_id);
+    const applied = await applyGfSnapshot(current.data, admin, known ? { known, deferReadSeal: ahead.seal } : {});
     if (applied.outcome === "applied") report.applied++;
     // Tope por pasada: la primera vez hay ~200 guías vivas con nota y la pasada no debe pasar sus 5 minutos.
     // Se reserva el cupo ANTES de esperar, para que las lecturas en paralelo no lo pasen.
@@ -100,6 +106,9 @@ async function run(req: NextRequest) {
       else if (typeof note === "object") report.errors.push(`${s.guide_code} (nota): ${note.error}`);
     }
   });
+  // Lo que quedó juntado de la última tanda, antes de seguir: las guías leídas quedan selladas aunque lo de abajo falle.
+  await ahead.flush();
+  report.sealed = ahead.sealed();
   // 4. Guías GF de más: solo las de pedidos con una guía de otro courier creada después (pocas), con su propia lectura.
   const { data: gfOpen } = await admin.from("shipments").select("store_id,guide_code,order_id,created_at")
     .eq("courier", GF_COURIER).in("delivery_status", ["pendiente", "en_ruta"]).is("returned_at", null).not("guide_code", "is", null).limit(2000);
