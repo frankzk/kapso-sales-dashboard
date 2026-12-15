@@ -10,10 +10,12 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState, useTransition } 
 import { useRouter } from "next/navigation";
 import { formatCurrency } from "@/lib/metrics";
 import {
+  OTHER_ORDERS_VIAS,
   REDUCE_ABOVE,
   SCALE_BELOW,
   campaignAssigned,
   type CampaignProductRow,
+  type OtherOrdersVia,
   type ProductBreakdownLine,
   type ProductChoice,
   type ProductCpa,
@@ -144,11 +146,95 @@ function BreakdownTable({
   );
 }
 
+const VIA_LABEL: Record<OtherOrdersVia, { title: string; sub: string }> = {
+  whatsapp: { title: "Leads · WhatsApp", sub: "los cerró una asesora (llamada o chat) o un bot por WhatsApp" },
+  web: { title: "Página web", sub: "la clienta compró sola en el formulario de la web" },
+  otros: { title: "Otros", sub: "recompra automática, catálogo de WhatsApp, pedidos a mano…" },
+  sin_dato: { title: "Sin dato del canal", sub: "no se pudo leer por dónde se cerró" },
+};
+
+const VIA_IN_TEXT: Record<OtherOrdersVia, string> = { whatsapp: "Leads · WhatsApp", web: "la página web", otros: "otro canal", sin_dato: "un canal sin dato" };
+
+const ordersText = (n: number) => `${nf.format(n)} ${n === 1 ? "pedido" : "pedidos"}`;
+/** «a», «a y b», «a, b y c». */
+const listText = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} y ${parts[parts.length - 1]}`);
+
+/**
+ * De dónde salieron los pedidos del producto que NO trajeron sus campañas (owner, 15-12-2026: «faltan 16 pedidos por
+ * mapear, ¿dónde están esos?… tiene que decir Leads · WhatsApp u orgánico»). Primero por dónde compró la clienta
+ * (WhatsApp o la página web) y dentro, qué la trajo: otra campaña de Meta, un anuncio de TikTok, o nada (orgánico).
+ */
+function OtherOrdersTable({ row, channelsMissing }: { row: ProductCpaRow; channelsMissing: boolean }) {
+  const rest = row.otherOrders.reduce((n, l) => n + l.orders, 0);
+  const groups = OTHER_ORDERS_VIAS.map((via) => ({ via, lines: row.otherOrders.filter((l) => l.via === via) }))
+    .map((g) => ({ ...g, orders: g.lines.reduce((n, l) => n + l.orders, 0) }))
+    .filter((g) => g.orders > 0);
+  const tiktok = row.otherOrders.filter((l) => l.kind === "tiktok").reduce((n, l) => n + l.orders, 0);
+  const split = OTHER_ORDERS_VIAS.filter((v) => v !== "sin_dato" && row.ordersByVia[v] > 0);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h5 className="text-xs font-semibold text-ink-700">
+        De dónde salieron los otros {ordersText(rest)}
+      </h5>
+      <p className="text-xs leading-5 text-ink-600">
+        {ordersText(row.orders)} {row.orders === 1 ? "lleva" : "llevan"} este producto: {nf.format(row.attributedOrders)} por sus campañas y{" "}
+        {nf.format(rest)} por otro lado.
+        {!channelsMissing && split.length > 0 && (
+          <> De los {nf.format(row.orders)}, {listText(split.map((v) => `${nf.format(row.ordersByVia[v])} por ${VIA_IN_TEXT[v]}`))}.</>
+        )}
+      </p>
+      <table className="w-full text-[13px]">
+        <thead>
+          <tr className="border-b border-line text-left text-xs text-ink-500">
+            <th scope="col" className="py-1 pr-3 font-medium">Por dónde compró y qué la trajo</th>
+            <th scope="col" className="py-1 text-right font-medium">Pedidos</th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((g) => (
+            <Fragment key={g.via}>
+              <tr className="border-b border-line/60">
+                <th scope="rowgroup" className="py-1.5 pr-3 text-left align-top font-semibold text-ink-900">
+                  {VIA_LABEL[g.via].title}
+                  <div className="text-xs font-normal text-ink-500">{VIA_LABEL[g.via].sub}</div>
+                </th>
+                <td className="py-1.5 text-right align-top font-semibold tabular-nums text-ink-900">
+                  {nf.format(g.orders)}
+                  {row.orders > 0 && <div className="text-xs font-normal text-ink-500">{pctText(g.orders / row.orders, 0)} del total</div>}
+                </td>
+              </tr>
+              {g.lines.map((l) => (
+                <tr key={`${l.label}|${l.hint ?? ""}`} className="border-b border-line/60 last:border-0">
+                  <td className="py-1.5 pl-4 pr-3 align-top">
+                    <div className="break-words text-ink-900">{l.label}</div>
+                    {l.hint && <div className="break-words text-xs text-ink-500">{l.hint}</div>}
+                  </td>
+                  <td className="py-1.5 text-right align-top tabular-nums">{nf.format(l.orders)}</td>
+                </tr>
+              ))}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      {tiktok > 0 && (
+        <p className="text-xs leading-5 text-warn-fg">
+          {ordersText(tiktok)} {tiktok === 1 ? "llegó" : "llegaron"} por anuncios de TikTok. Kapta no lee el gasto de TikTok: el CPA de esta fila solo
+          divide el gasto de Meta, así que el costo real de cada pedido es más alto.
+        </p>
+      )}
+      {channelsMissing && (
+        <p className="text-xs text-warn-fg">No se pudo leer por dónde se cerró cada pedido: sin eso no se distingue WhatsApp de la página web.</p>
+      )}
+    </div>
+  );
+}
+
 /**
  * El desglose de un producto (owner, 13-12-2026): qué campaña y qué anuncio le trajeron los pedidos. Cuenta solo los
- * pedidos atribuidos (por el lead del anuncio o el `utm` de la web), como el «CPA atribuido».
+ * pedidos atribuidos (por el lead del anuncio o el `utm` de la web), como el «CPA atribuido». Y debajo de las campañas,
+ * de dónde salieron los demás (owner, 15-12-2026).
  */
-function ProductBreakdown({ row, cur }: { row: ProductCpaRow; cur: string }) {
+function ProductBreakdown({ row, cur, channelsMissing }: { row: ProductCpaRow; cur: string; channelsMissing: boolean }) {
   return (
     <div className="flex flex-col gap-4 rounded-lg bg-wash px-3 py-3">
       {row.byCampaign.length > 0 && (
@@ -159,6 +245,7 @@ function ProductBreakdown({ row, cur }: { row: ProductCpaRow; cur: string }) {
           target={row.action?.level === "campaña" ? { id: row.action.id, kind: row.action.kind } : null}
         />
       )}
+      {row.otherOrders.length > 0 && <OtherOrdersTable row={row} channelsMissing={channelsMissing} />}
       {row.byAd.length > 0 && (
         <BreakdownTable
           title="Por anuncio"
@@ -203,7 +290,7 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
     );
   }
   return (
-    <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+    <div className="@container -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
       <table className="w-full min-w-[760px] text-sm">
         <thead>
           <tr className="border-b border-line text-left">
@@ -221,7 +308,7 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
         </thead>
         <tbody>
           {store.rows.map((row) => {
-            const expandable = row.byCampaign.length > 0 || row.byAd.length > 0;
+            const expandable = row.byCampaign.length > 0 || row.byAd.length > 0 || row.otherOrders.length > 0;
             const isOpen = open.has(row.key);
             return (
             <Fragment key={row.key}>
@@ -272,7 +359,7 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
                     onClick={() => toggle(row.key)}
                     className="mt-1 inline-flex min-h-6 items-center text-xs font-medium text-brand-700 hover:text-brand-800 pointer-coarse:min-h-11"
                   >
-                    {isOpen ? "Ocultar campañas y anuncios" : "Ver qué campaña y qué anuncio venden"}
+                    {isOpen ? "Ocultar de dónde salen" : "Ver de dónde salen sus pedidos"}
                   </button>
                 )}
               </td>
@@ -294,7 +381,10 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
             {isOpen && (
               <tr className="border-b border-line">
                 <td colSpan={8} className="pb-3 pl-0 pr-0">
-                  <ProductBreakdown row={row} cur={cur} />
+                  {/* En el teléfono la tabla se desplaza de lado: el desglose se queda en lo que se ve. */}
+                  <div className="sticky left-0 max-w-[100cqw]">
+                    <ProductBreakdown row={row} cur={cur} channelsMissing={store.channelsMissing} />
+                  </div>
                 </td>
               </tr>
             )}

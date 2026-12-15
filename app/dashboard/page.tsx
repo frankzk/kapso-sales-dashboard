@@ -30,6 +30,7 @@ import {
   parseRange,
   previousRange,
   getAdFatigue,
+  getOrderChannels,
 } from "@/lib/access";
 import { periodCpaResult } from "@/lib/periodo-cpa";
 import { attributedOrders, productCpaResult } from "@/lib/producto-cpa";
@@ -178,6 +179,7 @@ async function ConsolidatedContent({
     attribution,
     emailArrivalRows,
     campaignProducts,
+    orderChannels,
     perms,
   ] =
     await Promise.all([
@@ -208,6 +210,8 @@ async function ConsolidatedContent({
       t("correo", getEmailArrivalOrders(storeIds, range, timeZones)),
       // El producto confirmado de cada campaña: el CPA por producto (MOM §17.8).
       t("productoCampanas", getCampaignProducts(storeIds)),
+      // El canal de cierre de cada pedido: de dónde salen los demás pedidos de cada producto (MOM §17.8).
+      t("canalPorPedido", getOrderChannels(storeIds, range)),
       getMasterPermissions(),
     ]);
   timer.done({ tiendas: storeIds.length, dias: Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) || null });
@@ -224,6 +228,9 @@ async function ConsolidatedContent({
     attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
     // Los anuncios con fatiga (MOM §17.8, owner 14-12-2026): avisa «rota el creativo» en el desglose.
     fatigue: await getAdFatigue(stores),
+    // De dónde salen los pedidos que no trajeron sus campañas (owner, 15-12-2026): su `utm` y su canal de cierre.
+    webOrders: webAdOrders,
+    channels: orderChannels,
   });
 
   const first = stores[0]!;

@@ -20,7 +20,7 @@ const productRow = (over: Partial<ProductCpaRow> = {}): ProductCpaRow => ({
   signal: "escalar", attributedOrders: 8, attributedCpa: 31.25, campaigns: 2, ads: 1,
   byCampaign: [{ id: "c1", name: "CBO Aceite", campaignName: null, spend: 200, attributedOrders: 6, attributedCpa: 33.33, fatigue: null }],
   byAd: [{ id: "a1", name: "aceite video 1", campaignName: "CBO Aceite", spend: 120, attributedOrders: 4, attributedCpa: 30, fatigue: null }],
-  campaignOnlyOrders: 1, action: null, fatiguedAds: 0, unsold: false, pendingSpend: 0, pendingCampaigns: 0, undecided: false, ...over,
+  campaignOnlyOrders: 1, otherOrders: [], ordersByVia: { whatsapp: 0, web: 0, otros: 0, sin_dato: 0 }, action: null, fatiguedAds: 0, unsold: false, pendingSpend: 0, pendingCampaigns: 0, undecided: false, ...over,
 });
 const campaign = (id: string, over: Partial<CampaignProductRow> = {}): CampaignProductRow => ({
   campaignId: id, campaignName: `Campaña ${id}`, spend: 100, adLevelSpend: 0, confirmed: null, leader: null, attributedOrders: 0, suggested: false, ...over,
@@ -29,7 +29,7 @@ const data = (rows: ProductCpaRow[], campaigns: CampaignProductRow[]): ProductCp
   confirmationsMissing: false,
   stores: [{
     storeId: "dcab8bf5-23ec-49f5-8e20-f75a8f978297", currency: "PEN", window: { from: "2026-12-12", to: "2026-12-12" }, cut: false,
-    spend: 300, assignedSpend: 250, rows, campaigns, choices: [], unknownCurrencies: [],
+    spend: 300, assignedSpend: 250, rows, campaigns, choices: [], unknownCurrencies: [], channelsMissing: false,
   }],
 });
 const render = (d: ProductCpa) => renderToStaticMarkup(createElement(ProductCpaPanel, { data: d, storeNames: {}, canAssign: true, single: true }));
@@ -47,12 +47,28 @@ describe("CPA por producto: el panel", () => {
     expect(html).toMatch(/>Por asignar<span[^>]*>1<\/span>/);
   });
 
-  it("cada producto ofrece ver qué campaña y qué anuncio venden (plegado al abrir)", () => {
+  it("cada producto ofrece ver de dónde salen sus pedidos (plegado al abrir)", () => {
     const html = render(data([productRow()], [campaign("111111111111")]));
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain("Ver qué campaña y qué anuncio venden");
-    // Sin desglose (sin campañas ni anuncios), no hay botón.
-    expect(render(data([productRow({ byCampaign: [], byAd: [] })], []))).not.toContain("Ver qué campaña y qué anuncio venden");
+    expect(html).toContain("Ver de dónde salen sus pedidos");
+    // Sin desglose (sin campañas, anuncios ni demás pedidos), no hay botón.
+    expect(render(data([productRow({ byCampaign: [], byAd: [] })], []))).not.toContain("Ver de dónde salen sus pedidos");
+    // Solo con demás pedidos (sin campañas que vendan), también.
+    expect(
+      render(data([productRow({ byCampaign: [], byAd: [], otherOrders: [{ via: "web", kind: "sin_anuncio", label: "Orgánico: sin marca de anuncio", hint: null, orders: 2 }] })], [])),
+    ).toContain("Ver de dónde salen sus pedidos");
+  });
+
+  it("debajo de «Por campaña», de dónde salieron los demás pedidos: WhatsApp o la página web, y qué los trajo (owner, 15-12-2026)", () => {
+    const src = read("components/product-cpa.tsx");
+    // El bloque va entre «Por campaña» y «Por anuncio».
+    expect(src.indexOf('title="Por campaña"')).toBeLessThan(src.indexOf("<OtherOrdersTable"));
+    expect(src.indexOf("<OtherOrdersTable")).toBeLessThan(src.indexOf('title="Por anuncio"'));
+    expect(src).toContain("De dónde salieron los otros {ordersText(rest)}");
+    expect(src).toContain('whatsapp: { title: "Leads · WhatsApp"');
+    expect(src).toContain('web: { title: "Página web"');
+    expect(src).toContain("Kapta no lee el gasto de TikTok");
+    expect(src).toContain("No se pudo leer por dónde se cerró cada pedido");
   });
 
   it("el buscador reemplaza la lista desplegable y busca también en el catálogo de la tienda", () => {

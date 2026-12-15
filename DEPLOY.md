@@ -85,6 +85,13 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 15-12-2026 · CPA por producto: de dónde salen los pedidos que no trajeron sus campañas (sin migración, MOM §17.8)
+
+- En el tablero, «Ver de dónde salen sus pedidos» abre, debajo de «Por campaña», el bloque «De dónde salieron los otros N pedidos»: cada pedido del producto que no trajeron sus campañas, por dónde compró la clienta (Leads · WhatsApp, Página web, Otros) y qué la trajo (otra campaña de Meta, un anuncio de TikTok, orgánico…). Suman pedidos − pedidos atribuidos.
+- Lectura nueva: `getOrderChannels` lee `id, created_at, canal` de la vista `pedidos_canal` (0268, ya aplicada) en el periodo, por cursor y todas o ninguna. Medido en Kenku a 30 días: 13 ms por página de 1.000. La usan los dos tableros y el resumen diario por correo (`loadStoreProductCpa`).
+- Si la vista no se puede leer, el bloque dice «Sin dato del canal» y avisa; el CPA no cambia.
+- Verificar tras el deploy: en Kenku Perú, «3 días», abrir Astaxantina: el bloque cuenta los pedidos que faltaban (pedidos − los de «Por campaña») y la mayoría de la web dice «Anuncio de TikTok · Astaxantina | 26.09», con el aviso de que Kapta no lee el gasto de TikTok.
+
 ### 15-12-2026 · GF Courier: releer una guía no la «mueve» (sin migración, MOM §19.2 y §29.17)
 
 - Una guía de GF Courier que GF no cambió solo recibe `api_report_at` («la miramos»). Ya no se le escribe `last_report_at`, que movía `updated_at`: su pedido dejaba de estar al día y el Master lo recalculaba cada 20 minutos (~1.100 pedidos por vuelta).

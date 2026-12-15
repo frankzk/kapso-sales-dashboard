@@ -21,9 +21,11 @@ import { idsEnUtm, type AnuncioMeta, type WebAdOrder } from "@/lib/cod-cart-attr
 import type { AttributionInputs, AttributionSource } from "@/lib/metrics";
 import type { EmailArrivalRow } from "@/lib/email-arrival";
 import {
+  isChannel,
   isMissingFunctionError,
   parseClosingChannels,
   summarizeClosingChannels,
+  type ClosingChannelKey,
   type ClosingChannelResult,
 } from "@/lib/closing-channel";
 import { comparablePrev, planWindows, type WindowPlan } from "@/lib/sales-coverage";
@@ -383,6 +385,44 @@ export async function getSalesProductOrders(storeIds: string[], range: DateRange
   // El drenado también corta en MAX_ROWS a todas las tiendas juntas.
   const incomplete = rows.length >= MAX_ROWS || [...lastPage.values()].some((n) => n === -1 || n >= PAGE_SIZE);
   return incomplete ? null : rows;
+}
+
+/**
+ * El canal de cierre de CADA pedido del periodo (MOM §17.3), por id: lo usa el
+ * CPA por producto para decir por dónde llegaron los pedidos que no trajeron
+ * sus campañas (MOM §17.8, owner 15-12-2026). Lee la vista `pedidos_canal`
+ * (0268), la única copia de la regla; solo `id`, `canal` y el instante del
+ * cursor, nunca el teléfono.
+ *
+ * Mismo drenado y mismos límites que `getSalesProductOrders` (el día local de
+ * cada tienda), y TODAS O NINGUNA: null si una página falla o una tienda llega
+ * al tope. Medido en Kenku a 30 días: 13 ms por página de 1.000, por el índice
+ * `(store_id, created_at)`.
+ */
+export async function getOrderChannels(storeIds: string[], range: DateRange): Promise<Map<string, ClosingChannelKey> | null> {
+  if (!storeIds.length) return new Map();
+  const sb = await createServerSupabase();
+  const { data: tzRows, error: tzError } = await sb.from("stores").select("id,timezone").in("id", storeIds);
+  if (tzError) return null;
+  const tzOf = new Map(((tzRows ?? []) as { id: string; timezone: string | null }[]).map((r) => [r.id, r.timezone]));
+  const lastPage = new Map<string, number>();
+  type Row = { id: string; created_at: string | null; canal: unknown };
+  const rows = await drainStoresByRecency<Row>(storeIds, "created_at", (row) => row.created_at, (storeId) => {
+    const { startIso, endExclusiveIso } = acquisitionRangeBounds(range, tzOf.get(storeId) || "America/Lima");
+    return async (upper, after) => {
+      let q = sb.from("pedidos_canal").select("id,created_at,canal").eq("store_id", storeId).gte("created_at", startIso);
+      q = upper ? q.lte("created_at", upper) : q.lt("created_at", endExclusiveIso);
+      if (after) q = q.or(after);
+      const res = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
+      if (res.error) console.error("[producto-cpa] pedidos_canal", res.error.code, res.error.message);
+      if (lastPage.get(storeId) !== -1) lastPage.set(storeId, res.error || !Array.isArray(res.data) ? -1 : res.data.length);
+      return res;
+    };
+  });
+  const incomplete = rows.length >= MAX_ROWS || [...lastPage.values()].some((n) => n === -1 || n >= PAGE_SIZE);
+  if (incomplete) return null;
+  // Un canal que esta versión no conoce cuenta como «otros», como en `parseClosingChannels`.
+  return new Map(rows.map((r) => [r.id, isChannel(r.canal) ? r.canal : "otros"]));
 }
 
 /**

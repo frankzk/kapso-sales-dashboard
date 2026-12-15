@@ -30,6 +30,8 @@
 // repartido por el valor de sus líneas.
 
 import { idsEnUtm, type WebAdOrder } from "@/lib/cod-cart-attribution";
+import type { ClosingChannelKey } from "@/lib/closing-channel";
+import { orderArrival, type OrderArrival } from "@/lib/order-origin";
 import { spendInCurrency } from "@/lib/ltv";
 import { campaignLineMatches, compactCampaignText } from "@/lib/metrics";
 import type { AdMeta } from "@/lib/meta-ads";
@@ -145,6 +147,14 @@ export interface ProductCpaRow {
   byAd: ProductBreakdownLine[];
   /** Pedidos atribuidos a una campaña sin saber el anuncio (la web con solo `utm_id`): no entran en `byAd`. */
   campaignOnlyOrders: number;
+  /**
+   * De dónde salieron los DEMÁS pedidos (owner, 15-12-2026: «faltan 16 pedidos por mapear, ¿dónde están esos?»):
+   * los de `orders` que no trajeron sus campañas, cada uno una sola vez (`OtherOrdersLine`). Suman
+   * `orders − attributedOrders`.
+   */
+  otherOrders: OtherOrdersLine[];
+  /** TODOS sus pedidos por dónde compró la clienta (`OtherOrdersVia`): WhatsApp o la página web. */
+  ordersByVia: Record<OtherOrdersVia, number>;
   /** La acción sugerida para su gasto (`ProductAction`), o null. */
   action: ProductAction | null;
   /** Cuántos de sus anuncios tienen fatiga. */
@@ -181,6 +191,52 @@ export interface ProductBreakdownLine {
   attributedCpa: number | null;
   /** En un anuncio: su fatiga (lib/ad-fatigue.ts), o null. */
   fatigue: AdFatigue | null;
+}
+
+/**
+ * Por dónde compró la clienta (owner, 15-12-2026: «diferenciar si el origen de la venta es por WhatsApp o por página
+ * web»), del canal de cierre del pedido (MOM §17.3):
+ * - `whatsapp` («Leads · WhatsApp»): lo cerró una asesora (llamada o chat), el bot de Kapso o un bot de carritos.
+ * - `web` («Página web»): la clienta compró sola en el formulario contra entrega de la web.
+ * - `otros`: la recompra automática y lo que no trae marca (catálogo de WhatsApp, pedido a mano en Shopify…).
+ * - `sin_dato`: no se pudo leer el canal.
+ */
+export type OtherOrdersVia = "whatsapp" | "web" | "otros" | "sin_dato";
+export const OTHER_ORDERS_VIAS: readonly OtherOrdersVia[] = ["whatsapp", "web", "otros", "sin_dato"];
+
+const VIA_OF: Record<ClosingChannelKey, OtherOrdersVia> = {
+  asesora: "whatsapp",
+  bot_kapso: "whatsapp",
+  bot_externo: "whatsapp",
+  web: "web",
+  recompra_auto: "otros",
+  otros: "otros",
+};
+
+/** Sin anuncio que lo marque: quién lo cerró. */
+const NO_AD_LABEL: Record<ClosingChannelKey, string> = {
+  asesora: "Lo cerró una asesora (llamada o chat)",
+  bot_kapso: "Lo cerró el bot de Kapso",
+  bot_externo: "Lo cerró un bot de carritos",
+  web: "Orgánico: sin marca de anuncio",
+  recompra_auto: "Recompra automática",
+  otros: "Sin marca (catálogo de WhatsApp, pedido a mano…)",
+};
+
+/**
+ * Un grupo de los demás pedidos de un producto. Qué los trajo, en este orden (gana el primero):
+ * 1. `meta`: una campaña de Meta que Kapta conoce, de OTRO producto o sin producto (`hint` lo dice).
+ * 2. La marca del enlace de la web (`utm_*`), con la regla «Llegó por» (MOM §3, `orderArrival`): un anuncio de
+ *    TikTok, de Meta (una campaña sin gasto en el periodo), Google, un correo u otra marca.
+ * 3. `sin_anuncio`: nada; la línea dice quién lo cerró.
+ */
+export interface OtherOrdersLine {
+  via: OtherOrdersVia;
+  kind: OrderArrival["kind"] | "sin_anuncio";
+  label: string;
+  /** «es de Thyroid Support», «sin producto asignado»; null si no hace falta. */
+  hint: string | null;
+  orders: number;
 }
 
 /**
@@ -236,6 +292,8 @@ export interface StoreProductCpa {
   campaigns: CampaignProductRow[];
   choices: ProductChoice[];
   unknownCurrencies: string[];
+  /** No se pudo leer el canal de cierre: los demás pedidos van a `sin_dato` y se dice. */
+  channelsMissing: boolean;
 }
 
 export interface ProductCpa {
@@ -266,6 +324,10 @@ export interface ProductCpaInputs {
   attributed: readonly AttributedOrder[];
   /** Los anuncios con fatiga (lib/ad-fatigue.ts), por id. Sin el dato, ninguno. */
   fatigue?: ReadonlyMap<string, AdFatigue>;
+  /** Los pedidos web con su `utm` (`getWebAdOrders`): la marca de los que no trajeron sus campañas. */
+  webOrders?: readonly WebAdOrder[];
+  /** El canal de cierre de cada pedido (`getOrderChannels`). null o ausente: no se pudo leer (`sin_dato`). */
+  channels?: ReadonlyMap<string, ClosingChannelKey> | null;
 }
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -624,6 +686,65 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
           return { id, ...label(id), spend: lineSpend, attributedOrders: lineOrders, attributedCpa: lineOrders ? round2(lineSpend / lineOrders) : null, fatigue: null as AdFatigue | null };
         })
         .sort((a, b) => b.attributedOrders - a.attributedOrders || b.spend - a.spend || a.id.localeCompare(b.id));
+    // ── Los demás pedidos de cada producto: de dónde salieron ───────────────
+    const attributedById = new Map(attributed.map((a) => [a.order.id!, a]));
+    const utmById = new Map(
+      (inputs.webOrders ?? []).filter((w) => w.order.store_id === storeId && w.order.id).map((w) => [w.order.id!, w.utm]),
+    );
+    const channels = inputs.channels ?? null;
+    const viaOf = (orderId: string): OtherOrdersVia => {
+      const channel = channels?.get(orderId);
+      return channel ? VIA_OF[channel] : "sin_dato";
+    };
+    const ordersByViaOf = (group: Group | null): Record<OtherOrdersVia, number> => {
+      const out: Record<OtherOrdersVia, number> = { whatsapp: 0, web: 0, otros: 0, sin_dato: 0 };
+      for (const orderId of group?.windowOrders ?? []) out[viaOf(orderId)] += 1;
+      return out;
+    };
+    const otherOrdersOf = (key: string, group: Group | null): OtherOrdersLine[] => {
+      if (!group) return [];
+      const own = attributedByKey.get(key);
+      const lines = new Map<string, OtherOrdersLine>();
+      for (const orderId of group.windowOrders) {
+        if (own?.has(orderId)) continue;
+        const channel = channels?.get(orderId) ?? null;
+        const via = viaOf(orderId);
+        let kind: OtherOrdersLine["kind"] = "sin_anuncio";
+        let label: string;
+        let hint: string | null = null;
+        const a = attributedById.get(orderId);
+        const utm = utmById.get(orderId);
+        const arrival =
+          utm && (utm.utmSource || utm.utmMedium || utm.utmCampaign || utm.utmContent || utm.utmId)
+            ? orderArrival({ source: utm.utmSource, medium: utm.utmMedium, campaign: utm.utmCampaign, content: utm.utmContent, id: utm.utmId })
+            : null;
+        if (a && (a.campaignId || a.adId)) {
+          kind = "meta";
+          const name = (a.campaignId ? nameOfCampaign.get(a.campaignId) : null) ?? (a.adId ? inputs.ads[a.adId]?.adName : null) ?? a.campaignId ?? a.adId;
+          label = `Campaña de Meta · ${name}`;
+          const assigned = assignmentOf(a.adId, a.campaignId);
+          hint = !assigned ? "sin producto asignado" : assigned.key !== key ? `es de «${assigned.title}»` : null;
+        } else if (arrival) {
+          kind = arrival.kind;
+          label = arrival.label;
+          if (arrival.kind === "meta") hint = "campaña sin gasto en Kapta en el periodo";
+        } else {
+          label = channel ? NO_AD_LABEL[channel] : "Sin marca de anuncio";
+        }
+        const lineKey = `${via}|${label}|${hint ?? ""}`;
+        const line = lines.get(lineKey) ?? { via, kind, label, hint, orders: 0 };
+        line.orders += 1;
+        lines.set(lineKey, line);
+      }
+      const viaOrder = (v: OtherOrdersVia) => OTHER_ORDERS_VIAS.indexOf(v);
+      return [...lines.values()].sort(
+        (x, y) =>
+          viaOrder(x.via) - viaOrder(y.via) ||
+          Number(x.kind === "sin_anuncio") - Number(y.kind === "sin_anuncio") ||
+          y.orders - x.orders ||
+          x.label.localeCompare(y.label),
+      );
+    };
     const rows: ProductCpaRow[] = [...productSpend.entries()]
       .map(([key, p]) => {
         const converted = toStore(p.byCurrency);
@@ -654,6 +775,8 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
             campaignName: inputs.ads[id]?.campaignId ? nameOfCampaign.get(inputs.ads[id]!.campaignId!) ?? null : null,
           })),
           campaignOnlyOrders: campaignOnly.get(key)?.size ?? 0,
+          otherOrders: otherOrdersOf(key, info.group),
+          ordersByVia: ordersByViaOf(info.group),
           action: null,
           fatiguedAds: 0,
           unsold: !info.group,
@@ -752,6 +875,7 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
         .slice(0, MAX_CHOICES)
         .map(choiceOf),
       unknownCurrencies: [...unknown].sort(),
+      channelsMissing: channels == null,
     });
   }
   return { stores, confirmationsMissing: inputs.confirmations == null };
@@ -778,6 +902,8 @@ export function productCpaResult(args: {
   ads: Record<string, AdMeta>;
   attributed: readonly AttributedOrder[];
   fatigue?: ReadonlyMap<string, AdFatigue>;
+  webOrders?: readonly WebAdOrder[];
+  channels?: ReadonlyMap<string, ClosingChannelKey> | null;
 }): ProductCpaResult | null {
   if (args.cpa.status === "sin_ventas" || args.origin.status !== "ok") return null;
   if (args.cpa.status === "error") return { status: "error", message: args.cpa.message };
@@ -793,6 +919,8 @@ export function productCpaResult(args: {
       orders: args.orders,
       attributed: args.attributed,
       fatigue: args.fatigue,
+      webOrders: args.webOrders,
+      channels: args.channels,
     }),
   };
 }

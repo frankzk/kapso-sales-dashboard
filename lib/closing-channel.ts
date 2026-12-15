@@ -92,7 +92,7 @@ const finite = (value: unknown): number => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-const isChannel = (v: unknown): v is ClosingChannelKey =>
+export const isChannel = (v: unknown): v is ClosingChannelKey =>
   typeof v === "string" && (CLOSING_CHANNELS as readonly string[]).includes(v);
 
 /**

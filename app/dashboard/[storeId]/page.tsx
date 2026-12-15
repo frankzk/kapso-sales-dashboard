@@ -27,6 +27,7 @@ import {
   parseRange,
   previousRange,
   getAdFatigue,
+  getOrderChannels,
 } from "@/lib/access";
 import { periodCpaResult } from "@/lib/periodo-cpa";
 import { attributedOrders, productCpaResult } from "@/lib/producto-cpa";
@@ -86,7 +87,7 @@ export default async function StorePage({
   // Resolve Meta ad names + WhatsApp-number labels for the breakdowns, the
   // per-phone attribution signals (source / advisor touches / winback sends,
   // keyed off the period's orders), and Meta ad spend for ROAS. All best-effort.
-  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows, campaignProducts, perms] = await Promise.all([
+  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows, campaignProducts, orderChannels, perms] = await Promise.all([
     metaAdPerformancePromise,
     getWaNumbers(leads.map((l) => l.wa_phone_number_id)),
     getAttributionInputs([storeId], orders),
@@ -102,6 +103,8 @@ export default async function StorePage({
     getEmailArrivalOrders([storeId], range, timeZones),
     // El producto confirmado de cada campaña: el CPA por producto (MOM §17.8).
     getCampaignProducts([storeId]),
+    // El canal de cierre de cada pedido: de dónde salen los demás pedidos de cada producto (MOM §17.8).
+    getOrderChannels([storeId], range),
     getMasterPermissions(),
   ]);
   const campaignOrders = await campaignOrdersPromise;
@@ -124,6 +127,9 @@ export default async function StorePage({
     attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
     // Los anuncios con fatiga (MOM §17.8, owner 14-12-2026): avisa «rota el creativo» en el desglose.
     fatigue: await getAdFatigue([store]),
+    // De dónde salen los pedidos que no trajeron sus campañas (owner, 15-12-2026): su `utm` y su canal de cierre.
+    webOrders: webAdOrders,
+    channels: orderChannels,
   });
 
   return (
