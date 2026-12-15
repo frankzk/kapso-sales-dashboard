@@ -87,7 +87,7 @@ Verificar:
 
 ### 15-12-2026 · Swayp: un rechazo (4xx) ya no traba el pedido (0383, MOM §11)
 
-**Migración 0383_swayp_emission_rejected: aplicarla antes de mergear el código.** Agrega el estado `rejected` al
+**Migración 0383_swayp_emission_rejected: ya aplicada en producción (15-12-2026), antes del código.** Agrega el estado `rejected` al
 CHECK de `swayp_guide_emissions.state`, reescribe `swayp_emission_claim` (la de la 0231, con dos cambios: una
 emisión `rejected` no frena ni reserva stock) y pasa a `rejected`, con su `source_key` liberada, las emisiones en
 `review` por un 4xx sin guía ni hija (tres pedidos el 15-12-2026: AURE026 y AURE024 «No tienes autorización»).
