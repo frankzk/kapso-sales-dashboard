@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 15-12-2026 · Swayp: un rechazo (4xx) ya no traba el pedido (0383, MOM §11)
+
+**Migración 0383_swayp_emission_rejected: aplicarla antes de mergear el código.** Agrega el estado `rejected` al
+CHECK de `swayp_guide_emissions.state`, reescribe `swayp_emission_claim` (la de la 0231, con dos cambios: una
+emisión `rejected` no frena ni reserva stock) y pasa a `rejected`, con su `source_key` liberada, las emisiones en
+`review` por un 4xx sin guía ni hija (tres pedidos el 15-12-2026: AURE026 y AURE024 «No tienes autorización»).
+Sin `drop` de datos; se puede correr otra vez. Sin ella el código sigue funcionando: un rechazo queda en revisión
+como antes.
+
 ### 15-12-2026 · CPA por producto: de dónde salen los pedidos que no trajeron sus campañas (sin migración, MOM §17.8)
 
 - En el tablero, «Ver de dónde salen sus pedidos» abre, debajo de «Por campaña», el bloque «De dónde salieron los otros N pedidos»: cada pedido del producto que no trajeron sus campañas, por dónde compró la clienta (Leads · WhatsApp, Página web, Otros) y qué la trajo (otra campaña de Meta, un anuncio de TikTok, orgánico…). Suman pedidos − pedidos atribuidos.
