@@ -27,7 +27,7 @@ import {
 import { categoryOf, reconcileDeliveryStatus, statusAfterFailedAttempt } from "@/lib/shipments";
 import { sealReturn } from "@/lib/returned-source";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
-import { cambiosMateriales, soloSellos } from "@/lib/aliclik-snapshot-diff";
+import { cambiosMateriales, sinDiferencias, soloMueveLaLectura, soloSellos } from "@/lib/aliclik-snapshot-diff";
 
 /**
  * Huella del estado, para la idempotencia que pide la documentación. El mismo
@@ -82,8 +82,20 @@ export interface ApplySnapshotResult {
   error?: string;
 }
 
+/**
+ * Las columnas de `shipments` que lee el aplicador. Cada clave que el parche
+ * puede escribir tiene que venir aquí: si falta una, `cambiosMateriales` no
+ * puede decidir y «ante la duda se aplica» en cada pasada. Exportada para que
+ * el barrido traiga la MISMA fila por página (`known`).
+ */
+export const ALICLIK_TRACK_COLUMNS =
+  "id,store_id,order_id,delivery_status,last_report_at,api_updated_at,external_order_number,guide_code," +
+  "preparation_state,custody_state,ready_at,custody_transferred_at,next_followup_at," +
+  "returned_at,returned_source,closed_at," +
+  "status_category,reported_status,reported_collect_amount,pickup_state,delivered_source,dispatched_at";
+
 /** La fila de `shipments` que necesita el aplicador. */
-interface TrackedShipment {
+export interface TrackedShipment {
   id: string;
   store_id: string;
   order_id: string | null;
@@ -118,6 +130,24 @@ interface TrackedShipment {
 }
 
 /**
+ * Lo que el barrido le puede adelantar al aplicador (15-12-2026).
+ *
+ * `known` es la fila que el barrido ya leyó para toda la página, con
+ * `ALICLIK_TRACK_COLUMNS`. Puede llevar unos segundos de leída, así que SOLO
+ * sirve para concluir que no hay nada que escribir: el snapshot es más viejo,
+ * no cambia nada, o lo único que se mueve es el sello de lectura. En ese
+ * último caso se avisa con `deferReadSeal` y el barrido lo escribe una vez por
+ * página. Cualquier escritura de verdad vuelve a leer la fila y sigue el camino
+ * de siempre: un aviso de Aliclik que llegó entre medias no se pisa con una
+ * fila vieja.
+ */
+export interface ApplySnapshotOptions {
+  known?: TrackedShipment | null;
+  /** Quien llama se compromete a dejar `api_report_at = ahora` en esa guía. */
+  deferReadSeal?: (shipmentId: string) => void;
+}
+
+/**
  * Escribe en nuestra guía el estado que Aliclik reporta para `orderNumber`.
  *
  * Tres guardas, en este orden:
@@ -135,6 +165,7 @@ interface TrackedShipment {
 export async function applyAliclikSnapshot(
   order: AliclikOrder,
   admin: SupabaseClient = createAdminSupabase(),
+  opts: ApplySnapshotOptions = {},
 ): Promise<ApplySnapshotResult> {
   const orderNumber = (order.orderNumber ?? "").trim();
   if (!orderNumber) return { ok: false, outcome: "error", error: "Snapshot sin orderNumber." };
@@ -160,25 +191,25 @@ export async function applyAliclikSnapshot(
   // PostgREST parsea el filtro `or` como texto, donde una coma o un paréntesis
   // en el valor cambiaría la consulta. Con `.eq()` el valor viaja como
   // parámetro y no hay nada que escapar.
-  const COLUMNS =
-    "id,store_id,order_id,delivery_status,last_report_at,api_updated_at,external_order_number,guide_code," +
-    "preparation_state,custody_state,ready_at,custody_transferred_at,next_followup_at," +
-    "returned_at,returned_source,closed_at," +
-    "status_category,reported_status,reported_collect_amount,pickup_state,delivered_source,dispatched_at";
-
-  const byExternal = await admin
-    .from("shipments")
-    .select(COLUMNS)
-    .eq("external_order_number", orderNumber)
-    .limit(1)
-    .maybeSingle();
-  if (byExternal.error) return { ok: false, outcome: "error", error: byExternal.error.message };
-
-  let shipment = byExternal.data as TrackedShipment | null;
+  //
+  // La fila que ya trae el barrido (`opts.known`) ahorra estas dos consultas,
+  // pero solo vale para NO escribir: ver `ApplySnapshotOptions`.
+  const known = opts.known ?? null;
+  let shipment: TrackedShipment | null = known;
+  if (!shipment) {
+    const byExternal = await admin
+      .from("shipments")
+      .select(ALICLIK_TRACK_COLUMNS)
+      .eq("external_order_number", orderNumber)
+      .limit(1)
+      .maybeSingle();
+    if (byExternal.error) return { ok: false, outcome: "error", error: byExternal.error.message };
+    shipment = byExternal.data as TrackedShipment | null;
+  }
   if (!shipment) {
     const byGuide = await admin
       .from("shipments")
-      .select(COLUMNS)
+      .select(ALICLIK_TRACK_COLUMNS)
       .eq("courier", "aliclik")
       .eq("guide_code", orderNumber)
       .limit(1)
@@ -218,16 +249,22 @@ export async function applyAliclikSnapshot(
   // `reported_status` para poder verlo y ampliar el mapeo, pero el estado
   // operativo se queda como está.
   if (!mapped.deliveryStatus) {
-    await admin
-      .from("shipments")
-      .update({
-        ...reportedStatusPatch(order),
-        last_report_at: updatedAt ?? new Date().toISOString(),
-        ...seenPatch,
-        ...collectAmountPatch(order),
-        ...linkPatch,
-      })
-      .eq("id", shipment.id);
+    const sinTraducir: Record<string, unknown> = {
+      ...reportedStatusPatch(order),
+      last_report_at: updatedAt ?? new Date().toISOString(),
+      ...seenPatch,
+      ...collectAmountPatch(order),
+      ...linkPatch,
+    };
+    if (known) {
+      // Con la fila del barrido: si el update no cambiaría nada, no se manda;
+      // si cambiaría algo, se relee la fila y se escribe como siempre.
+      if (sinDiferencias(sinTraducir, known as unknown as Record<string, unknown>)) {
+        return { ok: true, outcome: "unchanged", shipmentId: known.id, orderId: known.order_id };
+      }
+      return applyAliclikSnapshot(order, admin);
+    }
+    await admin.from("shipments").update(sinTraducir).eq("id", shipment.id);
     return { ok: true, outcome: "unchanged", shipmentId: shipment.id, orderId: shipment.order_id };
   }
 
@@ -324,6 +361,19 @@ export async function applyAliclikSnapshot(
     if (nextCustody === "courier" && !shipment.custody_transferred_at) {
       patch.custody_transferred_at = updatedAt ?? nowIso;
     }
+  }
+
+  // CON LA FILA DEL BARRIDO, SOLO SE DECIDE NO ESCRIBIR (15-12-2026). Si lo
+  // único que se mueve es el sello de lectura, el barrido lo escribe de una vez
+  // para toda la página (`deferReadSeal`): eran 186.000 escrituras al día, una
+  // por guía y pasada. Todo lo demás —un cambio de verdad, o un sello que sí
+  // difiere— relee la fila y sigue abajo, como siempre.
+  if (known) {
+    if (opts.deferReadSeal && soloMueveLaLectura(patch, known as unknown as Record<string, unknown>)) {
+      opts.deferReadSeal(known.id);
+      return { ok: true, outcome: "unchanged", shipmentId: known.id, orderId: known.order_id };
+    }
+    return applyAliclikSnapshot(order, admin);
   }
 
   // SIN CAMBIOS, SIN RECÁLCULO. Un snapshot igual al último aplicado pasa la

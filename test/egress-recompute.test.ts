@@ -117,7 +117,9 @@ describe("el aplicador no recalcula lo que no cambió", () => {
   it("la fila trae TODO lo que el parche puede tocar, o la comparación no puede decidir", () => {
     // Cada clave que el parche escribe tiene que venir en COLUMNS. Si falta una,
     // «ante la duda se aplica» y volvemos a pagar el recálculo en cada pasada.
-    const columnas = fn.match(/const COLUMNS =\s*([\s\S]*?);/)?.[1] ?? "";
+    // (Desde el 15-12-2026 la lista vive fuera de la función, exportada: el
+    // barrido trae la MISMA fila por página.)
+    const columnas = src.match(/export const ALICLIK_TRACK_COLUMNS =\s*([\s\S]*?);/)?.[1] ?? "";
     const claves = [
       "delivery_status",
       "status_category",

@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createAdminSupabase } from "@/lib/db";
 import { getStoreCreds } from "@/lib/ingest";
 import { listOrders, type AliclikOrder } from "@/lib/aliclik";
-import { applyAliclikSnapshot } from "@/lib/aliclik-track";
+import { ALICLIK_TRACK_COLUMNS, applyAliclikSnapshot, type TrackedShipment } from "@/lib/aliclik-track";
 import { normalizePhone } from "@/lib/phone";
 import { readOrderMarker } from "@/lib/aliclik-reconcile";
 import { planSweep, readSweepCursor, recordSweep } from "@/lib/aliclik-sweep-state";
@@ -100,6 +100,14 @@ interface StoreReport {
    * prefiltro dejó de filtrar y la pasada volvió a costar lo que costaba.
    */
   unchanged: number;
+  /**
+   * Guías sin novedad a las que se les renovó el sello de lectura
+   * (`api_report_at`) de una vez por página, en vez de una escritura cada una
+   * (15-12-2026). Si cae a cero con `unchanged` alto, la fila que trae el
+   * prefiltro dejó de servirle al aplicador y la pasada volvió a costar una
+   * lectura y una escritura por guía.
+   */
+  sealed: number;
   unknown: number;
   orphansLinked: number;
   /** Guías creadas de cero al rescatar una huérfana. */
@@ -306,8 +314,21 @@ async function rescueOrphanGuide(
  */
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 
+/**
+ * LA FILA ENTERA, NO SOLO `last_report_at` (15-12-2026). El prefiltro ya hacía
+ * estas dos consultas por página, pero solo traía la fecha: para toda guía que
+ * no saltaba por vieja, el aplicador volvía a pedir su fila y le escribía los
+ * sellos, una por una. Medido el 14-12-2026 en los registros de la base:
+ * 227.000 lecturas y 186.000 escrituras al día sobre `shipments`, las mismas a
+ * las 2 de la madrugada que a mediodía. Ahora las mismas dos consultas traen
+ * lo que el aplicador necesita (`ALICLIK_TRACK_COLUMNS`) y se lo pasan.
+ *
+ * `row` es null cuando dos filas responden al mismo identificador: no se
+ * adivina cuál es, se deja que el aplicador la busque como siempre.
+ */
 interface KnownGuide {
   last_report_at: string | null;
+  row: TrackedShipment | null;
 }
 
 async function prefetchKnownGuides(
@@ -324,32 +345,63 @@ async function prefetchKnownGuides(
   // aplicador cuando una guía se puede encontrar por las dos vías.
   const byGuide = await admin
     .from("shipments")
-    .select("guide_code,last_report_at")
+    .select(ALICLIK_TRACK_COLUMNS)
     .eq("courier", "aliclik")
     .in("guide_code", safe);
   if (byGuide.error) {
     report.errors.push(`prefiltro (guide_code): ${byGuide.error.message}`);
     return known;
   }
-  for (const row of byGuide.data ?? []) {
+  for (const row of (byGuide.data ?? []) as unknown as TrackedShipment[]) {
     const code = (row.guide_code ?? "").trim();
-    if (code) known.set(code, { last_report_at: row.last_report_at });
+    if (code) known.set(code, { last_report_at: row.last_report_at, row });
   }
 
   const byExternal = await admin
     .from("shipments")
-    .select("external_order_number,last_report_at")
+    .select(ALICLIK_TRACK_COLUMNS)
     .in("external_order_number", safe);
   if (byExternal.error) {
     report.errors.push(`prefiltro (external_order_number): ${byExternal.error.message}`);
     return known;
   }
-  for (const row of byExternal.data ?? []) {
+  // `external_order_number` es único por courier, no entre couriers: si dos
+  // filas traen el mismo, la fila queda sin adelantar (`row: null`).
+  const seen = new Set<string>();
+  for (const row of (byExternal.data ?? []) as unknown as TrackedShipment[]) {
     const code = (row.external_order_number ?? "").trim();
-    if (code) known.set(code, { last_report_at: row.last_report_at });
+    if (!code) continue;
+    known.set(code, { last_report_at: row.last_report_at, row: seen.has(code) ? null : row });
+    seen.add(code);
   }
 
   return known;
+}
+
+/**
+ * El sello de lectura de las guías sin novedad de esta página, en UNA escritura.
+ *
+ * Es el mismo `api_report_at = ahora` que el aplicador le ponía a cada una
+ * (mientras la lectura de API esté fresca, un Excel no pisa el estado; y el
+ * cierre lo mira para no volver a consultar lo recién leído). Solo ese sello:
+ * `shipments_touch_updated_at` lo ignora, así que `updated_at` no se mueve,
+ * igual que antes. Si falla, se informa y la próxima pasada lo vuelve a poner.
+ */
+async function sealReadGuides(
+  admin: ReturnType<typeof createAdminSupabase>,
+  ids: ReadonlySet<string>,
+  report: StoreReport,
+): Promise<void> {
+  if (!ids.size) return;
+  const { error } = await admin
+    .from("shipments")
+    .update({ api_report_at: new Date().toISOString() })
+    .in("id", [...ids]);
+  if (error) {
+    report.errors.push(`sello de lectura (${ids.size} guías): ${error.message}`);
+    return;
+  }
+  report.sealed += ids.size;
 }
 
 /** ¿El snapshot es más viejo que lo último que aplicamos? Entonces no aporta. */
@@ -365,6 +417,7 @@ const emptyReport = (storeId: string): StoreReport => ({
   scanned: 0,
   applied: 0,
   unchanged: 0,
+  sealed: 0,
   unknown: 0,
   orphansLinked: 0,
   orphansCreated: 0,
@@ -457,6 +510,9 @@ async function reconcileStore(
       report,
     );
 
+    // Guías de esta página sin novedad: su sello de lectura va junto, al final.
+    const readSeals = new Set<string>();
+
     for (const order of rows) {
       report.scanned++;
       const orderNumber = (order.orderNumber ?? "").trim();
@@ -474,7 +530,13 @@ async function reconcileStore(
 
       let missing = true;
       if (guide || !prefiltered) {
-        const applied = await applyAliclikSnapshot(order, admin);
+        // Con la fila del prefiltro el aplicador no la vuelve a pedir, y solo
+        // la usa para NO escribir (ver `ApplySnapshotOptions`).
+        const applied = await applyAliclikSnapshot(
+          order,
+          admin,
+          guide?.row ? { known: guide.row, deferReadSeal: (id) => readSeals.add(id) } : {},
+        );
         missing = applied.outcome === "unknown_order";
         if (applied.outcome === "applied") report.applied++;
         else if (applied.outcome === "unchanged") report.unchanged++;
@@ -511,6 +573,9 @@ async function reconcileStore(
         }
       }
     }
+
+    // Por página y no al final: si la pasada se corta, lo ya leído queda sellado.
+    await sealReadGuides(admin, readSeals, report);
 
     const totalPages = res.data.pagination?.totalPages ?? 1;
     if (page >= (totalPages || 1)) {
@@ -597,6 +662,7 @@ async function run(req: NextRequest) {
     JSON.stringify(reports.map((r) => ({
       store: r.storeId, pages: r.pages, startPage: r.startPage, resumePage: r.resumePage,
       complete: r.sweepComplete, stoppedBy: r.stoppedBy, scanned: r.scanned, applied: r.applied,
+      unchanged: r.unchanged, sealed: r.sealed,
       errors: r.errors.slice(0, 3),
     }))),
   );
