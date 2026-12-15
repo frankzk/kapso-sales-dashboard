@@ -66,6 +66,29 @@ describe("vercel.json", () => {
     expect(cfg.regions).toEqual(["gru1"]);
   });
 
+  it("las ramas de los agentes no construyen vista previa; `main` sí despliega", () => {
+    // Owner, 15-12-2026, con la factura de Vercel ($60 de builds al mes): cada
+    // cambio se construía 3 o 4 veces (un build por push a la rama de trabajo,
+    // el de producción y otro al volver la rama a `main`). El PR ya lo compila
+    // y lo prueba GitHub (.github/workflows/ci.yml), y esas vistas previas no
+    // las abría nadie. Producción sale de `main`, que NO puede quedar apagada:
+    // sin regla, una rama despliega (y con una regla en true también).
+    const enabled = (cfg.git as { deploymentEnabled?: unknown } | undefined)?.deploymentEnabled;
+    expect(enabled).toEqual({ "claude/*": false, "codex/*": false, "agent/*": false });
+    const rules = enabled as Record<string, boolean>;
+    const matches = (pattern: string, branch: string) =>
+      new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*")}$`).test(branch);
+    const off = (branch: string) => {
+      const hit = Object.entries(rules).filter(([pattern]) => matches(pattern, branch));
+      return hit.length > 0 && hit.every(([, on]) => on === false);
+    };
+    expect(off("claude/kapta-mom-versioning-4dk11k")).toBe(true);
+    expect(off("codex/arreglo")).toBe(true);
+    expect(off("main")).toBe(false);
+    // Una rama con otro nombre sigue teniendo vista previa, por si un día hace falta.
+    expect(off("preview/prueba")).toBe(false);
+  });
+
   it("mantiene los crons con expresiones válidas de 5 campos", () => {
     const crons = cfg.crons as { path: string; schedule: string }[];
     // El conteo es el guardarraíl contra un borrado accidental, y sube cuando se
