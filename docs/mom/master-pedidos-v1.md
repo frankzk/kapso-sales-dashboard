@@ -19102,6 +19102,36 @@ precisa es **qué escritura cuenta como cambio de la guía**.
 - **`last_report_at` sí cuenta.** Lo escriben el Excel, Olva y Tanders, y los
   barridos de Olva y Shalom eligen qué guía leer después ordenando por
   `updated_at`: si dejara de moverlo, se quedarían releyendo siempre las mismas.
+  - **GF Courier: releer no es reportar (15-12-2026, owner).** Por eso mismo,
+    quien relee no debe escribirlo. GF Courier lo ponía en «ahora» en cada
+    relectura de sus guías vivas (cada 20 minutos y en cada aviso), cambiara
+    o no la guía: `updated_at` se movía, el pedido quedaba desfasado (§19.1),
+    el Master lo recalculaba, le ponía «último movimiento: ahora» y cada
+    pestaña abierta se recargaba. Medido el 15-12-2026: 1.097 guías GF
+    vivas, las 1.097 «movidas» en los últimos 45 minutos cuando GF había
+    cambiado 43 (502 llevaban más de 7 días sin un cambio de GF); 1.093 de
+    los 1.636 recálculos del Master de una hora eran de sus pedidos; y
+    Repartos del día contaba 878 novedades de GF «de hoy» cuando 10 tenían
+    un intento reportado ese día. Desde entonces GF Courier lleva dos
+    relojes, como Aliclik y Shalom:
+    - `api_report_at` — **cuándo la miramos.** Se escribe en cada relectura.
+      No mueve `updated_at` (0204). La cola de `gf-reconcile` se ordena por
+      `api_report_at` (las que nunca se leyeron y las más viejas, primero):
+      con `updated_at`, que ya no se mueve al releer, releería siempre las
+      mismas 1.000.
+    - `last_report_at` — **cuándo GF dijo algo distinto de lo guardado**
+      (estado, etiqueta o sub-estado, preparación, custodia, devolución,
+      flete). Solo se escribe junto con ese cambio. Es la fecha de la novedad
+      en Repartos del día (§29.17).
+    Lo que se ve distinto, y es lo correcto: el «último movimiento» de un
+    pedido con guía GF es el de su último cambio de verdad (ordena el Master,
+    entra a «Sin movimientos recientes» y a «Pedido sin movimiento» del
+    resumen del dueño cuando le toca); la lista de Envíos deja de tener
+    siempre arriba las guías GF vivas; y el día al que se imputa el costo de
+    un pedido con guía GF viva es el de ese último cambio, no «hoy» (§14).
+    Nada de esto cambia para una guía cerrada: su `updated_at` ya era el del
+    cierre. Código: `lib/gf-courier-track.ts` («los dos relojes de la
+    guía»), `lib/gf-read-ahead.ts`. Prueba: `test/gf-sello-por-tanda.test.ts`.
 - **Los sellos del cierre de Aliclik tampoco son un cambio (0356, owner
   25-11-2026).** El cierre (`/api/cron/aliclik-close`) anota en cada guía que
   persigue cuándo le preguntó a Aliclik (`aliclik_followup_at`) y cuándo
@@ -23643,15 +23673,17 @@ la guía automática y Repro Lima se quedaban sin guía. Reglas:
 `X-GF-Event-Id` único en `gf_webhook_events`) solo dispara una relectura de `GET /v1/orders/{guía}`; se aplica el estado
 actual con las mismas guardas que Aliclik (precedencia, intento fallido, sello único de devolución, preparación y
 custodia monotónicas). El cron `gf-reconcile` (cada 20 min) relee las guías vivas y resuelve las intenciones huérfanas.
-Desde el 03-12-2026 empieza por las que llevan más tiempo sin cambiar y deja de empezar lecturas nuevas a los 200 s:
+Desde el 03-12-2026 empieza por las que llevan más tiempo sin leerse y deja de empezar lecturas nuevas a los 200 s:
 con 666 guías vivas, leerlas todas pasaba sus 5 minutos y Vercel la cortaba en cada vuelta (lo que no alcanza va primero
 en la siguiente). Las relee **de a una** (07-12-2026): de a 4, con 840 guías vivas, llenaba la base de GF en cada pasada
 (:00, :20, :40) y las pantallas de GF respondían «La base está ocupada»; de a una lee lo mismo por pasada (~150) sin
 atorar a GF. Lo que pide a la base de Kapta va por tandas (15-12-2026, owner, con la factura de Vercel): la fila de cada
-guía se lee de a 25 y los relojes de lectura (`last_report_at` y `api_report_at`) de las que no cambiaron se escriben
-juntos, en vez de una lectura y una escritura por guía (unas 3.000 y 3.000 por hora). La regla no cambia: los relojes
-quedan al día en cada pasada, la cola rota igual, y una guía que sí cambió se vuelve a leer antes de escribirla
-(`lib/gf-read-ahead.ts`). No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026;
+guía se lee de a 25 y el reloj de lectura (`api_report_at`) de las que no cambiaron se escribe junto, en vez de una
+lectura y una escritura por guía (unas 3.000 y 3.000 por hora). Una guía que sí cambió se vuelve a leer antes de
+escribirla (`lib/gf-read-ahead.ts`). **Releer no es reportar** (15-12-2026, §19.2): la guía que GF no cambió solo recibe
+ese sello, que no mueve `updated_at`, y su pedido no se recalcula; `last_report_at` se mueve solo cuando GF dice algo
+distinto, y es la fecha con la que Repartos del día cuenta la novedad de una guía viva. La cola se ordena por
+`api_report_at`: las que llevan más tiempo sin leerse, primero. No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026;
 ver «Venta cerrada en Leads»).
 
 | GF | Salida en Kapta |

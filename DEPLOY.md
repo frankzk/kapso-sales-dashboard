@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 15-12-2026 · GF Courier: releer una guía no la «mueve» (sin migración, MOM §19.2 y §29.17)
+
+- Una guía de GF Courier que GF no cambió solo recibe `api_report_at` («la miramos»). Ya no se le escribe `last_report_at`, que movía `updated_at`: su pedido dejaba de estar al día y el Master lo recalculaba cada 20 minutos (~1.100 pedidos por vuelta).
+- `last_report_at` se mueve solo cuando GF dice algo distinto de lo guardado. La cola de `/api/cron/gf-reconcile` se ordena por `api_report_at` (nulos primero).
+- Qué se ve distinto: en Repartos del día → Movimientos, la novedad de una guía GF viva sale el día en que GF la reportó, no «hoy» todos los días; en el Master, el «último movimiento» de un pedido con guía GF deja de ser «hace minutos»; en Envíos, las guías GF vivas dejan de estar siempre arriba.
+- Transición: las guías vivas al publicar quedan con `last_report_at` y `updated_at` del momento de la publicación hasta que GF las cambie. Para fechar bien las novedades desde el primer día hay un ajuste de datos de una sola vez (`scripts/sql/gf_last_report_backfill.sql`, con su vista previa): **solo con la aprobación del owner**.
+- Verificar tras el deploy: (1) el informe de la pasada sigue con `sealed` ≈ `refreshed` − `applied` y `errors: []`; (2) todas las guías GF vivas tienen `api_report_at` de hace menos de 25 minutos; (3) casi ninguna tiene `updated_at` de la última hora (solo las que GF cambió); (4) los recálculos del Master por hora bajan (de ~1.600 a unos cientos).
+- Si la pasada deja de rotar (guías vivas con `api_report_at` de hace más de una hora): revisar `errors` del informe; el orden de la cola es `api_report_at` ascendente.
+
 ### 15-12-2026 · La pasada de GF Courier lee y sella por tandas (sin migración, MOM §29.17)
 
 - `/api/cron/gf-reconcile` (cada 20 min): la fila de cada guía se lee de a 25 y los relojes de lectura de las que no cambiaron van en una escritura por tanda (`lib/gf-read-ahead.ts`). Antes: una lectura y una escritura de `shipments` por guía, unas 3.000 y 3.000 por hora.

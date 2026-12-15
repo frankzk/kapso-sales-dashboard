@@ -14,7 +14,7 @@ export const maxDuration = 300;
 const NOTES_PER_RUN = 120;
 // Desde el 03-12-2026 (666 guías GF vivas) la pasada leía las guías de a una y se pasaba de sus 5 minutos en cada
 // vuelta: Vercel la cortaba y el paso 4 no llegaba a correr. Desde entonces empieza por las guías que llevan más tiempo
-// sin cambiar y deja de empezar lecturas nuevas pasado `STATES_BUDGET_MS`: lo que no alcance va primero en la siguiente
+// sin leerse y deja de empezar lecturas nuevas pasado `STATES_BUDGET_MS`: lo que no alcance va primero en la siguiente
 // pasada. Los webhooks de GF siguen siendo la vía principal; esto es la red de seguridad.
 // De a UNA otra vez desde el 07-12-2026: con 840 guías vivas, 4 lecturas a la vez durante los 200 s llenaban la base de
 // GF en cada pasada (:00, :20, :40). Cada lectura subía de ~1,2 s a ~6 s y las pantallas de GF (cotejo, escaneo, Reparto,
@@ -29,7 +29,8 @@ const LIVE_GUIDES_PER_RUN = 1000;
 //     reintentando la creación con la MISMA Idempotency-Key (GF devuelve la misma guía). Si GF no la tiene, se marca
 //     fallida para que se pueda volver a crear.
 //  2. ESTADOS: relee las guías GF vivas y aplica el estado actual, por si se perdió un webhook (de a una, las que llevan
-//     más tiempo sin cambiar primero, con tope de tiempo; ver `STATES_BUDGET_MS`).
+//     más tiempo sin leerse primero, con tope de tiempo; ver `STATES_BUDGET_MS`). Una guía que GF no cambió solo recibe
+//     el sello de lectura: su pedido no se recalcula.
 //  3. NOTAS: con la misma lectura, si la nota del pedido ya no es la que tiene GF, se la manda (owner, 20-11-2026: la nota
 //     sale en el rótulo de GF y a veces se escribe después de la guía automática).
 //  4. GUÍAS GF DE MÁS (owner, 24-11-2026, lib/gf-ghost-guide.ts): la guía GF abierta de un pedido que ya salió con otro
@@ -65,9 +66,11 @@ async function run(req: NextRequest) {
     }
   }
 
-  // Las que llevan más tiempo sin cambiar, primero: las que se mueven ya las trae el webhook.
+  // Las que llevan más tiempo sin LEERSE, primero (y antes que todas, las que nunca se leyeron). Se ordena por el reloj
+  // de lectura, `api_report_at`, y no por `updated_at`: desde el 15-12-2026 releer una guía que no cambió ya no mueve
+  // `updated_at` (MOM §19.2), y con ese orden la pasada releería siempre las mismas.
   const { data: live } = await admin.from("shipments").select("store_id,guide_code,order_id").eq("courier", GF_COURIER)
-    .in("delivery_status", ["pendiente", "en_ruta"]).order("updated_at", { ascending: true }).limit(LIVE_GUIDES_PER_RUN);
+    .in("delivery_status", ["pendiente", "en_ruta"]).order("api_report_at", { ascending: true, nullsFirst: true }).limit(LIVE_GUIDES_PER_RUN);
   report.live = live?.length ?? 0;
   const orderIds = [...new Set((live ?? []).map((s) => s.order_id).filter(Boolean))] as string[];
   // La nota en la columna `shopify_note` (= raw->>note, 0098): no se trae el JSON crudo de 300 pedidos.

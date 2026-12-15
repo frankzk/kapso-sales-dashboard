@@ -62,8 +62,9 @@ describe("gf-reconcile termina a tiempo", () => {
     expect(route).toContain("if (Date.now() - startedAt > STATES_BUDGET_MS) { report.skipped++; return; }");
   });
 
-  it("las que llevan más tiempo sin cambiar, primero; y todas, no solo 300", () => {
-    expect(route).toContain('.order("updated_at", { ascending: true }).limit(LIVE_GUIDES_PER_RUN);');
+  // Desde el 15-12-2026 por el reloj de lectura: releer una guía que no cambió ya no mueve `updated_at` (MOM §19.2).
+  it("las que llevan más tiempo sin leerse, primero; y todas, no solo 300", () => {
+    expect(route).toContain('.order("api_report_at", { ascending: true, nullsFirst: true }).limit(LIVE_GUIDES_PER_RUN);');
     expect(route).toContain("const LIVE_GUIDES_PER_RUN = 1000;");
     expect(route).not.toContain(".limit(300)");
   });
