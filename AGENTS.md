@@ -35,6 +35,12 @@ El orden es este y no otro:
 3. `main` avanza **solo por fast-forward** desde la rama de integración.
 4. Vercel despliega producción al recibir `main`.
 
+**Las ramas `claude/*`, `codex/*` y `agent/*` no construyen vista previa en
+Vercel** (`git.deploymentEnabled` en `vercel.json`, 15-12-2026): cada push
+costaba un build y nadie abría esas vistas. El PR lo compila y lo prueba GitHub
+(`.github/workflows/ci.yml`: tipos, pruebas y build). Si un cambio necesita una
+vista previa, súbelo en una rama con otro prefijo (por ejemplo `preview/…`).
+
 **Nada entra a `main` por otra vía.** El 29-08-2026 la #517 se mergeó
 directamente en `main` mientras la #521 iba por la rama de integración: las dos
 ramas divergieron y hubo que unirlas con un commit de merge. Tocaban ficheros
