@@ -2278,11 +2278,24 @@ function MetaSection({ data }: { data: StoreSettingsData }) {
         )
       }
       description={
-        <p>
-          Conecta la <strong>Marketing API</strong> de Meta para cruzar el <strong>gasto</strong> de tus anuncios
-          con las ventas (ROAS). Pega un <strong>access token</strong> con permiso <code>ads_read</code> (ideal:
-          token de un <em>system user</em>), guárdalo y luego elige la <strong>cuenta publicitaria</strong> abajo.
-        </p>
+        <>
+          <p>
+            Conecta la <strong>Marketing API</strong> de Meta para cruzar el <strong>gasto</strong> de tus anuncios
+            con las ventas (ROAS). Pega un <strong>access token</strong> con permiso <code>ads_read</code> (ideal:
+            token de un <em>system user</em>), guárdalo y luego elige la <strong>cuenta publicitaria</strong> abajo.
+          </p>
+          <p>
+            Para <strong>publicar videos</strong> desde Kapta el token necesita además <code>ads_management</code> y
+            acceso a la página de Facebook de los anuncios. Con solo <code>ads_read</code> Kapta lee, pero no crea.
+          </p>
+        </>
+      }
+      actions={
+        data.has.metaToken && accounts.length ? (
+          <Link href={`/dashboard/${s.id}/publicar-anuncios`} className={opsButtonClass("secondary", "sm")}>
+            Publicar videos en una campaña
+          </Link>
+        ) : undefined
       }
     >
       <StoreForm storeId={s.id} title="Token" persisted={[data.has.metaToken]}>

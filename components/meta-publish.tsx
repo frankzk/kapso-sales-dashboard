@@ -1,0 +1,913 @@
+"use client";
+
+// «Publicar videos en una campaña» (MOM §17.9). Tres momentos en una página:
+// elegir (campaña, modelo, carpeta), revisar lo que se va a crear, y ver cómo
+// sube cada video. Nada se crea hasta «Crear todo en pausa», y lo que se crea
+// nace en pausa: activar es de una persona, en Ads Manager.
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { cn } from "@/components/ui";
+import { Badge, Banner, FIELD, OpsButton, SECTION_CARD, CARD_ZONE, SectionHead, Skeleton, Step, opsButtonClass, type BadgeTone } from "@/components/ops-ui";
+import { IconArrowLeft, IconArrowUpRight } from "@/components/icons";
+import type { PublishAdSet, PublishCampaign, TemplateSummary } from "@/lib/meta-ads-publish";
+import type { PublishItemStatus, PublishItemView, PublishJobView } from "@/lib/meta-publish-job";
+import type { PublishPreview } from "@/lib/meta-publish-server";
+import {
+  createPublish,
+  loadPublishAdSets,
+  loadPublishAds,
+  loadPublishCampaigns,
+  loadPublishJob,
+  previewPublish,
+  retryPublish,
+  type PublishAdOption,
+} from "@/app/dashboard/[storeId]/publicar-anuncios/actions";
+
+export interface PublishJobSummary {
+  id: string;
+  adsetName: string;
+  campaignName: string | null;
+  status: PublishJobView["status"];
+  total: number;
+  done: number;
+  failed: number;
+  createdAt: string;
+}
+
+export interface MetaPublishData {
+  storeId: string;
+  storeName: string;
+  hasToken: boolean;
+  accounts: { id: string; name: string }[];
+  /** Qué permisos tiene el token guardado; `error` si Meta no lo dejó leer. null sin token. */
+  permissions: { canPublish: boolean; granted: string[] } | { error: string } | null;
+  drive: { configured: boolean; shareEmail: string | null };
+  /** true: la base todavía no tiene las tablas de 0382. */
+  tablesMissing: boolean;
+  recent: PublishJobSummary[];
+  initialJob: PublishJobView | null;
+}
+
+/** Cuántas subidas van a la vez. Cada una toma un video distinto. */
+const WORKERS = 3;
+
+const CTA_LABEL: Record<string, string> = {
+  SHOP_NOW: "Comprar",
+  BUY_NOW: "Comprar ahora",
+  ORDER_NOW: "Pedir ahora",
+  LEARN_MORE: "Más información",
+  GET_OFFER: "Obtener oferta",
+  SIGN_UP: "Registrarte",
+  CONTACT_US: "Contactar",
+  WHATSAPP_MESSAGE: "Enviar mensaje de WhatsApp",
+  MESSAGE_PAGE: "Enviar mensaje",
+  SEND_MESSAGE: "Enviar mensaje",
+};
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function megabytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
+}
+
+function money(amount: number, currency: string | null): string {
+  if (!currency) return amount.toLocaleString("es-PE", { maximumFractionDigits: 2 });
+  try {
+    return new Intl.NumberFormat("es-PE", { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
+function when(iso: string): string {
+  return new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+}
+
+const LABEL = "block text-[13px] font-medium text-ink-700";
+
+function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <label htmlFor={htmlFor} className={LABEL}>
+        {label}
+      </label>
+      <div className="mt-1.5">{children}</div>
+      {hint && <div className="mt-1.5 max-w-[68ch] text-[13px] leading-5 text-ink-500">{hint}</div>}
+    </div>
+  );
+}
+
+const statusWord = (s: string | null) => (s === "ACTIVE" ? "" : s === "PAUSED" ? " · en pausa" : s ? ` · ${s.toLowerCase().replace(/_/g, " ")}` : "");
+
+// ── La página ──────────────────────────────────────────────────────────────
+
+export function MetaPublish({ data }: { data: MetaPublishData }) {
+  const [job, setJob] = useState<PublishJobView | null>(data.initialJob);
+  const settingsHref = `/dashboard/${data.storeId}/settings#meta`;
+
+  const openJob = useCallback((next: PublishJobView | null) => {
+    setJob(next);
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set("job", next.id);
+    else url.searchParams.delete("job");
+    window.history.replaceState(null, "", url);
+  }, []);
+
+  const blockers: ReactNode[] = [];
+  if (data.tablesMissing) {
+    blockers.push(
+      <Banner key="tables" tone="crit" title="Falta aplicar la migración 0382">
+        La base de datos todavía no tiene las tablas de esta función. Hasta entonces no se puede abrir una tanda.
+      </Banner>,
+    );
+  }
+  if (!data.hasToken) {
+    blockers.push(
+      <Banner key="token" tone="crit" title="Esta tienda no tiene access token de Meta">
+        Pégalo en{" "}
+        <Link href={settingsHref} className="font-medium text-brand-700 hover:underline">
+          Ajustes › Meta Ads
+        </Link>{" "}
+        y elige ahí las cuentas publicitarias.
+      </Banner>,
+    );
+  } else if (data.permissions && "error" in data.permissions) {
+    blockers.push(
+      <Banner key="perm-error" tone="crit" title="Meta rechazó el token guardado">
+        {data.permissions.error}. Revísalo en{" "}
+        <Link href={settingsHref} className="font-medium text-brand-700 hover:underline">
+          Ajustes › Meta Ads
+        </Link>
+        .
+      </Banner>,
+    );
+  } else if (data.permissions && !data.permissions.canPublish) {
+    blockers.push(
+      <Banner key="perm" tone="crit" title="El token guardado solo puede leer">
+        <p>
+          Para crear conjuntos y anuncios Meta pide el permiso <code>ads_management</code>, y el token de esta tienda no lo tiene
+          {data.permissions.granted.length ? (
+            <>
+              {" "}
+              (tiene: <code>{data.permissions.granted.join(", ")}</code>)
+            </>
+          ) : null}
+          . Genera uno que lo incluya —lo ideal es un <em>system user</em> con acceso a la cuenta publicitaria y a la página— y cámbialo en{" "}
+          <Link href={settingsHref} className="font-medium text-brand-700 hover:underline">
+            Ajustes › Meta Ads
+          </Link>
+          .
+        </p>
+      </Banner>,
+    );
+  } else if (!data.accounts.length) {
+    blockers.push(
+      <Banner key="accounts" tone="warn" title="Todavía no hay cuentas publicitarias guardadas">
+        Elígelas en{" "}
+        <Link href={settingsHref} className="font-medium text-brand-700 hover:underline">
+          Ajustes › Meta Ads
+        </Link>
+        .
+      </Banner>,
+    );
+  }
+  if (!data.drive.configured) {
+    blockers.push(
+      <Banner key="drive" tone="crit" title="Kapta no tiene conexión con Google">
+        Falta configurar la cuenta de integración de Google en el servidor (<code>URPI_GOOGLE_CLIENT_EMAIL</code> y{" "}
+        <code>URPI_GOOGLE_PRIVATE_KEY</code>). Sin ella Kapta no puede leer la carpeta de Drive.
+      </Banner>,
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-5">
+      <header>
+        <Link href={`/dashboard/${data.storeId}/settings`} className="inline-flex items-center gap-1 text-[13px] font-medium text-ink-500 hover:text-ink-900">
+          <IconArrowLeft className="size-3.5" /> Ajustes de {data.storeName}
+        </Link>
+        <h1 className="mt-2 text-xl font-semibold tracking-tight text-ink-900">Publicar videos en una campaña</h1>
+        <p className="mt-1 max-w-[68ch] text-sm leading-6 text-ink-600">
+          Sube los videos de una carpeta de Drive como anuncios nuevos dentro de un conjunto nuevo de una campaña de testeo que ya existe. El
+          conjunto copia el público de uno que ya funciona y cada anuncio reutiliza su texto, su página y su URL. Todo se crea{" "}
+          <strong className="font-semibold text-ink-900">en pausa</strong>: tú lo activas en Ads Manager.
+        </p>
+      </header>
+
+      {blockers}
+
+      {job ? (
+        <JobPanel
+          key={job.id}
+          storeId={data.storeId}
+          job={job}
+          onJob={setJob}
+          onClose={() => openJob(null)}
+          autoStart={job.id !== data.initialJob?.id && (job.status === "pending" || job.status === "running")}
+        />
+      ) : (
+        <>
+          <PublishForm data={data} disabled={blockers.length > 0} onCreated={openJob} />
+          <RecentJobs storeId={data.storeId} recent={data.recent} onOpen={openJob} />
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── Elegir y revisar ───────────────────────────────────────────────────────
+
+type Loadable<T> = { state: "idle" } | { state: "loading" } | { state: "ready"; rows: T[] } | { state: "error"; error: string };
+
+function PublishForm({ data, disabled, onCreated }: { data: MetaPublishData; disabled: boolean; onCreated: (job: PublishJobView) => void }) {
+  const { storeId } = data;
+  const [accountId, setAccountId] = useState(data.accounts.length === 1 ? data.accounts[0]!.id : "");
+  const [campaignId, setCampaignId] = useState("");
+  const [adsetId, setAdsetId] = useState("");
+  const [adId, setAdId] = useState("");
+  const [folderLink, setFolderLink] = useState("");
+  const [adsetName, setAdsetName] = useState("");
+  const [cap, setCap] = useState("");
+  const [currency, setCurrency] = useState<string | null>(null);
+
+  const [campaigns, setCampaigns] = useState<Loadable<PublishCampaign>>({ state: "idle" });
+  const [adsets, setAdsets] = useState<Loadable<PublishAdSet>>({ state: "idle" });
+  const [ads, setAds] = useState<Loadable<PublishAdOption>>({ state: "idle" });
+
+  const [preview, setPreview] = useState<PublishPreview | null>(null);
+  const [busy, setBusy] = useState<"review" | "create" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Cada lista depende de la anterior: al cambiar una, las de abajo se vacían.
+  useEffect(() => {
+    setCampaignId("");
+    setCampaigns({ state: "idle" });
+    setCurrency(null);
+    if (!accountId || disabled) return;
+    let alive = true;
+    setCampaigns({ state: "loading" });
+    loadPublishCampaigns(storeId, accountId).then((res) => {
+      if (!alive) return;
+      if ("error" in res) return setCampaigns({ state: "error", error: res.error });
+      setCampaigns({ state: "ready", rows: res.campaigns });
+      setCurrency(res.currency);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [storeId, accountId, disabled]);
+
+  useEffect(() => {
+    setAdsetId("");
+    setAdsets({ state: "idle" });
+    if (!campaignId) return;
+    let alive = true;
+    setAdsets({ state: "loading" });
+    loadPublishAdSets(storeId, accountId, campaignId).then((res) => {
+      if (!alive) return;
+      setAdsets("error" in res ? { state: "error", error: res.error } : { state: "ready", rows: res.adsets });
+    });
+    return () => {
+      alive = false;
+    };
+    // `accountId` cambia siempre junto con `campaignId` (que se vacía arriba).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeId, campaignId]);
+
+  useEffect(() => {
+    setAdId("");
+    setAds({ state: "idle" });
+    if (!adsetId) return;
+    let alive = true;
+    setAds({ state: "loading" });
+    loadPublishAds(storeId, accountId, adsetId).then((res) => {
+      if (!alive) return;
+      if ("error" in res) return setAds({ state: "error", error: res.error });
+      setAds({ state: "ready", rows: res.ads });
+      // El primero que sirve y está activo es el modelo por defecto.
+      const first = res.ads.find((a) => !a.blocked && a.status === "ACTIVE") ?? res.ads.find((a) => !a.blocked);
+      if (first) setAdId(first.id);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeId, adsetId]);
+
+  // Cambiar cualquier cosa invalida lo revisado: se vuelve a revisar.
+  useEffect(() => {
+    setPreview(null);
+    setError(null);
+  }, [accountId, campaignId, adsetId, adId, folderLink, adsetName, cap]);
+
+  const campaign = campaigns.state === "ready" ? campaigns.rows.find((c) => c.id === campaignId) : undefined;
+  const ad = ads.state === "ready" ? ads.rows.find((a) => a.id === adId) : undefined;
+  const capValue = cap.trim() ? Number(cap.replace(",", ".")) : null;
+  const capInvalid = capValue != null && (!Number.isFinite(capValue) || capValue <= 0);
+  const ready = Boolean(accountId && campaignId && adsetId && adId && !ad?.blocked && folderLink.trim() && adsetName.trim() && !capInvalid);
+  const input = () => ({ accountId, campaignId, adsetId, adId, folderLink, adsetName, dailySpendCap: capValue });
+
+  const review = async () => {
+    setBusy("review");
+    setError(null);
+    const res = await previewPublish(storeId, input());
+    setBusy(null);
+    if ("error" in res) return setError(res.error);
+    setPreview(res.preview);
+  };
+
+  const create = async () => {
+    setBusy("create");
+    setError(null);
+    const created = await createPublish(storeId, input());
+    if ("error" in created) {
+      setBusy(null);
+      return setError(created.error);
+    }
+    const loaded = await loadPublishJob(storeId, created.jobId);
+    setBusy(null);
+    if ("error" in loaded) return setError(loaded.error);
+    onCreated(loaded.job);
+  };
+
+  const locked = disabled || busy !== null;
+
+  return (
+    <section className={SECTION_CARD} aria-labelledby="publish-new">
+      <SectionHead id="publish-new" title="Nueva tanda" help="Nada se crea en Meta hasta que revises y confirmes." />
+      <ol className="mt-5">
+        <Step n={1} title="La campaña" done={Boolean(campaignId)} help="La campaña de testeo donde va el conjunto nuevo.">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Cuenta publicitaria" htmlFor="publish-account">
+              <select id="publish-account" className={FIELD} value={accountId} onChange={(e) => setAccountId(e.target.value)} disabled={locked}>
+                <option value="">Elige una cuenta…</option>
+                {data.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Campaña" htmlFor="publish-campaign">
+              <LoadableSelect
+                id="publish-campaign"
+                value={campaignId}
+                onChange={setCampaignId}
+                list={campaigns}
+                disabled={locked}
+                idle="Elige primero la cuenta"
+                placeholder="Elige una campaña…"
+                empty="La cuenta no tiene campañas activas ni en pausa"
+                option={(c) => ({ value: c.id, label: `${c.name}${statusWord(c.status)}` })}
+              />
+            </Field>
+          </div>
+          {campaign && (
+            <p className="text-[13px] leading-5 text-ink-500">
+              {campaign.campaignBudget
+                ? campaign.dailyBudget != null
+                  ? `Presupuesto de campaña: ${money(campaign.dailyBudget, currency)} al día, que Meta reparte entre sus conjuntos.`
+                  : "El presupuesto es de la campaña: Meta lo reparte entre sus conjuntos."
+                : "Cada conjunto lleva su propio presupuesto: el nuevo nace con el mismo que el de modelo."}
+            </p>
+          )}
+        </Step>
+
+        <Step
+          n={2}
+          title="El modelo"
+          done={Boolean(adId && !ad?.blocked)}
+          help="El conjunto nuevo copia el público, el píxel y la optimización del conjunto de modelo. Cada anuncio nuevo lleva la página, el texto, el botón y la URL del anuncio de modelo."
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Conjunto de modelo" htmlFor="publish-adset">
+              <LoadableSelect
+                id="publish-adset"
+                value={adsetId}
+                onChange={setAdsetId}
+                list={adsets}
+                disabled={locked}
+                idle="Elige primero la campaña"
+                placeholder="Elige un conjunto…"
+                empty="La campaña no tiene conjuntos"
+                option={(s) => ({ value: s.id, label: `${s.name}${statusWord(s.status)}${s.blocked ? " — no sirve" : ""}`, disabled: Boolean(s.blocked) })}
+              />
+            </Field>
+            <Field label="Anuncio de modelo" htmlFor="publish-ad">
+              <LoadableSelect
+                id="publish-ad"
+                value={adId}
+                onChange={setAdId}
+                list={ads}
+                disabled={locked}
+                idle="Elige primero el conjunto"
+                placeholder="Elige un anuncio…"
+                empty="El conjunto no tiene anuncios"
+                option={(a) => ({ value: a.id, label: `${a.name}${statusWord(a.status)}${a.blocked ? " — no sirve" : ""}`, disabled: Boolean(a.blocked) })}
+              />
+            </Field>
+          </div>
+          {ad?.blocked && <Banner tone="warn">{ad.blocked}</Banner>}
+          {ad && !ad.blocked && ad.summary && <Reused summary={ad.summary} thumbnailUrl={ad.thumbnailUrl} />}
+        </Step>
+
+        <Step n={3} title="Los videos" done={Boolean(folderLink.trim())} help="Un anuncio por cada video de la carpeta, con el nombre del archivo.">
+          <Field
+            label="Enlace de la carpeta de Drive"
+            htmlFor="publish-folder"
+            hint={
+              data.drive.shareEmail ? (
+                <>
+                  Kapta la lee con su propia cuenta de Google. Comparte la carpeta como lector con{" "}
+                  <code className="select-all text-ink-700 [overflow-wrap:anywhere]">{data.drive.shareEmail}</code>, o ponla como «cualquier persona con el
+                  enlace».
+                </>
+              ) : undefined
+            }
+          >
+            <input
+              id="publish-folder"
+              className={FIELD}
+              value={folderLink}
+              onChange={(e) => setFolderLink(e.target.value)}
+              placeholder="https://drive.google.com/drive/folders/…"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={locked}
+            />
+          </Field>
+        </Step>
+
+        <Step n={4} title="El conjunto nuevo" done={Boolean(adsetName.trim()) && !capInvalid} last>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_13rem]">
+            <Field label="Nombre del conjunto" htmlFor="publish-name">
+              <input
+                id="publish-name"
+                className={FIELD}
+                value={adsetName}
+                onChange={(e) => setAdsetName(e.target.value)}
+                maxLength={250}
+                placeholder="p. ej. r-alpha | videos Sebastián dic"
+                autoComplete="off"
+                disabled={locked}
+              />
+            </Field>
+            {campaign?.campaignBudget !== false && (
+              <Field label={`Tope de gasto diario${currency ? ` (${currency})` : ""}`} htmlFor="publish-cap">
+                <input
+                  id="publish-cap"
+                  className={cn(FIELD, "tabular-nums")}
+                  value={cap}
+                  onChange={(e) => setCap(e.target.value)}
+                  placeholder="Sin tope"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-invalid={capInvalid || undefined}
+                  disabled={locked}
+                />
+              </Field>
+            )}
+          </div>
+          {campaign?.campaignBudget !== false && (
+            <p className="max-w-[68ch] text-[13px] leading-5 text-ink-500">
+              El presupuesto de la campaña es uno solo: al activar el conjunto nuevo, Meta puede quitarle gasto a los que ya rinden. El tope
+              limita cuánto se lleva el nuevo cada día; es opcional.
+            </p>
+          )}
+          {capInvalid && <p className="text-[13px] text-crit-fg">El tope tiene que ser un monto mayor que cero.</p>}
+        </Step>
+      </ol>
+
+      {error && (
+        <Banner tone="crit" role="alert" className="mt-5">
+          {error}
+        </Banner>
+      )}
+
+      {preview ? (
+        <div className={cn(CARD_ZONE, "mt-5 space-y-4")}>
+          <Review preview={preview} currency={currency} />
+          <div className="flex flex-wrap items-center gap-2">
+            <OpsButton variant="primary" onClick={create} disabled={locked}>
+              {busy === "create" ? "Abriendo la tanda…" : `Crear ${preview.videos.length === 1 ? "el anuncio" : `los ${preview.videos.length} anuncios`} en pausa`}
+            </OpsButton>
+            <OpsButton onClick={() => setPreview(null)} disabled={locked}>
+              Cambiar algo
+            </OpsButton>
+          </div>
+        </div>
+      ) : (
+        <div className={cn(CARD_ZONE, "mt-5 flex flex-wrap items-center gap-3")}>
+          <OpsButton variant="primary" onClick={review} disabled={locked || !ready}>
+            {busy === "review" ? "Leyendo la carpeta…" : "Revisar"}
+          </OpsButton>
+          <p className="text-[13px] text-ink-500">Revisar no crea nada: solo lee la carpeta y el anuncio de modelo.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function LoadableSelect<T>({
+  id,
+  value,
+  onChange,
+  list,
+  disabled,
+  idle,
+  placeholder,
+  empty,
+  option,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  list: Loadable<T>;
+  disabled: boolean;
+  idle: string;
+  placeholder: string;
+  empty: string;
+  option: (row: T) => { value: string; label: string; disabled?: boolean };
+}) {
+  if (list.state === "loading") return <Skeleton className="h-9 w-full" />;
+  if (list.state === "error") {
+    return (
+      <p role="alert" className="rounded-md bg-crit-wash px-3 py-2 text-[13px] leading-5 text-ink-700">
+        {list.error}
+      </p>
+    );
+  }
+  const rows = list.state === "ready" ? list.rows.map(option) : [];
+  return (
+    <select id={id} className={FIELD} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled || list.state === "idle" || !rows.length}>
+      <option value="">{list.state === "idle" ? idle : rows.length ? placeholder : empty}</option>
+      {rows.map((row) => (
+        <option key={row.value} value={row.value} disabled={row.disabled}>
+          {row.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Lo que cada anuncio nuevo hereda del anuncio de modelo. */
+function Reused({ summary, thumbnailUrl }: { summary: TemplateSummary; thumbnailUrl: string | null }) {
+  const rows: [string, ReactNode][] = [];
+  if (summary.bodies.length) {
+    rows.push([
+      summary.bodies.length > 1 ? `Textos (${summary.bodies.length}, Meta los rota)` : "Texto",
+      <span key="body" className="line-clamp-3 whitespace-pre-line">
+        {summary.bodies[0]}
+      </span>,
+    ]);
+  }
+  if (summary.titles.length) rows.push([summary.titles.length > 1 ? `Títulos (${summary.titles.length})` : "Título", summary.titles[0]]);
+  if (summary.cta) rows.push(["Botón", CTA_LABEL[summary.cta] ?? summary.cta.toLowerCase().replace(/_/g, " ")]);
+  if (summary.link) rows.push(["Destino", <span key="link" className="break-all">{summary.link}</span>]);
+  if (summary.urlTags) rows.push(["Parámetros de URL", <span key="tags" className="break-all font-mono text-xs">{summary.urlTags}</span>]);
+  rows.push(["Página", summary.pageId ? `Facebook ${summary.pageId}${summary.instagramId ? ` · Instagram ${summary.instagramId}` : ""}` : "—"]);
+  return (
+    <div className="flex gap-3 rounded-lg bg-wash p-3">
+      {thumbnailUrl && (
+        // La miniatura viene del CDN de Meta con una firma que caduca: no pasa por el optimizador.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={thumbnailUrl} alt="" className="size-14 shrink-0 rounded-md object-cover ring-1 ring-line" />
+      )}
+      <dl className="min-w-0 flex-1 space-y-1.5 text-[13px] leading-5">
+        <p className="font-medium text-ink-900">Se reutiliza en cada anuncio nuevo</p>
+        {rows.map(([term, value]) => (
+          <div key={term} className="grid gap-x-3 sm:grid-cols-[9.5rem_minmax(0,1fr)]">
+            <dt className="text-ink-500">{term}</dt>
+            <dd className="min-w-0 text-ink-700">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function Review({ preview, currency }: { preview: PublishPreview; currency: string | null }) {
+  const count = preview.videos.length;
+  return (
+    <div className="space-y-3">
+      <div>
+        <h4 className="text-sm font-semibold text-ink-900">Esto es lo que se va a crear</h4>
+        <p className="mt-1 max-w-[68ch] text-sm leading-6 text-ink-700">
+          En la campaña <strong className="font-semibold text-ink-900">{preview.campaignName ?? "elegida"}</strong>, un conjunto nuevo{" "}
+          <strong className="font-semibold text-ink-900">«{preview.adsetName}»</strong> copiado de «{preview.modelAdsetName}», con{" "}
+          {count === 1 ? "1 anuncio" : `${count} anuncios`} hechos con el anuncio «{preview.modelAdName}» y los videos de la carpeta «
+          {preview.folderName}» ({megabytes(preview.totalBytes)}).{" "}
+          {preview.dailySpendCap != null ? `Tope de gasto diario: ${money(preview.dailySpendCap, currency)}. ` : ""}
+          Todo en pausa.
+        </p>
+      </div>
+      {preview.capIgnored && (
+        <Banner tone="warn">
+          El tope no aplica: en esta campaña cada conjunto lleva su presupuesto, y el nuevo nace con el mismo que el de modelo. Ajústalo en Ads
+          Manager antes de activarlo.
+        </Banner>
+      )}
+      {preview.skipped > 0 && (
+        <p className="text-[13px] text-ink-500">
+          {preview.skipped === 1 ? "1 archivo de la carpeta no es un video y se deja fuera." : `${preview.skipped} archivos de la carpeta no son videos y se dejan fuera.`}
+        </p>
+      )}
+      <ul className="max-h-[17.25rem] divide-y divide-line overflow-y-auto rounded-lg ring-1 ring-line">
+        {preview.videos.map((video) => (
+          <li key={video.adName} className="flex items-baseline justify-between gap-3 px-3 py-2 text-[13px]">
+            <span className="min-w-0 break-all text-ink-900">{video.adName}</span>
+            <span className="shrink-0 tabular-nums text-ink-500">{megabytes(video.size)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// ── La tanda en marcha ─────────────────────────────────────────────────────
+
+const ITEM_BADGE: Record<PublishItemStatus, { tone: BadgeTone; label: string }> = {
+  pending: { tone: "neutral", label: "En cola" },
+  uploading: { tone: "info", label: "Subiendo" },
+  processing: { tone: "info", label: "Meta lo procesa" },
+  done: { tone: "ok", label: "Anuncio en pausa" },
+  failed: { tone: "crit", label: "Falló" },
+};
+
+function JobPanel({
+  storeId,
+  job,
+  onJob,
+  onClose,
+  autoStart,
+}: {
+  storeId: string;
+  job: PublishJobView;
+  onJob: (job: PublishJobView) => void;
+  onClose: () => void;
+  autoStart: boolean;
+}) {
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const stop = useRef(false);
+  const active = useRef(false);
+
+  const run = useCallback(async () => {
+    if (active.current) return;
+    active.current = true;
+    stop.current = false;
+    setRunning(true);
+    setError(null);
+    const worker = async (delay: number) => {
+      await sleep(delay);
+      let failures = 0;
+      while (!stop.current) {
+        try {
+          const res = await fetch("/api/meta-publish/step", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ storeId, jobId: job.id }),
+          });
+          const body = (await res.json().catch(() => null)) as { next?: string; job?: PublishJobView; error?: string } | null;
+          if (res.status >= 400 && res.status < 500) {
+            stop.current = true;
+            setError(body?.error ?? "No se pudo avanzar la tanda.");
+            return;
+          }
+          if (!res.ok || !body?.job) throw new Error(body?.error ?? "sin respuesta");
+          failures = 0;
+          onJob(body.job);
+          if (body.next === "stop") stop.current = true;
+          else if (body.next === "wait") await sleep(3000);
+        } catch {
+          failures += 1;
+          if (failures >= 5) {
+            stop.current = true;
+            setError("Se perdió la conexión con Kapta. Lo que ya subió está guardado: pulsa «Continuar» para seguir.");
+            return;
+          }
+          await sleep(2000 * failures);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: WORKERS }, (_, i) => worker(i * 900)));
+    const fresh = await loadPublishJob(storeId, job.id);
+    if (!("error" in fresh)) onJob(fresh.job);
+    active.current = false;
+    setRunning(false);
+  }, [storeId, job.id, onJob]);
+
+  // Una tanda recién abierta arranca sola; una que se reabre espera a «Continuar».
+  const startOnMount = useRef(autoStart);
+  useEffect(() => {
+    stop.current = false;
+    if (startOnMount.current) {
+      startOnMount.current = false;
+      void run();
+    }
+    return () => {
+      stop.current = true;
+    };
+  }, [run]);
+
+  const retry = async () => {
+    setRetrying(true);
+    setError(null);
+    const res = await retryPublish(storeId, job.id);
+    setRetrying(false);
+    if ("error" in res) return setError(res.error);
+    onJob(res.job);
+    void run();
+  };
+
+  const { counts } = job;
+  const unfinished = job.status === "pending" || job.status === "running";
+  const share = (n: number) => (counts.total ? (n / counts.total) * 100 : 0);
+  const percent = Math.round(share(counts.done + counts.failed));
+  const adsUrl = job.adsManagerUrl;
+
+  const badge: { tone: BadgeTone; label: string } =
+    job.status === "failed"
+      ? { tone: "crit", label: "No se pudo crear el conjunto" }
+      : job.status === "done"
+        ? counts.failed
+          ? { tone: "warn", label: `Terminó con ${counts.failed === 1 ? "1 fallo" : `${counts.failed} fallos`}` }
+          : { tone: "ok", label: "Listo, en pausa" }
+        : !job.newAdsetId
+          ? { tone: "info", label: running ? "Creando el conjunto" : "Sin empezar" }
+          : { tone: running ? "info" : "warn", label: running ? `Subiendo · ${counts.done} de ${counts.total}` : `En pausa a medias · ${counts.done} de ${counts.total}` };
+
+  return (
+    <section className={SECTION_CARD} aria-labelledby="publish-job">
+      <SectionHead
+        id="publish-job"
+        title={job.adsetName}
+        badge={<Badge tone={badge.tone}>{badge.label}</Badge>}
+        help={
+          <>
+            Campaña {job.campaignName ?? "—"} · carpeta «{job.folderName ?? "—"}» · modelo «{job.modelAdName ?? "—"}»
+            {job.dailySpendCap != null && !job.warning ? ` · tope de gasto diario ${job.dailySpendCap.toLocaleString("es-PE")}` : ""}
+          </>
+        }
+        aside={
+          adsUrl ? (
+            <a href={adsUrl} target="_blank" rel="noreferrer" className={opsButtonClass("secondary", "sm")}>
+              Abrir en Ads Manager <IconArrowUpRight />
+            </a>
+          ) : undefined
+        }
+      />
+
+      <div className="mt-4 space-y-3">
+        {running && (
+          <Banner tone="info" role="status">
+            Deja esta pestaña abierta hasta que termine. Si se cierra, vuelve aquí y pulsa «Continuar»: no se sube nada dos veces.
+          </Banner>
+        )}
+        {error && (
+          <Banner tone="crit" role="alert">
+            {error}
+          </Banner>
+        )}
+        {job.status === "failed" && job.error && (
+          <Banner tone="crit" title="Meta no dejó crear el conjunto nuevo" role="alert">
+            {job.error}
+          </Banner>
+        )}
+        {job.warning && <Banner tone="warn">{job.warning}</Banner>}
+        {job.status === "done" && counts.done > 0 && (
+          <Banner tone="ok" title={counts.done === 1 ? "1 anuncio creado, en pausa" : `${counts.done} anuncios creados, en pausa`}>
+            Están en el conjunto «{job.adsetName}», también en pausa. Revísalos en Ads Manager y actívalos cuando quieras: Kapta no activa
+            nada.
+          </Banner>
+        )}
+
+        <div>
+          <div className="flex items-baseline justify-between text-[13px] text-ink-500">
+            <span>
+              {counts.done} de {counts.total} {counts.total === 1 ? "anuncio creado" : "anuncios creados"}
+              {counts.failed ? ` · ${counts.failed} con fallo` : ""}
+            </span>
+            <span className="tabular-nums">{percent}%</span>
+          </div>
+          <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-wash" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+            <div className="h-full bg-brand-600 transition-[width] duration-500" style={{ width: `${share(counts.done)}%` }} />
+            <div className="h-full bg-crit-fg transition-[width] duration-500" style={{ width: `${share(counts.failed)}%` }} />
+          </div>
+        </div>
+      </div>
+
+      <ul className={cn(CARD_ZONE, "mt-4 divide-y divide-line !pt-0")}>
+        {job.items.map((item) => (
+          <ItemRow key={item.id} item={item} />
+        ))}
+      </ul>
+
+      {!running && (
+        <div className={cn(CARD_ZONE, "mt-0 flex flex-wrap items-center gap-2")}>
+          {unfinished && (
+            <OpsButton variant="primary" onClick={() => void run()}>
+              {job.newAdsetId || counts.done ? "Continuar" : "Empezar"}
+            </OpsButton>
+          )}
+          {(counts.failed > 0 || job.status === "failed") && (
+            <OpsButton variant={unfinished ? "secondary" : "primary"} onClick={retry} disabled={retrying}>
+              {retrying ? "Reabriendo…" : job.status === "failed" ? "Reintentar" : counts.failed === 1 ? "Reintentar el que falló" : `Reintentar los ${counts.failed} que fallaron`}
+            </OpsButton>
+          )}
+          <OpsButton onClick={onClose}>{unfinished ? "Volver" : "Nueva tanda"}</OpsButton>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ItemRow({ item }: { item: PublishItemView }) {
+  const badge = ITEM_BADGE[item.status];
+  const percent = Math.round(item.uploaded * 100);
+  return (
+    <li className="py-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="min-w-0 break-all text-sm text-ink-900">{item.adName}</span>
+        <span className="flex shrink-0 items-center gap-2">
+          <span className="text-[13px] tabular-nums text-ink-500">
+            {item.status === "uploading" ? `${percent}% de ${megabytes(item.size)}` : megabytes(item.size)}
+          </span>
+          <Badge tone={badge.tone}>{badge.label}</Badge>
+        </span>
+      </div>
+      {item.status === "uploading" && (
+        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-wash">
+          <div className="h-full rounded-full bg-brand-600 transition-[width] duration-500" style={{ width: `${percent}%` }} />
+        </div>
+      )}
+      {item.error && (
+        <p className={cn("mt-1 break-words text-[13px] leading-5", item.status === "failed" ? "text-crit-fg" : "text-ink-500")}>
+          {item.status === "failed" ? item.error : `Reintentando: ${item.error}`}
+        </p>
+      )}
+    </li>
+  );
+}
+
+// ── Tandas anteriores ──────────────────────────────────────────────────────
+
+function RecentJobs({ storeId, recent, onOpen }: { storeId: string; recent: PublishJobSummary[]; onOpen: (job: PublishJobView) => void }) {
+  const [opening, setOpening] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!recent.length) return null;
+
+  const open = async (id: string) => {
+    setOpening(id);
+    setError(null);
+    const res = await loadPublishJob(storeId, id);
+    setOpening(null);
+    if ("error" in res) return setError(res.error);
+    onOpen(res.job);
+  };
+
+  return (
+    <section className={SECTION_CARD} aria-labelledby="publish-recent">
+      <SectionHead id="publish-recent" title="Tandas anteriores" />
+      {error && (
+        <Banner tone="crit" role="alert" className="mt-4">
+          {error}
+        </Banner>
+      )}
+      <ul className="mt-1 divide-y divide-line">
+        {recent.map((job) => {
+          const unfinished = job.status === "pending" || job.status === "running";
+          const tone: BadgeTone = job.status === "failed" ? "crit" : unfinished ? "warn" : job.failed ? "warn" : "ok";
+          const label =
+            job.status === "failed"
+              ? "No se creó el conjunto"
+              : unfinished
+                ? `A medias · ${job.done} de ${job.total}`
+                : job.failed
+                  ? `${job.done} de ${job.total} · ${job.failed === 1 ? "1 fallo" : `${job.failed} fallos`}`
+                  : `${job.done} ${job.done === 1 ? "anuncio" : "anuncios"}`;
+          return (
+            <li key={job.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3">
+              <div className="min-w-0">
+                <p className="break-words text-sm font-medium text-ink-900">{job.adsetName}</p>
+                <p className="text-[13px] text-ink-500">
+                  {job.campaignName ?? "Campaña"} · {when(job.createdAt)}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Badge tone={tone}>{label}</Badge>
+                <OpsButton size="sm" onClick={() => void open(job.id)} disabled={opening !== null}>
+                  {opening === job.id ? "Abriendo…" : unfinished ? "Continuar" : "Ver"}
+                </OpsButton>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

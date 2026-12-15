@@ -18033,6 +18033,124 @@ Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts`,
 `test/ad-decisions.test.ts`, `test/ads-digest.test.ts` (y
 `test/consolidado-origen.test.ts` para el lugar de la celda).
 
+### 17.9 Publicar videos en una campaña de Meta (owner, 14-12-2026)
+
+El owner, con una carpeta de Drive de 24 videos y la campaña «CBO R-alpha» a
+la vista: «¿podríamos publicar estos videos que están en Drive en Meta Ads,
+como un nuevo conjunto de anuncios dentro de esta misma CBO?» y «debes subirlo
+a través del marketing api de Kapta». Hasta aquí Kapta solo **leía** de Meta
+(gasto, anuncios, estado de las cuentas). Esta es su primera escritura.
+
+**Qué hace.** «Publicar videos en una campaña»
+(`/dashboard/<tienda>/publicar-anuncios`, enlazada desde Ajustes › Meta Ads)
+toma los videos de una carpeta de Drive y los deja como anuncios nuevos dentro
+de un **conjunto nuevo** de una campaña de testeo que ya existe:
+
+1. La persona elige la cuenta publicitaria (una de las guardadas en la
+   tienda), la campaña, un **conjunto de modelo** y un **anuncio de modelo**;
+   pega el enlace de la carpeta; le pone nombre al conjunto nuevo y, si quiere,
+   un tope de gasto diario.
+2. **«Revisar»** lee la carpeta y el anuncio de modelo y enseña lo que se va a
+   crear. No escribe nada.
+3. **«Crear en pausa»** abre la tanda. Kapta copia el conjunto de modelo dentro
+   de la misma campaña (público, píxel, optimización y ubicaciones los copia
+   Meta), sube cada video y crea **un anuncio por video**, con el nombre del
+   archivo sin la extensión.
+
+**Reglas.**
+
+- **Todo nace en pausa**: el conjunto nuevo y cada anuncio. Kapta **no activa
+  nada**; activar es de una persona, en Ads Manager. No hay botón de activar ni
+  se añadirá sin una decisión del owner.
+- **Solo quien administra la tienda** («Administrar tiendas», §16: owner,
+  admin o el rol Administración). La página, cada acción y la ruta de pasos lo
+  vuelven a pedir.
+- **El token tiene que poder escribir.** Meta pide el permiso
+  `ads_management`; con solo `ads_read` Kapta lee pero no crea. La página lee
+  los permisos del token guardado (`/me/permissions`) y, si falta, lo dice y no
+  ofrece nada. El token no sale del servidor ni se guarda en la tanda.
+- **El anuncio nuevo es el de modelo con otro video.** Se reutilizan su
+  página de Facebook, su Instagram, sus textos (todos, si Meta rota varios), su
+  título, su botón, su URL de destino y sus parámetros de URL. Kapta no escribe
+  textos ni elige destinos. Un anuncio de imagen pasa a video con lo mismo. No
+  se copian las mejoras automáticas del creativo.
+- **Lo que no se puede rearmar con otro video no sirve de modelo**, y se dice
+  por qué en vez de crear algo distinto: carrusel, anuncio de catálogo,
+  publicación de foto o texto, una publicación ya hecha, un anuncio que cambia
+  de creativo según la ubicación, o uno sin URL de destino. Tampoco sirve de
+  modelo un conjunto de creatividad dinámica (Meta le admite un solo anuncio).
+- **El conjunto y el anuncio de modelo tienen que ser de la cuenta y la
+  campaña elegidas**, y la cuenta, una de las guardadas en la tienda. «Crear en
+  pausa» vuelve a leerlo todo de Meta: no confía en lo que enseñó «Revisar».
+- **Hasta 50 videos por tanda**, que es lo que Meta admite por conjunto. Una
+  carpeta con más se rechaza entera («sepáralos en dos carpetas»), no se
+  recorta. Los archivos que no son video se dejan fuera y se dice cuántos. Dos
+  archivos con el mismo nombre dan «nombre» y «nombre (2)».
+- **El tope de gasto diario es opcional** y solo aplica cuando el presupuesto
+  es de la campaña (CBO): ahí el presupuesto es uno solo y, al activar el
+  conjunto nuevo, Meta puede quitarle gasto a los que ya rinden; el tope limita
+  cuánto se lleva el nuevo. Si Meta lo rechaza, el conjunto queda con su nombre
+  y **sin tope**, y la tanda lo avisa. Cuando cada conjunto lleva su
+  presupuesto, el nuevo nace con el del modelo y el tope no aplica.
+- **La carpeta la lee Kapta con su cuenta de Google** (la de integración, solo
+  lectura), no con la sesión de nadie: hay que compartirla como lector con ese
+  correo —la página lo enseña— o como «cualquier persona con el enlace».
+- **Lo que diga Meta o Drive se enseña tal cual**, con su código. Kapta no lo
+  traduce a un «algo salió mal».
+
+**Estados** (los únicos; `db/migrations/0382_meta_publish_jobs.sql` los fija
+con `check`):
+
+| Tanda (`meta_publish_jobs.status`) | Qué significa |
+| --- | --- |
+| `pending` | Todavía no existe el conjunto nuevo. No se sube ningún video. |
+| `running` | El conjunto nuevo existe, en pausa, y quedan videos por terminar. |
+| `done` | Ningún video queda abierto. Puede haber fallidos: se ven y se reintentan. |
+| `failed` | Meta no dejó crear el conjunto nuevo. No se subió nada. |
+
+| Video (`meta_publish_items.status`) | Qué significa |
+| --- | --- |
+| `pending` | En cola: la subida todavía no se abrió en Meta. |
+| `uploading` | Subiendo por trozos; `next_start` guarda por qué byte va. |
+| `processing` | El video ya está entero en Meta; se espera a que lo procese. |
+| `done` | El anuncio existe, en pausa. |
+| `failed` | Meta o Drive dijeron que no; `error` guarda sus palabras. |
+
+**Cómo avanza.** 24 videos de 25–45 MB no caben en una petición. La pantalla
+llama a `POST /api/meta-publish/step` en bucle, tres a la vez; cada llamada
+toma un video distinto (`locked_until`, en una sola sentencia), trabaja unos
+50 segundos y devuelve. Por eso:
+
+- **Se puede retomar.** Si la pestaña se cierra, la tanda queda como está;
+  al volver, «Continuar» sigue desde el byte guardado. No se sube nada dos
+  veces ni se crea dos veces el mismo anuncio (antes de crearlo se busca por
+  nombre en el conjunto nuevo).
+- **Dos pasos a la vez no copian el conjunto dos veces**: lo toma uno.
+- **Un fallo de un rato** (límite de llamadas, error temporal) se reintenta
+  solo, hasta 3 veces seguidas por etapa. Un trozo rechazado de otra forma
+  reinicia la subida de ese video, hasta 3 subidas. Después, el video queda
+  `failed`.
+- **Un video fallido no frena a los demás.** «Reintentar los que fallaron»
+  los reabre: uno ya subido retoma desde `processing`; el resto se sube de
+  nuevo. Lo que ya es anuncio no se toca.
+- **Meta tarda en procesar**: se le pregunta cada 5 segundos. Pasados 30
+  minutos el video queda `failed` sin perder lo subido.
+
+**Qué no hace.** No activa, no pausa ni edita anuncios o conjuntos que ya
+existían; no cambia presupuestos de campaña; no borra nada en Meta (una tanda
+abandonada deja su conjunto en pausa y se borra en Ads Manager); no asigna el
+producto de la campaña (§17.8 sigue igual: el conjunto nuevo hereda el de su
+campaña).
+
+Código: `lib/meta-ads-publish.ts` (escrituras de la Marketing API y el
+creativo del modelo), `lib/google-drive.ts` (carpeta y tramos de un archivo),
+`lib/meta-publish-job.ts` (el motor por pasos, sin red), `lib/meta-publish-store.ts`
+y `lib/meta-publish-server.ts`, `app/api/meta-publish/step/route.ts`,
+`app/dashboard/[storeId]/publicar-anuncios/` y `components/meta-publish.tsx`.
+
+Pruebas: `test/meta-ads-publish.test.ts`, `test/google-drive.test.ts`,
+`test/meta-publish-job.test.ts`.
+
 ## 18. Implementación incremental
 
 ### Fase 1 — Fundaciones

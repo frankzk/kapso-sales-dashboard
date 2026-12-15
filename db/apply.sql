@@ -763,4 +763,6 @@
 \ir migrations/0380_lima_repro_record_from_step.sql
 \echo 'Applying 0381_order_departures_courier_route.sql'
 \ir migrations/0381_order_departures_courier_route.sql
+\echo 'Applying 0382_meta_publish_jobs.sql'
+\ir migrations/0382_meta_publish_jobs.sql
 \echo 'Done.'

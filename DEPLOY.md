@@ -85,6 +85,41 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 15-12-2026 · Publicar videos de Drive como anuncios en pausa en una campaña de Meta (0382, MOM §17.9)
+
+**Migración `0382_meta_publish_jobs.sql`: PENDIENTE de aplicar en producción, antes del código.** Crea
+`meta_publish_jobs` y `meta_publish_items` (RLS de solo lectura para quien administra la organización; las escrituras
+van por el servidor). Es aditiva: sin `drop`, no toca datos y se puede correr otra vez. Si el código sale antes, la
+página avisa «Falta aplicar la migración 0382» y no deja abrir una tanda; el resto de Kapta no cambia.
+
+Es la primera vez que Kapta **escribe** en Meta. Todo lo que crea nace en pausa; no hay nada que active anuncios.
+
+Antes de usarla, por tienda:
+1. **Token de Meta con `ads_management`** (Ajustes › Meta Ads). El que había pide solo `ads_read`. Lo ideal es un
+   *system user* con acceso a la cuenta publicitaria y a la página de Facebook de los anuncios. La página «Publicar
+   videos» lee los permisos del token y lo dice si falta.
+2. **Google Drive API activada** en el proyecto de Google de la cuenta de integración (`URPI_GOOGLE_CLIENT_EMAIL`, la
+   misma de Programaciones Urpi). Si no lo está, «Revisar» responde con el enlace para activarla. Sin variables nuevas.
+3. **La carpeta compartida** como lector con ese correo (la página lo enseña), o «cualquier persona con el enlace».
+
+Ruta nueva: `POST /api/meta-publish/step` (`maxDuration` 300; cada paso trabaja ~50 s). Sin crons.
+
+Verificar después del deploy:
+1. `select count(*) from meta_publish_jobs;` → 0.
+2. Ajustes › Meta Ads muestra «Publicar videos en una campaña». Con el token viejo, la página dice «El token guardado
+   solo puede leer» y no ofrece nada.
+3. Con el token nuevo: elegir campaña, conjunto y anuncio de modelo, pegar una carpeta con **un** video corto y
+   «Revisar» → «Crear en pausa». En Ads Manager aparece el conjunto nuevo **en pausa** con un anuncio **en pausa**, con
+   el texto, la página y la URL del anuncio de modelo.
+4. `select status, error from meta_publish_items order by created_at desc limit 5;` → `done`, sin error.
+
+Las llamadas de escritura a Meta no se pudieron probar contra la API real antes del deploy (no había token con
+`ads_management`): el paso 3 es la prueba. Si Meta rechaza algo, el mensaje sale tal cual en la tanda.
+
+**Marcha atrás.** Revertir el commit: la página y la ruta desaparecen. Lo creado en Meta se queda en pausa y se borra
+en Ads Manager. Las tablas pueden quedarse vacías o borrarse con
+`drop table meta_publish_items; drop table meta_publish_jobs;`.
+
 ### 14-12-2026 · Ficha → Kapso: los audios se escuchan en el hilo (sin migración, MOM §25)
 
 - Nada que configurar: misma ruta que las fotos (`/api/pedidos/<pedido>/kapso-media`).
