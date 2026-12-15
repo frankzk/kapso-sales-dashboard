@@ -85,6 +85,14 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 15-12-2026 · Los barridos de Aliclik y de Kapso escriben solo lo que cambia (sin migración, MOM §19.2)
+
+- Por qué: en la factura de Vercel, cada consulta a la base es tiempo de función y un evento. El 14-12 estos dos procesos hacían 675.000 de los 2,4 millones de consultas del día, casi todas para reescribir lo mismo.
+- `/api/cron/aliclik-reconcile` (cada 20 min): el prefiltro trae la fila entera y el sello de lectura (`api_report_at`) va en una escritura por página. El informe trae `sealed`: cuántas guías se sellaron así.
+- `/api/cron/sync` (cada 5 min): el enriquecimiento de leads compara antes de escribir (`lib/lead-enrich-writes.ts`). El reloj de la rotación y el aviso de Yape se siguen escribiendo siempre.
+- Verificar tras el deploy: en los logs, `aliclik-reconcile` con `sealed` parecido a `unchanged` y `complete: true`; las guías de Aliclik siguen con `api_report_at` de hace menos de 25 minutos; en Supabase, los PATCH a `shipments` bajan de ~12.000 por hora a unos cientos.
+- Si `sealed` sale en 0 con `unchanged` alto: el barrido volvió a pedir y escribir guía por guía (más caro, pero correcto); revisar `soloMueveLaLectura`.
+
 ### 15-12-2026 · Publicar videos de Drive como anuncios en pausa en una campaña de Meta (0382, MOM §17.9)
 
 **Migración `0382_meta_publish_jobs.sql`: ya aplicada en producción (15-12-2026), antes del código.** Para otra base,

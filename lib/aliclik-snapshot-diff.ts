@@ -85,3 +85,50 @@ export function soloSellos(patch: Record<string, unknown>): Record<string, unkno
   }
   return out;
 }
+
+/**
+ * ¿El parche deja la fila EXACTAMENTE igual, sellos incluidos?
+ *
+ * Para la guía con un estado que no sabemos traducir: su parche no lleva
+ * `api_report_at`, así que cuando nada difiere el update es un no-op de verdad
+ * (el disparador de `updated_at` tampoco se mueve) y se puede no mandar. Un
+ * campo que la fila no trae cuenta como diferencia: ante la duda, se escribe.
+ */
+export function sinDiferencias(
+  patch: Record<string, unknown>,
+  current: Record<string, unknown>,
+): boolean {
+  for (const [key, value] of Object.entries(patch)) {
+    if (!(key in current)) return false;
+    if (!igual(value, current[key])) return false;
+  }
+  return true;
+}
+
+/**
+ * ¿Lo único que mueve este parche es CUÁNDO miramos (`api_report_at`)?
+ *
+ * EL COSTE QUE ESTO EVITA (medido el 14-12-2026). El barrido relee cada 20
+ * minutos unas 2.000 guías, dos veces (las dos tiendas listan lo mismo), y por
+ * cada una pedía la fila y le escribía los sellos: 227.000 lecturas y 186.000
+ * escrituras al día sobre `shipments`, iguales de madrugada que de día, casi
+ * todas para dejar `api_report_at = ahora` en una guía que no cambió.
+ *
+ * Cuando el snapshot es el mismo que ya aplicamos, `last_report_at` y
+ * `api_updated_at` ya valen lo que el parche trae y solo `api_report_at` se
+ * mueve. Ese sello sigue haciendo falta (mientras la lectura de API esté
+ * fresca, un Excel no pisa el estado), pero no hace falta escribirlo guía por
+ * guía: el barrido lo pone de una vez para toda la página.
+ */
+export function soloMueveLaLectura(
+  patch: Record<string, unknown>,
+  current: Record<string, unknown>,
+): boolean {
+  if (!("api_report_at" in patch)) return false;
+  if (cambiosMateriales(patch, current).length) return false;
+  for (const key of SELLOS_DE_LECTURA) {
+    if (key === "api_report_at" || !(key in patch)) continue;
+    if (!(key in current) || !igual(patch[key], current[key])) return false;
+  }
+  return true;
+}
