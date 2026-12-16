@@ -124,3 +124,46 @@ describe("getConversationSummary", () => {
     expect(sql).toContain("to authenticated, service_role;");
   });
 });
+
+describe("leads del tablero: solo las columnas que usa (16-12-2026)", () => {
+  it("pérdidas, carritos, ventas por número y embudo dan lo mismo con las 12 columnas que con la ficha entera", async () => {
+    const { DASHBOARD_LEAD_COLUMNS } = await import("@/lib/access");
+    const { cartRecovery, leadsByWaNumber, lossReasons } = await import("@/lib/metrics");
+    const cols = DASHBOARD_LEAD_COLUMNS.split(",");
+    const statuses = ["nuevo", "contactado", "datos", "yape_por_verificar", "no_contesta", "descartado"];
+    const full = Array.from({ length: 60 }, (_, i) => ({
+      id: `l${i}`,
+      store_id: "s1",
+      phone: `5190000${String(i % 20).padStart(4, "0")}`,
+      wa_id: `wa${i}`,
+      name: `Clienta ${i}`,
+      email: null,
+      first_seen_at: "2026-12-01T10:00:00Z",
+      last_interaction_at: `2026-12-${String(1 + (i % 28)).padStart(2, "0")}T12:00:00Z`,
+      kapso_conversation_id: `c${i}`,
+      handoff_reason: i % 3 ? "precio" : null,
+      handoff_at: null,
+      category: ["open", "hot", "won", "lost"][i % 4],
+      status: statuses[i % statuses.length],
+      needs_attention: i % 2 === 0,
+      order_id: i % 5 === 0 ? `o${i}` : null,
+      has_order: i % 5 === 0,
+      source: ["meta_ad", "cod_cart", null, "web"][i % 4],
+      ad_id: `ad${i % 3}`,
+      ad_headline: "Anuncio",
+      wa_phone_number_id: `n${i % 2}`,
+      cart_value: i % 4 === 1 ? 120 : null,
+      draft_order_gid: i % 7 === 0 ? `gid://shopify/DraftOrder/${i}` : null,
+      draft_order_status: i % 14 === 0 ? "completed" : i % 7 === 0 ? "open" : null,
+    })) as unknown as import("@/lib/types").LeadRow[];
+    const slim = full.map((l) => Object.fromEntries(cols.map((c) => [c, (l as unknown as Record<string, unknown>)[c]]))) as unknown as typeof full;
+    const orders = [order("o0", null), { ...order("o5", null), customer_phone: "51900000005" } as OrderRow];
+    expect(lossReasons(slim)).toEqual(lossReasons(full));
+    expect(cartRecovery(slim, orders)).toEqual(cartRecovery(full, orders));
+    expect(leadsByWaNumber(slim, orders)).toEqual(leadsByWaNumber(full, orders));
+    const summary = { count: 10, messages: 30, matchedIds: [] };
+    expect(conversationalFunnel({ conversations: summary, leads: slim, orders })).toEqual(
+      conversationalFunnel({ conversations: summary, leads: full, orders }),
+    );
+  });
+});

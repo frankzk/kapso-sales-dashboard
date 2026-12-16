@@ -716,6 +716,10 @@ async function drainStoresByRecency<T extends { id: string }>(
   return { rows: all.slice(0, MAX_ROWS), complete };
 }
 
+/** Las columnas de los leads del periodo que lee el tablero (16-12-2026; ver getLeadsForDashboard). */
+export const DASHBOARD_LEAD_BASE_COLUMNS = "id,store_id,phone,last_interaction_at,category,status,has_order";
+export const DASHBOARD_LEAD_COLUMNS = `${DASHBOARD_LEAD_BASE_COLUMNS},source,wa_phone_number_id,cart_value,draft_order_gid,draft_order_status`;
+
 /**
  * Leads active in the range (last_interaction within bounds), RLS-scoped and
  * paginated. Feeds the leads-derived dashboard modules (loss reasons,
@@ -750,23 +754,23 @@ export async function getLeadsForDashboard(
 ): Promise<LeadRow[]> {
   if (!storeIds.length) return [];
   const sb = await createServerSupabase();
-  const BASE_COLS =
-    "id,store_id,phone,wa_id,name,email,first_seen_at,last_interaction_at,kapso_conversation_id,handoff_reason,handoff_at,category,status,needs_attention,order_id,has_order";
-  // Optional attribution columns, richest first. We try the fullest set and step
-  // DOWN one level on a schema error (column not yet added by a migration), so a
-  // not-yet-applied migration only drops its OWN new columns — never the older
-  // ones. 0012 added wa_phone_number_id on top of 0008's source/ad_id/ad_headline;
-  // the previous all-or-nothing fallback to BASE_COLS would have hidden the Meta
-  // campaign breakdown whenever 0012 hadn't been applied yet.
+  // SOLO LO QUE USA EL TABLERO (16-12-2026). Pedía 23 columnas (~680 bytes por
+  // lead, 38 MB a 30 días) y el tablero lee 12: categoría, estado y pedido
+  // (pérdidas y embudo), teléfono y número de WhatsApp (ventas por número),
+  // fuente y carrito (carritos abandonados). Las campañas usan su propia cohorte
+  // (getCampaignLeadsForDashboard), y `id` y `last_interaction_at` son el cursor.
+  const BASE_COLS = DASHBOARD_LEAD_BASE_COLUMNS;
+  // Si falta una columna (una migración sin aplicar) se baja un nivel: así una
+  // migración pendiente solo quita SUS columnas.
   //
   // «Carritos abandonados» necesita el borrador y el valor del carrito
   // (`cartRecovery`): sin `draft_order_gid` solo contaba los carritos COD, sin
   // `draft_order_status` no veía el borrador completado y sin `cart_value` el
   // «Valor en riesgo» salía siempre S/ 0 (MOM §17.4.2, 31-10-2026).
   const COL_SETS = [
-    `${BASE_COLS},source,ad_id,ad_headline,wa_phone_number_id,cart_value,draft_order_gid,draft_order_status`,
-    `${BASE_COLS},source,ad_id,ad_headline,wa_phone_number_id`,
-    `${BASE_COLS},source,ad_id,ad_headline`,
+    DASHBOARD_LEAD_COLUMNS,
+    `${BASE_COLS},source,wa_phone_number_id`,
+    `${BASE_COLS},source`,
     BASE_COLS,
   ];
 
