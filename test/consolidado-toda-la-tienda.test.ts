@@ -21,7 +21,8 @@ describe("Consolidado: toda la tienda primero", () => {
     const fn = access.slice(access.indexOf("export async function getSalesProductOrders"));
     const body = fn.slice(0, fn.indexOf("\n}\n"));
     expect(body).toContain("acquisitionRangeBounds(range, ");
-    expect(body).toContain('.lt("created_at", endExclusiveIso)');
+    // Hasta un microsegundo antes de la medianoche local siguiente (16-12-2026: por tramos de un día).
+    expect(body).toContain("endIso: microBefore(Date.parse(endExclusiveIso))");
     expect(body).not.toContain("rangeBounds(range)");
   });
 

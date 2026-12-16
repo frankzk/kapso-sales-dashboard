@@ -11,7 +11,8 @@ vi.mock("@/lib/db", () => ({
 
 import { getLeadsForDashboard, recencyCursorFilter } from "@/lib/access";
 
-// Los leads del dashboard se paginan por cursor y por tienda (02-10-2026). El
+// Los leads del dashboard se paginan por cursor y por tienda (02-10-2026), y
+// desde el 16-12-2026 por tramos de un día que se piden en paralelo. El
 // PostgREST de mentira de abajo aplica los mismos filtros que el de verdad
 // (eq, gte, lte, el `or` del cursor, el orden y el límite de 1.000), así que
 // lo que se prueba es el drenado completo: que cada lead salga una vez y en el
@@ -68,7 +69,7 @@ const CURSOR_RE =
 function servePostgrest(table: Row[], opts: { brokenSelects?: string[] } = {}) {
   const sorted = [...table].sort(dbOrder);
   const at = new Map(sorted.map((r) => [r, micros(r.last_interaction_at)]));
-  const queries: { select: string; eq: Record<string, string>; lte: string; or: string | null }[] = [];
+  const queries: { select: string; eq: Record<string, string>; gte: string; lte: string; or: string | null }[] = [];
   createServerSupabaseMock.mockResolvedValue({
     from: (name: string) => {
       expect(name).toBe("leads");
@@ -82,7 +83,7 @@ function servePostgrest(table: Row[], opts: { brokenSelects?: string[] } = {}) {
         or: (f: string) => ((state.or = f), q),
         order: (col: string, o: { ascending: boolean }) => (order.push(`${col}.${o.ascending ? "asc" : "desc"}`), q),
         limit: async (n: number) => {
-          queries.push({ select: state.select, eq: { ...state.eq }, lte: state.lte, or: state.or });
+          queries.push({ select: state.select, eq: { ...state.eq }, gte: state.gte, lte: state.lte, or: state.or });
           expect(order).toEqual(["last_interaction_at.desc", "id.desc"]);
           if (opts.brokenSelects?.includes(state.select)) {
             return { data: null, error: { message: 'column leads.wa_phone_number_id does not exist' } };
@@ -137,15 +138,22 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     const want = expected([A]).filter((r) => r.last_interaction_at.startsWith("2026-09"));
     expect(want).toHaveLength(2600);
     expect(rows.map((r) => r.id)).toEqual(want.map((r) => r.id));
-    expect(queries).toHaveLength(3);
     expect(queries.every((q) => q.eq.store_id === A)).toBe(true);
-    expect(queries[0]!.or).toBeNull();
+    // Un tramo por día de septiembre, cada uno empieza sin cursor.
+    const firsts = queries.filter((q) => q.or === null);
+    expect(firsts).toHaveLength(30);
     // Sin zona, el día UTC como en la base, hasta su último microsegundo.
-    expect(queries[0]!.lte).toBe("2026-09-30T23:59:59.999999Z");
-    // Cada página arranca donde terminó la anterior: el cursor es su última fila.
-    expect(queries[1]!.lte).toBe(rows[PAGE - 1]!.last_interaction_at);
-    expect(queries[1]!.or).toBe(
-      recencyCursorFilter("last_interaction_at", { at: rows[PAGE - 1]!.last_interaction_at!, id: rows[PAGE - 1]!.id }),
+    expect(firsts.map((q) => q.lte)).toContain("2026-09-30T23:59:59.999999Z");
+    // Los tramos no se solapan: el 20 termina un microsegundo antes del 21.
+    expect(firsts.find((q) => q.gte === "2026-09-20T00:00:00.000Z")?.lte).toBe("2026-09-20T23:59:59.999999Z");
+    // El día del empate necesita dos páginas: la segunda arranca donde terminó la
+    // primera, con su última fila como cursor.
+    const tieDay = queries.filter((q) => q.gte === "2026-09-20T00:00:00.000Z");
+    expect(tieDay).toHaveLength(2);
+    const dayRows = rows.filter((r) => r.last_interaction_at?.startsWith("2026-09-20"));
+    expect(tieDay[1]!.lte).toBe(dayRows[PAGE - 1]!.last_interaction_at);
+    expect(tieDay[1]!.or).toBe(
+      recencyCursorFilter("last_interaction_at", { at: dayRows[PAGE - 1]!.last_interaction_at!, id: dayRows[PAGE - 1]!.id }),
     );
   });
 
@@ -162,8 +170,10 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     const rows = await getLeadsForDashboard([A, B, A], RANGE);
 
     expect(rows.map((r) => r.id)).toEqual(expected([A, B]).map((r) => r.id));
-    expect(queries.filter((q) => q.eq.store_id === A)).toHaveLength(2);
-    expect(queries.filter((q) => q.eq.store_id === B)).toHaveLength(1);
+    // Cada consulta es de una sola tienda, y A repetida no se lee dos veces.
+    expect(queries.every((q) => q.eq.store_id === A || q.eq.store_id === B)).toBe(true);
+    expect(queries.filter((q) => q.eq.store_id === A && q.or === null)).toHaveLength(30);
+    expect(queries.filter((q) => q.eq.store_id === B && q.or === null)).toHaveLength(30);
   });
 
   it("el tope de 50.000 se queda con los más recientes de TODAS las tiendas", async () => {
@@ -194,7 +204,13 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     const rows = await getLeadsForDashboard([A], RANGE);
 
     expect(rows).toHaveLength(1500);
-    expect(second.queries.map((q) => q.select.endsWith(full))).toEqual([true, false, false]);
+    // Los tramos que salen a la vez prueban el juego completo (como mucho cuatro);
+    // después todos siguen con el siguiente, y ninguno baja más de un nivel.
+    const selects = second.queries.map((q) => q.select);
+    const rich = selects.filter((s) => s === richest).length;
+    expect(rich).toBeGreaterThan(0);
+    expect(rich).toBeLessThanOrEqual(4);
+    expect(selects.filter((s) => s !== richest).every((s) => s.endsWith(",wa_phone_number_id"))).toBe(true);
   });
 });
 

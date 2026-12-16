@@ -361,30 +361,27 @@ export async function getSalesProductOrders(storeIds: string[], range: DateRange
   const { data: tzRows, error: tzError } = await sb.from("stores").select("id,timezone").in("id", storeIds);
   if (tzError) return null;
   const tzOf = new Map(((tzRows ?? []) as { id: string; timezone: string | null }[]).map((r) => [r.id, r.timezone]));
-  // Por tienda, el largo de la última página: si quedó llena, el drenado paró
-  // antes de terminar (el tope o un cursor que no se pudo armar). -1 = falló.
-  const lastPage = new Map<string, number>();
-  const rows = await drainStoresByRecency<OrderRow & { id: string }>(storeIds, "created_at", (row) => row.created_at, (storeId) => {
+  // `complete` es falso si un tramo falló o se cortó antes de terminar (el tope
+  // o un cursor que no se pudo armar), o si el total llegó a MAX_ROWS.
+  const { rows, complete } = await drainStoresByRecency<OrderRow & { id: string }>(storeIds, "created_at", (row) => row.created_at, (storeId) => {
     const { startIso, endExclusiveIso } = acquisitionRangeBounds(range, tzOf.get(storeId) || "America/Lima");
-    return async (upper, after) => {
-      let q = sb
-        .from("orders")
-        // Los montos también: el CPA por producto reparte el neto de cada pedido (MOM §17.8).
-        .select("id,store_id,created_at,cancelled_at,total_amount,total_refunded,line_items")
-        .eq("store_id", storeId)
-        .gte("created_at", startIso);
-      // La primera página va hasta el fin del día local (exclusivo); las demás,
-      // hasta el instante del cursor, con el `or` del desempate.
-      q = upper ? q.lte("created_at", upper) : q.lt("created_at", endExclusiveIso);
-      if (after) q = q.or(after);
-      const res = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
-      if (lastPage.get(storeId) !== -1) lastPage.set(storeId, res.error || !Array.isArray(res.data) ? -1 : res.data.length);
-      return res;
+    return {
+      // Hasta un microsegundo antes de la medianoche siguiente: lo mismo que `< endExclusiveIso`.
+      bounds: { startIso, endIso: microBefore(Date.parse(endExclusiveIso)) },
+      page: (floor, upper, after) => {
+        let q = sb
+          .from("orders")
+          // Los montos también: el CPA por producto reparte el neto de cada pedido (MOM §17.8).
+          .select("id,store_id,created_at,cancelled_at,total_amount,total_refunded,line_items")
+          .eq("store_id", storeId)
+          .gte("created_at", floor)
+          .lte("created_at", upper);
+        if (after) q = q.or(after);
+        return q.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
+      },
     };
   });
-  // El drenado también corta en MAX_ROWS a todas las tiendas juntas.
-  const incomplete = rows.length >= MAX_ROWS || [...lastPage.values()].some((n) => n === -1 || n >= PAGE_SIZE);
-  return incomplete ? null : rows;
+  return complete ? rows : null;
 }
 
 /**
@@ -405,22 +402,21 @@ export async function getOrderChannels(storeIds: string[], range: DateRange): Pr
   const { data: tzRows, error: tzError } = await sb.from("stores").select("id,timezone").in("id", storeIds);
   if (tzError) return null;
   const tzOf = new Map(((tzRows ?? []) as { id: string; timezone: string | null }[]).map((r) => [r.id, r.timezone]));
-  const lastPage = new Map<string, number>();
   type Row = { id: string; created_at: string | null; canal: unknown };
-  const rows = await drainStoresByRecency<Row>(storeIds, "created_at", (row) => row.created_at, (storeId) => {
+  const { rows, complete } = await drainStoresByRecency<Row>(storeIds, "created_at", (row) => row.created_at, (storeId) => {
     const { startIso, endExclusiveIso } = acquisitionRangeBounds(range, tzOf.get(storeId) || "America/Lima");
-    return async (upper, after) => {
-      let q = sb.from("pedidos_canal").select("id,created_at,canal").eq("store_id", storeId).gte("created_at", startIso);
-      q = upper ? q.lte("created_at", upper) : q.lt("created_at", endExclusiveIso);
-      if (after) q = q.or(after);
-      const res = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
-      if (res.error) console.error("[producto-cpa] pedidos_canal", res.error.code, res.error.message);
-      if (lastPage.get(storeId) !== -1) lastPage.set(storeId, res.error || !Array.isArray(res.data) ? -1 : res.data.length);
-      return res;
+    return {
+      bounds: { startIso, endIso: microBefore(Date.parse(endExclusiveIso)) },
+      page: async (floor, upper, after) => {
+        let q = sb.from("pedidos_canal").select("id,created_at,canal").eq("store_id", storeId).gte("created_at", floor).lte("created_at", upper);
+        if (after) q = q.or(after);
+        const res = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
+        if (res.error) console.error("[producto-cpa] pedidos_canal", res.error.code, res.error.message);
+        return res;
+      },
     };
   });
-  const incomplete = rows.length >= MAX_ROWS || [...lastPage.values()].some((n) => n === -1 || n >= PAGE_SIZE);
-  if (incomplete) return null;
+  if (!complete) return null;
   // Un canal que esta versión no conoce cuenta como «otros», como en `parseClosingChannels`.
   return new Map(rows.map((r) => [r.id, isChannel(r.canal) ? r.canal : "otros"]));
 }
@@ -445,23 +441,26 @@ export async function getConversations(
 ): Promise<ConversationRow[]> {
   if (!storeIds.length) return [];
   const sb = await createServerSupabase();
-  return drainStoresByRecency<ConversationRow & { id: string }>(
+  const { rows } = await drainStoresByRecency<ConversationRow & { id: string }>(
     storeIds,
     "started_at",
     (row) => row.started_at,
-    (storeId) => (upper, after) => {
+    (storeId) => ({
       // El día local de la tienda, como `daily_rollups` (MOM §17.4.2).
-      const { startIso, endIso } = storeDayBounds(range, timeZones[storeId]);
-      let q = sb
-        .from("conversations")
-        .select("id,store_id,kapso_conversation_id,phone_number_id,started_at,status,message_count,last_message_at")
-        .eq("store_id", storeId)
-        .gte("started_at", startIso)
-        .lte("started_at", upper ?? endIso);
-      if (after) q = q.or(after);
-      return q.order("started_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
-    },
+      bounds: storeDayBounds(range, timeZones[storeId]),
+      page: (floor, upper, after) => {
+        let q = sb
+          .from("conversations")
+          .select("id,store_id,kapso_conversation_id,phone_number_id,started_at,status,message_count,last_message_at")
+          .eq("store_id", storeId)
+          .gte("started_at", floor)
+          .lte("started_at", upper);
+        if (after) q = q.or(after);
+        return q.order("started_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
+      },
+    }),
   );
+  return rows;
 }
 
 /**
@@ -504,51 +503,156 @@ function instantMicros(iso: string | null): number {
   return ms * 1000 + Number(`${fraction}000000`.slice(3, 6));
 }
 
+/** Cuántos tramos de una misma tienda se piden a la vez (16-12-2026). */
+const SLICE_CONCURRENCY = 4;
+const DAY_MS = 86_400_000;
+
+/** Un microsegundo antes de `ms`, con la precisión de la base. */
+function microBefore(ms: number): string {
+  return new Date(ms - 1).toISOString().replace(/Z$/, "999Z");
+}
+
 /**
- * Drena las tiendas en el orden de la base, `column DESC, id DESC`: una
- * consulta por tienda y cada página desde la última fila de la anterior, nunca
- * con OFFSET (el porqué y lo medido, en getLeadsForDashboard). Las tiendas se
- * intercalan con ese mismo orden y el tope MAX_ROWS se aplica a todas juntas.
+ * Corta [startIso, endIso] en tramos de un día, del más reciente al más
+ * antiguo y sin solaparse: cada tramo va desde su inicio hasta un microsegundo
+ * antes del siguiente, y el más reciente llega hasta `endIso`. Un rango de un
+ * día es un solo tramo con los mismos límites de siempre. Pura.
+ */
+export function recencySlices(startIso: string, endIso: string): { floor: string; ceil: string }[] {
+  const start = Date.parse(startIso);
+  const end = Date.parse(endIso);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [{ floor: startIso, ceil: endIso }];
+  const n = Math.max(1, Math.ceil((end - start) / DAY_MS));
+  const out: { floor: string; ceil: string }[] = [];
+  for (let i = n - 1; i >= 0; i--) {
+    out.push({
+      floor: i === 0 ? startIso : new Date(start + i * DAY_MS).toISOString(),
+      ceil: i === n - 1 ? endIso : microBefore(start + (i + 1) * DAY_MS),
+    });
+  }
+  return out;
+}
+
+/**
+ * `fn` sobre cada elemento, como mucho `limit` a la vez, con los resultados en
+ * el orden de entrada. Un error rechaza el conjunto, como `Promise.all`.
+ */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!, i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+}
+
+/**
+ * Drena las tiendas en el orden de la base, `column DESC, id DESC`, siempre
+ * por cursor y nunca con OFFSET (el porqué y lo medido, en
+ * getLeadsForDashboard). Las tiendas se intercalan con ese mismo orden y el tope
+ * MAX_ROWS se aplica a todas juntas.
  *
- * `pageFor(storeId)` devuelve cómo pedir una página de esa tienda: el rango con
- * tope superior `upper` (el instante del cursor; null en la primera, que va hasta
- * el fin del rango) y, si hay cursor, el filtro `or` del desempate. Cada tienda
- * tiene su propia función, así que puede guardar estado propio (el juego de
- * columnas de los leads). El drenado de una tienda se corta al primer error,
- * como antes.
+ * POR TRAMOS DE UN DÍA, VARIOS A LA VEZ (16-12-2026). Cada página de 1.000 filas
+ * cuesta 6 ms en la base pero ~200 ms de ida y vuelta con PostgREST, y antes
+ * iban una detrás de otra: a 30 días eran ~30 páginas seguidas por tienda solo
+ * de leads y otras ~40 de conversaciones, 6 a 10 segundos del Consolidado
+ * (medido con `[consolidado-timing]` del 03 al 09-12-2026). Ahora el rango se
+ * corta en días y cada tienda pide SLICE_CONCURRENCY días a la vez, cada uno
+ * con su propio cursor. Los tramos no se solapan y se juntan del más reciente
+ * al más antiguo: salen las mismas filas, una vez y en el mismo orden. Los
+ * tramos se empiezan del más reciente al más antiguo y se deja de empezar
+ * nuevos cuando lo ya leído llega al tope, así que lo leído es siempre lo más
+ * reciente de la tienda, como antes.
+ *
+ * `pageFor(storeId)` devuelve los límites del rango de esa tienda y cómo pedir
+ * una página: del piso `floor` al techo `upper` (el fin del tramo, o el instante
+ * del cursor) y, si hay cursor, el filtro `or` del desempate. Cada tienda tiene
+ * su propia función, así que puede guardar estado propio (el juego de columnas
+ * de los leads). Un error corta el tramo donde ocurrió, salvo con `strictError`,
+ * que lo convierte en el error de toda la lectura.
+ *
+ * `complete` dice si se leyó TODO el rango: falso si algún tramo falló, si uno
+ * se cortó con la página llena (el tope o un cursor que no se pudo armar), si
+ * quedaron tramos sin empezar por el tope o si el total llegó a MAX_ROWS. Lo usan
+ * las lecturas «todas o ninguna» (getSalesProductOrders, getOrderChannels).
  */
 async function drainStoresByRecency<T extends { id: string }>(
   storeIds: string[],
   column: string,
   at: (row: T) => string | null,
-  pageFor: (
-    storeId: string,
-  ) => (upper: string | null, after: string | null) => PromiseLike<{ data: unknown; error: unknown }>,
-): Promise<T[]> {
+  pageFor: (storeId: string) => {
+    bounds: { startIso: string; endIso: string };
+    page: (floor: string, upper: string, after: string | null) => PromiseLike<{ data: unknown; error: unknown }>;
+  },
+  opts: { strictError?: (error: unknown) => Error } = {},
+): Promise<{ rows: T[]; complete: boolean }> {
+  let complete = true;
   const drain = async (storeId: string): Promise<T[]> => {
-    const page = pageFor(storeId);
+    const { bounds, page } = pageFor(storeId);
+    const slices = recencySlices(bounds.startIso, bounds.endIso);
+    const drainSlice = async ({ floor, ceil }: { floor: string; ceil: string }): Promise<T[]> => {
+      const out: T[] = [];
+      let upper = ceil;
+      let after: string | null = null;
+      for (;;) {
+        if (out.length >= MAX_ROWS) {
+          complete = false;
+          break;
+        }
+        const { data, error } = await page(floor, upper, after);
+        if (error) {
+          if (opts.strictError) throw opts.strictError(error);
+          complete = false;
+          break;
+        }
+        if (!Array.isArray(data)) {
+          complete = false;
+          break;
+        }
+        const rows = data as T[];
+        out.push(...rows);
+        if (rows.length < PAGE_SIZE) break;
+        const last = rows[rows.length - 1]!;
+        const lastAt = at(last);
+        after = lastAt ? recencyCursorFilter(column, { at: lastAt, id: last.id }) : null;
+        if (!lastAt || !after) {
+          complete = false;
+          break;
+        }
+        upper = lastAt;
+      }
+      return out;
+    };
+
+    const perSlice: T[][] = [];
+    let next = 0;
+    let read = 0;
+    const worker = async () => {
+      while (next < slices.length && read < MAX_ROWS) {
+        const i = next++;
+        const rows = await drainSlice(slices[i]!);
+        perSlice[i] = rows;
+        read += rows.length;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SLICE_CONCURRENCY, slices.length) }, worker));
+    if (next < slices.length) complete = false;
+
+    // Del tramo más reciente al más antiguo. Una fila cuyo instante cambiara
+    // mientras se leía podría salir en dos tramos; contarla dos veces inflaría
+    // las métricas.
     const out: T[] = [];
     const seen = new Set<string>();
-    let upper: string | null = null;
-    let after: string | null = null;
-    while (out.length < MAX_ROWS) {
-      const { data, error } = await page(upper, after);
-      if (error || !Array.isArray(data) || !data.length) break;
-      const rows = data as T[];
-      // Una fila cuyo instante retrocediera durante el drenado podría volver a
-      // salir más abajo; contarla dos veces inflaría las métricas.
-      for (const row of rows) {
+    for (const rows of perSlice) {
+      for (const row of rows ?? []) {
         if (seen.has(row.id)) continue;
         seen.add(row.id);
         out.push(row);
       }
-      if (rows.length < PAGE_SIZE) break;
-      const last = rows[rows.length - 1]!;
-      const lastAt = at(last);
-      if (!lastAt) break;
-      upper = lastAt;
-      after = recencyCursorFilter(column, { at: lastAt, id: last.id });
-      if (!after) break;
     }
     return out;
   };
@@ -562,7 +666,8 @@ async function drainStoresByRecency<T extends { id: string }>(
       : perStore
           .flat()
           .sort((a, b) => instantMicros(at(b)) - instantMicros(at(a)) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
-  return all.slice(0, MAX_ROWS);
+  if (all.length >= MAX_ROWS) complete = false;
+  return { rows: all.slice(0, MAX_ROWS), complete };
 }
 
 /**
@@ -619,34 +724,53 @@ export async function getLeadsForDashboard(
     BASE_COLS,
   ];
 
-  return drainStoresByRecency<LeadRow>(storeIds, "last_interaction_at", (row) => row.last_interaction_at, (storeId) => {
-    // El día local de la tienda, como `daily_rollups` (MOM §17.4.2).
-    const { startIso, endIso } = storeDayBounds(range, timeZones[storeId]);
-    let colIdx = 0;
-    const pageQuery = (select: string, upper: string | null, after: string | null) => {
+  const { rows } = await drainStoresByRecency<LeadRow>(storeIds, "last_interaction_at", (row) => row.last_interaction_at, (storeId) => {
+    const pageQuery = (select: string, floor: string, upper: string, after: string | null) => {
       let q = sb
         .from("leads")
         .select(select)
         .eq("store_id", storeId)
-        .gte("last_interaction_at", startIso)
+        .gte("last_interaction_at", floor)
         // El cursor también acota el índice por arriba; el `or` solo resuelve
         // el desempate de las filas que comparten ese mismo instante.
-        .lte("last_interaction_at", upper ?? endIso);
+        .lte("last_interaction_at", upper);
       if (after) q = q.or(after);
       return q
         .order("last_interaction_at", { ascending: false })
         .order("id", { ascending: false })
         .limit(PAGE_SIZE);
     };
-    return async (upper, after) => {
-      let res = await pageQuery(COL_SETS[colIdx]!, upper, after);
-      while (res.error && colIdx < COL_SETS.length - 1) {
-        colIdx++; // step down to a simpler column set and retry this page
-        res = await pageQuery(COL_SETS[colIdx]!, upper, after);
-      }
-      return res;
+    return {
+      // El día local de la tienda, como `daily_rollups` (MOM §17.4.2).
+      bounds: storeDayBounds(range, timeZones[storeId]),
+      page: stepDownColumns(COL_SETS, pageQuery),
     };
   });
+  return rows;
+}
+
+/**
+ * Pide una página con el juego de columnas más rico que exista y, si la base
+ * dice que falta una columna (una migración sin aplicar), baja un nivel y
+ * reintenta. Los tramos van en paralelo: cada uno recuerda el nivel con el que
+ * pidió, así que un error que llega tarde nunca baja más allá del primer nivel
+ * que sí funcionó.
+ */
+function stepDownColumns<R extends { error: unknown }>(
+  colSets: readonly string[],
+  pageQuery: (select: string, floor: string, upper: string, after: string | null) => PromiseLike<R>,
+): (floor: string, upper: string, after: string | null) => Promise<R> {
+  let colIdx = 0;
+  return async (floor, upper, after) => {
+    let used = colIdx;
+    let res = await pageQuery(colSets[used]!, floor, upper, after);
+    while (res.error && used < colSets.length - 1) {
+      used = Math.max(used + 1, colIdx);
+      colIdx = used;
+      res = await pageQuery(colSets[used]!, floor, upper, after);
+    }
+    return res;
+  };
 }
 
 /** Leads acquired for the first time in the selected local-calendar range.
@@ -660,7 +784,6 @@ export async function getCampaignLeadsForDashboard(
 ): Promise<LeadRow[]> {
   const sb = await createServerSupabase();
   const { startIso, endExclusiveIso } = acquisitionRangeBounds(range, timeZone);
-  const out: LeadRow[] = [];
   const BASE_COLS =
     "id,store_id,phone,wa_id,name,email,first_seen_at,last_interaction_at,kapso_conversation_id,handoff_reason,handoff_at,category,status,needs_attention,order_id,has_order";
   const COL_SETS = [
@@ -668,31 +791,34 @@ export async function getCampaignLeadsForDashboard(
     `${BASE_COLS},source,ad_id,ad_headline`,
     BASE_COLS,
   ];
-  let colIdx = 0;
-  const pageQuery = (select: string, from: number) =>
-    sb
+  // Por cursor y por tramos de un día, como los demás leads del tablero
+  // (16-12-2026): antes eran ~20 páginas con OFFSET, una detrás de otra.
+  const pageQuery = (select: string, floor: string, upper: string, after: string | null) => {
+    let q = sb
       .from("leads")
       .select(select)
       .eq("store_id", storeId)
       .eq("source", "meta_ad")
-      .gte("first_seen_at", startIso)
-      .lt("first_seen_at", endExclusiveIso)
-      .order("first_seen_at", { ascending: false })
-      .range(from, from + PAGE_SIZE - 1);
-  for (let from = 0; from < MAX_ROWS; from += PAGE_SIZE) {
-    let { data, error } = await pageQuery(COL_SETS[colIdx]!, from);
-    while (error && colIdx < COL_SETS.length - 1) {
-      colIdx++;
-      ({ data, error } = await pageQuery(COL_SETS[colIdx]!, from));
-    }
-    if (error) {
-      throw new Error(`No se pudo cargar la cohorte de adquisición Meta: ${error.message}`);
-    }
-    if (!data?.length) break;
-    out.push(...(data as unknown as LeadRow[]));
-    if (data.length < PAGE_SIZE) break;
-  }
-  return out;
+      .gte("first_seen_at", floor)
+      .lte("first_seen_at", upper);
+    if (after) q = q.or(after);
+    return q.order("first_seen_at", { ascending: false }).order("id", { ascending: false }).limit(PAGE_SIZE);
+  };
+  const { rows } = await drainStoresByRecency<LeadRow>(
+    [storeId],
+    "first_seen_at",
+    (row) => row.first_seen_at,
+    () => ({
+      // Hasta un microsegundo antes de la medianoche siguiente: lo mismo que `< endExclusiveIso`.
+      bounds: { startIso, endIso: microBefore(Date.parse(endExclusiveIso)) },
+      page: stepDownColumns(COL_SETS, pageQuery),
+    }),
+    {
+      strictError: (error) =>
+        new Error(`No se pudo cargar la cohorte de adquisición Meta: ${(error as { message?: string })?.message ?? String(error)}`),
+    },
+  );
+  return rows;
 }
 
 /** Exact orders linked from the acquisition cohort, regardless of the order's
@@ -707,8 +833,8 @@ export async function getOrdersByIds(
   const sb = await createServerSupabase();
   const BASE =
     "id,store_id,shopify_order_id,name,created_at,processed_at,total_amount,currency,financial_status,cancelled_at,total_refunded,customer_phone,tags,promo_applied,stock_por_validar,shipping_mode,kapso_conversation_id,line_items";
-  const out: OrderRow[] = [];
-  for (const batch of chunk(ids, 250)) {
+  // Los lotes van de a cuatro a la vez (16-12-2026); antes, uno detrás de otro.
+  const pages = await mapLimit(chunk(ids, 250), 4, async (batch) => {
     const { data, error } = await sb
       .from("orders")
       .select(`${BASE},discount_codes`)
@@ -717,12 +843,12 @@ export async function getOrdersByIds(
     if (error) {
       throw new Error(`No se pudieron cargar los pedidos atribuidos a Meta: ${error.message}`);
     }
-    out.push(...((data ?? []) as unknown as OrderRow[]).map((order) => ({
+    return ((data ?? []) as unknown as OrderRow[]).map((order) => ({
       ...order,
       discount_codes: order.discount_codes ?? [],
-    })));
-  }
-  return out;
+    }));
+  });
+  return pages.flat();
 }
 
 /** Normalize a lead's `source` column into an attribution bucket. Campaign/cart/
@@ -1385,14 +1511,18 @@ export async function getCampaignDeliveryOutcomes(
   if (!ids.length) return [];
   const sb = await createServerSupabase();
   const latest = new Map<string, import("@/lib/types").CampaignDeliveryOutcome>();
-  for (let i = 0; i < ids.length; i += 500) {
+  // Los lotes van de a cuatro a la vez (16-12-2026). Cada pedido cae en un solo
+  // lote, así que juntarlos en su orden da lo mismo que leerlos uno tras otro.
+  const pages = await mapLimit(chunk(ids, 500), 4, async (batch) => {
     const { data, error } = await sb
       .from("shipments")
       .select("order_id,delivery_status,status_category,created_at")
-      .in("order_id", ids.slice(i, i + 500))
+      .in("order_id", batch)
       .order("created_at", { ascending: false });
-    if (error) continue;
-    for (const row of (data ?? []) as Array<Record<string, string | null>>) {
+    return error ? [] : ((data ?? []) as Array<Record<string, string | null>>);
+  });
+  for (const page of pages) {
+    for (const row of page) {
       if (!row.order_id || latest.has(row.order_id)) continue;
       latest.set(row.order_id, {
         orderId: row.order_id,

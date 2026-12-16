@@ -108,7 +108,9 @@ beforeEach(() => {
 
 describe("getSalesProductOrders: todas las líneas, una vez cada una, o ninguna", () => {
   it("cada pedido sale una sola vez aunque 30 compartan el instante del borde de una página", async () => {
-    const tie = "2026-10-15T20:00:00+00:00";
+    // El mismo día de Lima que los 985 más nuevos (16-10, 03:00), un poco antes:
+    // los 30 del empate cruzan el borde de la primera página de ese día.
+    const tie = "2026-10-16T08:00:00+00:00";
     const table = [
       ...Array.from({ length: 985 }, (_, i) => order(KENKU, at(20_000 + i))), // los más nuevos: la primera página
       ...Array.from({ length: 30 }, () => order(KENKU, tie, 2)), // cruzan el borde de la página 1
@@ -125,9 +127,13 @@ describe("getSalesProductOrders: todas las líneas, una vez cada una, o ninguna"
     expect(rows!).toHaveLength(985 + 30 + 1200 + 40);
     expect(new Set(rows!.map((r) => r.id)).size).toBe(rows!.length);
     expect(topProducts(rows!, Number.POSITIVE_INFINITY)[0]!.quantity).toBe(985 + 60 + 1200 + 40);
-    const first = queries[0]!;
-    expect(first.gte).toBe("2026-10-01T05:00:00.000Z");
-    expect(first.lt).toBe("2026-11-01T05:00:00.000Z");
+    // Por tramos de un día de Lima, varios a la vez (16-12-2026): dos tiendas × 31
+    // días. El más antiguo empieza el 01-10 a las 00:00 y el más reciente llega
+    // hasta un microsegundo antes del 01-11: lo mismo que `< 01-11`.
+    const firsts = queries.filter((q) => !q.or);
+    expect(firsts).toHaveLength(62);
+    expect(firsts.map((q) => q.gte)).toContain("2026-10-01T05:00:00.000Z");
+    expect(firsts.map((q) => q.lte)).toContain("2026-11-01T04:59:59.999999Z");
     expect(queries.filter((q) => q.or)).not.toHaveLength(0);
   });
 

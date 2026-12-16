@@ -39,7 +39,7 @@ describe("consolidadoTimer", () => {
   });
 
   it("pasada la semana conserva el resultado sin escribir tiempos", async () => {
-    expect(CONSOLIDADO_TIMING_UNTIL).toBe("2026-12-10T05:00:00Z");
+    expect(CONSOLIDADO_TIMING_UNTIL).toBe("2026-12-23T05:00:00Z");
     const lines: string[] = [];
     expect(consolidadoTimer({ log: (l) => lines.push(l), until: "2000-01-01T00:00:00Z" }).done()).toBeNull();
     expect(lines).toEqual([]);
