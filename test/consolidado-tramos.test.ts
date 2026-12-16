@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { createServerSupabaseMock } = vi.hoisted(() => ({
@@ -166,5 +168,51 @@ describe("getCampaignLeadsForDashboard: por cursor y por días, ya no con OFFSET
     await expect(getCampaignLeadsForDashboard(STORE, RANGE, TZ)).rejects.toThrow(
       "No se pudo cargar la cohorte de adquisición Meta: canceling statement due to statement timeout",
     );
+  });
+});
+
+describe("«Operación» del Consolidado: páginas en paralelo sin pisarse", () => {
+  it("la primera página va sola y, si llega llena, las demás de a cuatro, en orden y sin repetir", async () => {
+    const { readPages } = await import("@/lib/mom-owner-summary-access");
+    const table = Array.from({ length: 5_432 }, (_, i) => i);
+    const calls: [number, number][] = [];
+    let live = 0;
+    let peak = 0;
+    const rows = await readPages<number>("order_master", async (from, to) => {
+      calls.push([from, to]);
+      live++;
+      peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 1));
+      live--;
+      return { data: table.slice(from, to + 1), error: null };
+    });
+    expect(rows).toEqual(table);
+    expect(calls[0]).toEqual([0, 999]);
+    expect(peak).toBe(4);
+    // Seis páginas con datos; la tanda que trae la sexta (corta) no pide una séptima tanda.
+    expect(calls).toHaveLength(1 + 8);
+  });
+
+  it("una lectura corta es una sola consulta", async () => {
+    const { readPages } = await import("@/lib/mom-owner-summary-access");
+    const load = vi.fn(async () => ({ data: [1, 2, 3], error: null }));
+    expect(await readPages("dispatch_manifests", load)).toEqual([1, 2, 3]);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("un error de cualquier página es un error de la lectura", async () => {
+    const { readPages } = await import("@/lib/mom-owner-summary-access");
+    await expect(
+      readPages<number>("shipments", async (from) =>
+        from === 2000 ? { data: null, error: { message: "timeout" } } : { data: Array.from({ length: 1000 }, () => 1), error: null },
+      ),
+    ).rejects.toThrow("shipments: timeout");
+  });
+
+  it("cada consulta paginada ordena al final por una columna única", () => {
+    const src = readFileSync(resolve(process.cwd(), "lib/mom-owner-summary-access.ts"), "utf8").replace(/\s+/g, " ");
+    const ranges = src.split(".range(from, to)").slice(0, -1);
+    expect(ranges.length).toBeGreaterThanOrEqual(8);
+    for (const before of ranges) expect(before.trimEnd().endsWith('.order("id", { ascending: true })')).toBe(true);
   });
 });
