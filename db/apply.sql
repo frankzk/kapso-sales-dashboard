@@ -769,4 +769,6 @@
 \ir migrations/0383_swayp_emission_rejected.sql
 \echo 'Applying 0384_dashboard_conversation_summary.sql'
 \ir migrations/0384_dashboard_conversation_summary.sql
+\echo 'Applying 0385_dashboard_conversation_summary_join.sql'
+\ir migrations/0385_dashboard_conversation_summary_join.sql
 \echo 'Done.'
