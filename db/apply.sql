@@ -767,4 +767,6 @@
 \ir migrations/0382_meta_publish_jobs.sql
 \echo 'Applying 0383_swayp_emission_rejected.sql'
 \ir migrations/0383_swayp_emission_rejected.sql
+\echo 'Applying 0384_dashboard_conversation_summary.sql'
+\ir migrations/0384_dashboard_conversation_summary.sql
 \echo 'Done.'

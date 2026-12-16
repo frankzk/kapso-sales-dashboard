@@ -85,6 +85,26 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Consolidado: menos datos por apertura (0384)
+
+**Migración 0384_dashboard_conversation_summary: ya aplicada en producción (16-12-2026), antes del código.** Crea
+`dashboard_conversation_summary(tienda, desde, hasta, ids)`: cuántas conversaciones empezaron en el rango, cuántos
+mensajes suman y cuáles de los ids de Kapso recibidos son de ese rango. SECURITY INVOKER (la RLS de quien mira), solo
+para `authenticated` y `service_role`. Solo lee; se puede correr otra vez. Sin ella el código vuelve a leer las filas.
+
+- Lo medido tras #1375 y #1376: a 30 días el Consolidado seguía en 6 a 9 s y «Operación» en 7 a 10 s. Cada consulta
+  cuesta 40 a 80 ms en la base; el límite es cuánto mueve Supabase (~11 MB/s), y cada apertura movía ~110 MB:
+  conversaciones 21, leads 38, «Operación» ~47.
+- Conversaciones: el tablero solo usaba el total, la suma de mensajes y cuáles están en un pedido del bot. Ahora pide
+  ese resumen (una llamada por tienda, 0,3 s) en vez de ~67.000 filas. **Cambia una cifra:** a 30 días,
+  «Conversaciones iniciadas» decía 50.000 por el tope de lectura; ahora dice el total real (66.288 al 16-12-2026).
+- «Operación»: «por cerrar» se lee entero y aparte, y las demás lecturas de pedidos lo dejan fuera (de los 14.138
+  quietos, 13.999 eran «por cerrar»; del mes, 8.183). Las salidas se leen una vez con `or` sobre sus tres fechas, no
+  tres veces. Mismo conjunto, ~45 % menos datos.
+- Los tramos en paralelo de #1375 pasan de uno por día a cuatro por rango: menos consultas a medio llenar.
+- Verificar tras el deploy: `[consolidado-timing]` a 30 días; `conversaciones` debería quedar en menos de 1 s y
+  `"bloque":"operacion"` bajar de 7 a 10 s.
+
 ### 16-12-2026 · Consolidado: «Operación» pide sus páginas en paralelo (sin migración)
 
 - Primera carga medida tras el cambio de los leads (16-12-2026, 9:33 am, «Hoy»): el bloque principal tardó 1,4 s, pero

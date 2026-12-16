@@ -32,6 +32,7 @@ import {
   tzParts,
   webNoAtribuido,
   type CampaignStat,
+  type ConversationSummary,
   type SalesAttribution,
   type TopProduct,
 } from "@/lib/metrics";
@@ -413,7 +414,8 @@ export function ExecutiveDashboard({
   orders: OrderRow[];
   /** Las líneas de TODAS las ventas del periodo, para «Productos» y «Patrón de horas». Sin ellas (o null: no llegaron enteras), las del bot, y lo dice. */
   productOrders?: OrderRow[] | null;
-  conversations: ConversationRow[];
+  /** Las conversaciones del periodo: su resumen (0384) o, sin él, las filas. */
+  conversations: ConversationRow[] | ConversationSummary;
   ops: Record<string, unknown>;
   currency: string;
   timezone: string;

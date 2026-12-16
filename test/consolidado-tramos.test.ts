@@ -26,15 +26,24 @@ describe("recencySlices", () => {
     ]);
   });
 
-  it("30 días son 30 tramos, del más reciente al más antiguo, pegados y sin solaparse", () => {
+  it("30 días son cuatro tramos, del más reciente al más antiguo, pegados y sin solaparse", () => {
     const slices = recencySlices("2026-11-16T05:00:00.000Z", "2026-12-16T04:59:59.999999Z");
-    expect(slices).toHaveLength(30);
-    expect(slices[0]).toEqual({ floor: "2026-12-15T05:00:00.000Z", ceil: "2026-12-16T04:59:59.999999Z" });
-    expect(slices[29]).toEqual({ floor: "2026-11-16T05:00:00.000Z", ceil: "2026-11-17T04:59:59.999999Z" });
+    expect(slices).toHaveLength(4);
+    expect(slices[0]!.ceil).toBe("2026-12-16T04:59:59.999999Z");
+    expect(slices[3]!.floor).toBe("2026-11-16T05:00:00.000Z");
+    // Siete días y medio cada uno.
+    expect(slices[2]!.floor).toBe("2026-11-23T17:00:00.000Z");
     for (let i = 1; i < slices.length; i++) {
       // El techo del más antiguo es un microsegundo antes del piso del más reciente.
       expect(slices[i]!.ceil).toBe(new Date(Date.parse(slices[i - 1]!.floor) - 1).toISOString().replace(/Z$/, "999Z"));
     }
+  });
+
+  it("dos días son dos tramos; nunca más tramos que días", () => {
+    expect(recencySlices("2026-12-14T05:00:00.000Z", "2026-12-16T04:59:59.999999Z")).toEqual([
+      { floor: "2026-12-15T05:00:00.000Z", ceil: "2026-12-16T04:59:59.999999Z" },
+      { floor: "2026-12-14T05:00:00.000Z", ceil: "2026-12-15T04:59:59.999999Z" },
+    ]);
   });
 
   it("un rango raro no se corta", () => {
@@ -159,8 +168,8 @@ describe("getCampaignLeadsForDashboard: por cursor y por días, ya no con OFFSET
     expect(want).toHaveLength(2200);
     expect(rows.map((r) => r.id)).toEqual(want.map((r) => r.id));
     expect(queries.every((q) => q.eq.store_id === STORE && q.eq.source === "meta_ad")).toBe(true);
-    // Quince días de Lima, quince tramos.
-    expect(queries.filter((q) => q.or === null)).toHaveLength(15);
+    // Quince días de Lima, cuatro tramos.
+    expect(queries.filter((q) => q.or === null)).toHaveLength(4);
   });
 
   it("un error de la base sigue siendo un error de la cohorte, no una cohorte corta", async () => {

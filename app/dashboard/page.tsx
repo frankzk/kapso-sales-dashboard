@@ -14,7 +14,7 @@ import {
   getCampaignLeadsForDashboard,
   getOriginSales,
   getSourceConversion,
-  getConversations,
+  getConversationSummary,
   getLatestOps,
   getLeadsForDashboard,
   getMetaAdCatalog,
@@ -112,6 +112,11 @@ async function ConsolidatedContent({
   // Los módulos del chatbot, en el día local de cada tienda (MOM §17.4.2).
   const timeZones = Object.fromEntries(stores.map((s) => [s.id, s.timezone]));
   const ordersPromise = t("pedidos", getOrders(storeIds, range, timeZones));
+  // Las conversaciones del periodo, en resumen (0384): cuántas, sus mensajes y
+  // cuáles están en un pedido del bot. Antes se bajaban todas (~67.000 a 30 días).
+  const conversationsPromise = ordersPromise.then((orders) =>
+    getConversationSummary(storeIds, range, timeZones, orders.map((order) => order.kapso_conversation_id)),
+  );
   // La atribución usa los pedidos del periodo. Puede avanzar mientras se leen las campañas.
   const attributionPromise = ordersPromise.then((orders) =>
     t("atribucion", getAttributionInputs(storeIds, orders).then((inputs) => salesAttribution(orders, inputs))),
@@ -186,7 +191,7 @@ async function ConsolidatedContent({
       t("rollups", getRollups(storeIds, range)),
       t("rollupsPrevios", getRollups(storeIds, prev)),
       ordersPromise,
-      t("conversaciones", getConversations(storeIds, range, timeZones)),
+      t("conversaciones", conversationsPromise),
       t("leads", leadsPromise),
       t("ops", getLatestOps(storeIds)),
       t("nombresAnuncios", adNamesPromise),

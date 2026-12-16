@@ -126,17 +126,19 @@ describe("getConversations: cursor por tienda en vez de OFFSET", () => {
     expect(want).toHaveLength(2600);
     expect(rows.map((r) => r.kapso_conversation_id)).toEqual(want.map((r) => r.kapso_conversation_id));
     expect(queries.every((q) => q.eq.store_id === A && q.select.split(",").includes("id"))).toBe(true);
-    // Un tramo por día de septiembre (16-12-2026), cada uno empieza sin cursor.
-    const firsts = queries.filter((q) => q.or === null);
-    expect(firsts).toHaveLength(30);
+    // Cuatro tramos de septiembre (16-12-2026), cada uno empieza sin cursor.
+    const firsts = queries.filter((q) => q.or === null).sort((a, b) => micros(a.gte) - micros(b.gte));
+    expect(firsts).toHaveLength(4);
     // Sin zona, el día UTC como en la base, hasta su último microsegundo.
-    expect(firsts.map((q) => q.lte)).toContain("2026-09-30T23:59:59.999999Z");
-    // El día del empate necesita dos páginas: la segunda arranca en la última fila de la primera.
-    const tieDay = queries.filter((q) => q.gte === "2026-09-20T00:00:00.000Z");
-    expect(tieDay).toHaveLength(2);
-    const last = want.filter((r) => r.started_at.startsWith("2026-09-20"))[PAGE - 1]!;
-    expect(tieDay[1]!.lte).toBe(last.started_at);
-    expect(tieDay[1]!.or).toBe(recencyCursorFilter("started_at", { at: last.started_at, id: last.id }));
+    expect(firsts[3]!.lte).toBe("2026-09-30T23:59:59.999999Z");
+    for (let i = 1; i < firsts.length; i++) expect(micros(firsts[i - 1]!.lte)).toBe(micros(firsts[i]!.gte) - 1);
+    // El tramo del empate necesita más de una página: la siguiente arranca en la última fila de la anterior.
+    const slice = firsts.find((q) => micros(q.gte) <= micros(tie) && micros(tie) <= micros(q.lte))!;
+    const sliceQueries = queries.filter((q) => q.gte === slice.gte);
+    expect(sliceQueries.length).toBeGreaterThan(1);
+    const last = want.filter((r) => micros(r.started_at) >= micros(slice.gte) && micros(r.started_at) <= micros(slice.lte))[PAGE - 1]!;
+    expect(sliceQueries[1]!.lte).toBe(last.started_at);
+    expect(sliceQueries[1]!.or).toBe(recencyCursorFilter("started_at", { at: last.started_at, id: last.id }));
   });
 
   it("con varias tiendas hace una consulta por tienda y las intercala en el orden de la base", async () => {
@@ -156,8 +158,8 @@ describe("getConversations: cursor por tienda en vez de OFFSET", () => {
     expect(rows.map((r) => r.kapso_conversation_id)).toEqual(expected([A, B]).map((r) => r.kapso_conversation_id));
     // Cada consulta es de una sola tienda, y A repetida no se lee dos veces.
     expect(queries.every((q) => q.eq.store_id === A || q.eq.store_id === B)).toBe(true);
-    expect(queries.filter((q) => q.eq.store_id === A && q.or === null)).toHaveLength(30);
-    expect(queries.filter((q) => q.eq.store_id === B && q.or === null)).toHaveLength(30);
+    expect(queries.filter((q) => q.eq.store_id === A && q.or === null)).toHaveLength(4);
+    expect(queries.filter((q) => q.eq.store_id === B && q.or === null)).toHaveLength(4);
   });
 
   it("sin tiendas no consulta nada", async () => {

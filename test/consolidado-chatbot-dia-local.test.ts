@@ -122,11 +122,11 @@ describe("los módulos del chatbot cuentan el día local de la tienda", () => {
     const all = read("app/dashboard/page.tsx");
     expect(all).toContain("getLeadsForDashboard(storeIds, range, timeZones)");
     expect(all).toContain("getOrders(storeIds, range, timeZones)");
-    expect(all).toContain("getConversations(storeIds, range, timeZones)");
+    expect(all).toContain("getConversationSummary(storeIds, range, timeZones, ");
     const one = read("app/dashboard/[storeId]/page.tsx");
     expect(one).toContain("getLeadsForDashboard([storeId], range, timeZones)");
     expect(one).toContain("getOrders([storeId], range, timeZones)");
-    expect(one).toContain("getConversations([storeId], range, timeZones)");
+    expect(one).toContain("getConversationSummary([storeId], range, timeZones, ");
   });
 });
 

@@ -127,11 +127,11 @@ describe("getSalesProductOrders: todas las líneas, una vez cada una, o ninguna"
     expect(rows!).toHaveLength(985 + 30 + 1200 + 40);
     expect(new Set(rows!.map((r) => r.id)).size).toBe(rows!.length);
     expect(topProducts(rows!, Number.POSITIVE_INFINITY)[0]!.quantity).toBe(985 + 60 + 1200 + 40);
-    // Por tramos de un día de Lima, varios a la vez (16-12-2026): dos tiendas × 31
-    // días. El más antiguo empieza el 01-10 a las 00:00 y el más reciente llega
+    // Por tramos, varios a la vez (16-12-2026): dos tiendas × cuatro tramos. El
+    // más antiguo empieza el 01-10 a las 00:00 de Lima y el más reciente llega
     // hasta un microsegundo antes del 01-11: lo mismo que `< 01-11`.
     const firsts = queries.filter((q) => !q.or);
-    expect(firsts).toHaveLength(62);
+    expect(firsts).toHaveLength(8);
     expect(firsts.map((q) => q.gte)).toContain("2026-10-01T05:00:00.000Z");
     expect(firsts.map((q) => q.lte)).toContain("2026-11-01T04:59:59.999999Z");
     expect(queries.filter((q) => q.or)).not.toHaveLength(0);

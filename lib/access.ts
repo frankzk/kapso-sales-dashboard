@@ -8,7 +8,7 @@ import { env } from "@/lib/env";
 import { cache } from "react";
 import { decryptOrNull } from "@/lib/crypto";
 import { fetchMetaSpend, normalizeMetaAdAccounts } from "@/lib/meta-marketing";
-import { tzParts } from "@/lib/metrics";
+import { summarizeConversations, tzParts, type ConversationSummary } from "@/lib/metrics";
 import type {
   ConversationRow,
   DailyRollupRow,
@@ -467,6 +467,56 @@ export async function getConversations(
 }
 
 /**
+ * El resumen de las conversaciones del periodo para el tablero (16-12-2026):
+ * cuántas empezaron, cuántos mensajes suman y cuáles de `orderConversationIds`
+ * (los ids de Kapso de los pedidos del bot del periodo) son conversaciones del
+ * rango. Una llamada por tienda a `dashboard_conversation_summary` (0384), en
+ * el día local de cada tienda como `daily_rollups`, con la RLS de quien mira.
+ *
+ * Antes el tablero bajaba todas las filas (~67.000 a 30 días, 21 MB) para usar
+ * solo esto, y el tope de 50.000 dejaba «Conversaciones iniciadas» corto. Si la
+ * función no está (sin la 0384) o falla en alguna tienda, se calcula como antes
+ * con las filas.
+ */
+export async function getConversationSummary(
+  storeIds: string[],
+  range: DateRange,
+  timeZones: StoreTimeZones,
+  orderConversationIds: (string | null | undefined)[],
+): Promise<ConversationSummary> {
+  const stores = [...new Set(storeIds)];
+  if (!stores.length) return { count: 0, messages: 0, matchedIds: [] };
+  const ids = [...new Set(orderConversationIds.filter((id): id is string => !!id))];
+  const sb = await createServerSupabase();
+  const parts = await Promise.all(
+    stores.map(async (storeId) => {
+      const { startIso, endIso } = storeDayBounds(range, timeZones[storeId]);
+      const { data, error } = await sb.rpc("dashboard_conversation_summary", {
+        p_store: storeId,
+        p_start: startIso,
+        p_end: endIso,
+        p_conv_ids: ids,
+      });
+      if (error || !data || typeof data !== "object") return null;
+      const d = data as { count?: unknown; messages?: unknown; matched?: unknown };
+      const count = Number(d.count);
+      const messages = Number(d.messages);
+      if (!Number.isFinite(count) || !Number.isFinite(messages) || !Array.isArray(d.matched)) return null;
+      return { count, messages, matched: d.matched.filter((x): x is string => typeof x === "string") };
+    }),
+  );
+  if (parts.some((part) => part === null)) {
+    return summarizeConversations(await getConversations(stores, range, timeZones), ids);
+  }
+  const ok = parts as { count: number; messages: number; matched: string[] }[];
+  return {
+    count: ok.reduce((sum, part) => sum + part.count, 0),
+    messages: ok.reduce((sum, part) => sum + part.messages, 0),
+    matchedIds: [...new Set(ok.flatMap((part) => part.matched))],
+  };
+}
+
+/**
  * Dónde se quedó la página anterior en el orden `instante DESC, id DESC`: la
  * última fila leída. `at` va tal como lo devolvió PostgREST (con sus
  * microsegundos) e `id` desempata las filas que comparten instante.
@@ -516,21 +566,31 @@ function microBefore(ms: number): string {
 }
 
 /**
- * Corta [startIso, endIso] en tramos de un día, del más reciente al más
- * antiguo y sin solaparse: cada tramo va desde su inicio hasta un microsegundo
- * antes del siguiente, y el más reciente llega hasta `endIso`. Un rango de un
- * día es un solo tramo con los mismos límites de siempre. Pura.
+ * Corta [startIso, endIso] en hasta `maxSlices` tramos iguales (al menos un día
+ * cada uno), del más reciente al más antiguo y sin solaparse: cada tramo va
+ * desde su inicio hasta un microsegundo antes del siguiente, y el más reciente
+ * llega hasta `endIso`. Un rango de un día es un solo tramo con los mismos
+ * límites de siempre. Pura.
+ *
+ * Tantos tramos como se piden a la vez (16-12-2026): con un tramo por día, 30
+ * días eran 30 tramos y casi la mitad de las consultas traían una página a
+ * medio llenar; el límite es cuánto mueve Supabase, no cuántas a la vez.
  */
-export function recencySlices(startIso: string, endIso: string): { floor: string; ceil: string }[] {
+export function recencySlices(
+  startIso: string,
+  endIso: string,
+  maxSlices: number = SLICE_CONCURRENCY,
+): { floor: string; ceil: string }[] {
   const start = Date.parse(startIso);
   const end = Date.parse(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [{ floor: startIso, ceil: endIso }];
-  const n = Math.max(1, Math.ceil((end - start) / DAY_MS));
+  const n = Math.max(1, Math.min(Math.floor(maxSlices), Math.ceil((end - start) / DAY_MS)));
+  const floorAt = (i: number) => start + Math.round((i * (end - start)) / n);
   const out: { floor: string; ceil: string }[] = [];
   for (let i = n - 1; i >= 0; i--) {
     out.push({
-      floor: i === 0 ? startIso : new Date(start + i * DAY_MS).toISOString(),
-      ceil: i === n - 1 ? endIso : microBefore(start + (i + 1) * DAY_MS),
+      floor: i === 0 ? startIso : new Date(floorAt(i)).toISOString(),
+      ceil: i === n - 1 ? endIso : microBefore(floorAt(i + 1)),
     });
   }
   return out;
@@ -542,13 +602,13 @@ export function recencySlices(startIso: string, endIso: string): { floor: string
  * getLeadsForDashboard). Las tiendas se intercalan con ese mismo orden y el tope
  * MAX_ROWS se aplica a todas juntas.
  *
- * POR TRAMOS DE UN DÍA, VARIOS A LA VEZ (16-12-2026). Cada página de 1.000 filas
+ * POR TRAMOS, VARIOS A LA VEZ (16-12-2026). Cada página de 1.000 filas
  * cuesta 6 ms en la base pero ~200 ms de ida y vuelta con PostgREST, y antes
  * iban una detrás de otra: a 30 días eran ~30 páginas seguidas por tienda solo
  * de leads y otras ~40 de conversaciones, 6 a 10 segundos del Consolidado
  * (medido con `[consolidado-timing]` del 03 al 09-12-2026). Ahora el rango se
- * corta en días y cada tienda pide SLICE_CONCURRENCY días a la vez, cada uno
- * con su propio cursor. Los tramos no se solapan y se juntan del más reciente
+ * corta en SLICE_CONCURRENCY tramos (ver recencySlices) que cada tienda pide a
+ * la vez, cada uno con su propio cursor. Los tramos no se solapan y se juntan del más reciente
  * al más antiguo: salen las mismas filas, una vez y en el mismo orden. Los
  * tramos se empiezan del más reciente al más antiguo y se deja de empezar
  * nuevos cuando lo ya leído llega al tope, así que lo leído es siempre lo más

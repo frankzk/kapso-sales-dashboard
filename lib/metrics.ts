@@ -288,12 +288,44 @@ export interface FunnelFineLink {
   orphanOrders: number; // no conversation id at all
 }
 
+/**
+ * Lo que el tablero usa de las conversaciones del periodo (16-12-2026): cuántas
+ * empezaron, cuántos mensajes suman y cuáles aparecen en un pedido del bot. La
+ * base lo calcula (`dashboard_conversation_summary`, 0384) en vez de mandar las
+ * ~67.000 filas de un mes.
+ */
+export interface ConversationSummary {
+  count: number;
+  messages: number;
+  /** Ids de Kapso de las conversaciones del periodo que están en algún pedido del bot recibido. */
+  matchedIds: string[];
+}
+
+/** El mismo resumen a partir de las filas (sin la 0384, o en pruebas). Pura. */
+export function summarizeConversations(
+  conversations: ConversationRow[],
+  orderConversationIds: Iterable<string | null | undefined>,
+): ConversationSummary {
+  const inPeriod = new Set(conversations.map((c) => c.kapso_conversation_id));
+  const matched = new Set<string>();
+  for (const id of orderConversationIds) if (id && inPeriod.has(id)) matched.add(id);
+  return {
+    count: conversations.length,
+    messages: conversations.reduce((sum, c) => sum + (c.message_count ?? 0), 0),
+    matchedIds: [...matched],
+  };
+}
+
 /** Fine-grained join orders ↔ conversations on kapso_conversation_id. */
 export function funnelFineLink(
   orders: OrderRow[],
-  conversations: ConversationRow[],
+  conversations: ConversationRow[] | ConversationSummary,
 ): FunnelFineLink {
-  const convIds = new Set(conversations.map((c) => c.kapso_conversation_id));
+  // Con el resumen, `matchedIds` ya es el cruce de ESTOS pedidos con las
+  // conversaciones del periodo: el resultado es el mismo que con las filas.
+  const convIds = new Set(
+    Array.isArray(conversations) ? conversations.map((c) => c.kapso_conversation_id) : conversations.matchedIds,
+  );
   const matchedConvSet = new Set<string>();
   let ordersWithConversationId = 0;
   let matchedOrders = 0;
@@ -1999,18 +2031,20 @@ const DATOS_STATUSES = new Set(["casi_cierra", "yape_por_verificar"]);
  * actual orders. `inboundMessages` (Phase C) overrides the message proxy.
  */
 export function conversationalFunnel(input: {
-  conversations: ConversationRow[];
+  conversations: ConversationRow[] | ConversationSummary;
   leads: LeadRow[];
   orders: OrderRow[];
   inboundMessages?: number | null;
 }): FunnelStage[] {
   const { conversations, leads, orders } = input;
   const isWon = (l: LeadRow) => l.category === "won" || l.has_order;
+  const started = Array.isArray(conversations) ? conversations.length : conversations.count;
   const inbound =
-    input.inboundMessages ?? conversations.reduce((s, c) => s + (c.message_count ?? 0), 0);
+    input.inboundMessages ??
+    (Array.isArray(conversations) ? conversations.reduce((s, c) => s + (c.message_count ?? 0), 0) : conversations.messages);
   const raw = [
     { key: "mensajes", label: "Mensajes entrantes", value: inbound },
-    { key: "conversaciones", label: "Conversaciones iniciadas", value: conversations.length },
+    { key: "conversaciones", label: "Conversaciones iniciadas", value: started },
     {
       key: "interesados",
       label: "Interesados reales",
