@@ -85,6 +85,14 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Resumen de conversaciones: el cruce con los pedidos va por índice (0385)
+
+**Migración 0385_dashboard_conversation_summary_join: ya aplicada en producción (16-12-2026).** Reescribe solo la parte
+`matched` de `dashboard_conversation_summary` (0384): recorre los ids de los pedidos y busca cada uno en el índice único
+`(store_id, kapso_conversation_id)`, en vez de comparar cada conversación del rango contra la lista. Misma firma, mismo
+resultado, mismos permisos (SECURITY INVOKER). En la primera apertura tras la 0384 la llamada tardó 3,8 y 5,9 s; con la
+0385, ~70 ms con la base caliente (Aurela, 42.000 conversaciones a 30 días). Sin cambio de código.
+
 ### 16-12-2026 · Consolidado: menos datos por apertura (0384)
 
 **Migración 0384_dashboard_conversation_summary: ya aplicada en producción (16-12-2026), antes del código.** Crea

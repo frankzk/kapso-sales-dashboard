@@ -109,6 +109,14 @@ describe("getConversationSummary", () => {
     expect(createServerSupabaseMock).not.toHaveBeenCalled();
   });
 
+  it("el cruce con los pedidos va por el índice único, no comparando cada conversación (0385)", () => {
+    const sql = readFileSync(resolve(process.cwd(), "db/migrations/0385_dashboard_conversation_summary_join.sql"), "utf8");
+    expect(sql).toContain("from unnest(coalesce(p_conv_ids, '{}')) as ids(id)");
+    expect(sql).toContain("join conversations c on c.store_id = p_store and c.kapso_conversation_id = ids.id");
+    expect(sql).not.toMatch(/security\s+definer/i);
+    expect(sql).toContain("to authenticated, service_role;");
+  });
+
   it("la función corre con la RLS de quien mira y solo para usuarios con sesión", () => {
     const sql = readFileSync(resolve(process.cwd(), "db/migrations/0384_dashboard_conversation_summary.sql"), "utf8");
     expect(sql).not.toMatch(/security\s+definer/i);
