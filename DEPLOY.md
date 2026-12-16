@@ -85,6 +85,29 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Consolidado por partes: el marco y las cifras sin esperar a los módulos (sin migración)
+
+Owner: «mucho en cargarlo de consolidado, demasiado». **Las cifras no cambian**: es el mismo tablero, en otro orden.
+
+- Medido el 16-12-2026 en `[consolidado-timing]`: el bloque principal (~24 lecturas) tardaba 3,7 a 7,5 s, y la
+  página no enseñaba nada hasta tenerlo entero. Después leía la fatiga de los anuncios (~9.500 filas de
+  `meta_ad_insights_daily`, página tras página y tienda tras tienda): otros 3,5 a 5,5 s en blanco. Recién entonces
+  pedía la operación (5 a 7 s) y LTV : CPA. En total, 13 a 18 s hasta ver la operación.
+- Ahora: el título, «Cómo van las ventas», la operación, LTV : CPA, «Ventas del periodo» y los filtros salen al
+  instante, cada bloque con su esqueleto; la operación, LTV y la fatiga se piden al empezar, en paralelo. Las cifras
+  (ingresos, pedidos, ticket, gasto en Meta y CPA) llegan con los cierres diarios, el origen y el gasto de Meta
+  (`periodHeadline`); la rejilla de módulos llega al final (`ExecutiveDashboard part="board"`). Si las cifras o los
+  módulos fallan, su bloque lo dice y lo demás queda.
+- `getAdFatigue` lee las tiendas a la vez. La página de una tienda sigue con el tablero entero, pero ya no lee las
+  campañas, los pedidos web y la fatiga uno detrás de otro.
+- Pruebas: `test/consolidado-por-partes.test.ts`.
+
+Verificar tras el deploy, en una pestaña nueva:
+
+1. El Consolidado enseña el título y los filtros al instante, y la operación sin esperar a los módulos.
+2. `[consolidado-timing]`: aparece `{"bloque":"cabecera",...}` antes que `principal`; `operacion` y `ltv` llegan con
+   segundos de diferencia del principal, no 5 a 7 s después; en `principal`, `fatiga` y `cpaProductoMs`.
+
 ### 16-12-2026 · Leads: el carrito del corte de 96 días sin recalcular la RLS por lead (0387, MOM «Los leads que ya no vuelven salen de Por llamar»)
 
 **Migración `0387_lead_queue_cart_alive_private.sql`: aplicar en Supabase fuera del horario de atención** (owner:
