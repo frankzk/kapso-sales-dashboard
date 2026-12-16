@@ -773,4 +773,6 @@
 \ir migrations/0385_dashboard_conversation_summary_join.sql
 \echo 'Applying 0386_lead_queue_alive_inline.sql'
 \ir migrations/0386_lead_queue_alive_inline.sql
+\echo 'Applying 0387_lead_queue_cart_alive_private.sql'
+\ir migrations/0387_lead_queue_cart_alive_private.sql
 \echo 'Done.'

@@ -85,6 +85,30 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Leads: el carrito del corte de 96 días sin recalcular la RLS por lead (0387, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+**Migración `0387_lead_queue_cart_alive_private.sql`: aplicar en Supabase fuera del horario de atención** (owner:
+«hacer ambos esta noche»). El código no cambia. Se puede correr dos veces; no borra ni cambia datos. **La regla no
+cambia**: mismos leads en «Por llamar» y en los conteos. Trae además al repositorio la 0376 de producción como 0386
+(ver su entrada).
+
+- Medido el 16-12-2026 con la sesión del owner: contar la cola de las dos tiendas tarda 988 ms; con la 0387 probada
+  dentro de una transacción deshecha, 102 ms, y el mismo conteo (17.104). La 0376 se había medido sin RLS (143 ms):
+  con la sesión de una usuaria, `lead_queue_cart_alive` lee `draft_orders` con su RLS y recalcula `auth_store_ids()`
+  por cada lead con carrito (~1.900, ~0,9 ms cada uno). Lo pagan la lista, cada recarga parcial (las versiones, 16
+  tramos), el reparto y los conteos: del 14 al 16-12 las versiones fueron el 22 % del tiempo de la base.
+- `private.lead_queue_cart_alive`: la misma pregunta, SECURITY DEFINER con `search_path = public`, en un esquema que
+  PostgREST no publica. `lead_queue_alive` la llama en la última rama y sigue incrustándose; `leads` se sigue leyendo
+  con la RLS de quien mira. Solo responde sí o no a «¿la tienda X tiene el borrador Y de los últimos 96 días?».
+- Pruebas: `scripts/sql/lead_queue_cart_alive_private_smoke.sql` (en `verify-db.sh`) y `test/lead-queue-silence.test.ts`.
+
+Verificar después de aplicarla:
+
+1. Con la sesión de una usuaria (o en el SQL Editor con `set local role authenticated` y sus claims), contar la cola
+   de Kenku y Aurela: el mismo número que antes de aplicarla y ~0,1 s en vez de ~1 s.
+2. En los registros, `[leads-parcial] carga`: `versiones` (hoy ~2 a 2,8 s) y `reparto` deberían bajar a la mitad o
+   menos; en pg_stat_statements, la lectura de las versiones baja de ~550 ms por tramo.
+
 ### 16-12-2026 · Consolidado: los leads del periodo llegan con 12 columnas, no 23 (sin migración)
 
 - Medido el 16-12-2026 a la 1:08 pm, a 30 días: `leads` 6,8 s, el más lento del bloque principal tras el resumen de

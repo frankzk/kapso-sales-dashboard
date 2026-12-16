@@ -149,3 +149,52 @@ describe("la 0376: el mismo corte, incrustado en cada consulta (08-12-2026)", ()
     expect(mom).toContain("**El corte sin una función aparte por lead (08-12-2026, 0376; la regla no cambia).**");
   });
 });
+
+describe("la 0387: el carrito sin recalcular la RLS por lead (16-12-2026)", () => {
+  const sql = readFileSync("db/migrations/0387_lead_queue_cart_alive_private.sql", "utf8");
+  const flat = (s: string) => s.replace(/\s+/g, " ");
+  const body = (qualified: string) => {
+    const start = sql.indexOf(`function ${qualified}(`);
+    return flat(sql.slice(start, sql.indexOf("$$;", start)));
+  };
+
+  it("el carrito va en private, con SECURITY DEFINER y search_path fijo, y con la misma pregunta de la 0376", () => {
+    const cart = body("private.lead_queue_cart_alive");
+    expect(cart).toContain("language sql stable security definer set search_path = public");
+    const inline = flat(readFileSync("db/migrations/0386_lead_queue_alive_inline.sql", "utf8"));
+    const start = inline.indexOf("select exists (");
+    const question = inline.slice(start, inline.indexOf("$$;", start)).trim();
+    expect(cart).toContain(question);
+  });
+
+  it("lead_queue_alive sigue igual salvo el carrito: sin SET ni security definer, para incrustarse", () => {
+    const alive = body("public.lead_queue_alive");
+    expect(alive).toMatch(/language sql stable security invoker as/);
+    expect(alive).not.toMatch(/security definer|\bset\s+\w+\s*=/i);
+    const inline = readFileSync("db/migrations/0386_lead_queue_alive_inline.sql", "utf8");
+    const s = inline.indexOf("function public.lead_queue_alive(");
+    const before = flat(inline.slice(s, inline.indexOf("$$;", s)));
+    expect(alive).toBe(before.replace("else public.lead_queue_cart_alive(", "else private.lead_queue_cart_alive("));
+  });
+
+  it("anon no llega a private; la lista y el servidor sí", () => {
+    expect(sql).toContain("revoke all on schema private from public, anon;");
+    expect(sql).toContain("grant usage on schema private to authenticated, service_role;");
+    expect(sql).toContain("revoke all on function private.lead_queue_cart_alive(uuid,text,timestamptz) from public, anon;");
+    expect(sql).toContain("grant execute on function private.lead_queue_cart_alive(uuid,text,timestamptz) to authenticated, service_role;");
+    expect(sql).not.toMatch(/function public\.(lead_queue_counts|lead_routing_scope|lead_insights_rollup|queue_alive)\(/);
+  });
+
+  it("la prueba de la base corre después de la de la 0376 y la vuelve a aplicar", () => {
+    const verify = readFileSync("scripts/verify-db.sh", "utf8");
+    expect(verify.indexOf("lead_queue_cart_alive_private_smoke.sql")).toBeGreaterThan(verify.indexOf("lead_queue_alive_inline_smoke.sql"));
+    const smoke = readFileSync("scripts/sql/lead_queue_cart_alive_private_smoke.sql", "utf8");
+    expect(smoke.split("\\ir ../../db/migrations/0387_lead_queue_cart_alive_private.sql")).toHaveLength(3);
+    expect(smoke).toContain("set request.test_uid = '00000000-0000-0000-0000-00000000000b';");
+  });
+
+  it("el MOM lo cuenta", () => {
+    const mom = readFileSync("docs/mom/master-pedidos-v1.md", "utf8").replace(/\s+/g, " ");
+    expect(mom).toContain("**El carrito del corte sin recalcular la RLS por lead (16-12-2026, 0387; la regla no cambia).**");
+  });
+});

@@ -10828,6 +10828,21 @@ lectura, y el corte saca ~1.750.
   resultado lead por lead. Pruebas: `scripts/sql/lead_queue_alive_inline_smoke.sql`
   (compara con la regla de la 0369 y revisa el plan) y
   `test/lead-queue-silence.test.ts`.
+  En producción se aplicó como `0376_lead_queue_alive_inline`; en el repositorio
+  es la 0386 (entró el 16-12-2026: el archivo había quedado en otra rama).
+- **El carrito del corte sin recalcular la RLS por lead (16-12-2026, 0387; la
+  regla no cambia).** La 0376 se midió sin RLS. Con la sesión de una usuaria,
+  `lead_queue_cart_alive` leía `draft_orders` con su RLS y recalculaba sus
+  tiendas por cada lead con carrito (~1.900): contar la cola de las dos tiendas
+  tardaba ~1 s, y lo pagaban la lista, cada recarga parcial, el reparto y los
+  conteos; en horario de atención era la mayor carga de la base. Desde la 0387
+  el carrito lo busca `private.lead_queue_cart_alive` (SECURITY DEFINER, en un
+  esquema que la API no publica): ~0,1 s y el mismo conteo (17.104 el
+  16-12-2026). `leads` se sigue leyendo con la RLS de quien mira. La función
+  solo responde sí o no a «¿la tienda X tiene el borrador Y de los últimos 96
+  días?». Pruebas: `scripts/sql/lead_queue_cart_alive_private_smoke.sql` (la
+  regla de la 0369 sin sesión y con la de una usuaria; quien no ve la tienda no
+  ve sus leads) y `test/lead-queue-silence.test.ts`.
 
 **Por llamar: nuevos y reintentos en una sola cola (29-10-2026, decisión del owner).**
 La pestaña antes llamada «Sin llamar» se llama **Por llamar**. Las asesoras
