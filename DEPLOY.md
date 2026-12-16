@@ -85,6 +85,22 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Consolidado: los leads y las conversaciones del mes se leen por días en paralelo (sin migración)
+
+- El owner: «mucho en cargarlo de consolidado, demasiado». Medido con `[consolidado-timing]` del 03 al 09-12-2026, a
+  30 días el bloque principal tardaba 9 a 11 s: casi todo en leads (~55.000), conversaciones (~67.000) y la cohorte de
+  anuncios, leídos de a 1.000 filas, una página detrás de otra. Cada página cuesta 40 ms en la base con RLS, pero
+  ~200 a 500 ms de ida y vuelta con PostgREST.
+- `drainStoresByRecency` (lib/access.ts) corta el rango en días y pide cuatro días a la vez por tienda, cada uno con su
+  cursor. Los tramos no se solapan y se juntan del más reciente al más antiguo: salen las mismas filas, una vez y en el
+  mismo orden, con el mismo tope de 50.000. La cohorte de anuncios (`getCampaignLeadsForDashboard`) deja el OFFSET y
+  usa lo mismo; un error sigue siendo un error de la cohorte. Los pedidos y entregas de esa cohorte van en lotes de a
+  cuatro a la vez.
+- `[consolidado-timing]` vuelve a anotar cada carga hasta el 22-12-2026 (fin del día en Lima) para comprobar la baja.
+- Verificar tras el deploy: abrir el Consolidado con el periodo por defecto (30 días) y, en los logs de Vercel,
+  `[consolidado-timing]` del bloque principal: `leads`, `conversaciones` y `entregasCampanas` deberían bajar de 6 a 11 s
+  a unos 2 s. Las cifras del tablero no cambian.
+
 ### 15-12-2026 · Swayp: un rechazo (4xx) ya no traba el pedido (0383, MOM §11)
 
 **Migración 0383_swayp_emission_rejected: ya aplicada en producción (15-12-2026), antes del código.** Agrega el estado `rejected` al

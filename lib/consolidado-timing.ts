@@ -2,9 +2,12 @@
 // petición en Vercel. Solo se anotan nombres de etapas, tiempos y cantidades.
 // Segunda semana (03-12-2026): el owner volvió a ver lento el Consolidado
 // («me ha demorado en cargar leads y consolidado») y la primera medición había
-// vencido el 23-11. Mide hasta el miércoles 9 de diciembre, fin del día en Lima.
+// vencido el 23-11. Tercera (16-12-2026): «mucho en cargarlo de consolidado,
+// demasiado»; los leads y las conversaciones del mes pasan a leerse por días en
+// paralelo y esta medición comprueba cuánto bajó. Mide hasta el martes 22 de
+// diciembre, fin del día en Lima.
 
-export const CONSOLIDADO_TIMING_UNTIL = "2026-12-10T05:00:00Z";
+export const CONSOLIDADO_TIMING_UNTIL = "2026-12-23T05:00:00Z";
 
 /** La primera página que sirve esta instancia del servidor es «en frío». */
 let warm = false;
