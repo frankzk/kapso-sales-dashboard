@@ -139,21 +139,22 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     expect(want).toHaveLength(2600);
     expect(rows.map((r) => r.id)).toEqual(want.map((r) => r.id));
     expect(queries.every((q) => q.eq.store_id === A)).toBe(true);
-    // Un tramo por día de septiembre, cada uno empieza sin cursor.
-    const firsts = queries.filter((q) => q.or === null);
-    expect(firsts).toHaveLength(30);
+    // Cuatro tramos de septiembre (16-12-2026), cada uno empieza sin cursor.
+    const firsts = queries.filter((q) => q.or === null).sort((a, b) => micros(a.gte) - micros(b.gte));
+    expect(firsts).toHaveLength(4);
     // Sin zona, el día UTC como en la base, hasta su último microsegundo.
-    expect(firsts.map((q) => q.lte)).toContain("2026-09-30T23:59:59.999999Z");
-    // Los tramos no se solapan: el 20 termina un microsegundo antes del 21.
-    expect(firsts.find((q) => q.gte === "2026-09-20T00:00:00.000Z")?.lte).toBe("2026-09-20T23:59:59.999999Z");
-    // El día del empate necesita dos páginas: la segunda arranca donde terminó la
-    // primera, con su última fila como cursor.
-    const tieDay = queries.filter((q) => q.gte === "2026-09-20T00:00:00.000Z");
-    expect(tieDay).toHaveLength(2);
-    const dayRows = rows.filter((r) => r.last_interaction_at?.startsWith("2026-09-20"));
-    expect(tieDay[1]!.lte).toBe(dayRows[PAGE - 1]!.last_interaction_at);
-    expect(tieDay[1]!.or).toBe(
-      recencyCursorFilter("last_interaction_at", { at: dayRows[PAGE - 1]!.last_interaction_at!, id: dayRows[PAGE - 1]!.id }),
+    expect(firsts[3]!.lte).toBe("2026-09-30T23:59:59.999999Z");
+    // Los tramos no se solapan ni dejan huecos: cada techo es un microsegundo antes del piso siguiente.
+    for (let i = 1; i < firsts.length; i++) expect(micros(firsts[i - 1]!.lte)).toBe(micros(firsts[i]!.gte) - 1);
+    // El tramo del empate necesita más de una página: la siguiente arranca donde
+    // terminó la anterior, con su última fila como cursor.
+    const slice = firsts.find((q) => micros(q.gte) <= micros(tie) && micros(tie) <= micros(q.lte))!;
+    const sliceQueries = queries.filter((q) => q.gte === slice.gte);
+    expect(sliceQueries.length).toBeGreaterThan(1);
+    const sliceRows = rows.filter((r) => micros(r.last_interaction_at!) >= micros(slice.gte) && micros(r.last_interaction_at!) <= micros(slice.lte));
+    expect(sliceQueries[1]!.lte).toBe(sliceRows[PAGE - 1]!.last_interaction_at);
+    expect(sliceQueries[1]!.or).toBe(
+      recencyCursorFilter("last_interaction_at", { at: sliceRows[PAGE - 1]!.last_interaction_at!, id: sliceRows[PAGE - 1]!.id }),
     );
   });
 
@@ -172,8 +173,8 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     expect(rows.map((r) => r.id)).toEqual(expected([A, B]).map((r) => r.id));
     // Cada consulta es de una sola tienda, y A repetida no se lee dos veces.
     expect(queries.every((q) => q.eq.store_id === A || q.eq.store_id === B)).toBe(true);
-    expect(queries.filter((q) => q.eq.store_id === A && q.or === null)).toHaveLength(30);
-    expect(queries.filter((q) => q.eq.store_id === B && q.or === null)).toHaveLength(30);
+    expect(queries.filter((q) => q.eq.store_id === A && q.or === null)).toHaveLength(4);
+    expect(queries.filter((q) => q.eq.store_id === B && q.or === null)).toHaveLength(4);
   });
 
   it("el tope de 50.000 se queda con los más recientes de TODAS las tiendas", async () => {

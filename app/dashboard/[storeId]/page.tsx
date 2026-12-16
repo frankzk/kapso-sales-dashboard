@@ -8,7 +8,7 @@ import {
   getCampaignProducts,
   getEmailArrivalOrders,
   getClosingChannels,
-  getConversations,
+  getConversationSummary,
   getOriginSales,
   getSourceConversion,
   getLatestOps,
@@ -62,11 +62,16 @@ export default async function StorePage({
   const originPromise = getOriginSales([storeId], range);
   const metaAdPerformancePromise = getMetaAdPerformance(storeId, range);
   const cpaInputsPromise = getPeriodCpaInputs([store], range, metaAdPerformancePromise, originPromise);
+  // Las conversaciones del periodo, en resumen (0384), cruzadas con los pedidos del bot.
+  const ordersPromise = getOrders([storeId], range, timeZones);
+  const conversationsPromise = ordersPromise.then((orders) =>
+    getConversationSummary([storeId], range, timeZones, orders.map((order) => order.kapso_conversation_id)),
+  );
   const [rollups, prevRollups, orders, conversations, leads, ops, closing, origin, sourceConversion, productOrders, cpaInputs] = await Promise.all([
     getRollups([storeId], range),
     getRollups([storeId], prev),
-    getOrders([storeId], range, timeZones),
-    getConversations([storeId], range, timeZones),
+    ordersPromise,
+    conversationsPromise,
     getLeadsForDashboard([storeId], range, timeZones),
     getLatestOps([storeId]),
     // Quién cerró TODAS las ventas de la tienda, no solo las del bot (MOM §17.3).
