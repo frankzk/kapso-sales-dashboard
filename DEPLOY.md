@@ -85,6 +85,19 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Consolidado: «Operación» pide sus páginas en paralelo (sin migración)
+
+- Primera carga medida tras el cambio de los leads (16-12-2026, 9:33 am, «Hoy»): el bloque principal tardó 1,4 s, pero
+  «Operación» (`getMomOwnerSummary`) siguió en 8,2 s. Lee ~100.000 filas con OFFSET, de a 1.000 y una detrás de otra: la
+  más larga, los 29.161 pedidos «por cerrar» (30 páginas). Después, los pedidos que faltan y la conciliación de Agencia,
+  en lotes de 200 también en serie.
+- `readPages` (lib/mom-owner-summary-access.ts) pide la primera página sola y, si llega llena, las siguientes de a
+  cuatro. Cada consulta paginada ordena al final por `id`: con OFFSET y sin una columna única, las filas del mismo
+  instante podían salir dos veces o ninguna en el borde de una página (los pagos se suman: un repetido inflaría el
+  cobrado). Los lotes de pedidos y de Agencia van de a cuatro (`lib/map-limit.ts`).
+- Verificar tras el deploy: `[consolidado-timing]` con `"bloque":"operacion"` debería bajar de 6 a 8 s a unos 2 a 3 s.
+  Las cifras de «Operación» no cambian.
+
 ### 16-12-2026 · Consolidado: los leads y las conversaciones del mes se leen por días en paralelo (sin migración)
 
 - El owner: «mucho en cargarlo de consolidado, demasiado». Medido con `[consolidado-timing]` del 03 al 09-12-2026, a

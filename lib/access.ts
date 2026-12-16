@@ -39,6 +39,9 @@ import {
 import type { WaNumber } from "@/lib/wa-numbers";
 import { addDays, localMidnightUtc } from "@/lib/local-day";
 import { readAllPages } from "@/lib/postgrest-pages";
+import { mapLimit } from "@/lib/map-limit";
+
+export { mapLimit };
 import { adFatigue, fatigueFrom, type AdFatigue, type AdDailyInsight } from "@/lib/ad-fatigue";
 import {
   cpaWindow,
@@ -530,23 +533,6 @@ export function recencySlices(startIso: string, endIso: string): { floor: string
       ceil: i === n - 1 ? endIso : microBefore(start + (i + 1) * DAY_MS),
     });
   }
-  return out;
-}
-
-/**
- * `fn` sobre cada elemento, como mucho `limit` a la vez, con los resultados en
- * el orden de entrada. Un error rechaza el conjunto, como `Promise.all`.
- */
-export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]!, i);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
   return out;
 }
 
