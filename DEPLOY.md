@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Consolidado: los leads del periodo llegan con 12 columnas, no 23 (sin migración)
+
+- Medido el 16-12-2026 a la 1:08 pm, a 30 días: `leads` 6,8 s, el más lento del bloque principal tras el resumen de
+  conversaciones. Pedía 23 columnas (~680 bytes por lead, 38 MB) y el tablero lee 12: categoría, estado y pedido
+  (pérdidas y embudo), teléfono y número de WhatsApp (ventas por número), fuente y carrito (carritos abandonados), más
+  `id` y `last_interaction_at` del cursor. Las campañas tienen su propia cohorte y no cambian.
+- `DASHBOARD_LEAD_COLUMNS` (lib/access.ts). Una prueba fija que pérdidas, carritos, ventas por número y embudo dan lo
+  mismo con esas columnas que con la ficha entera. Las cifras no cambian.
+- Verificar tras el deploy: `[consolidado-timing]` a 30 días, `leads` debería bajar a la mitad o menos.
+
 ### 16-12-2026 · Resumen de conversaciones: el cruce con los pedidos va por índice (0385)
 
 **Migración 0385_dashboard_conversation_summary_join: ya aplicada en producción (16-12-2026).** Reescribe solo la parte
