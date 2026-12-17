@@ -39,7 +39,7 @@ import {
 import { prettyAdName, type AdMeta } from "@/lib/meta-ads";
 import { fullMonthRange, monthView, recentMonths } from "@/lib/productivity-month";
 import { waKindLabel, waLabel, type WaNumber } from "@/lib/wa-numbers";
-import { cn } from "@/components/ui";
+import { cn, Skeleton } from "@/components/ui";
 import { Badge, Banner, type BadgeTone } from "@/components/ops-ui";
 import { opsButtonClass } from "@/components/ops-styles";
 import { Change, Figure, FIGURE_FRAME, pctText as pct } from "@/components/figures";
@@ -371,109 +371,31 @@ function Legend({ items }: { items: { label: string; color: string }[] }) {
   );
 }
 
-export function ExecutiveDashboard({
-  stores,
-  scope,
-  range,
-  rollups,
-  prevRollups,
-  orders,
-  productOrders,
-  conversations,
-  ops,
-  currency,
-  timezone,
-  singleStore,
-  leads,
-  adNames,
-  waNumbers,
-  attribution,
-  closing,
-  origin,
-  sourceConversion,
-  metaSpend,
-  emailArrivals,
-  campaignDeliveries,
-  campaignLeads,
-  campaignOrders,
-  metaAdPerformance,
-  webAdOrders,
-  metaAdCatalog,
-  periodCpa,
-  productCpa,
-  canAssignProducts = false,
-  today,
-  operations,
-  nowIso,
-}: {
+/** Lo que necesita la cabecera del periodo. */
+export interface PeriodHeadlineInput {
   stores: StoreSummary[];
-  scope: "all" | string;
+  singleStore?: StoreSummary;
   range: DateRange;
+  currency: string;
   rollups: DailyRollupRow[];
   prevRollups: DailyRollupRow[];
-  orders: OrderRow[];
-  /** Las líneas de TODAS las ventas del periodo, para «Productos» y «Patrón de horas». Sin ellas (o null: no llegaron enteras), las del bot, y lo dice. */
-  productOrders?: OrderRow[] | null;
-  /** Las conversaciones del periodo: su resumen (0384) o, sin él, las filas. */
-  conversations: ConversationRow[] | ConversationSummary;
-  ops: Record<string, unknown>;
-  currency: string;
-  timezone: string;
-  singleStore?: StoreSummary;
-  leads?: LeadRow[];
-  adNames?: Record<string, AdMeta>;
-  waNumbers?: Record<string, WaNumber>;
-  /** OBLIGATORIA a propósito. Era opcional, y el Consolidado simplemente no la
-   *  pasaba: caía a un reparto binario por etiqueta que contaba como BOT todo lo
-   *  que una asesora había trabajado, y encima se quedaba sin el módulo de
-   *  fuente y cierre. Que el tipo lo exija impide que vuelva a pasar en silencio. */
-  attribution: SalesAttribution;
-  /** Quién cerró TODAS las ventas de la tienda (MOM §17.3, función 0259). Sin
-   *  él —o sin la migración— «Canal de cierre» vuelve a la vista anterior, que
-   *  solo ve los pedidos del bot, y lo dice. */
-  closing?: ClosingChannelResult;
-  /** TODAS las ventas por tienda, día y canal (MOM §17.4, función 0268): la
-   *  cabecera, «Ventas por día» y «Por tienda». Obligatoria por la misma razón
-   *  que `attribution`: sin ella la cabecera volvería a contar solo el bot en
-   *  silencio. Sin la migración, la vista anterior con un aviso. */
   origin: OriginSalesResult;
-  /** Conversión de cada fuente de leads, cohorte de 7 días (MOM §17.4). */
-  sourceConversion: SourceConversionResult;
-  metaSpend?: number | null;
-  /** Las ventas web que llegaron por un correo, para la línea aparte de «Fuente de las ventas del bot» (MOM §17.4). */
-  emailArrivals?: EmailArrivalSummary | null;
-  campaignDeliveries?: import("@/lib/types").CampaignDeliveryOutcome[];
-  campaignLeads?: LeadRow[];
-  campaignOrders?: OrderRow[];
-  metaAdPerformance?: import("@/lib/types").MetaAdPerformance[];
-  /** Los pedidos del carrito COD de la web, que no llegan por ningún lead.
-   *  Sin esto, el panel enseñaba en cero a 32 campañas que sí venden. */
-  webAdOrders?: import("@/lib/cod-cart-attribution").WebAdOrder[];
-  metaAdCatalog?: import("@/lib/cod-cart-attribution").AnuncioMeta[];
-  /** CPA del periodo (MOM §17.7): el gasto de todas las cuentas de Meta ÷ todos
-   *  los pedidos, en los días con el gasto completo. null: la cabecera no
-   *  cuenta todas las ventas, y el CPA no se muestra. */
   periodCpa?: PeriodCpaResult | null;
-  /** CPA por producto (MOM §17.8), calculado en el servidor. null: no se muestra (como el CPA del periodo). */
-  productCpa?: ProductCpaResult | null;
-  /** Quien ve el tablero puede confirmar el producto de una campaña (`leads.map_ads`). */
-  canAssignProducts?: boolean;
-  /** «Cómo van las ventas» (MOM §17.5): hoy, la semana o el mes contra el anterior, lo primero bajo la cabecera. */
-  today?: ReactNode;
-  /** La operación del MOM (excepciones e indicadores), entre la cabecera y el periodo. */
-  operations?: ReactNode;
-  /** Para la vista previa; por defecto, ahora. */
-  nowIso?: string;
-}) {
-  const names: Record<string, string> = Object.fromEntries(stores.map((s) => [s.id, s.name]));
+}
+
+/**
+ * La cabecera del periodo: todas las ventas (o, sin la 0268, las del bot), el
+ * periodo anterior y el CPA (MOM §17.4, §17.7). Solo lee los cierres diarios,
+ * el origen y el gasto de Meta: por eso el Consolidado la enseña antes que los
+ * módulos, que esperan a los leads y las conversaciones.
+ */
+export function periodHeadline({ stores, singleStore, range, currency, rollups, prevRollups, origin, periodCpa }: PeriodHeadlineInput) {
   // Los cierres diarios del bot (`daily_rollups`): la conversión del bot, la
   // primera respuesta, el embudo y, sin la 0268, la vista anterior de cabecera.
   const totals = aggregateRollups(rollups);
   const prev = aggregateRollups(prevRollups);
   const hasPrev = prevRollups.length > 0;
-  const series = rollupSeries(rollups);
   const prevRange = previousRange(range);
-  const now = nowIso ?? new Date().toISOString();
 
   // ── Todas las ventas por origen (MOM §17.4) ────────────────────────────────
   // `period` es null si la 0268 no responde (sin migración, sin cobertura o con
@@ -582,6 +504,355 @@ export function ExecutiveDashboard({
         : "sin pedidos en los días con gasto",
     };
   })();
+
+  const originBanner = originCopy?.title ? (
+    <Banner tone="info" role="status" title={originCopy.title}>
+      {originCopy.body}
+    </Banner>
+  ) : null;
+  /** «comparado con …» tras el rango, en la línea bajo «Ventas del periodo». */
+  const compare = head.prev ? `${SEP}comparado con ${prevRange.from === prevRange.to ? "el " : ""}${rangeLabel(prevRange)}` : null;
+  return {
+    totals, prev, hasPrev, prevRange, period, fullDay, storeName, subOf, originCopy, originNote, head, headCmp, of,
+    bot, botDelta, cpa, cpaError, showCpa, cpaOf, storeCurrency, listNames, cpaFigures, originBanner, compare,
+  };
+}
+export type PeriodHeadline = ReturnType<typeof periodHeadline>;
+
+/** Los enlaces del periodo (chips, meses, tiendas y CSV): solo dependen del rango y de las tiendas. */
+export function periodLinks({
+  stores,
+  scope,
+  range,
+  timezone,
+  now,
+  singleStore,
+}: {
+  stores: StoreSummary[];
+  scope: "all" | string;
+  range: DateRange;
+  timezone: string;
+  now: string;
+  singleStore?: StoreSummary;
+}) {
+  const exportQs = new URLSearchParams({ from: range.from, to: range.to });
+  if (scope !== "all") exportQs.set("storeId", scope);
+  const exportBase = exportQs.toString();
+
+  // ── Periodo: chips, meses y enlaces de tienda ──────────────────────────────
+  const basePath = scope === "all" ? "/dashboard" : `/dashboard/${scope}`;
+  const hrefFor = (r: DateRange, path = basePath) => `${path}?${new URLSearchParams({ from: r.from, to: r.to })}`;
+  const sameRange = (r: DateRange) => r.from === range.from && r.to === range.to;
+  // Presets en el día LOCAL de la tienda, como los de Productividad.
+  const localDay = (offset: number): DateRange => {
+    const d = tzParts(new Date(Date.parse(now) - offset * 86_400_000).toISOString(), timezone).date;
+    return { from: d, to: d };
+  };
+  // «3 días» (owner, 14-12-2026): hoy y los 3 días anteriores («hoy, últimos 3 días sería 10, 11, 12 y 13»).
+  const lastThree = defaultRange(4, timezone, now);
+  const presets: { label: string; r: DateRange; title?: string }[] = [
+    { label: "Hoy", r: localDay(0) },
+    { label: "Ayer", r: localDay(1) },
+    { label: "3 días", r: lastThree, title: `Hoy y los 3 días anteriores (${rangeLabel(lastThree)})` },
+    ...[7, 30, 90].map((d) => ({ label: `${d} días`, r: defaultRange(d, timezone, now) })),
+  ];
+  const periods: PeriodLink[] = presets.map(({ label, r, title }) => ({ label, href: hrefFor(r), active: sameRange(r), title }));
+  const months = recentMonths(timezone, now, "2025-01", 12);
+  const monthRange = (m: string, i: number) => (i === 0 ? (monthView(m, timezone, now)?.range ?? fullMonthRange(m)) : fullMonthRange(m));
+  const monthChips: PeriodLink[] = months.slice(0, 2).map((m, i) => {
+    const r = monthRange(m.month, i);
+    return { label: i === 0 ? "Este mes" : m.label.split(" ")[0]!, href: hrefFor(r), active: sameRange(r) };
+  });
+  const otherMonths = months.slice(2).map((m) => ({ month: m.month, label: m.label, href: hrefFor(fullMonthRange(m.month)) }));
+  const otherMonth = months.slice(2).find((m) => sameRange(fullMonthRange(m.month)))?.month ?? null;
+  const storeLinks = stores.map((s) => ({ value: s.id, label: s.name, href: hrefFor(range, `/dashboard/${s.id}`) }));
+
+  const scopeLabel = singleStore ? singleStore.name : stores.length > 1 ? "todas las tiendas" : (stores[0]?.name ?? "");
+  const periodMeta = `${rangeLabel(range)}${SEP}${scopeLabel}`;
+  const storeFilter = { value: scope === "all" ? "" : scope, allHref: hrefFor(range, "/dashboard") };
+  return { exportBase, basePath, periods, monthChips, otherMonths, otherMonth, storeLinks, storeFilter, scopeLabel, periodMeta };
+}
+export type PeriodLinks = ReturnType<typeof periodLinks>;
+
+/** El marco del tablero: el título, «Cómo van las ventas» y la operación; debajo, el periodo. */
+export function ExecutiveFrame({
+  stores,
+  singleStore,
+  today,
+  operations,
+  children,
+}: {
+  stores: StoreSummary[];
+  singleStore?: StoreSummary;
+  today?: ReactNode;
+  operations?: ReactNode;
+  children: ReactNode;
+}) {
+  const storeList = new Intl.ListFormat("es", { type: "conjunction" }).format(stores.map((s) => s.name));
+  return (
+    <ConsolidadoNav>
+      <div className="flex flex-col gap-6">
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] text-ink-900">
+              {singleStore ? singleStore.name : "Consolidado"}
+            </h1>
+            <p className="mt-0.5 text-sm text-ink-500">
+              {singleStore ? singleStore.shopify_domain : stores.length > 1 ? `${stores.length} tiendas: ${storeList}` : storeList}
+            </p>
+          </div>
+          {singleStore && (
+            <Link href={`/dashboard/${singleStore.id}/settings`} className={opsButtonClass("secondary", "md", "pointer-coarse:h-11")}>
+              Ajustes de la tienda
+            </Link>
+          )}
+        </header>
+
+        {today}
+
+        {operations}
+
+        {children}
+      </div>
+    </ConsolidadoNav>
+  );
+}
+
+/**
+ * «Ventas del periodo», sus CSV y los filtros. Solo depende del rango y de las
+ * tiendas; `compare` («comparado con …») llega con las cifras y puede venir
+ * dentro de su propio Suspense.
+ */
+export function PeriodHeading({ links, range, compare }: { links: PeriodLinks; range: DateRange; compare?: ReactNode }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <h2 id="ventas-periodo" className="text-xl font-semibold leading-7 text-ink-900">
+            Ventas del periodo
+          </h2>
+          <p className="mt-0.5 text-sm text-ink-500 first-letter:uppercase">
+            {rangeLabel(range)}
+            {compare}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a href={`/api/export?kind=orders&${links.exportBase}`} className={opsButtonClass("ghost", "sm", "pointer-coarse:h-11")}>
+            <IconDownload />
+            Órdenes CSV
+          </a>
+          <a href={`/api/export?kind=rollups&${links.exportBase}`} className={opsButtonClass("ghost", "sm", "pointer-coarse:h-11")}>
+            <IconDownload />
+            Resumen diario del bot CSV
+          </a>
+        </div>
+      </div>
+
+      <ConsolidadoFilters
+        basePath={links.basePath}
+        range={range}
+        periods={links.periods}
+        months={links.monthChips}
+        otherMonths={links.otherMonths}
+        otherMonth={links.otherMonth}
+        stores={links.storeLinks}
+        store={links.storeFilter}
+      />
+    </>
+  );
+}
+
+/** Las cifras del periodo: ingresos, pedidos y ticket contra el anterior y, con Meta, el gasto y el CPA. */
+export function PeriodFigures({ h, currency }: { h: PeriodHeadline; currency: string }) {
+  const { originNote, originBanner, cpaFigures, head, headCmp, period, of } = h;
+  return (
+    <>
+      {originNote && (
+        <Banner tone="warn" role="status" title="Estas cifras solo ven los pedidos del bot">
+          {originNote}
+        </Banner>
+      )}
+      {originBanner}
+      <dl className={cn(FIGURE_FRAME, cpaFigures ? "grid-cols-2 xl:grid-cols-5" : "grid-cols-2 lg:grid-cols-3")}>
+        <Figure
+          label={`Ingresos${of}`}
+          value={money(head.revenue, currency)}
+          delta={headCmp ? <Change pct={headCmp.revenueDeltaPct} /> : undefined}
+          sub={
+            head.prev
+              ? `antes ${money(head.prev.revenue, currency)}`
+              : period
+                ? "sin comparar: el anterior no tiene todas las ventas"
+                : "sin periodo anterior con datos"
+          }
+        />
+        <Figure
+          label={`Pedidos${of}`}
+          value={nf.format(head.orders)}
+          delta={headCmp ? <Change pct={headCmp.ordersDeltaPct} /> : undefined}
+          sub={head.cancelled ? `${nf.format(head.cancelled)} cancelados aparte` : undefined}
+        />
+        <Figure
+          label={`Ticket promedio${of}`}
+          value={money(head.aov, currency)}
+          delta={headCmp ? <Change pct={headCmp.aovDeltaPct} /> : undefined}
+          className={cpaFigures ? "col-span-2 xl:col-span-1" : "col-span-2 lg:col-span-1"}
+        />
+        {cpaFigures && (
+          <>
+            <Figure label="Gasto en Meta" value={cpaFigures.spend} sub={cpaFigures.spendSub} />
+            <Figure label="CPA del periodo" value={cpaFigures.value} sub={cpaFigures.sub} />
+          </>
+        )}
+      </dl>
+    </>
+  );
+}
+
+/** Mientras llegan las cifras: el marco de las cinco, en su sitio. */
+export function PeriodFiguresSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Cargando las cifras del periodo" className={cn(FIGURE_FRAME, "grid-cols-2 xl:grid-cols-5")}>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} className={cn("flex flex-col bg-white px-4 py-3", i === 2 && "col-span-2 xl:col-span-1")}>
+          <Skeleton className="h-4 w-20" />
+          <Skeleton className="mt-1.5 h-6 w-28" />
+          <Skeleton className="mt-1.5 h-3 w-24" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Mientras llegan los módulos: los cinco grupos de la rejilla, en su sitio. */
+export function ModuleBoardSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Cargando los módulos" className="flex flex-col gap-5">
+      {[4, 4, 5, 4, 3].map((n, g) => (
+        <div key={g}>
+          <Skeleton className="mb-2 h-4 w-44" />
+          <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg bg-line shadow-control ring-1 ring-line md:grid-cols-2 xl:grid-cols-4">
+            {Array.from({ length: n }).map((_, i) => (
+              <div key={i} className={cn("flex flex-col bg-white px-4 py-3 md:min-h-[172px]", n === 5 && i === 4 && "md:col-span-2 xl:col-span-4")}>
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="mt-1.5 h-6 w-24" />
+                <Skeleton className="mt-1.5 h-3 w-40" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ExecutiveDashboard({
+  stores,
+  scope,
+  range,
+  rollups,
+  prevRollups,
+  orders,
+  productOrders,
+  conversations,
+  ops,
+  currency,
+  timezone,
+  singleStore,
+  leads,
+  adNames,
+  waNumbers,
+  attribution,
+  closing,
+  origin,
+  sourceConversion,
+  metaSpend,
+  emailArrivals,
+  campaignDeliveries,
+  campaignLeads,
+  campaignOrders,
+  metaAdPerformance,
+  webAdOrders,
+  metaAdCatalog,
+  periodCpa,
+  productCpa,
+  canAssignProducts = false,
+  today,
+  operations,
+  nowIso,
+  part = "all",
+}: {
+  stores: StoreSummary[];
+  scope: "all" | string;
+  range: DateRange;
+  rollups: DailyRollupRow[];
+  prevRollups: DailyRollupRow[];
+  orders: OrderRow[];
+  /** Las líneas de TODAS las ventas del periodo, para «Productos» y «Patrón de horas». Sin ellas (o null: no llegaron enteras), las del bot, y lo dice. */
+  productOrders?: OrderRow[] | null;
+  /** Las conversaciones del periodo: su resumen (0384) o, sin él, las filas. */
+  conversations: ConversationRow[] | ConversationSummary;
+  ops: Record<string, unknown>;
+  currency: string;
+  timezone: string;
+  singleStore?: StoreSummary;
+  leads?: LeadRow[];
+  adNames?: Record<string, AdMeta>;
+  waNumbers?: Record<string, WaNumber>;
+  /** OBLIGATORIA a propósito. Era opcional, y el Consolidado simplemente no la
+   *  pasaba: caía a un reparto binario por etiqueta que contaba como BOT todo lo
+   *  que una asesora había trabajado, y encima se quedaba sin el módulo de
+   *  fuente y cierre. Que el tipo lo exija impide que vuelva a pasar en silencio. */
+  attribution: SalesAttribution;
+  /** Quién cerró TODAS las ventas de la tienda (MOM §17.3, función 0259). Sin
+   *  él —o sin la migración— «Canal de cierre» vuelve a la vista anterior, que
+   *  solo ve los pedidos del bot, y lo dice. */
+  closing?: ClosingChannelResult;
+  /** TODAS las ventas por tienda, día y canal (MOM §17.4, función 0268): la
+   *  cabecera, «Ventas por día» y «Por tienda». Obligatoria por la misma razón
+   *  que `attribution`: sin ella la cabecera volvería a contar solo el bot en
+   *  silencio. Sin la migración, la vista anterior con un aviso. */
+  origin: OriginSalesResult;
+  /** Conversión de cada fuente de leads, cohorte de 7 días (MOM §17.4). */
+  sourceConversion: SourceConversionResult;
+  metaSpend?: number | null;
+  /** Las ventas web que llegaron por un correo, para la línea aparte de «Fuente de las ventas del bot» (MOM §17.4). */
+  emailArrivals?: EmailArrivalSummary | null;
+  campaignDeliveries?: import("@/lib/types").CampaignDeliveryOutcome[];
+  campaignLeads?: LeadRow[];
+  campaignOrders?: OrderRow[];
+  metaAdPerformance?: import("@/lib/types").MetaAdPerformance[];
+  /** Los pedidos del carrito COD de la web, que no llegan por ningún lead.
+   *  Sin esto, el panel enseñaba en cero a 32 campañas que sí venden. */
+  webAdOrders?: import("@/lib/cod-cart-attribution").WebAdOrder[];
+  metaAdCatalog?: import("@/lib/cod-cart-attribution").AnuncioMeta[];
+  /** CPA del periodo (MOM §17.7): el gasto de todas las cuentas de Meta ÷ todos
+   *  los pedidos, en los días con el gasto completo. null: la cabecera no
+   *  cuenta todas las ventas, y el CPA no se muestra. */
+  periodCpa?: PeriodCpaResult | null;
+  /** CPA por producto (MOM §17.8), calculado en el servidor. null: no se muestra (como el CPA del periodo). */
+  productCpa?: ProductCpaResult | null;
+  /** Quien ve el tablero puede confirmar el producto de una campaña (`leads.map_ads`). */
+  canAssignProducts?: boolean;
+  /** «Cómo van las ventas» (MOM §17.5): hoy, la semana o el mes contra el anterior, lo primero bajo la cabecera. */
+  today?: ReactNode;
+  /** La operación del MOM (excepciones e indicadores), entre la cabecera y el periodo. */
+  operations?: ReactNode;
+  /** Para la vista previa; por defecto, ahora. */
+  nowIso?: string;
+  /** «all»: el tablero entero. «board»: solo la rejilla de módulos, para el
+   *  Consolidado, que enseña antes el marco, los filtros y las cifras (16-12-2026). */
+  part?: "all" | "board";
+}) {
+  const names: Record<string, string> = Object.fromEntries(stores.map((s) => [s.id, s.name]));
+  const series = rollupSeries(rollups);
+  const now = nowIso ?? new Date().toISOString();
+  // La cabecera del periodo (todas las ventas, el anterior y el CPA): la misma
+  // función la usa la página para enseñarla antes que los módulos.
+  const h = periodHeadline({ stores, singleStore, range, currency, rollups, prevRollups, origin, periodCpa });
+  const { totals, prev, hasPrev, prevRange, period, fullDay, storeName, subOf, originCopy, originBanner, head, headCmp, of, bot, botDelta, cpa, showCpa, cpaOf, storeCurrency } = h;
+  const links = periodLinks({ stores, scope, range, timezone, now, singleStore });
+  const { exportBase, periodMeta, scopeLabel } = links;
   /** La celda de una tienda en «Por tienda»: el CPA y el gasto, o por qué no hay. */
   const storeCpaCell = (id: string): { spend: string; cpa: string; note?: string } => {
     const s = cpaOf.get(id);
@@ -665,44 +936,6 @@ export function ExecutiveDashboard({
   const hasRt = totals.avgFirstResponseSeconds != null;
 
   const opsStores = singleStore ? [singleStore] : stores;
-  const exportQs = new URLSearchParams({ from: range.from, to: range.to });
-  if (scope !== "all") exportQs.set("storeId", scope);
-  const exportBase = exportQs.toString();
-
-  // ── Periodo: chips, meses y enlaces de tienda ──────────────────────────────
-  const basePath = scope === "all" ? "/dashboard" : `/dashboard/${scope}`;
-  const hrefFor = (r: DateRange, path = basePath) => `${path}?${new URLSearchParams({ from: r.from, to: r.to })}`;
-  const sameRange = (r: DateRange) => r.from === range.from && r.to === range.to;
-  // Presets en el día LOCAL de la tienda, como los de Productividad.
-  const localDay = (offset: number): DateRange => {
-    const d = tzParts(new Date(Date.parse(now) - offset * 86_400_000).toISOString(), timezone).date;
-    return { from: d, to: d };
-  };
-  // «3 días» (owner, 14-12-2026): hoy y los 3 días anteriores («hoy, últimos 3 días sería 10, 11, 12 y 13»).
-  const lastThree = defaultRange(4, timezone, now);
-  const presets: { label: string; r: DateRange; title?: string }[] = [
-    { label: "Hoy", r: localDay(0) },
-    { label: "Ayer", r: localDay(1) },
-    { label: "3 días", r: lastThree, title: `Hoy y los 3 días anteriores (${rangeLabel(lastThree)})` },
-    ...[7, 30, 90].map((d) => ({ label: `${d} días`, r: defaultRange(d, timezone, now) })),
-  ];
-  const periods: PeriodLink[] = presets.map(({ label, r, title }) => ({ label, href: hrefFor(r), active: sameRange(r), title }));
-  const months = recentMonths(timezone, now, "2025-01", 12);
-  const monthRange = (m: string, i: number) => (i === 0 ? (monthView(m, timezone, now)?.range ?? fullMonthRange(m)) : fullMonthRange(m));
-  const monthChips: PeriodLink[] = months.slice(0, 2).map((m, i) => {
-    const r = monthRange(m.month, i);
-    return { label: i === 0 ? "Este mes" : m.label.split(" ")[0]!, href: hrefFor(r), active: sameRange(r) };
-  });
-  const otherMonths = months.slice(2).map((m) => ({ month: m.month, label: m.label, href: hrefFor(fullMonthRange(m.month)) }));
-  const otherMonth = months.slice(2).find((m) => sameRange(fullMonthRange(m.month)))?.month ?? null;
-  const storeLinks = stores.map((s) => ({ value: s.id, label: s.name, href: hrefFor(range, `/dashboard/${s.id}`) }));
-
-  const scopeLabel = singleStore ? singleStore.name : stores.length > 1 ? "todas las tiendas" : (stores[0]?.name ?? "");
-  const periodMeta = `${rangeLabel(range)}${SEP}${scopeLabel}`;
-  const context = [rangeLabel(range), head.prev ? `comparado con ${prevRange.from === prevRange.to ? "el " : ""}${rangeLabel(prevRange)}` : null]
-    .filter(Boolean)
-    .join(SEP);
-  const storeList = new Intl.ListFormat("es", { type: "conjunction" }).format(stores.map((s) => s.name));
 
   // ── Los días del periodo (con los vacíos en cero) ──────────────────────────
   // Los del bot salen de los cierres diarios; los de todas las ventas, desde el
@@ -724,11 +957,6 @@ export function ExecutiveDashboard({
   const groupSeries = shownGroups.map((g) => ({ key: g, label: GROUP_LABEL[g], color: CLOSING_GROUP_SHADE[g] }));
   const groupRows = (pick: (a: { orders: number; revenue: number }) => number) =>
     (period?.days ?? []).map((d) => ({ date: d.date, ...Object.fromEntries(shownGroups.map((g) => [g, pick(d.byGroup[g])])) }));
-  const originBanner = originCopy?.title ? (
-    <Banner tone="info" role="status" title={originCopy.title}>
-      {originCopy.body}
-    </Banner>
-  ) : null;
 
   // ── Celdas ─────────────────────────────────────────────────────────────────
   const salesFigures = (
@@ -1816,104 +2044,22 @@ export function ExecutiveDashboard({
     { id: "sistema", label: "Chatbot de Kapso: números y sistema", cells: [whatsapp, integridad, saludOp] },
   ];
 
+  if (part === "board") {
+    return (
+      <PendingDim>
+        <ModuleBoard groups={groups} />
+      </PendingDim>
+    );
+  }
   return (
-    <ConsolidadoNav>
-      <div className="flex flex-col gap-6">
-        <header className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] text-ink-900">
-              {singleStore ? singleStore.name : "Consolidado"}
-            </h1>
-            <p className="mt-0.5 text-sm text-ink-500">
-              {singleStore ? singleStore.shopify_domain : stores.length > 1 ? `${stores.length} tiendas: ${storeList}` : storeList}
-            </p>
-          </div>
-          {singleStore && (
-            <Link href={`/dashboard/${singleStore.id}/settings`} className={opsButtonClass("secondary", "md", "pointer-coarse:h-11")}>
-              Ajustes de la tienda
-            </Link>
-          )}
-        </header>
-
-        {today}
-
-        {operations}
-
-        <section aria-labelledby="ventas-periodo" className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-            <div className="min-w-0">
-              <h2 id="ventas-periodo" className="text-xl font-semibold leading-7 text-ink-900">
-                Ventas del periodo
-              </h2>
-              <p className="mt-0.5 text-sm text-ink-500 first-letter:uppercase">{context}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a href={`/api/export?kind=orders&${exportBase}`} className={opsButtonClass("ghost", "sm", "pointer-coarse:h-11")}>
-                <IconDownload />
-                Órdenes CSV
-              </a>
-              <a href={`/api/export?kind=rollups&${exportBase}`} className={opsButtonClass("ghost", "sm", "pointer-coarse:h-11")}>
-                <IconDownload />
-                Resumen diario del bot CSV
-              </a>
-            </div>
-          </div>
-
-          <ConsolidadoFilters
-            basePath={basePath}
-            range={range}
-            periods={periods}
-            months={monthChips}
-            otherMonths={otherMonths}
-            otherMonth={otherMonth}
-            stores={storeLinks}
-            store={{ value: scope === "all" ? "" : scope, allHref: hrefFor(range, "/dashboard") }}
-          />
-
-          <PendingDim className="flex flex-col gap-6">
-            {originNote && (
-              <Banner tone="warn" role="status" title="Estas cifras solo ven los pedidos del bot">
-                {originNote}
-              </Banner>
-            )}
-            {originBanner}
-            <dl className={cn(FIGURE_FRAME, cpaFigures ? "grid-cols-2 xl:grid-cols-5" : "grid-cols-2 lg:grid-cols-3")}>
-              <Figure
-                label={`Ingresos${of}`}
-                value={money(head.revenue, currency)}
-                delta={headCmp ? <Change pct={headCmp.revenueDeltaPct} /> : undefined}
-                sub={
-                  head.prev
-                    ? `antes ${money(head.prev.revenue, currency)}`
-                    : period
-                      ? "sin comparar: el anterior no tiene todas las ventas"
-                      : "sin periodo anterior con datos"
-                }
-              />
-              <Figure
-                label={`Pedidos${of}`}
-                value={nf.format(head.orders)}
-                delta={headCmp ? <Change pct={headCmp.ordersDeltaPct} /> : undefined}
-                sub={head.cancelled ? `${nf.format(head.cancelled)} cancelados aparte` : undefined}
-              />
-              <Figure
-                label={`Ticket promedio${of}`}
-                value={money(head.aov, currency)}
-                delta={headCmp ? <Change pct={headCmp.aovDeltaPct} /> : undefined}
-                className={cpaFigures ? "col-span-2 xl:col-span-1" : "col-span-2 lg:col-span-1"}
-              />
-              {cpaFigures && (
-                <>
-                  <Figure label="Gasto en Meta" value={cpaFigures.spend} sub={cpaFigures.spendSub} />
-                  <Figure label="CPA del periodo" value={cpaFigures.value} sub={cpaFigures.sub} />
-                </>
-              )}
-            </dl>
-
-            <ModuleBoard groups={groups} />
-          </PendingDim>
-        </section>
-      </div>
-    </ConsolidadoNav>
+    <ExecutiveFrame stores={stores} singleStore={singleStore} today={today} operations={operations}>
+      <section aria-labelledby="ventas-periodo" className="flex flex-col gap-4">
+        <PeriodHeading links={links} range={range} compare={h.compare} />
+        <PendingDim className="flex flex-col gap-6">
+          <PeriodFigures h={h} currency={currency} />
+          <ModuleBoard groups={groups} />
+        </PendingDim>
+      </section>
+    </ExecutiveFrame>
   );
 }

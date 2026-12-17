@@ -10816,6 +10816,33 @@ lectura, y el corte saca ~1.750.
 - El tope de lectura sube de 20.000 a 30.000 en el mismo cambio.
 - Sin la 0369 la pantalla lee como antes (sin corte); aplicada, el corte entra
   solo en ≤ 10 minutos. Pruebas: `test/lead-queue-silence.test.ts`.
+- **El corte sin una función aparte por lead (08-12-2026, 0376; la regla no
+  cambia).** Medido el 08-12: desde el corte, el servidor de Leads tardaba ~1 s
+  más en cada carga entera y en cada recarga parcial (el reparto, de ~0,65 s a
+  ~2,1 s; las versiones de la cola, de ~0,55 s a ~1,65 s). Postgres no podía
+  incrustar `lead_queue_alive` en las consultas porque buscaba el carrito con
+  una subconsulta adentro, y la ejecutaba aparte por cada lead (~19.000 veces
+  por lectura). Desde la 0376 las preguntas de fechas van en una sola
+  expresión que se incrusta, y el carrito lo busca `lead_queue_cart_alive`
+  solo para el lead callado que tiene uno. Mismas fechas, mismo orden y mismo
+  resultado lead por lead. Pruebas: `scripts/sql/lead_queue_alive_inline_smoke.sql`
+  (compara con la regla de la 0369 y revisa el plan) y
+  `test/lead-queue-silence.test.ts`.
+  En producción se aplicó como `0376_lead_queue_alive_inline`; en el repositorio
+  es la 0386 (entró el 16-12-2026: el archivo había quedado en otra rama).
+- **El carrito del corte sin recalcular la RLS por lead (16-12-2026, 0387; la
+  regla no cambia).** La 0376 se midió sin RLS. Con la sesión de una usuaria,
+  `lead_queue_cart_alive` leía `draft_orders` con su RLS y recalculaba sus
+  tiendas por cada lead con carrito (~1.900): contar la cola de las dos tiendas
+  tardaba ~1 s, y lo pagaban la lista, cada recarga parcial, el reparto y los
+  conteos; en horario de atención era la mayor carga de la base. Desde la 0387
+  el carrito lo busca `private.lead_queue_cart_alive` (SECURITY DEFINER, en un
+  esquema que la API no publica): ~0,1 s y el mismo conteo (17.104 el
+  16-12-2026). `leads` se sigue leyendo con la RLS de quien mira. La función
+  solo responde sí o no a «¿la tienda X tiene el borrador Y de los últimos 96
+  días?». Pruebas: `scripts/sql/lead_queue_cart_alive_private_smoke.sql` (la
+  regla de la 0369 sin sesión y con la de una usuaria; quien no ve la tienda no
+  ve sus leads) y `test/lead-queue-silence.test.ts`.
 
 **Por llamar: nuevos y reintentos en una sola cola (29-10-2026, decisión del owner).**
 La pestaña antes llamada «Sin llamar» se llama **Por llamar**. Las asesoras

@@ -1191,7 +1191,8 @@ export async function getAdFatigue(stores: readonly { id: string; timezone: stri
   const out = new Map<string, AdFatigue>();
   if (!stores.length) return out;
   const sb = await createServerSupabase();
-  for (const store of stores) {
+  // Cada tienda por su lado y a la vez: Kenku sola son ~8 páginas (16-12-2026).
+  await Promise.all(stores.map(async (store) => {
     const today = tzParts(nowIso, store.timezone || "America/Lima").date;
     const { rows, error } = await readAllPages<{ ad_id: string | null; date: string; impressions: number | null; reach: number | null; inline_link_clicks: number | null }>(
       (from, to) =>
@@ -1205,12 +1206,12 @@ export async function getAdFatigue(stores: readonly { id: string; timezone: stri
           .order("ad_id")
           .range(from, to),
     );
-    if (error) continue;
+    if (error) return;
     const insights: AdDailyInsight[] = rows
       .filter((r) => r.ad_id)
       .map((r) => ({ adId: r.ad_id!, date: String(r.date).slice(0, 10), impressions: Number(r.impressions) || 0, reach: Number(r.reach) || 0, linkClicks: Number(r.inline_link_clicks) || 0 }));
     for (const [adId, f] of adFatigue(insights, today)) out.set(adId, f);
-  }
+  }));
   return out;
 }
 

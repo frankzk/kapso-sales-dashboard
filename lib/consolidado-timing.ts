@@ -42,7 +42,7 @@ export function consolidadoTimer(opts: { now?: () => number; log?: (line: string
   };
 }
 
-export async function measureConsolidadoBlock<T>(bloque: "pulso" | "operacion" | "ltv", read: () => Promise<T>): Promise<T> {
+export async function measureConsolidadoBlock<T>(bloque: "pulso" | "operacion" | "ltv" | "cabecera", read: () => Promise<T>): Promise<T> {
   if (Date.now() >= Date.parse(CONSOLIDADO_TIMING_UNTIL)) return read();
   const start = performance.now();
   let ok = false;

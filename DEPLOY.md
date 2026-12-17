@@ -85,6 +85,60 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 16-12-2026 · Consolidado por partes: el marco y las cifras sin esperar a los módulos (sin migración)
+
+Owner: «mucho en cargarlo de consolidado, demasiado». **Las cifras no cambian**: es el mismo tablero, en otro orden.
+
+- Medido el 16-12-2026 en `[consolidado-timing]`: el bloque principal (~24 lecturas) tardaba 3,7 a 7,5 s, y la
+  página no enseñaba nada hasta tenerlo entero. Después leía la fatiga de los anuncios (~9.500 filas de
+  `meta_ad_insights_daily`, página tras página y tienda tras tienda): otros 3,5 a 5,5 s en blanco. Recién entonces
+  pedía la operación (5 a 7 s) y LTV : CPA. En total, 13 a 18 s hasta ver la operación.
+- Ahora: el título, «Cómo van las ventas», la operación, LTV : CPA, «Ventas del periodo» y los filtros salen al
+  instante, cada bloque con su esqueleto; la operación, LTV y la fatiga se piden al empezar, en paralelo. Las cifras
+  (ingresos, pedidos, ticket, gasto en Meta y CPA) llegan con los cierres diarios, el origen y el gasto de Meta
+  (`periodHeadline`); la rejilla de módulos llega al final (`ExecutiveDashboard part="board"`). Si las cifras o los
+  módulos fallan, su bloque lo dice y lo demás queda.
+- `getAdFatigue` lee las tiendas a la vez. La página de una tienda sigue con el tablero entero, pero ya no lee las
+  campañas, los pedidos web y la fatiga uno detrás de otro.
+- Pruebas: `test/consolidado-por-partes.test.ts`.
+
+Verificar tras el deploy, en una pestaña nueva:
+
+1. El Consolidado enseña el título y los filtros al instante, y la operación sin esperar a los módulos.
+2. `[consolidado-timing]`: aparece `{"bloque":"cabecera",...}` antes que `principal`; `operacion` y `ltv` llegan con
+   segundos de diferencia del principal, no 5 a 7 s después; en `principal`, `fatiga` y `cpaProductoMs`.
+
+### 16-12-2026 · Leads: el carrito del corte de 96 días sin recalcular la RLS por lead (0387, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+**Migración `0387_lead_queue_cart_alive_private.sql`: ya aplicada en producción el 16-12-2026 a las 9:10 pm de Lima**
+(fuera del horario de atención; owner: «hacer ambos esta noche»). El código no cambia. Se puede correr dos veces; no
+borra ni cambia datos. **La regla no cambia**: mismos leads en «Por llamar» y en los conteos. Trae además al repositorio la 0376 de producción como 0386
+(ver su entrada).
+
+- Medido el 16-12-2026 con la sesión del owner: contar la cola de las dos tiendas tarda 988 ms; con la 0387 probada
+  dentro de una transacción deshecha, 102 ms, y el mismo conteo (17.104). La 0376 se había medido sin RLS (143 ms):
+  con la sesión de una usuaria, `lead_queue_cart_alive` lee `draft_orders` con su RLS y recalcula `auth_store_ids()`
+  por cada lead con carrito (~1.900, ~0,9 ms cada uno). Lo pagan la lista, cada recarga parcial (las versiones, 16
+  tramos), el reparto y los conteos: del 14 al 16-12 las versiones fueron el 22 % del tiempo de la base.
+- `private.lead_queue_cart_alive`: la misma pregunta, SECURITY DEFINER con `search_path = public`, en un esquema que
+  PostgREST no publica. `lead_queue_alive` la llama en la última rama y sigue incrustándose; `leads` se sigue leyendo
+  con la RLS de quien mira. Solo responde sí o no a «¿la tienda X tiene el borrador Y de los últimos 96 días?».
+- Pruebas: `scripts/sql/lead_queue_cart_alive_private_smoke.sql` (en `verify-db.sh`) y `test/lead-queue-silence.test.ts`.
+
+Verificado al aplicarla, con la sesión del owner:
+
+- Los leads sin pedido de Kenku y Aurela que siguen vivos en el corte: 2.620 ms antes, 426 ms después (87.524 y
+  87.539: los 15 de diferencia son los 15 leads que entraron en esos 10 minutos).
+- La función vieja y la nueva, lead por lead, en los 12.096 leads con carrito: 0 diferencias. La regla no cambia.
+- `private.lead_queue_cart_alive` es SECURITY DEFINER con `search_path = public`; anon no la ejecuta ni usa el
+  esquema `private`. `lead_queue_alive` sigue como invoker, sin SET, y se incrusta (el plan muestra el CASE).
+
+Por verificar en horario de atención:
+
+1. Con la sesión de una usuaria, contar la cola de Kenku y Aurela: el mismo número y bastante menos tiempo.
+2. En los registros, `[leads-parcial] carga`: `versiones` (hoy ~2 a 2,8 s) y `reparto` deberían bajar a la mitad o
+   menos; en pg_stat_statements, la lectura de las versiones baja de ~550 ms por tramo.
+
 ### 16-12-2026 · Consolidado: los leads del periodo llegan con 12 columnas, no 23 (sin migración)
 
 - Medido el 16-12-2026 a la 1:08 pm, a 30 días: `leads` 6,8 s, el más lento del bloque principal tras el resumen de
@@ -499,6 +553,31 @@ Verificar:
    incluye `gfcourier_autoecom:pedido_caido`.
 2. En Automatizaciones → Reintentos de Lima, debajo de «GF Courier → AUTOECOM» aparece «· Se cayó el pedido», y cada
    posición tiene su línea de lo entregado.
+### 08-12-2026 · Leads: el corte de 96 días sin una función aparte por lead (0376, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+Decisión del owner («si» a la propuesta de la revisión del 08-12). **Migración `0386_lead_queue_alive_inline.sql`
+(en producción `0376_lead_queue_alive_inline`): ya aplicada el 08-12-2026.** El archivo quedó en una rama sin fusionar
+y entra al repositorio el 16-12-2026 con número libre (0376 ya era otra aquí). Se puede correr dos veces; no borra ni cambia
+datos. **La regla no cambia**: mismos leads en «Por llamar» y en los conteos.
+
+- Medido el 08-12 (registros y la base, solo lectura): desde el corte de la 0369 el servidor de Leads tardaba ~1 s más
+  en cada carga entera (~2,5 → ~3,6 s) y en cada recarga parcial (~1,1 → ~2,7 s). El reparto pasó de ~0,65 a ~2,1 s y
+  las versiones de la cola de ~0,55 a ~1,65 s. Causa: `lead_queue_alive` buscaba el carrito con una subconsulta y
+  Postgres no podía incrustarla; la ejecutaba aparte por cada lead (~19.000 veces por lectura).
+- La 0376 deja las preguntas de fechas en una sola expresión que se incrusta y pasa la búsqueda del carrito a
+  `lead_queue_cart_alive`, que solo corre para el lead callado que tiene un carrito (~1.800). Con la consulta de las
+  versiones escrita así: 351 ms → 143 ms en la base (sin el corte, 64 ms).
+- `queue_alive`, `lead_queue_counts`, `lead_insights_rollup` y `lead_routing_scope` no se tocan: llaman a
+  `lead_queue_alive` por su nombre y se aceleran solas.
+
+Verificar después de aplicar la 0376:
+
+1. `explain (verbose, costs off) select count(*) from leads l where public.queue_alive(l);` — el filtro es un
+   `CASE WHEN …` con `ELSE lead_queue_cart_alive(…)` y ya no dice `lead_queue_alive(`.
+2. `select count(*) filter (where public.queue_alive(l)) en_cola, count(*) abiertos from leads l where category in
+   ('open','hot') and status <> 'yape_por_verificar';` — el mismo `en_cola` que antes de aplicarla (el 08-12: 16.122).
+3. En los registros, `[leads] carga` y `[leads-parcial] carga`: `reparto` (hoy ~2,1 s) y `versiones` (hoy ~1,65 s)
+   bajan hacia lo de antes del corte (~0,65 s y ~0,55 s), y con ellos el total de la carga entera y de la parcial.
 
 ### 08-12-2026 · Reintentos de Lima: «AUTOECOM → GF Courier (cadena de dos)» (0375, MOM §9.5)
 
