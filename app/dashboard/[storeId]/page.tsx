@@ -28,9 +28,10 @@ import {
   previousRange,
   getAdFatigue,
   getOrderChannels,
+  getOrderLeadAds,
 } from "@/lib/access";
 import { periodCpaResult } from "@/lib/periodo-cpa";
-import { attributedOrders, productCpaResult } from "@/lib/producto-cpa";
+import { attributedOrders, ordersWithoutPeriodLead, productCpaResult } from "@/lib/producto-cpa";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { salesAttribution } from "@/lib/metrics";
 import { emailArrivalSummary } from "@/lib/email-arrival";
@@ -96,7 +97,7 @@ export default async function StorePage({
   // Resolve Meta ad names + WhatsApp-number labels for the breakdowns, the
   // per-phone attribution signals (source / advisor touches / winback sends,
   // keyed off the period's orders), and Meta ad spend for ROAS. All best-effort.
-  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows, campaignProducts, orderChannels, perms] = await Promise.all([
+  const [metaAdPerformance, waNumbers, attributionInputs, metaSpend, campaignDeliveries, metaAdCatalog, emailArrivalRows, campaignProducts, orderChannels, orderLeadAds, perms] = await Promise.all([
     metaAdPerformancePromise,
     getWaNumbers(leads.map((l) => l.wa_phone_number_id)),
     getAttributionInputs([storeId], orders),
@@ -114,6 +115,8 @@ export default async function StorePage({
     getCampaignProducts([storeId]),
     // El canal de cierre de cada pedido: de dónde salen los demás pedidos de cada producto (MOM §17.8).
     getOrderChannels([storeId], range),
+    // El anuncio del lead de las ventas que no trae un lead del periodo, aunque escribiera antes (owner, 17-12-2026).
+    productOrders ? getOrderLeadAds([storeId], ordersWithoutPeriodLead(productOrders, campaignLeads)) : null,
     getMasterPermissions(),
   ]);
   const campaignOrders = await campaignOrdersPromise;
@@ -138,6 +141,8 @@ export default async function StorePage({
     // De dónde salen los pedidos que no trajeron sus campañas (owner, 15-12-2026): su `utm` y su canal de cierre.
     webOrders: webAdOrders,
     channels: orderChannels,
+    // Y el anuncio de su lead aunque escribiera antes del periodo (owner, 17-12-2026).
+    leadAds: orderLeadAds,
   });
 
   return (

@@ -85,6 +85,13 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 17-12-2026 · CPA por producto: el anuncio del lead aunque escribiera antes del periodo (sin migración, MOM §17.8)
+
+- En «De dónde salieron los otros N pedidos», un pedido cuyo lead llegó por un anuncio de Meta ANTES del periodo ya no sale como «Lo cerró una asesora»: dice la campaña del anuncio y, en la nota, «de sus campañas · el lead escribió antes del periodo» (o «es de «X»» / «sin producto asignado»). La frase de arriba separa cuántos son de sus propias campañas. No cambia ninguna cifra: el CPA atribuido sigue contando solo los leads del periodo.
+- Un anuncio que Kapta no tiene en `meta_ads` sale «Anuncio de Meta que Kapta no conoce» con su id en la nota, en vez de «Campaña de Meta · 1974555836839949».
+- Lectura nueva: `getOrderLeadAds` lee `order_id, ad_id, first_seen_at` de `leads` para las ventas del periodo que la cohorte no trajo, por `order_id` (índice `leads_order_id_idx`, ya existe), de 200 en 200: ~2 ms por consulta en Kenku. Y sus etiquetas de `meta_ads` con `getAdNames`. La usan los dos tableros y el resumen diario por correo (`loadStoreProductCpa`). Si falla, el bloque lo avisa y esos pedidos vuelven a quién los cerró.
+- Verificar tras el deploy: en el Consolidado, «14–17 dic», CPA por producto → AirClip 360 → «Ver de dónde salen sus pedidos»: en Leads · WhatsApp, «Campaña de Meta · ABO | Airclip | 3/12» (11) y «Campaña de Meta · CBO High Speed Fan - 14/10» (10) con la nota «de sus campañas · el lead escribió antes del periodo», «Anuncio de Meta que Kapta no conoce» (1) y «Lo cerró una asesora» bajando de 39 a 18. Las cifras de la fila (CPA, CPA atribuido, señal) no cambian.
+
 ### 16-12-2026 · Consolidado por partes: el marco y las cifras sin esperar a los módulos (sin migración)
 
 Owner: «mucho en cargarlo de consolidado, demasiado». **Las cifras no cambian**: es el mismo tablero, en otro orden.
