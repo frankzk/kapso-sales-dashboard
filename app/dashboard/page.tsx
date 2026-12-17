@@ -31,9 +31,10 @@ import {
   previousRange,
   getAdFatigue,
   getOrderChannels,
+  getOrderLeadAds,
 } from "@/lib/access";
 import { periodCpaResult } from "@/lib/periodo-cpa";
-import { attributedOrders, productCpaResult } from "@/lib/producto-cpa";
+import { attributedOrders, ordersWithoutPeriodLead, productCpaResult } from "@/lib/producto-cpa";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { ExecutiveDashboard } from "@/components/executive-dashboard";
 import { salesAttribution } from "@/lib/metrics";
@@ -149,6 +150,13 @@ async function ConsolidatedContent({
   const metaAdCatalogPromise = webAdOrdersPromise.then((web) => getMetaAdCatalog(web));
   // La entrega de ESTOS pedidos también, o su ROAS entregado saldría en cero y
   // el panel diría que un anuncio que vende no entrega nada.
+  // «Productos»: las líneas de todas las ventas, no solo las del bot (26-10-2026).
+  const productOrdersPromise = getSalesProductOrders(storeIds, range);
+  // El anuncio del lead de cada venta que no trae un lead del periodo: de dónde salen los demás pedidos de cada
+  // producto aunque el lead escribiera antes (MOM §17.8, owner 17-12-2026).
+  const orderLeadAdsPromise = Promise.all([productOrdersPromise, campaignLeadsPromise]).then(([sales, leads]) =>
+    sales ? getOrderLeadAds(storeIds, ordersWithoutPeriodLead(sales, leads)) : null,
+  );
   const campaignDeliveriesPromise = Promise.all([campaignLeadsPromise, webAdOrdersPromise]).then(
     ([leads, web]) =>
       getCampaignDeliveryOutcomes([
@@ -180,6 +188,7 @@ async function ConsolidatedContent({
     emailArrivalRows,
     campaignProducts,
     orderChannels,
+    orderLeadAds,
     perms,
   ] =
     await Promise.all([
@@ -202,8 +211,7 @@ async function ConsolidatedContent({
       // Todas las ventas por día y origen, y la conversión de cada fuente (MOM §17.4).
       t("origen", originPromise),
       t("conversionFuente", getSourceConversion(storeIds, range)),
-      // «Productos»: las líneas de todas las ventas, no solo las del bot (26-10-2026).
-      t("productos", getSalesProductOrders(storeIds, range)),
+      t("productos", productOrdersPromise),
       t("cpaPeriodo", cpaInputsPromise),
       attributionPromise,
       // Las ventas web que llegaron por un correo: la línea aparte del panel de fuentes (owner, 05-12-2026).
@@ -212,6 +220,7 @@ async function ConsolidatedContent({
       t("productoCampanas", getCampaignProducts(storeIds)),
       // El canal de cierre de cada pedido: de dónde salen los demás pedidos de cada producto (MOM §17.8).
       t("canalPorPedido", getOrderChannels(storeIds, range)),
+      t("anuncioDelLead", orderLeadAdsPromise),
       getMasterPermissions(),
     ]);
   timer.done({ tiendas: storeIds.length, dias: Math.round((Date.parse(range.to) - Date.parse(range.from)) / 86_400_000) || null });
@@ -231,6 +240,8 @@ async function ConsolidatedContent({
     // De dónde salen los pedidos que no trajeron sus campañas (owner, 15-12-2026): su `utm` y su canal de cierre.
     webOrders: webAdOrders,
     channels: orderChannels,
+    // Y el anuncio de su lead aunque escribiera antes del periodo (owner, 17-12-2026).
+    leadAds: orderLeadAds,
   });
 
   const first = stores[0]!;

@@ -17,6 +17,7 @@ import type {
   StoreSummary,
 } from "@/lib/types";
 import type { AdMeta } from "@/lib/meta-ads";
+import type { OrderLeadAd } from "@/lib/producto-cpa";
 import { idsEnUtm, type AnuncioMeta, type WebAdOrder } from "@/lib/cod-cart-attribution";
 import type { AttributionInputs, AttributionSource } from "@/lib/metrics";
 import type { EmailArrivalRow } from "@/lib/email-arrival";
@@ -423,6 +424,47 @@ export async function getOrderChannels(storeIds: string[], range: DateRange): Pr
   if (incomplete) return null;
   // Un canal que esta versión no conoce cuenta como «otros», como en `parseClosingChannels`.
   return new Map(rows.map((r) => [r.id, isChannel(r.canal) ? r.canal : "otros"]));
+}
+
+/**
+ * El anuncio del lead de cada pedido, por id de pedido, SIN mirar cuándo llegó el
+ * lead (MOM §17.8, owner 17-12-2026). El CPA atribuido solo cuenta los leads que
+ * escribieron en el periodo (`getCampaignLeadsForDashboard`); este dato dice de
+ * qué anuncio venían los demás, para que el desglose no los muestre como «lo
+ * cerró una asesora» cuando los trajo un anuncio de antes. Si un pedido tiene
+ * varios leads con anuncio, gana el que escribió más tarde.
+ *
+ * Lee `leads` por `order_id` (índice `leads_order_id_idx`), de 200 en 200, solo
+ * `order_id`, `ad_id` y `first_seen_at`: nunca el teléfono. TODAS O NINGUNA:
+ * null si una página falla.
+ */
+export async function getOrderLeadAds(
+  storeIds: string[],
+  orderIds: (string | null | undefined)[],
+): Promise<Map<string, OrderLeadAd> | null> {
+  const ids = [...new Set(orderIds.filter((id): id is string => !!id))];
+  if (!storeIds.length || !ids.length) return new Map();
+  const sb = await createServerSupabase();
+  type Row = { order_id: string; ad_id: string; first_seen_at: string | null };
+  const pages = await Promise.all(
+    chunk(ids, 200).map((batch) =>
+      sb.from("leads").select("order_id,ad_id,first_seen_at").in("store_id", storeIds).in("order_id", batch).not("ad_id", "is", null),
+    ),
+  );
+  const failed = pages.find((p) => p.error);
+  if (failed?.error) {
+    console.error("[producto-cpa] anuncio del lead", failed.error.code, failed.error.message);
+    return null;
+  }
+  const best = new Map<string, Row>();
+  for (const row of pages.flatMap((p) => (p.data ?? []) as Row[])) {
+    if (!row.order_id || !row.ad_id) continue;
+    const prev = best.get(row.order_id);
+    if (!prev || (row.first_seen_at ?? "") > (prev.first_seen_at ?? "")) best.set(row.order_id, row);
+  }
+  // Las etiquetas de esos anuncios: el mismo `meta_ads` que el resto del panel.
+  const meta = await getAdNames([...best.values()].map((r) => r.ad_id));
+  return new Map([...best.entries()].map(([orderId, r]) => [orderId, { adId: r.ad_id, firstSeenAt: r.first_seen_at, ad: meta[r.ad_id] ?? null }]));
 }
 
 /**

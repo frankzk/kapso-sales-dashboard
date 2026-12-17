@@ -18051,12 +18051,19 @@ pone en UNA línea:
   pudo leer, todo va a «Sin dato del canal» y se dice; nunca se adivina.
 - **Qué la trajo** (la línea), gana el primero: (1) una **campaña de Meta** que
   Kapta conoce pero es de **otro producto** («es de «Thyroid Support»») o **sin
-  producto asignado**; (2) la marca del enlace de la web (`utm_*`) con la regla
-  «Llegó por» (§3, `orderArrival`): **«Anuncio de TikTok · campaña»**, «Anuncio
-  de Meta · campaña» (una campaña sin gasto en Kapta en el periodo), Google, un
-  correo u otra marca; (3) nada: quién lo cerró («Lo cerró una asesora (llamada
-  o chat)», «Lo cerró el bot de Kapso», «Lo cerró un bot de carritos»,
-  «Recompra automática») o, en la web, **«Orgánico: sin marca de anuncio»**.
+  producto asignado**; (2) el **anuncio del lead del pedido aunque el lead
+  escribiera antes del periodo** (`getOrderLeadAds`, ver abajo); (3) la marca
+  del enlace de la web (`utm_*`) con la regla «Llegó por» (§3, `orderArrival`):
+  **«Anuncio de TikTok · campaña»**, «Anuncio de Meta · campaña» (una campaña
+  sin gasto en Kapta en el periodo), Google, un correo u otra marca; (4) nada:
+  quién lo cerró («Lo cerró una asesora (llamada o chat)», «Lo cerró el bot de
+  Kapso», «Lo cerró un bot de carritos», «Recompra automática») o, en la web,
+  **«Orgánico: sin marca de anuncio»**.
+- Un anuncio que Kapta **no tiene** en `meta_ads` (ni su campaña ni su nombre)
+  se dice **«Anuncio de Meta que Kapta no conoce»** con la nota «id …: no se
+  sabe de qué campaña es»; nunca se muestra su id como si fuera el nombre de una
+  campaña. Con el nombre del anuncio pero sin el de la campaña: «Anuncio de Meta
+  · nombre».
 - Arriba, una frase: «23 pedidos llevan este producto: 7 por sus campañas y 16
   por otro lado. De los 23, 7 por Leads · WhatsApp y 16 por la página web»
   (`ordersByVia`, todos sus pedidos). Cada grupo dice su parte del total.
@@ -18067,6 +18074,35 @@ pone en UNA línea:
   «Astaxantina | 26.09», 1 de «CBO Thyroid Support | 0712», 1 de un anuncio de
   otro producto y 5 de Leads · WhatsApp (3 carritos de la web que cerró una
   asesora y 2 que cerró el bot de Kapso).
+
+**El anuncio del lead aunque escribiera antes del periodo (owner, 17-12-2026).**
+Con la captura de AirClip 360 (Aurela, 14–17 dic): 115 pedidos, 75 por sus
+campañas y en «Leads · WhatsApp» 39 «Lo cerró una asesora» y 1 «Campaña de Meta
+· 1974555836839949». Medido: de esos 39, **21 venían de sus propias campañas**
+(11 de «ABO | Airclip | 3/12» y 10 de «CBO High Speed Fan - 14/10») con leads
+que escribieron por primera vez **antes** del periodo (del 31-10 al 13-12), y
+el id era un anuncio que `meta_ads` no tiene. El CPA atribuido solo cuenta los
+leads que escribieron en el periodo (la cohorte de adquisición,
+`getCampaignLeadsForDashboard`), así que esos pedidos caían en «sin anuncio».
+Ahora:
+
+- `getOrderLeadAds` lee, para las ventas del periodo que la cohorte no trajo
+  (`ordersWithoutPeriodLead`), el lead de cada una con `ad_id` (gana el que
+  escribió más tarde), **de cualquier fecha**, por `order_id` (índice
+  `leads_order_id_idx`, de 200 en 200, ~2 ms por consulta en Kenku), y la
+  etiqueta de su anuncio en `meta_ads` (`getAdNames`). Solo `order_id`, `ad_id`
+  y `first_seen_at`: nunca el teléfono. Todas o ninguna: si una página falla,
+  el bloque lo dice («No se pudo leer el anuncio del lead de cada pedido…») y
+  esos pedidos vuelven a quién los cerró.
+- La línea dice la campaña del anuncio y, en la nota, de quién es («de sus
+  campañas», «es de «X»» o «sin producto asignado») y, si el lead escribió
+  antes del primer día con gasto, **«el lead escribió antes del periodo»**.
+- La frase de arriba lo separa cuando hay de esos (`earlierLeadOrders`): «115
+  pedidos llevan este producto: 75 por sus campañas y 40 que no suman a su CPA
+  atribuido. De esos 40, 21 también son de sus campañas, pero el lead escribió
+  antes del periodo.»
+- **No cambia ninguna cifra**: ni el CPA atribuido (sigue siendo la cohorte del
+  periodo) ni el CPA ni la señal. Solo dice qué anuncio trajo a esos pedidos.
 
 Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts`,
 `test/ad-decisions.test.ts`, `test/ads-digest.test.ts` (y

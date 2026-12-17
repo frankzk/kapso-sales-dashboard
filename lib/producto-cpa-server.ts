@@ -13,12 +13,13 @@ import {
   getMetaAdPerformance,
   getOrdersByIds,
   getOrderChannels,
+  getOrderLeadAds,
   getOriginSales,
   getPeriodCpaInputs,
   getSalesProductOrders,
   getWebAdOrders,
 } from "@/lib/access";
-import { attributedOrders, productCpaResult, type ProductCpaResult } from "@/lib/producto-cpa";
+import { attributedOrders, ordersWithoutPeriodLead, productCpaResult, type ProductCpaResult } from "@/lib/producto-cpa";
 import type { DateRange } from "@/lib/access";
 
 export async function loadStoreProductCpa(
@@ -40,9 +41,10 @@ export async function loadStoreProductCpa(
     getAdFatigue([store], nowIso),
     getOrderChannels([store.id], range),
   ]);
-  const [campaignOrders, adNames] = await Promise.all([
+  const [campaignOrders, adNames, orderLeadAds] = await Promise.all([
     getOrdersByIds([store.id], campaignLeads.map((lead) => lead.order_id)),
     getAdNames([...campaignLeads.map((l) => l.ad_id), ...performance.map((row) => row.adId)]),
+    productOrders ? getOrderLeadAds([store.id], ordersWithoutPeriodLead(productOrders, campaignLeads)) : null,
   ]);
   return productCpaResult({
     cpa: cpaInputs,
@@ -55,5 +57,6 @@ export async function loadStoreProductCpa(
     fatigue,
     webOrders: webAdOrders,
     channels: orderChannels,
+    leadAds: orderLeadAds,
   });
 }

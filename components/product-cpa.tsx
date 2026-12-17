@@ -164,7 +164,7 @@ const listText = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${pa
  * mapear, ¿dónde están esos?… tiene que decir Leads · WhatsApp u orgánico»). Primero por dónde compró la clienta
  * (WhatsApp o la página web) y dentro, qué la trajo: otra campaña de Meta, un anuncio de TikTok, o nada (orgánico).
  */
-function OtherOrdersTable({ row, channelsMissing }: { row: ProductCpaRow; channelsMissing: boolean }) {
+function OtherOrdersTable({ row, channelsMissing, leadAdsMissing }: { row: ProductCpaRow; channelsMissing: boolean; leadAdsMissing: boolean }) {
   const rest = row.otherOrders.reduce((n, l) => n + l.orders, 0);
   const groups = OTHER_ORDERS_VIAS.map((via) => ({ via, lines: row.otherOrders.filter((l) => l.via === via) }))
     .map((g) => ({ ...g, orders: g.lines.reduce((n, l) => n + l.orders, 0) }))
@@ -178,7 +178,14 @@ function OtherOrdersTable({ row, channelsMissing }: { row: ProductCpaRow; channe
       </h5>
       <p className="text-xs leading-5 text-ink-600">
         {ordersText(row.orders)} {row.orders === 1 ? "lleva" : "llevan"} este producto: {nf.format(row.attributedOrders)} por sus campañas y{" "}
-        {nf.format(rest)} por otro lado.
+        {row.earlierLeadOrders > 0 ? (
+          <>
+            {nf.format(rest)} que no suman a su CPA atribuido. De esos {nf.format(rest)}, {nf.format(row.earlierLeadOrders)} también{" "}
+            {row.earlierLeadOrders === 1 ? "es" : "son"} de sus campañas, pero el lead escribió antes del periodo.
+          </>
+        ) : (
+          <>{nf.format(rest)} por otro lado.</>
+        )}
         {!channelsMissing && split.length > 0 && (
           <> De los {nf.format(row.orders)}, {listText(split.map((v) => `${nf.format(row.ordersByVia[v])} por ${VIA_IN_TEXT[v]}`))}.</>
         )}
@@ -225,6 +232,12 @@ function OtherOrdersTable({ row, channelsMissing }: { row: ProductCpaRow; channe
       {channelsMissing && (
         <p className="text-xs text-warn-fg">No se pudo leer por dónde se cerró cada pedido: sin eso no se distingue WhatsApp de la página web.</p>
       )}
+      {leadAdsMissing && (
+        <p className="text-xs text-warn-fg">
+          No se pudo leer el anuncio del lead de cada pedido: algunos de los que salen sin anuncio pueden venir de uno con un lead de antes del
+          periodo.
+        </p>
+      )}
     </div>
   );
 }
@@ -234,7 +247,17 @@ function OtherOrdersTable({ row, channelsMissing }: { row: ProductCpaRow; channe
  * pedidos atribuidos (por el lead del anuncio o el `utm` de la web), como el «CPA atribuido». Y debajo de las campañas,
  * de dónde salieron los demás (owner, 15-12-2026).
  */
-function ProductBreakdown({ row, cur, channelsMissing }: { row: ProductCpaRow; cur: string; channelsMissing: boolean }) {
+function ProductBreakdown({
+  row,
+  cur,
+  channelsMissing,
+  leadAdsMissing,
+}: {
+  row: ProductCpaRow;
+  cur: string;
+  channelsMissing: boolean;
+  leadAdsMissing: boolean;
+}) {
   return (
     <div className="flex flex-col gap-4 rounded-lg bg-wash px-3 py-3">
       {row.byCampaign.length > 0 && (
@@ -245,7 +268,7 @@ function ProductBreakdown({ row, cur, channelsMissing }: { row: ProductCpaRow; c
           target={row.action?.level === "campaña" ? { id: row.action.id, kind: row.action.kind } : null}
         />
       )}
-      {row.otherOrders.length > 0 && <OtherOrdersTable row={row} channelsMissing={channelsMissing} />}
+      {row.otherOrders.length > 0 && <OtherOrdersTable row={row} channelsMissing={channelsMissing} leadAdsMissing={leadAdsMissing} />}
       {row.byAd.length > 0 && (
         <BreakdownTable
           title="Por anuncio"
@@ -383,7 +406,7 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
                 <td colSpan={8} className="pb-3 pl-0 pr-0">
                   {/* En el teléfono la tabla se desplaza de lado: el desglose se queda en lo que se ve. */}
                   <div className="sticky left-0 max-w-[100cqw]">
-                    <ProductBreakdown row={row} cur={cur} channelsMissing={store.channelsMissing} />
+                    <ProductBreakdown row={row} cur={cur} channelsMissing={store.channelsMissing} leadAdsMissing={store.leadAdsMissing} />
                   </div>
                 </td>
               </tr>

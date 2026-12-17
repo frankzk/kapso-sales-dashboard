@@ -17,8 +17,10 @@ import {
   campaignAssigned,
   productCpa,
   productCpaResult,
+  ordersWithoutPeriodLead,
   type AttributedOrder,
   type CampaignProductConfirmation,
+  type OrderLeadAd,
   type ProductCpaInputs,
 } from "@/lib/producto-cpa";
 import type { OrderLineItem, OrderRow } from "@/lib/types";
@@ -762,5 +764,80 @@ describe("de dónde salen los demás pedidos (owner, 15-12-2026)", () => {
       channels: new Map(own.map((o) => [o.id!, "web"])),
     });
     expect(aceite(out).otherOrders).toEqual([]);
+  });
+});
+
+describe("el anuncio del lead aunque escribiera antes del periodo (owner, 17-12-2026)", () => {
+  // AirClip, Aurela, 14–17 dic: «Lo cerró una asesora (llamada o chat)» 39, pero 21 venían de sus propias campañas
+  // con leads que escribieron antes del periodo; y «Campaña de Meta · 1974555836839949» era un anuncio que Kapta no
+  // tiene, mostrado con su id como si fuera el nombre de una campaña.
+  const UNKNOWN_AD = "1974555836839949";
+  const UNKNOWN_AD_2 = "1974555836839950";
+  const OLD_RALPHA_AD = "120210000000000099"; // de CBO R-alpha, sin gasto en el periodo: no está en ADS
+  const lead = (adId: string, firstSeenAt: string, adMeta: AdMeta | null = null): OrderLeadAd => ({ adId, firstSeenAt, ad: adMeta });
+  const setup = () => {
+    const own = repeat(3, () => order("2026-12-02", [ACEITE]));
+    const earlier = repeat(2, () => order("2026-12-03", [ACEITE]));
+    const inPeriod = order("2026-12-03", [ACEITE]); // lead del periodo que la cohorte no trajo: sin «antes del periodo»
+    const oldOther = order("2026-12-04", [ACEITE]);
+    const unknownLead = order("2026-12-04", [ACEITE]);
+    const unknownAttributed = order("2026-12-04", [ACEITE]);
+    const advisor = order("2026-12-05", [ACEITE]);
+    const all = [...own, ...earlier, inPeriod, oldOther, unknownLead, unknownAttributed, advisor];
+    const leadAds = new Map<string, OrderLeadAd>([
+      ...earlier.map((o) => [o.id!, lead(AD_ACEITE_2, "2026-11-20T15:00:00.000Z", ADS[AD_ACEITE_2]!)] as [string, OrderLeadAd]),
+      [inPeriod.id!, lead(AD_ACEITE_1, "2026-12-02T15:00:00.000Z", ADS[AD_ACEITE_1]!)],
+      [oldOther.id!, lead(OLD_RALPHA_AD, "2026-11-28T15:00:00.000Z", ad(CAMP_RALPHA, "CBO R-alpha"))],
+      [unknownLead.id!, lead(UNKNOWN_AD, "2026-11-30T15:00:00.000Z")],
+      // Un pedido atribuido no mira el lead viejo: gana su atribución.
+      [unknownAttributed.id!, lead(AD_ACEITE_2, "2026-11-20T15:00:00.000Z", ADS[AD_ACEITE_2]!)],
+    ]);
+    const inputs: Partial<ProductCpaInputs> = {
+      cpa: [cpaInput([{ adId: AD_ACEITE_1, currency: "PEN", spend: 150 }])],
+      confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro"), confirmed(CAMP_RALPHA, "R-alfa Lipoico")],
+      orders: all,
+      attributed: [...own.map((o) => attributed(o, CAMP_ACEITE, AD_ACEITE_1)), attributed(unknownAttributed, null, UNKNOWN_AD_2)],
+      channels: new Map(all.map((o) => [o.id!, "asesora" as ClosingChannelKey])),
+      leadAds,
+    };
+    return inputs;
+  };
+  const aceite = (out: ReturnType<typeof run>) => out.stores[0]!.rows.find((r) => r.title === "Aceite de Comino Negro")!;
+  const line = (row: ReturnType<typeof aceite>, label: string, hint: string | null) =>
+    row.otherOrders.find((l) => l.label === label && l.hint === hint)?.orders ?? 0;
+
+  it("muestra la campaña del lead viejo y no cambia el CPA atribuido", () => {
+    const out = run(setup());
+    const row = aceite(out);
+    expect(row).toMatchObject({ orders: 10, attributedOrders: 3, attributedCpa: 50, earlierLeadOrders: 2 });
+    expect(line(row, "Campaña de Meta · CBO Aceite", "de sus campañas · el lead escribió antes del periodo")).toBe(2);
+    expect(line(row, "Campaña de Meta · CBO Aceite", "de sus campañas")).toBe(1);
+    expect(line(row, "Campaña de Meta · CBO R-alpha", "es de «R-alfa Lipoico» · el lead escribió antes del periodo")).toBe(1);
+    expect(line(row, "Lo cerró una asesora (llamada o chat)", null)).toBe(1);
+    expect(row.otherOrders.every((l) => l.via === "whatsapp")).toBe(true);
+    expect(row.otherOrders.at(-1)).toMatchObject({ kind: "sin_anuncio" });
+    expect(row.otherOrders.reduce((n, l) => n + l.orders, 0)).toBe(row.orders - row.attributedOrders);
+    expect(out.stores[0]!.leadAdsMissing).toBe(false);
+  });
+
+  it("un anuncio que Kapta no tiene se dice con su id, nunca como nombre de campaña", () => {
+    const row = aceite(run(setup()));
+    expect(line(row, "Anuncio de Meta que Kapta no conoce", `id ${UNKNOWN_AD}: no se sabe de qué campaña es · el lead escribió antes del periodo`)).toBe(1);
+    expect(line(row, "Anuncio de Meta que Kapta no conoce", `id ${UNKNOWN_AD_2}: no se sabe de qué campaña es`)).toBe(1);
+    expect(row.otherOrders.some((l) => l.label.includes("· 1974555836839949"))).toBe(false);
+  });
+
+  it("sin la lectura del lead lo dice, y esos pedidos vuelven a quién los cerró", () => {
+    const out = run({ ...setup(), leadAds: null });
+    const row = aceite(out);
+    expect(out.stores[0]!.leadAdsMissing).toBe(true);
+    expect(row.earlierLeadOrders).toBe(0);
+    expect(line(row, "Lo cerró una asesora (llamada o chat)", null)).toBe(6);
+    // Sin pasar el dato (un llamador viejo) no se avisa de nada.
+    expect(run({ ...setup(), leadAds: undefined }).stores[0]!.leadAdsMissing).toBe(false);
+  });
+
+  it("solo busca el lead de las ventas que la cohorte del periodo no trajo", () => {
+    expect(ordersWithoutPeriodLead([{ id: "a" }, { id: "b" }, { id: "c" }], [{ order_id: "b" }, { order_id: null }])).toEqual(["a", "c"]);
   });
 });
