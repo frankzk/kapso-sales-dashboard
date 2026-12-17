@@ -110,9 +110,9 @@ Verificar tras el deploy, en una pestaña nueva:
 
 ### 16-12-2026 · Leads: el carrito del corte de 96 días sin recalcular la RLS por lead (0387, MOM «Los leads que ya no vuelven salen de Por llamar»)
 
-**Migración `0387_lead_queue_cart_alive_private.sql`: aplicar en Supabase fuera del horario de atención** (owner:
-«hacer ambos esta noche»). El código no cambia. Se puede correr dos veces; no borra ni cambia datos. **La regla no
-cambia**: mismos leads en «Por llamar» y en los conteos. Trae además al repositorio la 0376 de producción como 0386
+**Migración `0387_lead_queue_cart_alive_private.sql`: ya aplicada en producción el 16-12-2026 a las 9:10 pm de Lima**
+(fuera del horario de atención; owner: «hacer ambos esta noche»). El código no cambia. Se puede correr dos veces; no
+borra ni cambia datos. **La regla no cambia**: mismos leads en «Por llamar» y en los conteos. Trae además al repositorio la 0376 de producción como 0386
 (ver su entrada).
 
 - Medido el 16-12-2026 con la sesión del owner: contar la cola de las dos tiendas tarda 988 ms; con la 0387 probada
@@ -125,10 +125,17 @@ cambia**: mismos leads en «Por llamar» y en los conteos. Trae además al repos
   con la RLS de quien mira. Solo responde sí o no a «¿la tienda X tiene el borrador Y de los últimos 96 días?».
 - Pruebas: `scripts/sql/lead_queue_cart_alive_private_smoke.sql` (en `verify-db.sh`) y `test/lead-queue-silence.test.ts`.
 
-Verificar después de aplicarla:
+Verificado al aplicarla, con la sesión del owner:
 
-1. Con la sesión de una usuaria (o en el SQL Editor con `set local role authenticated` y sus claims), contar la cola
-   de Kenku y Aurela: el mismo número que antes de aplicarla y ~0,1 s en vez de ~1 s.
+- Los leads sin pedido de Kenku y Aurela que siguen vivos en el corte: 2.620 ms antes, 426 ms después (87.524 y
+  87.539: los 15 de diferencia son los 15 leads que entraron en esos 10 minutos).
+- La función vieja y la nueva, lead por lead, en los 12.096 leads con carrito: 0 diferencias. La regla no cambia.
+- `private.lead_queue_cart_alive` es SECURITY DEFINER con `search_path = public`; anon no la ejecuta ni usa el
+  esquema `private`. `lead_queue_alive` sigue como invoker, sin SET, y se incrusta (el plan muestra el CASE).
+
+Por verificar en horario de atención:
+
+1. Con la sesión de una usuaria, contar la cola de Kenku y Aurela: el mismo número y bastante menos tiempo.
 2. En los registros, `[leads-parcial] carga`: `versiones` (hoy ~2 a 2,8 s) y `reparto` deberían bajar a la mitad o
    menos; en pg_stat_statements, la lectura de las versiones baja de ~550 ms por tramo.
 
