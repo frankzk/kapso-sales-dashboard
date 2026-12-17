@@ -135,7 +135,7 @@ export const LIMA_STUCK_RULES: readonly LimaStuckRule[] = [
     reason: "novedad_con_clienta", stage: "en_curso", threshold: 1, owner: "asesora", home: "gestion",
     label: "El courier reporta una novedad con la clienta",
     action: "Llamar a la clienta y acordar la entrega o la devolución.",
-    hint: "En curso: el último reporte del courier es de la clienta (no contesta, ausente, ya no lo quiere, rechazo o dirección) y no cambió en un día de reparto.",
+    hint: "En curso: el último reporte del courier es de la clienta (no contesta, ausente, ya no lo quiere, rechazo o dirección) y en un día de reparto entero ni cambió ni se la llamó. La llamada de la asesora reinicia el reloj, conteste o no.",
   },
   {
     reason: "courier_sin_resultado", stage: "en_curso", threshold: 3, owner: "operaciones", home: "courier",
@@ -307,10 +307,13 @@ export function limaStuck(row: LimaPendingOrder, today: string): LimaStuckItem |
   const routeDay = row.stage === "en_curso" ? limaDay(row.lastRouteAt) : null;
   const anchor = preDispatch && planned && planned > sinceDay ? planned : routeDay && routeDay > sinceDay ? routeDay : sinceDay;
   const deliveryDays = fullDeliveryDaysBetween(anchor, today);
-  const make = (reason: LimaStuckReason, detail: string | null, threshold = limaStuckRule(reason).threshold): LimaStuckItem | null =>
-    deliveryDays >= threshold
-      ? { orderId: row.orderId, reason, owner: limaStuckRule(reason).owner, daysStuck: calendarDaysBetween(anchor, today), deliveryDays, since: anchor, courier: rowCourier(row), detail }
+  // `from`: el día que ancla el reloj de ESTE motivo, si es otro que el de la subetapa (la última llamada de la novedad).
+  const make = (reason: LimaStuckReason, detail: string | null, threshold = limaStuckRule(reason).threshold, from = anchor): LimaStuckItem | null => {
+    const days = from === anchor ? deliveryDays : fullDeliveryDaysBetween(from, today);
+    return days >= threshold
+      ? { orderId: row.orderId, reason, owner: limaStuckRule(reason).owner, daysStuck: calendarDaysBetween(from, today), deliveryDays: days, since: from, courier: rowCourier(row), detail }
       : null;
+  };
   const plannedNote = planned && planned < today ? `Debía salir el ${programDayLabel(planned)}.` : null;
 
   if (row.stage === "preparacion") {
@@ -352,7 +355,16 @@ export function limaStuck(row: LimaPendingOrder, today: string): LimaStuckItem |
     // GF ya la volvió a programar después de la novedad, con la misma guía: tiene su día, no hay a quién llamar
     // (owner, 21-11-2026, #KP207270). Repro Lima la lleva en Programados.
     if (row.gfRescheduled) return null;
-    if (isCustomerNovelty(row.ops?.reportedStatus)) return make("novedad_con_clienta", reportedDetail(row));
+    if (isCustomerNovelty(row.ops?.reportedStatus)) {
+      // La novedad se trabaja llamando: si la asesora llamó después del reporte, el reloj corre desde esa llamada,
+      // conteste o no la clienta (owner, 17-12-2026, #KP210566: «pedido trabajado pero está en la sección de
+      // trabado»; siete llamadas, la última hoy, y decía «Trabado · 12 días»). Trabado es quieto, no sin respuesta.
+      const callDay = limaDay(row.management?.lastCallAt ?? null);
+      if (callDay && callDay > anchor) {
+        return make("novedad_con_clienta", `Última llamada: ${programDayLabel(callDay)}. ${reportedDetail(row)}`, undefined, callDay);
+      }
+      return make("novedad_con_clienta", reportedDetail(row));
+    }
     const courier = (row.ops?.liveCouriers.find((c) => !GF_COURIERS.has(c)) ?? row.courier ?? "").toLowerCase();
     return make("courier_sin_resultado", reportedDetail(row), courier === "tanders" ? TANDERS_THRESHOLD : undefined);
   }

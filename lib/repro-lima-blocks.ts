@@ -53,7 +53,7 @@ export const LIMA_TASKS: readonly LimaTask[] = ["primer_despacho", "no_entregado
 export type LimaSubFilter =
   | "nunca_salieron" | "mas_de_30" | "guia_sin_recoger" | "salieron_sin_dia" | "salida_por_verificar"
   | "por_acordar" | "reintentos_aliclik" | "sin_reporte"
-  | "esperan_anulacion" | "reprogramados" | "hoy_sin_guia" | "manana_sin_guia"
+  | "esperan_anulacion" | "reprogramados" | "programados_sin_guia" | "hoy_sin_guia" | "manana_sin_guia" | "despues_sin_guia"
   | "nuevos_hoy" | "nuevos_manana" | "nuevos_despues" | "nuevos_sin_dia" | "nuevos_sin_guia";
 
 /**
@@ -290,6 +290,15 @@ export const LIMA_SUB_FILTERS: Record<LimaSubFilter, LimaCard<LimaSubFilter> & {
     hint: "Nuevos que salen hoy o mañana sin guía del courier ni rótulo, y que la automática no va a crear: genérala para que salgan.",
     empty: "Todos los nuevos de hoy y mañana tienen su guía.",
   },
+  // «Sin guía» con su cuenta por día, siempre a la vista dentro de Programados (owner, 17-12-2026: «para saber
+  // exactamente cuáles se nos están quedando sin guía. Y menciona cuántos hay en cada uno»).
+  programados_sin_guia: {
+    key: "programados_sin_guia",
+    parent: "agenda",
+    label: "Programados sin guía",
+    hint: "Todos los programados que todavía no tienen guía del courier ni rótulo, salgan hoy, mañana o después. Los de hoy (desde las 10:30) y los de mañana que no crea la automática son alerta.",
+    empty: "Todos los programados tienen su guía o su rótulo.",
+  },
   hoy_sin_guia: {
     key: "hoy_sin_guia",
     parent: "agenda",
@@ -303,6 +312,13 @@ export const LIMA_SUB_FILTERS: Record<LimaSubFilter, LimaCard<LimaSubFilter> & {
     label: "Mañana sin guía",
     hint: "Todo lo que sale mañana y todavía no tiene guía del courier ni rótulo, acordado o no. Los que va a crear la automática (GF, Aliclik o Swayp) lo dicen en su fila; los demás, genéralos hoy para que salgan.",
     empty: "Todo lo de mañana tiene su guía o su rótulo.",
+  },
+  despues_sin_guia: {
+    key: "despues_sin_guia",
+    parent: "agenda",
+    label: "Después sin guía",
+    hint: "Agendados más adelante que todavía no tienen guía del courier ni rótulo: aún hay tiempo, pero ya se ve cuáles faltan.",
+    empty: "Todo lo de más adelante tiene su guía o su rótulo.",
   },
 };
 
@@ -935,7 +951,7 @@ export function limaBoardCounts(rows: readonly LimaPendingOrder[], classes: Read
     todos: rows.length,
     step: { novedad: 0, llamar_despues: 0, no_entregados: 0, por_sacar: 0, nuevos: 0, programados: 0, con_courier: 0, por_cerrar: 0 },
     task: { primer_despacho: 0, no_entregados: 0, novedad: 0, llamar_despues: 0, por_cerrar: 0 },
-    sub: { nunca_salieron: 0, mas_de_30: 0, guia_sin_recoger: 0, salieron_sin_dia: 0, salida_por_verificar: 0, por_acordar: 0, reintentos_aliclik: 0, sin_reporte: 0, esperan_anulacion: 0, reprogramados: 0, hoy_sin_guia: 0, manana_sin_guia: 0, nuevos_hoy: 0, nuevos_manana: 0, nuevos_despues: 0, nuevos_sin_dia: 0, nuevos_sin_guia: 0 },
+    sub: { nunca_salieron: 0, mas_de_30: 0, guia_sin_recoger: 0, salieron_sin_dia: 0, salida_por_verificar: 0, por_acordar: 0, reintentos_aliclik: 0, sin_reporte: 0, esperan_anulacion: 0, reprogramados: 0, programados_sin_guia: 0, hoy_sin_guia: 0, manana_sin_guia: 0, despues_sin_guia: 0, nuevos_hoy: 0, nuevos_manana: 0, nuevos_despues: 0, nuevos_sin_dia: 0, nuevos_sin_guia: 0 },
     agenda: { hoy: 0, manana: 0, despues: 0 },
     courier: { guia_creada: 0, asignado_hoy: 0, en_ruta: 0, retornando: 0 },
     autoGuideManana: 0,
@@ -951,7 +967,9 @@ export function limaBoardCounts(rows: readonly LimaPendingOrder[], classes: Read
     // mañana sin guía y los reprogramados, filtros de adentro (no suman aparte).
     if (cls.step === "programados") {
       if (cls.agenda) counts.agenda[cls.agenda] = (counts.agenda[cls.agenda] ?? 0) + 1;
+      if (!cls.guide) counts.sub.programados_sin_guia += 1;
       if (cls.agenda === "hoy" && !cls.guide) counts.sub.hoy_sin_guia += 1;
+      if (cls.agenda === "despues" && !cls.guide) counts.sub.despues_sin_guia += 1;
       // Todo lo de mañana sin guía, acordado o no (owner, 17-11-2026: «lo lógico es que aparezca en
       // mañana sin guía»); los que creará la automática se cuentan aparte y no alarman.
       if (cls.agenda === "manana" && !cls.guide) {
@@ -1037,6 +1055,8 @@ export function boardMatches(cls: LimaRowClass, key: LimaBoardKey): boolean {
     case "reprogramados": return cls.step === "programados" && cls.agreed;
     case "hoy_sin_guia": return cls.step === "programados" && cls.agenda === "hoy" && !cls.guide;
     case "manana_sin_guia": return cls.step === "programados" && cls.agenda === "manana" && !cls.guide;
+    case "despues_sin_guia": return cls.step === "programados" && cls.agenda === "despues" && !cls.guide;
+    case "programados_sin_guia": return cls.step === "programados" && !cls.guide;
     default: return cls.step === "programados" && cls.agenda === key;
   }
 }

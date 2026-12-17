@@ -7809,11 +7809,27 @@ no cambia `MOM_RESOLUTION_VERSION` ni necesita migración:
     novedad (21-11-2026, #KP207270). La novedad, «Llamar después» y «Por cerrar» mandan; la guía que
     el courier no recogió en su día es un estancado de Sacar a reparto.
   - Sus partes son sus días (Hoy de lunes a sábado, Mañana y Después) y suman
-    el paso; dentro van también «Hoy sin guía» (alerta desde las 10:30),
-    «Mañana sin guía» (todo lo de mañana sin guía; lo que creará la
-    automática se dice aparte y no alarma, 17-11-2026) y «Reprogramados». La celda dice «N mañana · M después · K sin
-    guía», con lo sin guía en `warn-fg`. La lista va por día, lo vencido
-    primero.
+    el paso; dentro va también «Reprogramados». El primer chip dice
+    **«Todos»** (owner, 17-12-2026: «que diga todos»), no «Todos (programados)»:
+    el «Dentro de Programados:» ya nombra el paso. La celda dice «N mañana · M
+    después · K sin guía», con lo sin guía en `warn-fg`. La lista va por día, lo
+    vencido primero.
+  - **«Sin guía», siempre a la vista y con su cuenta en cada día (owner,
+    17-12-2026: «para saber exactamente cuáles se nos están quedando sin guía.
+    Y menciona cuántos hay en cada uno»).** Debajo de los días, una segunda
+    fila «Sin guía:» con **Todos** (`programados_sin_guia`: todo Programados
+    sin guía del courier ni rótulo, el día que sea), **Hoy** (`hoy_sin_guia`,
+    solo si hoy se reparte), **Mañana** (`manana_sin_guia`) y **Después**
+    (`despues_sin_guia`), cada uno con su cifra **aunque sea 0** (en 0 queda
+    apagado: ese día ya está cubierto). Antes «Hoy sin guía» y «Mañana sin
+    guía» solo aparecían cuando había alguno y lo de después sin guía no se
+    contaba en ninguna parte. La alerta no cambia: Hoy lo es desde las 10:30;
+    Mañana, si alguno no lo crea la automática (lo que creará se dice aparte,
+    «de mañana, N las crea la automática», y no alarma, 17-11-2026); Después
+    todavía tiene tiempo y no alarma. Sin guía es lo mismo que la celda y la
+    lista ya usan (`cls.guide`): ni guía viva del courier, ni entrega
+    reportada, ni rótulo o etapa con rótulo. Solo lee: no crea guías ni
+    estados.
   - **No entregados y Sacar a reparto son lo que no tiene día** (los
     estancados): Sacar a reparto = Guía sin recoger + Nunca salieron + Más de
     30 días + Ya salieron, sin día. **Con el courier** = En ruta + la guía sin
@@ -8934,13 +8950,27 @@ reparto completos):
 | Por despachar | Guía creada y el courier no lo recogió | Guía viva de otro courier (Aliclik con su día de recojo pasado, Swayp…) | 1 | Operaciones | Coordinar el recojo o crear la guía con otro |
 | En curso | En reparto sin resultado del motorizado | Salida de Grupo GF (propia o «por definir») recibida, en tránsito o en reparto, sin reporte de la parada | 2 | Operaciones | Pedir al motorizado el resultado o recibir el paquete en oficina |
 | En curso | El courier dice entregado y Kapta no cerró | Guía `entregado`, o viva con `DELIVERED` (Tanders la deja `en_ruta` hasta validar la constancia, §9.4) | 1 | Operaciones | Validar el cobro (Tanders: cargar la constancia en Validar pagos) |
-| En curso | El courier reporta una novedad con la clienta | Último estado: no contesta, ausente, ya no lo quiere, rechazo o dirección (no «Reprogramado») | 1 | Asesora | Llamar a la clienta y acordar la entrega o la devolución |
+| En curso | El courier reporta una novedad con la clienta | Último estado: no contesta, ausente, ya no lo quiere, rechazo o dirección (no «Reprogramado»), y en un día de reparto entero ni cambió ni se la llamó | 1 | Asesora | Llamar a la clienta y acordar la entrega o la devolución |
 | En curso | Sin resultado del courier | Courier externo sin entrega ni fallo; Tanders con umbral 1 (su paquete queda libre el día hábil siguiente, `tandersReleaseCutoff`) | 3 | Operaciones | Pedir al courier el estado de la guía y dónde está el paquete |
 | En curso | Retorno sin llegar al almacén | En retorno o retorno solicitado | 3 | Almacén | Recibir en Almacén → Devoluciones o reclamarla al courier |
 | Preparación | Sin rótulo | Por generar rótulo, sin envío programado a futuro | 1 | Operaciones | Elegir la ruta y generar el rótulo en la ficha |
 | Preparación | Rótulo o guía creada y caja sin escanear | Por armar | 1 | Almacén | Armar la caja y escanearla en Almacén |
 | Preparación | Incidencia de preparación sin resolver | Incidencia de preparación | 1 | Almacén | Resolver la incidencia en Almacén |
 | Preparación | Sin rótulo hace más de 30 días | Por generar rótulo, más de 30 días desde la compra (como «Antiguo por revisar», §9.5) | 1 | Asesora | Confirmar si la venta sigue; si no, anularla en la tienda |
+
+**La llamada reinicia el reloj de la novedad (owner, 17-12-2026, #KP210566:
+«pedido trabajado pero está en la sección de trabado»).** La novedad llevaba
+siete llamadas de la asesora, la última ese día, y la fila decía «Trabado · 12
+días»: el reloj corría desde la salida a ruta y no veía las llamadas.
+**Trabado es quieto, no sin respuesta:** la última llamada de la asesora reinicia el reloj de «El courier reporta una novedad con la clienta»,
+conteste o no la clienta, si es posterior a la novedad (la salida a ruta o la
+subetapa). Es la misma última llamada de gestión de entrega que ya usa Repro
+Lima (`management.lastCallAt`: Repro Lima, Anura, el agente de voz, Leads y
+Envíos; no las anteriores a la compra). Vuelve a estar trabado si pasa un día
+de reparto entero sin otra llamada ni otro reporte, y la fila lo dice desde esa
+llamada: «Última llamada: mar 15/12. Último estado del courier: …». Los demás
+motivos no cambian: son del courier, de Operaciones o del Almacén, y una llamada
+a la clienta no los mueve.
 
 Las tarjetas van en ese orden; dentro de cada motivo, lo que más días de
 reparto lleva primero. «Operaciones» es Seguimiento Lima y Despacho GF (§15);

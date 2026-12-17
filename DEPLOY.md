@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 17-12-2026 · Repro Lima: «Sin guía» de Programados con su cuenta por día, y la llamada saca la novedad de Trabados (sin migración, MOM §9.5 y §9.6)
+
+Owner: «Que diga todos. Y sin guía, para saber exactamente cuáles se nos están quedando sin guía. Y menciona cuántos hay en cada uno.» Y #KP210566: «pedido trabajado pero está en la sección de trabado».
+
+- Flujo del día: el primer chip de lo de adentro dice «Todos» (antes «Todos (programados)», «Todos (novedad del courier)»…).
+- Programados: debajo de los días, la fila «Sin guía:» con Todos, Hoy, Mañana y Después y la cifra de cada uno, siempre a la vista (en 0, apagado). «Después sin guía» y «Programados sin guía» son filtros nuevos (`?atencion=despues_sin_guia`, `programados_sin_guia`). Las alertas no cambian (Hoy desde las 10:30; Mañana si la automática no la crea).
+- Trabados · «El courier reporta una novedad con la clienta»: la última llamada de la asesora después de la novedad reinicia el reloj, conteste o no. Con una llamada hoy o ayer ya no sale como trabado; vuelve si pasa un día de reparto entero sin llamar, y la fila dice «Última llamada: …». Los demás motivos no cambian.
+- Verificar tras el deploy: Repro Lima → Programados: «Dentro de Programados: Todos 105 · Hoy · Mañana · Después · Reprogramados» y debajo «Sin guía: Todos N · Hoy N · Mañana N · Después N», con Todos = Hoy + Mañana + Después. Novedad del courier → Trabados: #KP210566 (llamada hoy) ya no está y la cifra de Trabados baja.
+
 ### 17-12-2026 · CPA por producto: el pedido cuenta el día que entra, aunque la clienta escribiera antes (sin migración, MOM §17.8)
 
 Owner: «la gente no decide su compra el mismo día, a veces tarda días en pedir. La idea es dividir el gasto del día entre los pedidos que entraron ese mismo día.»

@@ -304,7 +304,7 @@ export function activeStep(active: LimaBoardKey): LimaStep | null {
   if (STEP.has(active as LimaStep)) return active as LimaStep;
   for (const [step, inside] of Object.entries(INSIDE)) if (inside?.keys.includes(active)) return step as LimaStep;
   // Las alertas y los reprogramados viven dentro de «Programados».
-  if (active === "hoy_sin_guia" || active === "manana_sin_guia" || active === "reprogramados") return "programados";
+  if (active === "programados_sin_guia" || active === "hoy_sin_guia" || active === "manana_sin_guia" || active === "despues_sin_guia" || active === "reprogramados") return "programados";
   if (active === "nuevos_sin_guia") return "nuevos";
   return null;
 }
@@ -507,6 +507,13 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
   // Lo de mañana que creará la automática está en el filtro pero no alarma.
   const mananaSinAuto = counts.sub.manana_sin_guia - counts.autoGuideManana;
   const sinGuiaAlarm = (guideAlert ? counts.sub.hoy_sin_guia : 0) + mananaSinAuto;
+  // La fila «Sin guía» de Programados: un chip por día con su cuenta, aunque sea 0. Hoy (si hoy se reparte) es
+  // alerta desde las 10:30; mañana, si alguno no lo crea la automática; después todavía tiene tiempo.
+  const sinGuiaDays = ([
+    ...(dayKeys.has("hoy") ? [{ key: "hoy_sin_guia" as const, label: "Hoy", alarm: guideAlert && counts.sub.hoy_sin_guia > 0, note: "Es alerta desde las 10:30." }] : []),
+    { key: "manana_sin_guia" as const, label: "Mañana", alarm: mananaSinAuto > 0, note: counts.autoGuideManana > 0 && mananaSinAuto === 0 ? "Todos los crea la automática." : null },
+    { key: "despues_sin_guia" as const, label: "Después", alarm: false, note: null },
+  ] satisfies { key: "hoy_sin_guia" | "manana_sin_guia" | "despues_sin_guia"; label: string; alarm: boolean; note: string | null }[]);
   const stuckIn = (key: LimaStep) => stuck?.byStep[key] ?? 0;
   const stepStuck = step ? stuckIn(step) : 0;
   const stuckOn = Boolean(stuck?.active && step);
@@ -531,7 +538,7 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
                 Dentro de <b className="font-semibold text-ink-900">{stepCard.label}</b>:
               </span>
               <ChoiceChip
-                label={`Todos (${stepCard.label.toLowerCase()})`}
+                label="Todos"
                 count={counts.step[stepCard.key]}
                 active={active === stepCard.key && !stuckOn}
                 title={stepCard.hint}
@@ -562,49 +569,14 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
                   onClick={() => onPick(active === "reintentos_aliclik" && !stuckOn ? "no_entregados" : "reintentos_aliclik")}
                 />
               )}
-              {stepCard.key === "programados" && (
-                <>
-                  {(["hoy_sin_guia", "manana_sin_guia"] as const).filter((key) => (key !== "hoy_sin_guia" || dayKeys.has("hoy")) && (counts.sub[key] > 0 || active === key)).map((key) =>
-                    (key === "hoy_sin_guia" && !guideAlert) || (key === "manana_sin_guia" && mananaSinAuto === 0) ? (
-                      // Antes de las 10:30, lo de hoy sin guía todavía puede recibirla: se filtra, pero no alarma.
-                      <ChoiceChip
-                        key={key}
-                        label={LIMA_SUB_FILTERS[key].label}
-                        count={counts.sub[key]}
-                        active={active === key && !stuckOn}
-                        title={key === "hoy_sin_guia" ? `${LIMA_SUB_FILTERS[key].hint} Es alerta desde las 10:30.` : `${LIMA_SUB_FILTERS[key].hint} Todos los crea la automática.`}
-                        onClick={() => onPick(active === key && !stuckOn ? "programados" : key)}
-                      />
-                    ) : (
-                      <AttentionPill
-                        key={key}
-                        icon={IconAlert}
-                        label={LIMA_SUB_FILTERS[key].label}
-                        count={counts.sub[key]}
-                        active={active === key && !stuckOn}
-                        hint={LIMA_SUB_FILTERS[key].hint}
-                        onClick={() => onPick(active === key && !stuckOn ? "programados" : key)}
-                      />
-                    ),
-                  )}
-                  {/* Dentro de «Mañana sin guía»: los que creará la pasada automática no alarman (owner, 15 y 17-11-2026). */}
-                  {counts.autoGuideManana > 0 && (
-                    <span className="text-[13px] text-ink-500">
-                      {counts.autoGuideManana === counts.sub.manana_sin_guia
-                        ? `${counts.autoGuideManana === 1 ? "la crea" : "todas las crea"} la automática`
-                        : `de ellas, ${fmt(counts.autoGuideManana)} ${counts.autoGuideManana === 1 ? "la crea" : "las crea"} la automática`}
-                    </span>
-                  )}
-                  {(counts.sub.reprogramados > 0 || active === "reprogramados") && (
-                    <ChoiceChip
-                      label={LIMA_SUB_FILTERS.reprogramados.label}
-                      count={counts.sub.reprogramados}
-                      active={active === "reprogramados" && !stuckOn}
-                      title={LIMA_SUB_FILTERS.reprogramados.hint}
-                      onClick={() => onPick(active === "reprogramados" && !stuckOn ? "programados" : "reprogramados")}
-                    />
-                  )}
-                </>
+              {stepCard.key === "programados" && (counts.sub.reprogramados > 0 || active === "reprogramados") && (
+                <ChoiceChip
+                  label={LIMA_SUB_FILTERS.reprogramados.label}
+                  count={counts.sub.reprogramados}
+                  active={active === "reprogramados" && !stuckOn}
+                  title={LIMA_SUB_FILTERS.reprogramados.hint}
+                  onClick={() => onPick(active === "reprogramados" && !stuckOn ? "programados" : "reprogramados")}
+                />
               )}
               {/* La alerta de «Nuevos» (17-11-2026): sale hoy o mañana sin guía y la automática no la crea. */}
               {stepCard.key === "nuevos" && (counts.sub.nuevos_sin_guia > 0 || active === "nuevos_sin_guia") && (
@@ -626,6 +598,54 @@ export function ReproLimaBlocks({ counts, today, active, onPick, guideAlert = tr
                   hint="Pedidos de este paso quietos más de lo que deberían, lo que más lleva primero (§9.6). La fila dice el motivo y el siguiente paso."
                   onClick={() => stuck.onPick(stepCard.key)}
                 />
+              )}
+              {/* «Sin guía», siempre a la vista y con su cuenta en cada día (owner, 17-12-2026: «para saber
+                  exactamente cuáles se nos están quedando sin guía. Y menciona cuántos hay en cada uno»). Antes
+                  solo aparecía hoy o mañana cuando había alguno, y lo de después no se contaba. En 0 queda
+                  apagado: es la señal de que ese día ya está cubierto. */}
+              {stepCard.key === "programados" && (
+                <div role="group" aria-label="Programados sin guía por día" className="flex basis-full flex-wrap items-center gap-2">
+                  <span className="text-[13px] text-ink-600">
+                    <b className="font-semibold text-ink-900">Sin guía</b>:
+                  </span>
+                  <ChoiceChip
+                    label="Todos"
+                    count={counts.sub.programados_sin_guia}
+                    active={active === "programados_sin_guia" && !stuckOn}
+                    title={LIMA_SUB_FILTERS.programados_sin_guia.hint}
+                    onClick={() => onPick(active === "programados_sin_guia" && !stuckOn ? "programados" : "programados_sin_guia")}
+                  />
+                  {sinGuiaDays.map(({ key, label, alarm, note }) =>
+                    alarm ? (
+                      <AttentionPill
+                        key={key}
+                        icon={IconAlert}
+                        label={label}
+                        count={counts.sub[key]}
+                        active={active === key && !stuckOn}
+                        hint={LIMA_SUB_FILTERS[key].hint}
+                        onClick={() => onPick(active === key && !stuckOn ? "programados" : key)}
+                      />
+                    ) : (
+                      <ChoiceChip
+                        key={key}
+                        label={label}
+                        count={counts.sub[key]}
+                        active={active === key && !stuckOn}
+                        title={note ? `${LIMA_SUB_FILTERS[key].hint} ${note}` : LIMA_SUB_FILTERS[key].hint}
+                        onClick={() => onPick(active === key && !stuckOn ? "programados" : key)}
+                      />
+                    ),
+                  )}
+                  {/* De lo de mañana sin guía, los que creará la pasada automática no alarman (owner, 15 y 17-11-2026). */}
+                  {counts.autoGuideManana > 0 && (
+                    <span className="text-[13px] text-ink-500">
+                      {counts.autoGuideManana === counts.sub.manana_sin_guia
+                        ? `mañana ${counts.autoGuideManana === 1 ? "la crea" : "todas las crea"} la automática`
+                        : `de mañana, ${fmt(counts.autoGuideManana)} ${counts.autoGuideManana === 1 ? "la crea" : "las crea"} la automática`}
+                    </span>
+                  )}
+                </div>
               )}
             </>
           ) : null}
