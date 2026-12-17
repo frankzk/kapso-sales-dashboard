@@ -17995,9 +17995,10 @@ se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
 - **Decisión:** CPA ÷ ticket debajo del 16 %, «Escalar»; mayor a 19 %,
   «Reducir»; del 16 % al 19 % (los dos incluidos), «Mantener». Sin ventas, no
   hay decisión. La celda dice cuántos productos van a cada una.
-- **CPA atribuido** (solo de referencia): gasto ÷ los pedidos que llegaron por
-  esos anuncios y llevan el producto. Sale más alto: no ve la venta que el
-  anuncio empujó por otro lado.
+- **CPA atribuido** (solo de referencia): gasto ÷ los pedidos **de esos días**
+  que llegaron por esos anuncios y llevan el producto, **aunque la clienta
+  escribiera días antes** (owner, 17-12-2026; ver «El pedido cuenta el día que
+  entra»). Sale más alto: no ve la venta que el anuncio empujó por otro lado.
 
 **Gasto sin confirmar que parece de un producto.** Si una campaña sin confirmar
 tiene 5 o más pedidos atribuidos y el 80 % o más llevan un producto que ya
@@ -18124,16 +18125,19 @@ pone en UNA línea:
   otro producto y 5 de Leads · WhatsApp (3 carritos de la web que cerró una
   asesora y 2 que cerró el bot de Kapso).
 
-**El anuncio del lead aunque escribiera antes del periodo (owner, 17-12-2026).**
+**El pedido cuenta el día que entra (owner, 17-12-2026).**
 Con la captura de AirClip 360 (Aurela, 14–17 dic): 115 pedidos, 75 por sus
 campañas y en «Leads · WhatsApp» 39 «Lo cerró una asesora» y 1 «Campaña de Meta
 · 1974555836839949». Medido: de esos 39, **21 venían de sus propias campañas**
 (11 de «ABO | Airclip | 3/12» y 10 de «CBO High Speed Fan - 14/10») con leads
 que escribieron por primera vez **antes** del periodo (del 31-10 al 13-12), y
-el id era un anuncio que `meta_ads` no tiene. El CPA atribuido solo cuenta los
+el id era un anuncio que `meta_ads` no tiene. El CPA atribuido solo contaba los
 leads que escribieron en el periodo (la cohorte de adquisición,
 `getCampaignLeadsForDashboard`), así que esos pedidos caían en «sin anuncio».
-Ahora:
+Primero se mostraron aparte, sin contarlos (#1381); el owner decidió: «creo que
+los deberíamos de contar, porque la gente no decide su compra el mismo día, a
+veces tarda días en pedir. La idea es dividir el gasto del día entre los
+pedidos que entraron ese mismo día.» Ahora:
 
 - `getOrderLeadAds` lee, para las ventas del periodo que la cohorte no trajo
   (`ordersWithoutPeriodLead`), el lead de cada una con `ad_id` (gana el que
@@ -18143,15 +18147,25 @@ Ahora:
   y `first_seen_at`: nunca el teléfono. Todas o ninguna: si una página falla,
   el bloque lo dice («No se pudo leer el anuncio del lead de cada pedido…») y
   esos pedidos vuelven a quién los cerró.
-- La línea dice la campaña del anuncio y, en la nota, de quién es («de sus
-  campañas», «es de «X»» o «sin producto asignado») y, si el lead escribió
-  antes del primer día con gasto, **«el lead escribió antes del periodo»**.
-- La frase de arriba lo separa cuando hay de esos (`earlierLeadOrders`): «115
-  pedidos llevan este producto: 75 por sus campañas y 40 que no suman a su CPA
-  atribuido. De esos 40, 21 también son de sus campañas, pero el lead escribió
-  antes del periodo.»
-- **No cambia ninguna cifra**: ni el CPA atribuido (sigue siendo la cohorte del
-  periodo) ni el CPA ni la señal. Solo dice qué anuncio trajo a esos pedidos.
+- **Ese pedido es atribuido a ese anuncio** (`productCpa`): cuenta en su
+  campaña, en su anuncio («Por campaña», «Por anuncio»), en el CPA atribuido,
+  en la sugerencia del producto de la campaña y en la acción «subir/bajar». El
+  día del **pedido** manda, como en el CPA del periodo (§17.7). Si el pedido ya
+  trae un lead del periodo o la marca `utm` de la web, gana esa: el lead viejo
+  solo cubre lo que no trae otra cosa.
+- La frase de «De dónde salieron los otros N pedidos» dice cuántos de los suyos
+  son de clientas que escribieron antes (`earlierLeadOrders`, el lead escribió
+  antes del primer día con gasto): «115 pedidos llevan este producto: 96 por
+  sus campañas (21 de clientas que escribieron días antes y compraron en el
+  periodo) y 19 por otro lado.»
+- El lead viejo de una campaña de **otro** producto va a ese producto («es de
+  «X»»); el de un anuncio que Kapta no conoce, a esa línea con su id.
+- AirClip, 14–16 dic: CPA atribuido de S/ 27.34 (2.050 ÷ 75) a unos S/ 21.35
+  (2.050 ÷ 96). El CPA, el CPA ÷ ticket y la decisión no cambian: ya usan todos
+  los pedidos del producto.
+- Solo el CPA por producto (y el resumen diario por correo, que lo usa). La
+  tabla de campañas de Meta del tablero sigue con la cohorte del periodo: su
+  conversión es de los leads que llegaron en él.
 
 Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts`,
 `test/ad-decisions.test.ts`, `test/ads-digest.test.ts` (y

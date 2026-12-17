@@ -69,9 +69,10 @@ describe("CPA por producto: el panel", () => {
     expect(src).toContain('web: { title: "Página web"');
     expect(src).toContain("Kapta no lee el gasto de TikTok");
     expect(src).toContain("No se pudo leer por dónde se cerró cada pedido");
-    // Los de sus campañas con un lead de antes del periodo (owner, 17-12-2026): se dicen aparte y no suman al CPA atribuido.
-    expect(src).toContain("que no suman a su CPA atribuido. De esos");
-    expect(src).toContain("de sus campañas, pero el lead escribió antes del periodo.");
+    // Los de sus campañas con una clienta que escribió días antes (owner, 17-12-2026): suman, y la frase lo dice.
+    expect(src).toContain("clientas que escribieron\"} días antes");
+    expect(src).toContain("y compraron en el periodo)");
+    expect(src).toContain("aunque la clienta escribiera días antes");
     expect(src).toContain("No se pudo leer el anuncio del lead de cada pedido");
     expect(src).toContain("leadAdsMissing={store.leadAdsMissing}");
   });

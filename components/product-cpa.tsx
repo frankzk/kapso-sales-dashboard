@@ -177,15 +177,15 @@ function OtherOrdersTable({ row, channelsMissing, leadAdsMissing }: { row: Produ
         De dónde salieron los otros {ordersText(rest)}
       </h5>
       <p className="text-xs leading-5 text-ink-600">
-        {ordersText(row.orders)} {row.orders === 1 ? "lleva" : "llevan"} este producto: {nf.format(row.attributedOrders)} por sus campañas y{" "}
-        {row.earlierLeadOrders > 0 ? (
+        {ordersText(row.orders)} {row.orders === 1 ? "lleva" : "llevan"} este producto: {nf.format(row.attributedOrders)} por sus campañas
+        {row.earlierLeadOrders > 0 && (
           <>
-            {nf.format(rest)} que no suman a su CPA atribuido. De esos {nf.format(rest)}, {nf.format(row.earlierLeadOrders)} también{" "}
-            {row.earlierLeadOrders === 1 ? "es" : "son"} de sus campañas, pero el lead escribió antes del periodo.
+            {" "}
+            ({nf.format(row.earlierLeadOrders)} de {row.earlierLeadOrders === 1 ? "una clienta que escribió" : "clientas que escribieron"} días antes
+            y compraron en el periodo)
           </>
-        ) : (
-          <>{nf.format(rest)} por otro lado.</>
-        )}
+        )}{" "}
+        y {nf.format(rest)} por otro lado.
         {!channelsMissing && split.length > 0 && (
           <> De los {nf.format(row.orders)}, {listText(split.map((v) => `${nf.format(row.ordersByVia[v])} por ${VIA_IN_TEXT[v]}`))}.</>
         )}
@@ -234,8 +234,8 @@ function OtherOrdersTable({ row, channelsMissing, leadAdsMissing }: { row: Produ
       )}
       {leadAdsMissing && (
         <p className="text-xs text-warn-fg">
-          No se pudo leer el anuncio del lead de cada pedido: algunos de los que salen sin anuncio pueden venir de uno con un lead de antes del
-          periodo.
+          No se pudo leer el anuncio del lead de cada pedido: el CPA atribuido solo cuenta a las clientas que escribieron en el periodo, y
+          algunos de los que salen sin anuncio pueden venir de uno.
         </p>
       )}
     </div>
@@ -324,7 +324,7 @@ function ProductTable({ store }: { store: StoreProductCpa }) {
             <th scope="col" className={cn(TH, "text-right")}>CPA</th>
             <th scope="col" className={cn(TH, "text-right")}>CPA ÷ ticket</th>
             <th scope="col" className={TH}>Decisión</th>
-            <th scope="col" className={cn(TH, "pr-0 text-right")} title="Gasto ÷ los pedidos que llegaron por sus anuncios y lo llevan">
+            <th scope="col" className={cn(TH, "pr-0 text-right")} title="Gasto ÷ los pedidos de esos días que llegaron por sus anuncios y lo llevan, aunque la clienta escribiera días antes">
               CPA atribuido
             </th>
           </tr>

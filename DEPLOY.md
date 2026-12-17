@@ -85,6 +85,16 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 17-12-2026 · CPA por producto: el pedido cuenta el día que entra, aunque la clienta escribiera antes (sin migración, MOM §17.8)
+
+Owner: «la gente no decide su compra el mismo día, a veces tarda días en pedir. La idea es dividir el gasto del día entre los pedidos que entraron ese mismo día.»
+
+- El pedido del periodo cuyo lead llegó por un anuncio de Meta **antes** del periodo ya no se muestra aparte: **cuenta** para ese anuncio y su campaña (CPA atribuido, «Por campaña», «Por anuncio», la sugerencia de producto). Si el pedido ya trae un lead del periodo o la marca `utm` de la web, gana esa.
+- La frase dice «… N por sus campañas (E de clientas que escribieron días antes y compraron en el periodo) y R por otro lado».
+- El CPA, el CPA ÷ ticket y la decisión (escalar, mantener, reducir) no cambian: ya usaban todos los pedidos del producto. La tabla de campañas de Meta del tablero sigue con la cohorte del periodo.
+- Misma lectura que la entrada siguiente (`getOrderLeadAds`). Si falla, el bloque lo avisa y el CPA atribuido cuenta solo a las clientas que escribieron en el periodo.
+- Verificar tras el deploy: en el Consolidado, «14–17 dic», CPA por producto → AirClip 360: CPA atribuido de unos S/ 27 a unos S/ 21 (unos 96 pedidos por sus campañas en vez de 75); en «Ver de dónde salen sus pedidos», la frase dice «(21 de clientas que escribieron días antes…)», «Por campaña» sube en «ABO | Airclip | 3/12» y «CBO High Speed Fan - 14/10», y «Lo cerró una asesora» baja de 39 a 18. El CPA y la señal de la fila no cambian.
+
 ### 17-12-2026 · CPA por producto: el anuncio del lead aunque escribiera antes del periodo (sin migración, MOM §17.8)
 
 - En «De dónde salieron los otros N pedidos», un pedido cuyo lead llegó por un anuncio de Meta ANTES del periodo ya no sale como «Lo cerró una asesora»: dice la campaña del anuncio y, en la nota, «de sus campañas · el lead escribió antes del periodo» (o «es de «X»» / «sin producto asignado»). La frase de arriba separa cuántos son de sus propias campañas. No cambia ninguna cifra: el CPA atribuido sigue contando solo los leads del periodo.

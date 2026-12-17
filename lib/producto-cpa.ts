@@ -21,8 +21,9 @@
 // Por producto, dos cifras:
 // - **CPA** = su gasto ÷ TODOS los pedidos de la tienda que lo llevan (la misma
 //   base que el CPA del periodo, §17.7). Es el que decide.
-// - **CPA atribuido** = su gasto ÷ los pedidos que llegaron por esos anuncios y
-//   lo llevan. Más alto: no ve la venta que el anuncio empujó por otro lado.
+// - **CPA atribuido** = su gasto ÷ los pedidos de esos días que llegaron por esos
+//   anuncios y lo llevan, aunque la clienta escribiera días antes (owner,
+//   17-12-2026). Más alto: no ve la venta que el anuncio empujó por otro lado.
 //
 // Las mismas reglas que el CPA del periodo: solo los días con el gasto
 // completo, el día local de la tienda, sin cancelados, y los dólares a soles a
@@ -167,7 +168,7 @@ export interface ProductCpaRow {
   otherOrders: OtherOrdersLine[];
   /** TODOS sus pedidos por dónde compró la clienta (`OtherOrdersVia`): WhatsApp o la página web. */
   ordersByVia: Record<OtherOrdersVia, number>;
-  /** De los demás pedidos, los que trajeron SUS campañas con un lead que escribió antes del periodo. */
+  /** De `attributedOrders`, los que trajo un lead que escribió antes del primer día con gasto (owner, 17-12-2026). */
   earlierLeadOrders: number;
   /** La acción sugerida para su gasto (`ProductAction`), o null. */
   action: ProductAction | null;
@@ -239,8 +240,8 @@ const NO_AD_LABEL: Record<ClosingChannelKey, string> = {
 
 /**
  * El anuncio del lead de un pedido (`getOrderLeadAds`), de CUALQUIER fecha (owner, 17-12-2026: en AirClip 21 de los
- * 39 «lo cerró una asesora» venían de sus propias campañas, con leads que escribieron antes del periodo). No cambia el
- * CPA atribuido, que solo cuenta los leads del periodo: solo dice qué anuncio trajo a esos pedidos.
+ * 39 «lo cerró una asesora» venían de sus propias campañas, con leads que escribieron antes del periodo). El pedido
+ * cuenta para ese anuncio el día que entra: suma a su CPA atribuido.
  */
 export interface OrderLeadAd {
   adId: string;
@@ -252,12 +253,11 @@ export interface OrderLeadAd {
 /**
  * Un grupo de los demás pedidos de un producto. Qué los trajo, en este orden (gana el primero):
  * 1. `meta`: una campaña de Meta que Kapta conoce, de OTRO producto o sin producto (`hint` lo dice).
- * 2. `meta`: el anuncio del lead del pedido aunque el lead escribiera antes del periodo (`OrderLeadAd`); puede ser de
- *    sus propias campañas («de sus campañas · el lead escribió antes del periodo»). Un anuncio que Kapta no tiene se
- *    dice con su id, nunca como si el id fuera el nombre de una campaña.
- * 3. La marca del enlace de la web (`utm_*`), con la regla «Llegó por» (MOM §3, `orderArrival`): un anuncio de
+ *    Cuenta también el lead que escribió antes del periodo (`OrderLeadAd`): ese pedido es atribuido. Un anuncio que
+ *    Kapta no tiene se dice con su id, nunca como si el id fuera el nombre de una campaña.
+ * 2. La marca del enlace de la web (`utm_*`), con la regla «Llegó por» (MOM §3, `orderArrival`): un anuncio de
  *    TikTok, de Meta (una campaña sin gasto en el periodo), Google, un correo u otra marca.
- * 4. `sin_anuncio`: nada; la línea dice quién lo cerró.
+ * 3. `sin_anuncio`: nada; la línea dice quién lo cerró.
  */
 export interface OtherOrdersLine {
   via: OtherOrdersVia;
@@ -523,7 +523,23 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
       return d >= w.from && d <= w.to;
     };
     const sales = inputs.orders.filter((o) => o.store_id === storeId && !o.cancelled_at && o.id);
-    const attributed = inputs.attributed.filter((a) => a.storeId === storeId && !a.order.cancelled_at && a.order.id);
+    const cohort = inputs.attributed.filter((a) => a.storeId === storeId && !a.order.cancelled_at && a.order.id);
+    // El día del PEDIDO manda (owner, 17-12-2026: «la gente no decide su compra el mismo día, a veces tarda días en
+    // pedir; la idea es dividir el gasto del día entre los pedidos que entraron ese mismo día»). Una venta que no trajo
+    // un lead del periodo pero cuyo lead llegó por un anuncio ANTES también es de ese anuncio (`OrderLeadAd`). Lo de
+    // la web con `utm` y los leads del periodo ganan: ya están en `cohort`.
+    const cohortIds = new Set(cohort.map((a) => a.order.id!));
+    /** Los pedidos atribuidos por un lead que escribió antes del primer día con gasto. */
+    const earlierLead = new Set<string>();
+    const fromOlderLeads: AttributedOrder[] = [];
+    for (const o of sales) {
+      if (cohortIds.has(o.id!)) continue;
+      const lead = inputs.leadAds?.get(o.id!);
+      if (!lead) continue;
+      fromOlderLeads.push({ storeId, adId: lead.adId, campaignId: (inputs.ads[lead.adId] ?? lead.ad)?.campaignId ?? null, order: o });
+      if (lead.firstSeenAt && localDate(lead.firstSeenAt, tz) < w.from) earlierLead.add(o.id!);
+    }
+    const attributed = [...cohort, ...fromOlderLeads];
 
     // ── Los productos vendidos ──────────────────────────────────────────────
     const { rootOf } = productGroups([...sales, ...attributed.map((a) => a.order)], storeId);
@@ -737,7 +753,6 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
       for (const orderId of group?.windowOrders ?? []) out[viaOf(orderId)] += 1;
       return out;
     };
-    const leadAds = inputs.leadAds ?? null;
     /** El nombre de un anuncio de Meta. Sin campaña ni nombre en Kapta, su id va en la nota, nunca como nombre. */
     const metaName = (adId: string | null, campaignId: string | null): { label: string; note: string | null } => {
       const ad = adId ? inputs.ads[adId] ?? leadAdMeta.get(adId) : undefined;
@@ -748,11 +763,10 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
       return { label: "Anuncio de Meta que Kapta no conoce", note: adId ? `id ${adId}: no se sabe de qué campaña es` : null };
     };
     const joinHint = (...parts: (string | null)[]) => parts.filter(Boolean).join(" · ") || null;
-    const otherOrdersOf = (key: string, group: Group | null): { lines: OtherOrdersLine[]; earlierLead: number } => {
-      if (!group) return { lines: [], earlierLead: 0 };
+    const otherOrdersOf = (key: string, group: Group | null): OtherOrdersLine[] => {
+      if (!group) return [];
       const own = attributedByKey.get(key);
       const lines = new Map<string, OtherOrdersLine>();
-      let earlierLead = 0;
       for (const orderId of group.windowOrders) {
         if (own?.has(orderId)) continue;
         const channel = channels?.get(orderId) ?? null;
@@ -761,7 +775,6 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
         let label: string;
         let hint: string | null = null;
         const a = attributedById.get(orderId);
-        const leadAd = a ? undefined : leadAds?.get(orderId);
         const utm = utmById.get(orderId);
         const arrival =
           utm && (utm.utmSource || utm.utmMedium || utm.utmCampaign || utm.utmContent || utm.utmId)
@@ -773,21 +786,6 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
           label = name.label;
           const assigned = assignmentOf(a.adId, a.campaignId);
           hint = joinHint(name.note, !assigned ? (name.note ? null : "sin producto asignado") : assigned.key !== key ? `es de «${assigned.title}»` : null);
-        } else if (leadAd) {
-          // El lead llegó por un anuncio, pero antes del periodo: no suma al CPA atribuido (cohorte de adquisición).
-          kind = "meta";
-          const campaignId = (inputs.ads[leadAd.adId] ?? leadAd.ad)?.campaignId ?? null;
-          const name = metaName(leadAd.adId, campaignId);
-          label = name.label;
-          const assigned = assignmentOf(leadAd.adId, campaignId);
-          const before = !!leadAd.firstSeenAt && localDate(leadAd.firstSeenAt, tz) < w.from;
-          const mine = assigned?.key === key;
-          if (mine && before) earlierLead += 1;
-          hint = joinHint(
-            mine ? "de sus campañas" : assigned ? `es de «${assigned.title}»` : name.note ? null : "sin producto asignado",
-            name.note,
-            before ? "el lead escribió antes del periodo" : null,
-          );
         } else if (arrival) {
           kind = arrival.kind;
           label = arrival.label;
@@ -808,7 +806,7 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
           y.orders - x.orders ||
           x.label.localeCompare(y.label),
       );
-      return { lines: sorted, earlierLead };
+      return sorted;
     };
     const rows: ProductCpaRow[] = [...productSpend.entries()]
       .map(([key, p]) => {
@@ -820,7 +818,6 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
         const revenue = round2(info.group?.windowRevenue ?? 0);
         const ratio = revenue > 0 ? round4(spend / revenue) : null;
         const attributedOrders = attributedByKey.get(key)?.size ?? 0;
-        const other = otherOrdersOf(key, info.group);
         return {
           key,
           title: info.title,
@@ -841,8 +838,8 @@ export function productCpa(inputs: ProductCpaInputs): ProductCpa {
             campaignName: inputs.ads[id]?.campaignId ? nameOfCampaign.get(inputs.ads[id]!.campaignId!) ?? null : null,
           })),
           campaignOnlyOrders: campaignOnly.get(key)?.size ?? 0,
-          otherOrders: other.lines,
-          earlierLeadOrders: other.earlierLead,
+          otherOrders: otherOrdersOf(key, info.group),
+          earlierLeadOrders: [...(attributedByKey.get(key) ?? [])].filter((id) => earlierLead.has(id)).length,
           ordersByVia: ordersByViaOf(info.group),
           action: null,
           fatiguedAds: 0,
