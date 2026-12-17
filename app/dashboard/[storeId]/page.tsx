@@ -8,7 +8,7 @@ import {
   getCampaignProducts,
   getEmailArrivalOrders,
   getClosingChannels,
-  getConversations,
+  getConversationSummary,
   getOriginSales,
   getSourceConversion,
   getLatestOps,
@@ -63,11 +63,18 @@ export default async function StorePage({
   const originPromise = getOriginSales([storeId], range);
   const metaAdPerformancePromise = getMetaAdPerformance(storeId, range);
   const cpaInputsPromise = getPeriodCpaInputs([store], range, metaAdPerformancePromise, originPromise);
-  const [rollups, prevRollups, orders, conversations, leads, ops, closing, origin, sourceConversion, productOrders, cpaInputs] = await Promise.all([
+  // Las conversaciones del periodo, en resumen (0384), cruzadas con los pedidos del bot.
+  const ordersPromise = getOrders([storeId], range, timeZones);
+  const conversationsPromise = ordersPromise.then((orders) =>
+    getConversationSummary([storeId], range, timeZones, orders.map((order) => order.kapso_conversation_id)),
+  );
+  // Las campañas, los pedidos web y la fatiga de los anuncios se leían uno
+  // detrás de otro, después de todo esto (16-12-2026): ahora, a la vez.
+  const [rollups, prevRollups, orders, conversations, leads, ops, closing, origin, sourceConversion, productOrders, cpaInputs, campaignLeads, webAdOrders, fatigue] = await Promise.all([
     getRollups([storeId], range),
     getRollups([storeId], prev),
-    getOrders([storeId], range, timeZones),
-    getConversations([storeId], range, timeZones),
+    ordersPromise,
+    conversationsPromise,
     getLeadsForDashboard([storeId], range, timeZones),
     getLatestOps([storeId]),
     // Quién cerró TODAS las ventas de la tienda, no solo las del bot (MOM §17.3).
@@ -78,12 +85,14 @@ export default async function StorePage({
     // «Productos» y «Patrón de horas»: todas las ventas de la tienda, no solo las del bot (MOM §17.4.1).
     getSalesProductOrders([storeId], range),
     cpaInputsPromise,
+    getCampaignLeadsForDashboard(storeId, range, store.timezone),
+    // Los pedidos del carrito COD de la web, que no llegan por ningún lead y por
+    // eso el panel de anuncios no los veía (lib/cod-cart-attribution.ts).
+    getWebAdOrders([storeId], range),
+    // Los anuncios con fatiga (MOM §17.8, owner 14-12-2026): avisa «rota el creativo» en el desglose.
+    getAdFatigue([store]),
   ]);
-  const campaignLeads = await getCampaignLeadsForDashboard(storeId, range, store.timezone);
   const campaignOrdersPromise = getOrdersByIds([storeId], campaignLeads.map((lead) => lead.order_id));
-  // Los pedidos del carrito COD de la web, que no llegan por ningún lead y por
-  // eso el panel de anuncios no los veía (lib/cod-cart-attribution.ts).
-  const webAdOrders = await getWebAdOrders([storeId], range);
 
   // Resolve Meta ad names + WhatsApp-number labels for the breakdowns, the
   // per-phone attribution signals (source / advisor touches / winback sends,
@@ -128,8 +137,7 @@ export default async function StorePage({
     stores: [store],
     ads: adNames,
     attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
-    // Los anuncios con fatiga (MOM §17.8, owner 14-12-2026): avisa «rota el creativo» en el desglose.
-    fatigue: await getAdFatigue([store]),
+    fatigue,
     // De dónde salen los pedidos que no trajeron sus campañas (owner, 15-12-2026): su `utm` y su canal de cierre.
     webOrders: webAdOrders,
     channels: orderChannels,

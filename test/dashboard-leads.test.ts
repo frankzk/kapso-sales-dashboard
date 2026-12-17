@@ -11,7 +11,8 @@ vi.mock("@/lib/db", () => ({
 
 import { getLeadsForDashboard, recencyCursorFilter } from "@/lib/access";
 
-// Los leads del dashboard se paginan por cursor y por tienda (02-10-2026). El
+// Los leads del dashboard se paginan por cursor y por tienda (02-10-2026), y
+// desde el 16-12-2026 por tramos de un día que se piden en paralelo. El
 // PostgREST de mentira de abajo aplica los mismos filtros que el de verdad
 // (eq, gte, lte, el `or` del cursor, el orden y el límite de 1.000), así que
 // lo que se prueba es el drenado completo: que cada lead salga una vez y en el
@@ -68,7 +69,7 @@ const CURSOR_RE =
 function servePostgrest(table: Row[], opts: { brokenSelects?: string[] } = {}) {
   const sorted = [...table].sort(dbOrder);
   const at = new Map(sorted.map((r) => [r, micros(r.last_interaction_at)]));
-  const queries: { select: string; eq: Record<string, string>; lte: string; or: string | null }[] = [];
+  const queries: { select: string; eq: Record<string, string>; gte: string; lte: string; or: string | null }[] = [];
   createServerSupabaseMock.mockResolvedValue({
     from: (name: string) => {
       expect(name).toBe("leads");
@@ -82,7 +83,7 @@ function servePostgrest(table: Row[], opts: { brokenSelects?: string[] } = {}) {
         or: (f: string) => ((state.or = f), q),
         order: (col: string, o: { ascending: boolean }) => (order.push(`${col}.${o.ascending ? "asc" : "desc"}`), q),
         limit: async (n: number) => {
-          queries.push({ select: state.select, eq: { ...state.eq }, lte: state.lte, or: state.or });
+          queries.push({ select: state.select, eq: { ...state.eq }, gte: state.gte, lte: state.lte, or: state.or });
           expect(order).toEqual(["last_interaction_at.desc", "id.desc"]);
           if (opts.brokenSelects?.includes(state.select)) {
             return { data: null, error: { message: 'column leads.wa_phone_number_id does not exist' } };
@@ -137,15 +138,23 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     const want = expected([A]).filter((r) => r.last_interaction_at.startsWith("2026-09"));
     expect(want).toHaveLength(2600);
     expect(rows.map((r) => r.id)).toEqual(want.map((r) => r.id));
-    expect(queries).toHaveLength(3);
     expect(queries.every((q) => q.eq.store_id === A)).toBe(true);
-    expect(queries[0]!.or).toBeNull();
+    // Cuatro tramos de septiembre (16-12-2026), cada uno empieza sin cursor.
+    const firsts = queries.filter((q) => q.or === null).sort((a, b) => micros(a.gte) - micros(b.gte));
+    expect(firsts).toHaveLength(4);
     // Sin zona, el día UTC como en la base, hasta su último microsegundo.
-    expect(queries[0]!.lte).toBe("2026-09-30T23:59:59.999999Z");
-    // Cada página arranca donde terminó la anterior: el cursor es su última fila.
-    expect(queries[1]!.lte).toBe(rows[PAGE - 1]!.last_interaction_at);
-    expect(queries[1]!.or).toBe(
-      recencyCursorFilter("last_interaction_at", { at: rows[PAGE - 1]!.last_interaction_at!, id: rows[PAGE - 1]!.id }),
+    expect(firsts[3]!.lte).toBe("2026-09-30T23:59:59.999999Z");
+    // Los tramos no se solapan ni dejan huecos: cada techo es un microsegundo antes del piso siguiente.
+    for (let i = 1; i < firsts.length; i++) expect(micros(firsts[i - 1]!.lte)).toBe(micros(firsts[i]!.gte) - 1);
+    // El tramo del empate necesita más de una página: la siguiente arranca donde
+    // terminó la anterior, con su última fila como cursor.
+    const slice = firsts.find((q) => micros(q.gte) <= micros(tie) && micros(tie) <= micros(q.lte))!;
+    const sliceQueries = queries.filter((q) => q.gte === slice.gte);
+    expect(sliceQueries.length).toBeGreaterThan(1);
+    const sliceRows = rows.filter((r) => micros(r.last_interaction_at!) >= micros(slice.gte) && micros(r.last_interaction_at!) <= micros(slice.lte));
+    expect(sliceQueries[1]!.lte).toBe(sliceRows[PAGE - 1]!.last_interaction_at);
+    expect(sliceQueries[1]!.or).toBe(
+      recencyCursorFilter("last_interaction_at", { at: sliceRows[PAGE - 1]!.last_interaction_at!, id: sliceRows[PAGE - 1]!.id }),
     );
   });
 
@@ -162,8 +171,10 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     const rows = await getLeadsForDashboard([A, B, A], RANGE);
 
     expect(rows.map((r) => r.id)).toEqual(expected([A, B]).map((r) => r.id));
-    expect(queries.filter((q) => q.eq.store_id === A)).toHaveLength(2);
-    expect(queries.filter((q) => q.eq.store_id === B)).toHaveLength(1);
+    // Cada consulta es de una sola tienda, y A repetida no se lee dos veces.
+    expect(queries.every((q) => q.eq.store_id === A || q.eq.store_id === B)).toBe(true);
+    expect(queries.filter((q) => q.eq.store_id === A && q.or === null)).toHaveLength(4);
+    expect(queries.filter((q) => q.eq.store_id === B && q.or === null)).toHaveLength(4);
   });
 
   it("el tope de 50.000 se queda con los más recientes de TODAS las tiendas", async () => {
@@ -194,7 +205,13 @@ describe("getLeadsForDashboard: cursor por tienda en vez de OFFSET", () => {
     const rows = await getLeadsForDashboard([A], RANGE);
 
     expect(rows).toHaveLength(1500);
-    expect(second.queries.map((q) => q.select.endsWith(full))).toEqual([true, false, false]);
+    // Los tramos que salen a la vez prueban el juego completo (como mucho cuatro);
+    // después todos siguen con el siguiente, y ninguno baja más de un nivel.
+    const selects = second.queries.map((q) => q.select);
+    const rich = selects.filter((s) => s === richest).length;
+    expect(rich).toBeGreaterThan(0);
+    expect(rich).toBeLessThanOrEqual(4);
+    expect(selects.filter((s) => s !== richest).every((s) => s.endsWith(",wa_phone_number_id"))).toBe(true);
   });
 });
 

@@ -85,6 +85,143 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 17-12-2026 · CPA por producto: el anuncio del lead aunque escribiera antes del periodo (sin migración, MOM §17.8)
+
+- En «De dónde salieron los otros N pedidos», un pedido cuyo lead llegó por un anuncio de Meta ANTES del periodo ya no sale como «Lo cerró una asesora»: dice la campaña del anuncio y, en la nota, «de sus campañas · el lead escribió antes del periodo» (o «es de «X»» / «sin producto asignado»). La frase de arriba separa cuántos son de sus propias campañas. No cambia ninguna cifra: el CPA atribuido sigue contando solo los leads del periodo.
+- Un anuncio que Kapta no tiene en `meta_ads` sale «Anuncio de Meta que Kapta no conoce» con su id en la nota, en vez de «Campaña de Meta · 1974555836839949».
+- Lectura nueva: `getOrderLeadAds` lee `order_id, ad_id, first_seen_at` de `leads` para las ventas del periodo que la cohorte no trajo, por `order_id` (índice `leads_order_id_idx`, ya existe), de 200 en 200: ~2 ms por consulta en Kenku. Y sus etiquetas de `meta_ads` con `getAdNames`. La usan los dos tableros y el resumen diario por correo (`loadStoreProductCpa`). Si falla, el bloque lo avisa y esos pedidos vuelven a quién los cerró.
+- Verificar tras el deploy: en el Consolidado, «14–17 dic», CPA por producto → AirClip 360 → «Ver de dónde salen sus pedidos»: en Leads · WhatsApp, «Campaña de Meta · ABO | Airclip | 3/12» (11) y «Campaña de Meta · CBO High Speed Fan - 14/10» (10) con la nota «de sus campañas · el lead escribió antes del periodo», «Anuncio de Meta que Kapta no conoce» (1) y «Lo cerró una asesora» bajando de 39 a 18. Las cifras de la fila (CPA, CPA atribuido, señal) no cambian.
+
+### 16-12-2026 · Consolidado por partes: el marco y las cifras sin esperar a los módulos (sin migración)
+
+Owner: «mucho en cargarlo de consolidado, demasiado». **Las cifras no cambian**: es el mismo tablero, en otro orden.
+
+- Medido el 16-12-2026 en `[consolidado-timing]`: el bloque principal (~24 lecturas) tardaba 3,7 a 7,5 s, y la
+  página no enseñaba nada hasta tenerlo entero. Después leía la fatiga de los anuncios (~9.500 filas de
+  `meta_ad_insights_daily`, página tras página y tienda tras tienda): otros 3,5 a 5,5 s en blanco. Recién entonces
+  pedía la operación (5 a 7 s) y LTV : CPA. En total, 13 a 18 s hasta ver la operación.
+- Ahora: el título, «Cómo van las ventas», la operación, LTV : CPA, «Ventas del periodo» y los filtros salen al
+  instante, cada bloque con su esqueleto; la operación, LTV y la fatiga se piden al empezar, en paralelo. Las cifras
+  (ingresos, pedidos, ticket, gasto en Meta y CPA) llegan con los cierres diarios, el origen y el gasto de Meta
+  (`periodHeadline`); la rejilla de módulos llega al final (`ExecutiveDashboard part="board"`). Si las cifras o los
+  módulos fallan, su bloque lo dice y lo demás queda.
+- `getAdFatigue` lee las tiendas a la vez. La página de una tienda sigue con el tablero entero, pero ya no lee las
+  campañas, los pedidos web y la fatiga uno detrás de otro.
+- Pruebas: `test/consolidado-por-partes.test.ts`.
+
+Verificar tras el deploy, en una pestaña nueva:
+
+1. El Consolidado enseña el título y los filtros al instante, y la operación sin esperar a los módulos.
+2. `[consolidado-timing]`: aparece `{"bloque":"cabecera",...}` antes que `principal`; `operacion` y `ltv` llegan con
+   segundos de diferencia del principal, no 5 a 7 s después; en `principal`, `fatiga` y `cpaProductoMs`.
+
+### 16-12-2026 · Leads: el carrito del corte de 96 días sin recalcular la RLS por lead (0387, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+**Migración `0387_lead_queue_cart_alive_private.sql`: ya aplicada en producción el 16-12-2026 a las 9:10 pm de Lima**
+(fuera del horario de atención; owner: «hacer ambos esta noche»). El código no cambia. Se puede correr dos veces; no
+borra ni cambia datos. **La regla no cambia**: mismos leads en «Por llamar» y en los conteos. Trae además al repositorio la 0376 de producción como 0386
+(ver su entrada).
+
+- Medido el 16-12-2026 con la sesión del owner: contar la cola de las dos tiendas tarda 988 ms; con la 0387 probada
+  dentro de una transacción deshecha, 102 ms, y el mismo conteo (17.104). La 0376 se había medido sin RLS (143 ms):
+  con la sesión de una usuaria, `lead_queue_cart_alive` lee `draft_orders` con su RLS y recalcula `auth_store_ids()`
+  por cada lead con carrito (~1.900, ~0,9 ms cada uno). Lo pagan la lista, cada recarga parcial (las versiones, 16
+  tramos), el reparto y los conteos: del 14 al 16-12 las versiones fueron el 22 % del tiempo de la base.
+- `private.lead_queue_cart_alive`: la misma pregunta, SECURITY DEFINER con `search_path = public`, en un esquema que
+  PostgREST no publica. `lead_queue_alive` la llama en la última rama y sigue incrustándose; `leads` se sigue leyendo
+  con la RLS de quien mira. Solo responde sí o no a «¿la tienda X tiene el borrador Y de los últimos 96 días?».
+- Pruebas: `scripts/sql/lead_queue_cart_alive_private_smoke.sql` (en `verify-db.sh`) y `test/lead-queue-silence.test.ts`.
+
+Verificado al aplicarla, con la sesión del owner:
+
+- Los leads sin pedido de Kenku y Aurela que siguen vivos en el corte: 2.620 ms antes, 426 ms después (87.524 y
+  87.539: los 15 de diferencia son los 15 leads que entraron en esos 10 minutos).
+- La función vieja y la nueva, lead por lead, en los 12.096 leads con carrito: 0 diferencias. La regla no cambia.
+- `private.lead_queue_cart_alive` es SECURITY DEFINER con `search_path = public`; anon no la ejecuta ni usa el
+  esquema `private`. `lead_queue_alive` sigue como invoker, sin SET, y se incrusta (el plan muestra el CASE).
+
+Por verificar en horario de atención:
+
+1. Con la sesión de una usuaria, contar la cola de Kenku y Aurela: el mismo número y bastante menos tiempo.
+2. En los registros, `[leads-parcial] carga`: `versiones` (hoy ~2 a 2,8 s) y `reparto` deberían bajar a la mitad o
+   menos; en pg_stat_statements, la lectura de las versiones baja de ~550 ms por tramo.
+
+### 16-12-2026 · Consolidado: los leads del periodo llegan con 12 columnas, no 23 (sin migración)
+
+- Medido el 16-12-2026 a la 1:08 pm, a 30 días: `leads` 6,8 s, el más lento del bloque principal tras el resumen de
+  conversaciones. Pedía 23 columnas (~680 bytes por lead, 38 MB) y el tablero lee 12: categoría, estado y pedido
+  (pérdidas y embudo), teléfono y número de WhatsApp (ventas por número), fuente y carrito (carritos abandonados), más
+  `id` y `last_interaction_at` del cursor. Las campañas tienen su propia cohorte y no cambian.
+- `DASHBOARD_LEAD_COLUMNS` (lib/access.ts). Una prueba fija que pérdidas, carritos, ventas por número y embudo dan lo
+  mismo con esas columnas que con la ficha entera. Las cifras no cambian.
+- Verificar tras el deploy: `[consolidado-timing]` a 30 días, `leads` debería bajar a la mitad o menos.
+
+### 16-12-2026 · Resumen de conversaciones: el cruce con los pedidos va por índice (0385)
+
+**Migración 0385_dashboard_conversation_summary_join: ya aplicada en producción (16-12-2026).** Reescribe solo la parte
+`matched` de `dashboard_conversation_summary` (0384): recorre los ids de los pedidos y busca cada uno en el índice único
+`(store_id, kapso_conversation_id)`, en vez de comparar cada conversación del rango contra la lista. Misma firma, mismo
+resultado, mismos permisos (SECURITY INVOKER). En la primera apertura tras la 0384 la llamada tardó 3,8 y 5,9 s; con la
+0385, ~70 ms con la base caliente (Aurela, 42.000 conversaciones a 30 días). Sin cambio de código.
+
+### 16-12-2026 · Consolidado: menos datos por apertura (0384)
+
+**Migración 0384_dashboard_conversation_summary: ya aplicada en producción (16-12-2026), antes del código.** Crea
+`dashboard_conversation_summary(tienda, desde, hasta, ids)`: cuántas conversaciones empezaron en el rango, cuántos
+mensajes suman y cuáles de los ids de Kapso recibidos son de ese rango. SECURITY INVOKER (la RLS de quien mira), solo
+para `authenticated` y `service_role`. Solo lee; se puede correr otra vez. Sin ella el código vuelve a leer las filas.
+
+- Lo medido tras #1375 y #1376: a 30 días el Consolidado seguía en 6 a 9 s y «Operación» en 7 a 10 s. Cada consulta
+  cuesta 40 a 80 ms en la base; el límite es cuánto mueve Supabase (~11 MB/s), y cada apertura movía ~110 MB:
+  conversaciones 21, leads 38, «Operación» ~47.
+- Conversaciones: el tablero solo usaba el total, la suma de mensajes y cuáles están en un pedido del bot. Ahora pide
+  ese resumen (una llamada por tienda, 0,3 s) en vez de ~67.000 filas. **Cambia una cifra:** a 30 días,
+  «Conversaciones iniciadas» decía 50.000 por el tope de lectura; ahora dice el total real (66.288 al 16-12-2026).
+- «Operación»: «por cerrar» se lee entero y aparte, y las demás lecturas de pedidos lo dejan fuera (de los 14.138
+  quietos, 13.999 eran «por cerrar»; del mes, 8.183). Las salidas se leen una vez con `or` sobre sus tres fechas, no
+  tres veces. Mismo conjunto, ~45 % menos datos.
+- Los tramos en paralelo de #1375 pasan de uno por día a cuatro por rango: menos consultas a medio llenar.
+- Verificar tras el deploy: `[consolidado-timing]` a 30 días; `conversaciones` debería quedar en menos de 1 s y
+  `"bloque":"operacion"` bajar de 7 a 10 s.
+
+### 16-12-2026 · Consolidado: «Operación» pide sus páginas en paralelo (sin migración)
+
+- Primera carga medida tras el cambio de los leads (16-12-2026, 9:33 am, «Hoy»): el bloque principal tardó 1,4 s, pero
+  «Operación» (`getMomOwnerSummary`) siguió en 8,2 s. Lee ~100.000 filas con OFFSET, de a 1.000 y una detrás de otra: la
+  más larga, los 29.161 pedidos «por cerrar» (30 páginas). Después, los pedidos que faltan y la conciliación de Agencia,
+  en lotes de 200 también en serie.
+- `readPages` (lib/mom-owner-summary-access.ts) pide la primera página sola y, si llega llena, las siguientes de a
+  cuatro. Cada consulta paginada ordena al final por `id`: con OFFSET y sin una columna única, las filas del mismo
+  instante podían salir dos veces o ninguna en el borde de una página (los pagos se suman: un repetido inflaría el
+  cobrado). Los lotes de pedidos y de Agencia van de a cuatro (`lib/map-limit.ts`).
+- Verificar tras el deploy: `[consolidado-timing]` con `"bloque":"operacion"` debería bajar de 6 a 8 s a unos 2 a 3 s.
+  Las cifras de «Operación» no cambian.
+
+### 16-12-2026 · Consolidado: los leads y las conversaciones del mes se leen por días en paralelo (sin migración)
+
+- El owner: «mucho en cargarlo de consolidado, demasiado». Medido con `[consolidado-timing]` del 03 al 09-12-2026, a
+  30 días el bloque principal tardaba 9 a 11 s: casi todo en leads (~55.000), conversaciones (~67.000) y la cohorte de
+  anuncios, leídos de a 1.000 filas, una página detrás de otra. Cada página cuesta 40 ms en la base con RLS, pero
+  ~200 a 500 ms de ida y vuelta con PostgREST.
+- `drainStoresByRecency` (lib/access.ts) corta el rango en días y pide cuatro días a la vez por tienda, cada uno con su
+  cursor. Los tramos no se solapan y se juntan del más reciente al más antiguo: salen las mismas filas, una vez y en el
+  mismo orden, con el mismo tope de 50.000. La cohorte de anuncios (`getCampaignLeadsForDashboard`) deja el OFFSET y
+  usa lo mismo; un error sigue siendo un error de la cohorte. Los pedidos y entregas de esa cohorte van en lotes de a
+  cuatro a la vez.
+- `[consolidado-timing]` vuelve a anotar cada carga hasta el 22-12-2026 (fin del día en Lima) para comprobar la baja.
+- Verificar tras el deploy: abrir el Consolidado con el periodo por defecto (30 días) y, en los logs de Vercel,
+  `[consolidado-timing]` del bloque principal: `leads`, `conversaciones` y `entregasCampanas` deberían bajar de 6 a 11 s
+  a unos 2 s. Las cifras del tablero no cambian.
+
+### 15-12-2026 · Swayp: un rechazo (4xx) ya no traba el pedido (0383, MOM §11)
+
+**Migración 0383_swayp_emission_rejected: ya aplicada en producción (15-12-2026), antes del código.** Agrega el estado `rejected` al
+CHECK de `swayp_guide_emissions.state`, reescribe `swayp_emission_claim` (la de la 0231, con dos cambios: una
+emisión `rejected` no frena ni reserva stock) y pasa a `rejected`, con su `source_key` liberada, las emisiones en
+`review` por un 4xx sin guía ni hija (tres pedidos el 15-12-2026: AURE026 y AURE024 «No tienes autorización»).
+Sin `drop` de datos; se puede correr otra vez. Sin ella el código sigue funcionando: un rechazo queda en revisión
+como antes.
+
 ### 15-12-2026 · CPA por producto: de dónde salen los pedidos que no trajeron sus campañas (sin migración, MOM §17.8)
 
 - En el tablero, «Ver de dónde salen sus pedidos» abre, debajo de «Por campaña», el bloque «De dónde salieron los otros N pedidos»: cada pedido del producto que no trajeron sus campañas, por dónde compró la clienta (Leads · WhatsApp, Página web, Otros) y qué la trajo (otra campaña de Meta, un anuncio de TikTok, orgánico…). Suman pedidos − pedidos atribuidos.
@@ -423,6 +560,31 @@ Verificar:
    incluye `gfcourier_autoecom:pedido_caido`.
 2. En Automatizaciones → Reintentos de Lima, debajo de «GF Courier → AUTOECOM» aparece «· Se cayó el pedido», y cada
    posición tiene su línea de lo entregado.
+### 08-12-2026 · Leads: el corte de 96 días sin una función aparte por lead (0376, MOM «Los leads que ya no vuelven salen de Por llamar»)
+
+Decisión del owner («si» a la propuesta de la revisión del 08-12). **Migración `0386_lead_queue_alive_inline.sql`
+(en producción `0376_lead_queue_alive_inline`): ya aplicada el 08-12-2026.** El archivo quedó en una rama sin fusionar
+y entra al repositorio el 16-12-2026 con número libre (0376 ya era otra aquí). Se puede correr dos veces; no borra ni cambia
+datos. **La regla no cambia**: mismos leads en «Por llamar» y en los conteos.
+
+- Medido el 08-12 (registros y la base, solo lectura): desde el corte de la 0369 el servidor de Leads tardaba ~1 s más
+  en cada carga entera (~2,5 → ~3,6 s) y en cada recarga parcial (~1,1 → ~2,7 s). El reparto pasó de ~0,65 a ~2,1 s y
+  las versiones de la cola de ~0,55 a ~1,65 s. Causa: `lead_queue_alive` buscaba el carrito con una subconsulta y
+  Postgres no podía incrustarla; la ejecutaba aparte por cada lead (~19.000 veces por lectura).
+- La 0376 deja las preguntas de fechas en una sola expresión que se incrusta y pasa la búsqueda del carrito a
+  `lead_queue_cart_alive`, que solo corre para el lead callado que tiene un carrito (~1.800). Con la consulta de las
+  versiones escrita así: 351 ms → 143 ms en la base (sin el corte, 64 ms).
+- `queue_alive`, `lead_queue_counts`, `lead_insights_rollup` y `lead_routing_scope` no se tocan: llaman a
+  `lead_queue_alive` por su nombre y se aceleran solas.
+
+Verificar después de aplicar la 0376:
+
+1. `explain (verbose, costs off) select count(*) from leads l where public.queue_alive(l);` — el filtro es un
+   `CASE WHEN …` con `ELSE lead_queue_cart_alive(…)` y ya no dice `lead_queue_alive(`.
+2. `select count(*) filter (where public.queue_alive(l)) en_cola, count(*) abiertos from leads l where category in
+   ('open','hot') and status <> 'yape_por_verificar';` — el mismo `en_cola` que antes de aplicarla (el 08-12: 16.122).
+3. En los registros, `[leads] carga` y `[leads-parcial] carga`: `reparto` (hoy ~2,1 s) y `versiones` (hoy ~1,65 s)
+   bajan hacia lo de antes del corte (~0,65 s y ~0,55 s), y con ellos el total de la carga entera y de la parcial.
 
 ### 08-12-2026 · Reintentos de Lima: «AUTOECOM → GF Courier (cadena de dos)» (0375, MOM §9.5)
 

@@ -10,25 +10,44 @@ import {
   type MomOwnerSummary,
 } from "@/lib/mom-owner-summary";
 import { CONFIRMATION_SIGNAL_KINDS } from "@/lib/order-confirmation";
+import { mapLimit } from "@/lib/map-limit";
 
 const PAGE_SIZE = 1_000;
+/** Páginas o lotes que se piden a la vez por lectura (16-12-2026). */
+const CONCURRENCY = 4;
 
 type PageResult<T> = {
   data: T[] | null;
   error: { message: string } | null;
 };
 
-async function readPages<T>(
+/**
+ * Lee todas las páginas de una consulta. La primera va sola; si llega llena,
+ * las siguientes se piden de a CONCURRENCY a la vez (16-12-2026: «por cerrar»
+ * son ~29.000 pedidos, 30 páginas que iban una detrás de otra y hacían tardar
+ * «Operación» 6 a 8 s). Cada consulta ordena por una columna única al final, así
+ * que las páginas no se pisan ni dejan huecos aunque se pidan a la vez.
+ */
+export async function readPages<T>(
   table: string,
   load: (from: number, to: number) => PromiseLike<PageResult<T>>,
 ): Promise<T[]> {
-  const rows: T[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await load(from, from + PAGE_SIZE - 1);
-    if (error) throw new Error(`${table}: ${error.message}`);
-    const page = data ?? [];
-    rows.push(...page);
-    if (page.length < PAGE_SIZE) return rows;
+  const take = (page: PageResult<T>): T[] => {
+    if (page.error) throw new Error(`${table}: ${page.error.message}`);
+    return page.data ?? [];
+  };
+  const first = take(await load(0, PAGE_SIZE - 1));
+  const rows: T[] = [...first];
+  if (first.length < PAGE_SIZE) return rows;
+  for (let base = PAGE_SIZE; ; base += PAGE_SIZE * CONCURRENCY) {
+    const batch = await Promise.all(
+      Array.from({ length: CONCURRENCY }, (_, k) => load(base + k * PAGE_SIZE, base + (k + 1) * PAGE_SIZE - 1)),
+    );
+    for (const page of batch) {
+      const data = take(page);
+      rows.push(...data);
+      if (data.length < PAGE_SIZE) return rows;
+    }
   }
 }
 
@@ -92,23 +111,29 @@ interface RawShipment {
 const SHIPMENT_COLUMNS =
   "id,order_id,courier,dispatched_at,delivery_status,created_at,ready_at,custody_transferred_at";
 
-type ShipmentDateColumn = "created_at" | "dispatched_at" | "ready_at";
-
+/**
+ * Las salidas cuya creación, despacho o «listo despacho» cae en la ventana: las
+ * tres fechas que pueden ser «el despacho» según el courier (ver
+ * dispatchSignalAt). Antes eran tres lecturas y una salida que caía en dos
+ * llegaba dos veces; ahora es una sola con `or` (16-12-2026: un tercio de los
+ * datos; las salidas de Kenku y Aurela son ~37.000 en total).
+ */
 function readShipments(
   sb: Awaited<ReturnType<typeof createServerSupabase>>,
   storeIds: string[],
-  dateColumn: ShipmentDateColumn,
   fromIso: string,
   toIso: string,
 ): Promise<RawShipment[]> {
+  // Las fechas van entre comillas, como en el cursor de lib/access.ts: el `or`
+  // viaja como texto que PostgREST parsea.
+  const window = (column: string) => `and(${column}.gte."${fromIso}",${column}.lt."${toIso}")`;
   return readPages<RawShipment>("shipments", (from, to) =>
     sb
       .from("shipments")
       .select(SHIPMENT_COLUMNS)
       .in("store_id", storeIds)
-      .gte(dateColumn, fromIso)
-      .lt(dateColumn, toIso)
-      .order(dateColumn, { ascending: true })
+      .or([window("created_at"), window("dispatched_at"), window("ready_at")].join(","))
+      .order("id", { ascending: true })
       .range(from, to) as unknown as PromiseLike<PageResult<RawShipment>>,
   );
 }
@@ -136,16 +161,15 @@ function orderFact(row: RawOrder): MomOwnerOrderFact {
 
 async function readOrdersByIds(orderIds: string[]): Promise<RawOrder[]> {
   const sb = await createServerSupabase();
-  const rows: RawOrder[] = [];
-  for (let start = 0; start < orderIds.length; start += 200) {
-    const { data, error } = await sb
-      .from("order_master")
-      .select(ORDER_COLUMNS)
-      .in("order_id", orderIds.slice(start, start + 200));
+  const batches: string[][] = [];
+  for (let start = 0; start < orderIds.length; start += 200) batches.push(orderIds.slice(start, start + 200));
+  // Los lotes de a CONCURRENCY a la vez (16-12-2026); antes, uno detrás de otro.
+  const pages = await mapLimit(batches, CONCURRENCY, async (batch) => {
+    const { data, error } = await sb.from("order_master").select(ORDER_COLUMNS).in("order_id", batch);
     if (error) throw new Error(`order_master: ${error.message}`);
-    rows.push(...((data ?? []) as unknown as RawOrder[]));
-  }
-  return rows;
+    return (data ?? []) as unknown as RawOrder[];
+  });
+  return pages.flat();
 }
 
 export async function getMomOwnerSummary(
@@ -179,14 +203,17 @@ export async function getMomOwnerSummary(
     list: Array<[string, string]> = windows,
   ): Promise<T[]> => Promise.all(list.map(([fromIso, toIso]) => read(fromIso, toIso))).then((parts) => parts.flat());
 
+  // «Por cerrar» se lee entero y aparte (closingRows). Las demás lecturas de
+  // pedidos lo dejan fuera: de los ~14.000 quietos, 13.999 eran «por cerrar», y
+  // del mes, 8.183 (16-12-2026). Todas se juntan por pedido más abajo, así que el
+  // conjunto es el mismo con un tercio menos de datos.
+  const notClosingNorDone = "(por_cerrar,finalizado)";
   const [
     cohortRows,
     closingRows,
     staleMovedRows,
     staleUnmovedRows,
-    shipmentCreatedRows,
-    shipmentDispatchedRows,
-    shipmentReadyRows,
+    shipmentWindowRows,
     eventRows,
     paymentRows,
     manifestRows,
@@ -198,9 +225,11 @@ export async function getMomOwnerSummary(
             .from("order_master")
             .select(ORDER_COLUMNS)
             .in("store_id", storeIds)
+            .neq("macro_stage", "por_cerrar")
             .gte("order_created_at", fromIso)
             .lt("order_created_at", toIso)
             .order("order_created_at", { ascending: true })
+            .order("id", { ascending: true })
             .range(from, to) as unknown as PromiseLike<PageResult<RawOrder>>,
         ),
       ),
@@ -211,6 +240,7 @@ export async function getMomOwnerSummary(
           .in("store_id", storeIds)
           .eq("macro_stage", "por_cerrar")
           .order("last_movement_at", { ascending: true, nullsFirst: true })
+          .order("id", { ascending: true })
           .range(from, to) as unknown as PromiseLike<PageResult<RawOrder>>,
       ),
       readPages<RawOrder>("order_master", (from, to) =>
@@ -218,9 +248,10 @@ export async function getMomOwnerSummary(
           .from("order_master")
           .select(ORDER_COLUMNS)
           .in("store_id", storeIds)
-          .neq("macro_stage", "finalizado")
+          .not("macro_stage", "in", notClosingNorDone)
           .lt("last_movement_at", staleIso)
           .order("last_movement_at", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, to) as unknown as PromiseLike<PageResult<RawOrder>>,
       ),
       readPages<RawOrder>("order_master", (from, to) =>
@@ -228,19 +259,17 @@ export async function getMomOwnerSummary(
           .from("order_master")
           .select(ORDER_COLUMNS)
           .in("store_id", storeIds)
-          .neq("macro_stage", "finalizado")
+          .not("macro_stage", "in", notClosingNorDone)
           .is("last_movement_at", null)
           .lt("order_created_at", staleIso)
           .order("order_created_at", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, to) as unknown as PromiseLike<PageResult<RawOrder>>,
       ),
-      // Tres lecturas de salidas, una por cada fecha que puede ser «el
-      // despacho» según el courier (ver dispatchSignalAt): creación de la
-      // guía (Shalom/Olva), `dispatched_at` (Aliclik) y «listo despacho»
-      // (Lima). Se deduplican por id más abajo.
-      perWindow((fromIso, toIso) => readShipments(sb, storeIds, "created_at", fromIso, toIso), factWindows),
-      perWindow((fromIso, toIso) => readShipments(sb, storeIds, "dispatched_at", fromIso, toIso), factWindows),
-      perWindow((fromIso, toIso) => readShipments(sb, storeIds, "ready_at", fromIso, toIso), factWindows),
+      // Las salidas de la ventana por cualquiera de las tres fechas que pueden
+      // ser «el despacho» (creación de la guía en Shalom/Olva, `dispatched_at`
+      // en Aliclik y «listo despacho» en Lima). Se deduplican por id más abajo.
+      perWindow((fromIso, toIso) => readShipments(sb, storeIds, fromIso, toIso), factWindows),
       perWindow((fromIso, toIso) =>
         readPages<{ order_id: string; kind: string; occurred_at: string }>("order_events", (from, to) =>
           sb
@@ -251,6 +280,7 @@ export async function getMomOwnerSummary(
             .gte("occurred_at", fromIso)
             .lt("occurred_at", toIso)
             .order("occurred_at", { ascending: true })
+            .order("id", { ascending: true })
             .range(from, to) as unknown as PromiseLike<
             PageResult<{ order_id: string; kind: string; occurred_at: string }>
           >,
@@ -268,6 +298,7 @@ export async function getMomOwnerSummary(
           .in("store_id", storeIds)
           .eq("validation_status", "validado")
           .order("registered_at", { ascending: true })
+          .order("id", { ascending: true })
           .range(from, to) as unknown as PromiseLike<
           PageResult<{ order_id: string; amount: number | string | null; paid_at: string | null }>
         >,
@@ -280,13 +311,14 @@ export async function getMomOwnerSummary(
               .in("org_id", orgIds)
               .in("state", ["office_check", "pickup_check"])
               .order("created_at", { ascending: true })
+              .order("id", { ascending: true })
               .range(from, to) as unknown as PromiseLike<PageResult<{ id: string; state: string }>>,
           )
         : Promise.resolve([]),
     ]);
 
   const shipmentMap = new Map(
-    [...shipmentCreatedRows, ...shipmentDispatchedRows, ...shipmentReadyRows].map((shipment) => [
+    shipmentWindowRows.map((shipment) => [
       shipment.id,
       shipment,
     ]),
@@ -335,13 +367,16 @@ export async function getMomOwnerSummary(
   const paymentMetadata = new Map<string, { platform: string; financialStatus: string | null; totalRefunded: number | null }>();
   const agencyIds = unique(shipmentRows.filter((row) => /shalom|olva/i.test(row.courier ?? ""))
     .map((row) => row.order_id).filter((id): id is string => Boolean(id)));
-  for (let start = 0; start < agencyIds.length; start += 200) {
+  const agencyBatches: string[][] = [];
+  for (let start = 0; start < agencyIds.length; start += 200) agencyBatches.push(agencyIds.slice(start, start + 200));
+  const agencyPages = await mapLimit(agencyBatches, CONCURRENCY, async (batch) => {
     const { data, error } = await sb.from("orders").select("id,platform,financial_status,total_refunded")
-      .in("store_id", storeIds).in("id", agencyIds.slice(start, start + 200));
+      .in("store_id", storeIds).in("id", batch);
     if (error || !data) throw new Error("No se pudo comprobar la conciliación histórica de Agencia.");
-    for (const order of data) {
-      paymentMetadata.set(order.id, { platform: order.platform, financialStatus: order.financial_status, totalRefunded: asNumber(order.total_refunded) });
-    }
+    return data;
+  });
+  for (const order of agencyPages.flat()) {
+    paymentMetadata.set(order.id, { platform: order.platform, financialStatus: order.financial_status, totalRefunded: asNumber(order.total_refunded) });
   }
 
   return buildMomOwnerSummary({

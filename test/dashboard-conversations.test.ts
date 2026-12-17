@@ -59,7 +59,7 @@ const CURSOR_RE = /^started_at\.lt\."([^"]+)",and\(started_at\.eq\."([^"]+)",id\
 function servePostgrest(table: Row[]) {
   const sorted = [...table].sort(dbOrder);
   const at = new Map(sorted.map((r) => [r, micros(r.started_at)]));
-  const queries: { select: string; eq: Record<string, string>; lte: string; or: string | null }[] = [];
+  const queries: { select: string; eq: Record<string, string>; gte: string; lte: string; or: string | null }[] = [];
   createServerSupabaseMock.mockResolvedValue({
     from: (name: string) => {
       expect(name).toBe("conversations");
@@ -73,7 +73,7 @@ function servePostgrest(table: Row[]) {
         or: (f: string) => ((state.or = f), q),
         order: (col: string, o: { ascending: boolean }) => (order.push(`${col}.${o.ascending ? "asc" : "desc"}`), q),
         limit: async (n: number) => {
-          queries.push({ select: state.select, eq: { ...state.eq }, lte: state.lte, or: state.or });
+          queries.push({ select: state.select, eq: { ...state.eq }, gte: state.gte, lte: state.lte, or: state.or });
           expect(order).toEqual(["started_at.desc", "id.desc"]);
           const cursor = state.or ? CURSOR_RE.exec(state.or) : null;
           if (state.or && !cursor) throw new Error(`filtro or inesperado: ${state.or}`);
@@ -125,14 +125,20 @@ describe("getConversations: cursor por tienda en vez de OFFSET", () => {
     const want = expected([A]).filter((r) => r.started_at.startsWith("2026-09"));
     expect(want).toHaveLength(2600);
     expect(rows.map((r) => r.kapso_conversation_id)).toEqual(want.map((r) => r.kapso_conversation_id));
-    expect(queries).toHaveLength(3);
     expect(queries.every((q) => q.eq.store_id === A && q.select.split(",").includes("id"))).toBe(true);
-    expect(queries[0]!.or).toBeNull();
+    // Cuatro tramos de septiembre (16-12-2026), cada uno empieza sin cursor.
+    const firsts = queries.filter((q) => q.or === null).sort((a, b) => micros(a.gte) - micros(b.gte));
+    expect(firsts).toHaveLength(4);
     // Sin zona, el día UTC como en la base, hasta su último microsegundo.
-    expect(queries[0]!.lte).toBe("2026-09-30T23:59:59.999999Z");
-    const last = want[PAGE - 1]!;
-    expect(queries[1]!.lte).toBe(last.started_at);
-    expect(queries[1]!.or).toBe(recencyCursorFilter("started_at", { at: last.started_at, id: last.id }));
+    expect(firsts[3]!.lte).toBe("2026-09-30T23:59:59.999999Z");
+    for (let i = 1; i < firsts.length; i++) expect(micros(firsts[i - 1]!.lte)).toBe(micros(firsts[i]!.gte) - 1);
+    // El tramo del empate necesita más de una página: la siguiente arranca en la última fila de la anterior.
+    const slice = firsts.find((q) => micros(q.gte) <= micros(tie) && micros(tie) <= micros(q.lte))!;
+    const sliceQueries = queries.filter((q) => q.gte === slice.gte);
+    expect(sliceQueries.length).toBeGreaterThan(1);
+    const last = want.filter((r) => micros(r.started_at) >= micros(slice.gte) && micros(r.started_at) <= micros(slice.lte))[PAGE - 1]!;
+    expect(sliceQueries[1]!.lte).toBe(last.started_at);
+    expect(sliceQueries[1]!.or).toBe(recencyCursorFilter("started_at", { at: last.started_at, id: last.id }));
   });
 
   it("con varias tiendas hace una consulta por tienda y las intercala en el orden de la base", async () => {
@@ -150,8 +156,10 @@ describe("getConversations: cursor por tienda en vez de OFFSET", () => {
     const rows = await getConversations([A, B, A], RANGE);
 
     expect(rows.map((r) => r.kapso_conversation_id)).toEqual(expected([A, B]).map((r) => r.kapso_conversation_id));
-    expect(queries.filter((q) => q.eq.store_id === A)).toHaveLength(2);
-    expect(queries.filter((q) => q.eq.store_id === B)).toHaveLength(1);
+    // Cada consulta es de una sola tienda, y A repetida no se lee dos veces.
+    expect(queries.every((q) => q.eq.store_id === A || q.eq.store_id === B)).toBe(true);
+    expect(queries.filter((q) => q.eq.store_id === A && q.or === null)).toHaveLength(4);
+    expect(queries.filter((q) => q.eq.store_id === B && q.or === null)).toHaveLength(4);
   });
 
   it("sin tiendas no consulta nada", async () => {
