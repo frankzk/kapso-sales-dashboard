@@ -84,7 +84,7 @@ describe("el envío: una vez al día, a los dueños, con las lecturas del tabler
   it("lee el CPA por producto con las mismas funciones que el tablero de la tienda", () => {
     const page = read("app/dashboard/[storeId]/page.tsx");
     const loader = read("lib/producto-cpa-server.ts");
-    for (const fn of ["getOriginSales", "getMetaAdPerformance", "getPeriodCpaInputs", "getSalesProductOrders", "getCampaignLeadsForDashboard", "getWebAdOrders", "getCampaignProducts", "getOrdersByIds", "getAdNames", "getAdFatigue", "getOrderChannels", "getOrderLeadAds", "ordersWithoutPeriodLead", "attributedOrders", "productCpaResult"]) {
+    for (const fn of ["getOriginSales", "getMetaAdPerformance", "getPeriodCpaInputs", "getSalesProductOrders", "getCampaignLeadsForDashboard", "getWebAdOrders", "getCampaignProducts", "getOrdersByIds", "getAdNames", "getAdFatigue", "getOrderChannels", "getOrderLeadAds", "ordersWithoutPeriodLead", "getMetaAdCatalog", "attributedOrders", "productCpaResult"]) {
       expect(page, fn).toContain(`${fn}(`);
       expect(loader, fn).toContain(`${fn}(`);
     }

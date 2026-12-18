@@ -136,7 +136,8 @@ export default async function StorePage({
     confirmations: campaignProducts,
     stores: [store],
     ads: adNames,
-    attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames),
+    // El anuncio de un pedido web por su nombre dentro de su campaña, como el panel de campañas (owner, 18-12-2026).
+    attributed: attributedOrders(campaignLeads, campaignOrders, webAdOrders, adNames, metaAdCatalog),
     fatigue,
     // De dónde salen los pedidos que no trajeron sus campañas (owner, 15-12-2026): su `utm` y su canal de cierre.
     webOrders: webAdOrders,

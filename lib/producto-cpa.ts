@@ -30,7 +30,7 @@
 // 3.75. Las ventas de un producto son el neto del pedido (total − reembolso)
 // repartido por el valor de sus líneas.
 
-import { idsEnUtm, type WebAdOrder } from "@/lib/cod-cart-attribution";
+import { atribuyePedidoWeb, construyeCatalogo, type AnuncioMeta, type WebAdOrder } from "@/lib/cod-cart-attribution";
 import type { ClosingChannelKey } from "@/lib/closing-channel";
 import { orderArrival, type OrderArrival } from "@/lib/order-origin";
 import { spendInCurrency } from "@/lib/ltv";
@@ -79,14 +79,26 @@ export interface AttributedOrder {
 
 /**
  * Los pedidos atribuidos a Meta, sin repetir: los de los leads de anuncios y los
- * de la web. Un pedido web toma el anuncio que cita su `utm` y, si no cita
- * ninguno conocido, su campaña (`utm_id`). Pure.
+ * de la web. Un pedido web toma su anuncio como el panel de campañas
+ * (`atribuyePedidoWeb`): el id que cite su `utm` o, si no trae ninguno, el NOMBRE
+ * del anuncio dentro de su campaña (`utm_id`), solo si en esa campaña lo lleva un
+ * anuncio y nada más. Si no, su campaña. Pure.
+ *
+ * El nombre importa (owner, 18-12-2026, «CBO KC ETHIOPIAN 0211 CINCO»: Meta 24 compras, Kapta 0 y «Bajar primero»):
+ * las plantillas de URL de Kenku mandan el nombre en `utm_medium` y no el id. Del 15 al 17-12, de 299 pedidos web de
+ * Kenku, 55 traían el id y 208 solo el nombre; esos caían en «Por campaña» y su anuncio salía sin pedidos.
+ *
+ * `catalog` son los anuncios de las campañas que citan esos pedidos (`getMetaAdCatalog`): el nombre se compara contra
+ * la campaña ENTERA, con sus anuncios pausados, para no dárselo a uno cuando dos lo llevan. Cuenta igual que antes lo
+ * que no gastó ni trajo leads en el periodo: un anuncio fuera de `ads` deja el pedido en su campaña, y una campaña
+ * fuera de `ads`, fuera.
  */
 export function attributedOrders(
   leads: readonly Pick<LeadRow, "ad_id" | "order_id">[],
   leadOrders: readonly OrderRow[],
   webOrders: readonly WebAdOrder[],
   ads: Record<string, AdMeta>,
+  catalog: readonly AnuncioMeta[] = [],
 ): AttributedOrder[] {
   const byId = new Map(leadOrders.filter((o) => o.id).map((o) => [o.id!, o]));
   const campaigns = new Set(Object.values(ads).map((a) => a.campaignId).filter((c): c is string => !!c));
@@ -97,11 +109,17 @@ export function attributedOrders(
     const adId = lead.ad_id ?? null;
     out.set(order.id, { storeId: order.store_id, adId, campaignId: adId ? ads[adId]?.campaignId ?? null : null, order });
   }
+  const known = new Map(catalog.filter((a) => a.adId).map((a) => [a.adId, a]));
+  for (const [adId, meta] of Object.entries(ads)) {
+    if (!known.has(adId)) known.set(adId, { adId, adsetId: meta.adsetId, campaignId: meta.campaignId, adName: meta.adName });
+  }
+  const catalogo = construyeCatalogo([...known.values()]);
   for (const web of webOrders) {
     const order = web.order;
     if (!order.id || out.has(order.id)) continue;
-    const adId = idsEnUtm(web.utm).find((id) => ads[id]) ?? null;
-    const campaignId = adId ? ads[adId]!.campaignId : web.utm.utmId && campaigns.has(web.utm.utmId) ? web.utm.utmId : null;
+    const hit = atribuyePedidoWeb(web.utm, catalogo);
+    const adId = hit?.adId && ads[hit.adId] ? hit.adId : null;
+    const campaignId = adId ? ads[adId]!.campaignId ?? hit!.campaignId : hit?.campaignId && campaigns.has(hit.campaignId) ? hit.campaignId : null;
     if (!adId && !campaignId) continue;
     out.set(order.id, { storeId: order.store_id, adId, campaignId, order });
   }

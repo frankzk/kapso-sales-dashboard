@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 18-12-2026 · CPA por producto: el anuncio de un pedido web por su nombre (sin migración, MOM §17.8)
+
+Owner, con la captura de Kenku: Ads Manager da 24 compras a «CBO KC ETHIOPIAN 0211 CINCO» y Kapta le ponía 0 pedidos y «Bajar primero».
+
+- Kenku manda el nombre del anuncio en `utm_medium`, no su id. El CPA por producto solo leía ids: del 15 al 17-12, 208 de 299 pedidos web de Kenku caían en su campaña y su anuncio salía en cero. Ahora usa `atribuyePedidoWeb`, la misma regla del panel de campañas: el id o, si no, el nombre dentro de su campaña, solo si un anuncio y nada más lo lleva.
+- Lectura: el resumen diario por correo (`loadStoreProductCpa`) lee ahora `getMetaAdCatalog`, como el Consolidado y la página de la tienda.
+- El CPA, el CPA ÷ ticket y la decisión no cambian; sí «Por anuncio», el CPA atribuido de cada anuncio y la acción («Bajar primero» / «Sube»).
+- Verificar tras el deploy: Consolidado, 15–17 dic, CPA por producto → Ethiopian → «Ver de dónde salen sus pedidos» → «Por anuncio»: «CBO KC ETHIOPIAN 0211 CINCO» con unos 21 pedidos y CPA atribuido de unos S/ 66, sin «Bajar primero».
+
 ### 18-12-2026 · Consolidado: «Ticket promedio» abre el ticket de otros periodos (sin migración, MOM §17.4.4)
 
 Owner: «cuando en consolidado le doy click a ticket promedio que me abra un drawer con el comparativo en diferentes periodos del ticket promedio… ayer, 3 dias, 7 dias, 30 dias, 90 dias, mes actual, mes anterior (noviembre) y así 2 meses más atrás.»

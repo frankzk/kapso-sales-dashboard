@@ -18133,9 +18133,12 @@ enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
   campaña y por anuncio, su gasto en ese producto, sus pedidos atribuidos que lo
   llevan y su **CPA atribuido** (gasto ÷ esos pedidos), ordenados por pedidos y
   luego por gasto (`byCampaign`, `byAd`). Las campañas suman el gasto y los
-  pedidos atribuidos de la fila. Un pedido de la web que solo dijo la campaña
-  (`utm_id`, sin anuncio) cuenta en su campaña y se avisa aparte
-  (`campaignOnlyOrders`). Son pedidos atribuidos: la venta que el anuncio empujó
+  pedidos atribuidos de la fila. Un pedido de la web toma su anuncio como el
+  panel de campañas (`atribuyePedidoWeb`, lib/cod-cart-attribution.ts): el id
+  que cite su `utm` o, si no trae ninguno, el **nombre del anuncio dentro de su
+  campaña** (`utm_id`), solo si en esa campaña lo lleva un anuncio y nada más
+  (ver «El anuncio de un pedido web por su nombre»). El que solo dijo la campaña
+  cuenta en su campaña y se avisa aparte (`campaignOnlyOrders`). Son pedidos atribuidos: la venta que el anuncio empujó
   por otro lado no se ve, igual que en el «CPA atribuido».
 
 **Decidir el gasto (owner, 14-12-2026).**
@@ -18268,6 +18271,29 @@ pedidos que entraron ese mismo día.» Ahora:
 - Solo el CPA por producto (y el resumen diario por correo, que lo usa). La
   tabla de campañas de Meta del tablero sigue con la cohorte del periodo: su
   conversión es de los leads que llegaron en él.
+
+**El anuncio de un pedido web por su nombre (owner, 18-12-2026).**
+Con la captura de Kenku (15–18 dic, «CBO Ethiopian | 0903»): Ads Manager daba
+24 compras a «CBO KC ETHIOPIAN 0211 CINCO» y Kapta, 0 pedidos y «Bajar
+primero». Medido: las plantillas de URL de Kenku mandan el **nombre** del anuncio
+en `utm_medium` y la campaña en `utm_id`, sin el id del anuncio. El CPA por
+producto solo leía ids, así que esos pedidos caían en la campaña («CBO Ethiopian
+| 0903», 45 pedidos, 42 solo con el nombre) y su anuncio salía en cero. Del 15 al
+17-12, de 299 pedidos web de Kenku, 55 traían el id y 208 solo el nombre; en
+Aurela, 55 de 68 traen el id. Ahora:
+
+- `attributedOrders` usa `atribuyePedidoWeb`, la misma regla del panel de
+  campañas: el id; si no, el nombre dentro de su campaña, comparado contra la
+  campaña **entera** (`getMetaAdCatalog`, con los anuncios pausados) y solo si un
+  anuncio y nada más lo lleva; si no, el conjunto o la campaña.
+- Lo demás no cambia: un pedido con lead del periodo gana; un anuncio que no
+  gastó ni trajo leads en el periodo deja el pedido en su campaña; una campaña
+  que no gastó, fuera.
+- «CBO KC ETHIOPIAN 0211 CINCO», 15–17 dic: de 0 a 21 pedidos, CPA atribuido de
+  unos S/ 66 (S/ 1.379 ÷ 21), y la acción ya no lo baja. El CPA, el CPA ÷ ticket
+  y la decisión de la fila no cambian: usan todos los pedidos del producto.
+- Lo leen el Consolidado, la página de la tienda y el resumen diario por correo
+  (`loadStoreProductCpa`).
 
 Pruebas: `test/producto-cpa.test.ts`, `test/product-cpa-panel.test.ts`,
 `test/ad-decisions.test.ts`, `test/ads-digest.test.ts` (y

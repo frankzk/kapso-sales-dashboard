@@ -573,6 +573,55 @@ describe("attributedOrders", () => {
     );
     expect(out.map((x) => [x.order.id, x.adId, x.campaignId])).toEqual([[a.id, null, CAMP_RALPHA]]);
   });
+
+  describe("el anuncio por su nombre dentro de su campaña (owner, 18-12-2026, «CBO KC ETHIOPIAN 0211 CINCO»)", () => {
+    // Kenku manda el NOMBRE del anuncio en `utm_medium` y la campaña en `utm_id`; el id del anuncio no viaja.
+    const CINCO = "120247827034460658";
+    const CINCO_COPIA = "120248551998360658";
+    const PAUSADO = "120247827034460699";
+    const ads: Record<string, AdMeta> = {
+      [CINCO]: ad(CAMP_ACEITE, "CBO Ethiopian | 0903", { adName: "CBO KC ETHIOPIAN 0211 CINCO" }),
+      [CINCO_COPIA]: ad(CAMP_ACEITE, "CBO Ethiopian | 0903", { adName: "CBO KC ETHIOPIAN 0211 CINCO — Cópia" }),
+    };
+    const catalog = [
+      { adId: CINCO, adsetId: null, campaignId: CAMP_ACEITE, adName: "CBO KC ETHIOPIAN 0211 CINCO" },
+      { adId: CINCO_COPIA, adsetId: null, campaignId: CAMP_ACEITE, adName: "CBO KC ETHIOPIAN 0211 CINCO — Cópia" },
+      { adId: PAUSADO, adsetId: null, campaignId: CAMP_ACEITE, adName: "KC ETHIOPIAN 3107 (28)" },
+    ];
+    const web = (medium: string) => ({ order: order("2026-12-02", [ACEITE]), utm: utm({ utmId: CAMP_ACEITE, utmMedium: medium }) });
+
+    it("el nombre en `utm_medium` le da el pedido a ese anuncio, no solo a la campaña", () => {
+      const a = web("CBO+KC+ETHIOPIAN+0211+CINCO");
+      const b = web("CBO KC ETHIOPIAN 0211 CINCO — Cópia");
+      const out = attributedOrders([], [], [a, b], ads, catalog);
+      expect(out.map((x) => [x.order.id, x.adId, x.campaignId])).toEqual([
+        [a.order.id, CINCO, CAMP_ACEITE],
+        [b.order.id, CINCO_COPIA, CAMP_ACEITE],
+      ]);
+    });
+
+    it("sin el catálogo, el nombre se busca entre los anuncios que ya conoce", () => {
+      const a = web("CBO KC ETHIOPIAN 0211 CINCO");
+      expect(attributedOrders([], [], [a], ads).map((x) => x.adId)).toEqual([CINCO]);
+    });
+
+    it("un nombre que en su campaña llevan dos anuncios se queda en la campaña", () => {
+      const dos = [...catalog, { adId: "120247827034460700", adsetId: null, campaignId: CAMP_ACEITE, adName: "CBO KC ETHIOPIAN 0211 CINCO" }];
+      const a = web("CBO KC ETHIOPIAN 0211 CINCO");
+      expect(attributedOrders([], [], [a], ads, dos).map((x) => [x.adId, x.campaignId])).toEqual([[null, CAMP_ACEITE]]);
+    });
+
+    it("un anuncio que no gastó ni trajo leads en el periodo deja el pedido en su campaña", () => {
+      const a = web("KC ETHIOPIAN 3107 (28)");
+      expect(attributedOrders([], [], [a], ads, catalog).map((x) => [x.adId, x.campaignId])).toEqual([[null, CAMP_ACEITE]]);
+    });
+
+    it("el nombre de una campaña que no gastó no entra, como antes", () => {
+      const fuera = [{ adId: "120299999999999998", adsetId: null, campaignId: "120299999999999999", adName: "KC FUERA" }];
+      const a = { order: order("2026-12-02", [ACEITE]), utm: utm({ utmId: "120299999999999999", utmMedium: "KC FUERA" }) };
+      expect(attributedOrders([], [], [a], ads, fuera)).toEqual([]);
+    });
+  });
 });
 
 describe("productCpaResult", () => {
