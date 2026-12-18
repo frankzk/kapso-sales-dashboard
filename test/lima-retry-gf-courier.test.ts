@@ -42,6 +42,7 @@ describe("el motivo y el intento de GF Courier", () => {
     expect(gfCourierChainReason("INCIDENT")).toBe("otro");
     expect(gfCourierChainReason("REFUSED")).toBe("rechazado");
     expect(gfCourierChainReason("INCIDENT:RESCHEDULE_REQUESTED")).toBe("reprogramado");
+    expect(gfCourierChainReason("INCIDENT:RESCHEDULE_OTHER_COURIER")).toBe("reprogramado");
     expect(gfCourierChainReason("INCIDENT:WRONG_ADDRESS")).toBe("direccion_errada");
     expect(gfCourierChainReason("INCIDENT:NO_CASH")).toBe("sin_dinero");
     expect(gfCourierChainReason("INCIDENT:DUPLICATE")).toBeNull();

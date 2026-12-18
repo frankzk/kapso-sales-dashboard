@@ -328,7 +328,8 @@ Reglas:
   - **No activa:** anulada, entregada, transferida o devuelta (`custody_state = devuelto` o `returned_at`); una «por
     definir» todavía en casa (la guía se le escribe encima); la que su courier ya reportó como no entregada y no está
     reprogramada (Aliclik `NOT_RESPOND`/`REFUSED`/`CANCEL`/`ANNULLED` o que ya vuelve; Swayp en devolución 8/9/12;
-    Tanders `RETURNING`/`RETURNED`; GF `INCIDENT`/`REFUSED`/`RETURNING`; Grupo GF con «No entregado»); y la que sigue
+    Tanders `RETURNING`/`RETURNED`; GF `INCIDENT`/`REFUSED`/`RETURNING`, también `INCIDENT:RESCHEDULE_OTHER_COURIER`;
+    Grupo GF con «No entregado»); y la que sigue
     en ruta **sin reporte pasado el día de su ruta**. El día de su ruta es el último cambio de estado que reportó su
     courier (Actividad, `courier_status`; así una caja que el courier vuelve a recoger hoy sigue activa) o, si el
     courier no reportó nada, cuando salió. Agencia (Shalom, Olva), que viaja varios días, no se vence por día.
@@ -351,6 +352,17 @@ Reglas:
     anulada; crearla desde Kapta sí pasaba. Ahora frena solo una entrega o una salida activa con esta definición
     (`salidaQueFrenaVincular`, lib/aliclik-output-policy.ts, con `withLastCourierChange`); la Swayp que vuelve sigue sin
     frenar (§11.11). La guía GF no se anula al vincular: si GF todavía la tiene abierta, se coordina con GF.
+  - **GF: «Reprogramación con el mismo motorizado» o «con otro courier» (owner, 18-12-2026).** «Si Alexis dice Repro
+    para X días, se mantiene con Alexis» y la guía GF reprogramada (`INCIDENT:RESCHEDULE_REQUESTED`) seguía activa: no
+    dejaba generar la guía de otro courier. Regla del owner: si el cliente pidió el **día siguiente**, sigue con el
+    mismo motorizado; si pidió **2 días o más**, sale con **otro courier**. GF lo elige al pasar en limpio la visita y lo
+    informa con su propio código: `INCIDENT:RESCHEDULE_REQUESTED` (sigue con GF: activa, como antes) o
+    `INCIDENT:RESCHEDULE_OTHER_COURIER` (el motorizado devuelve la caja a GF: **no activa**, deja generar la guía del
+    otro courier; Kapta intenta anular la guía GF como con cualquier guía GF no activa y, si la caja sigue con el
+    motorizado, queda abierta hasta que vuelva). En Repro Lima es una novedad que programa Kapta (`isCustomerNovelty`)
+    con motivo «reprogramado» (`gfCourierChainReason`), y se lee «Pidió otra fecha: sale con otro courier». La fecha
+    pedida llega en la nota de la visita. Pruebas en `test/salida-activa.test.ts`, `test/lima-retry-gf-courier.test.ts`
+    y `test/repro-lima-blocks.test.ts`; en GF, `test/external-repro-other-courier.test.ts`.
   - Regla pura `salidaActiva` (lib/shipment-output.ts) y `withLastCourierChange` (lib/salida-activa-server.ts);
     pruebas en `test/salida-activa.test.ts`. Antes, la guía de Aliclik con «no contesta» y la que seguía en ruta sin
     reporte seguían contando como activas (#KP207468 salió con Aliclik y con GF el mismo día).
@@ -6380,7 +6392,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     `CUSTOMER_ABSENT` no estaba, `ORDER_DROPPED` (la visita fallida sin
     motivo) «se cayó el pedido» desde el 08-12-2026 (era «otro»), `OTHER` y
     cualquier otra incidencia «otro»; `REFUSED` rechazo,
-    `RESCHEDULE_REQUESTED` reprogramado, `WRONG_ADDRESS` dirección errada y
+    `RESCHEDULE_REQUESTED` y `RESCHEDULE_OTHER_COURIER` (18-12-2026)
+    reprogramado, `WRONG_ADDRESS` dirección errada y
     `NO_CASH` sin dinero no siguen la cadena; `DUPLICATE` y
     `CANCELLED_BY_STORE` no son una visita. La guía GF anulada o devuelta
     después de salir también es un intento de GF Courier, con motivo «otro».
@@ -7994,7 +8007,8 @@ de la última llamada (`lima_repro_calls.note`, en la misma consulta).
       clienta (`courierNovelty`, con la regla de «Lima trabados»,
       `isCustomerNovelty`), sin que el paquete esté volviendo. Con GF Courier:
       `INCIDENT:NO_ANSWER`, `INCIDENT:CUSTOMER_ABSENT`, `INCIDENT:WRONG_ADDRESS`
-      y `REFUSED`; `INCIDENT:RESCHEDULE_REQUESTED` no (lo reprograma GF).
+      y `REFUSED`; `INCIDENT:RESCHEDULE_REQUESTED` no (lo reprograma GF);
+      `INCIDENT:RESCHEDULE_OTHER_COURIER` sí (18-12-2026: sale con otro courier).
       También un «Por reprogramar Lima» con esa guía viva: GF deja la
       incidencia viva y sale con la misma guía si la reprograma (§29.17). Al
       momento, sin esperar el día de reparto entero del trabado: es una
@@ -8918,7 +8932,8 @@ de Grupo GF guardado en un enlace no filtra y dice a dónde se fue) y la fila lo
 dice en «Próximo paso». GF Courier dice la novedad con sus códigos:
 `INCIDENT:NO_ANSWER`, `INCIDENT:CUSTOMER_ABSENT`, `INCIDENT:WRONG_ADDRESS` y
 `REFUSED` cuentan para «El courier reporta una novedad con la clienta»;
-`INCIDENT:RESCHEDULE_REQUESTED` es su «Reprogramado» y no (`isCustomerNovelty`).
+`INCIDENT:RESCHEDULE_REQUESTED` es su «Reprogramado» y no (`isCustomerNovelty`);
+`INCIDENT:RESCHEDULE_OTHER_COURIER` (18-12-2026, «sale con otro courier») sí: lo programa Kapta.
 Tampoco cuenta la guía GF que GF ya volvió a programar después de la novedad
 (`gfRescheduled`, 21-11-2026, #KP207270): tiene su día y está en Programados
 (§9.5). Los umbrales, el reloj y las reglas no cambian.

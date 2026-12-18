@@ -37,6 +37,10 @@ describe("salida activa", () => {
     expect(salidaActiva({ courier: "gf_courier", delivery_status: "en_ruta", reported_status: "INCIDENT" }, today)).toBe(false);
     expect(salidaActiva({ courier: "gf_courier", delivery_status: "en_ruta", reported_status: "REFUSED" }, today)).toBe(false);
     expect(salidaActiva({ courier: "gf_courier", delivery_status: "en_ruta", reported_status: "INCIDENT:RESCHEDULE_REQUESTED" }, today)).toBe(true);
+    // «Reprogramación con otro courier» (owner, 18-12-2026): GF no la vuelve a sacar; deja generar la guía del otro courier.
+    const otro = { courier: "gf_courier", delivery_status: "en_ruta", reported_status: "INCIDENT:RESCHEDULE_OTHER_COURIER" };
+    expect(salidaActiva(otro, today)).toBe(false);
+    expect(salidasQueEstorban([otro], today)).toEqual([]);
     expect(salidaActiva({ courier: "gf_courier", delivery_status: "en_ruta", reported_status: "OUT_FOR_DELIVERY", last_courier_change_at: at(today) }, today)).toBe(true);
   });
 
