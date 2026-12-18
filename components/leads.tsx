@@ -675,9 +675,21 @@ export function LeadsBoard({
     const ranked = prioritizeDueAppointments(sortLeadsByPriorityScoped(board.leads.filter((l) => isInCallQueue(l)), (lead) =>
       scoringProfileFor(names.get(lead.store_id) ?? null),
     ));
-    const ids = dailyLeadList(ranked, dailyPlan);
-    return { ids, summary: dailyListSummary(ranked.filter((l) => ids.has(l.id)), names) };
-  }, [dailyPlan, view, board.leads, stores]);
+    // Una parte de la lista, para los que entraron hoy en el día de su tienda
+    // (owner, 18-12-2026: «Reservar para nuevos»; lib/lead-daily-list.ts).
+    const dayIn = (at: Date, zone: string) => at.toLocaleDateString("en-CA", { timeZone: zone });
+    const now = new Date();
+    const zones = new Map(stores.map((st) => [st.id, st.timezone || timezone]));
+    const todayOf = new Map([...new Set([...zones.values(), timezone])].map((zone) => [zone, dayIn(now, zone)]));
+    const isNew = (lead: (typeof ranked)[number]) => {
+      const zone = zones.get(lead.store_id) ?? timezone;
+      const seen = lead.first_seen_at ? new Date(lead.first_seen_at) : null;
+      return !!seen && !Number.isNaN(seen.getTime()) && dayIn(seen, zone) === todayOf.get(zone);
+    };
+    const ids = dailyLeadList(ranked, dailyPlan, { isNew, seenAt: (lead) => Date.parse(lead.first_seen_at ?? "") || 0 });
+    const listed = ranked.filter((l) => ids.has(l.id));
+    return { ids, summary: dailyListSummary(listed, names, listed.filter(isNew).length) };
+  }, [dailyPlan, view, board.leads, stores, timezone]);
   const leads = useMemo(
     () => (dailyList ? board.leads.filter((l) => !isInCallQueue(l) || dailyList.ids.has(l.id)) : board.leads),
     [dailyList, board.leads],

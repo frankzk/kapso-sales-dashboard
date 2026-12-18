@@ -10516,6 +10516,26 @@ recortan. `save_lead_routing` guarda `dailyCapacity` con revisión y auditoría
 (ausente conserva la de antes); `lead_store_distribution` la devuelve como
 `capacity`. Instalación sin cambios de asignaciones, reservas ni leads.
 
+**Una parte de la lista del día para los leads de hoy (18-12-2026, decisión del
+owner: «Reservar para nuevos»).** Las asesoras con «Leads por día» decían que
+«solo ven chats de días anteriores». Medido el 18-12-2026 en la cola de Kenku: 21
+carritos y 427 leads con distrito o producto de días anteriores puntúan por encima
+de un chat nuevo que solo saludó o conversó (en Kenku, «conversó» pesa 4 en su
+primera hora y 1,5 después; «interés» de más de 24 h, 3 × frescura), así que
+llenaban el cupo de Kenku (25, 100 o 175 según sus porcentajes), y un lead nuevo
+así entraba solo en su primera hora. De los 47 leads de Kenku de ese día en la
+cola, 45 eran «conversó» o «frío».
+
+Ahora el 20 % del cupo de cada tienda (redondeado: 25 → 5, 100 → 20, 175 → 35;
+sin porcentajes, el 20 % de N) se guarda para los leads que entraron HOY, en el
+día local de su tienda (`first_seen_at`). El cupo se llena así: primero los más
+prioritarios hasta dejar libre esa parte —un lead de hoy muy prioritario entra
+aquí y no la gasta—; luego los leads de hoy que aún no entraron, los más recientes
+primero; si no hay suficientes, su sitio vuelve a la prioridad. Lo que una tienda
+no llena se completa como antes. La cabecera suma «· N de hoy». Sigue siendo una
+vista, no una reserva, y sin «Leads por día» nada cambia (`lib/lead-daily-list.ts`,
+`DAILY_NEW_SHARE`).
+
 **La reserva por cita se suelta sola (08-11-2026, decisión del owner, opción c; 0322).**
 Con el reparto activo, la asesora que agenda «volver a llamar» se queda el lead
 (`appointment_owner` en `lead_routing_scope`) y las demás lo ven «Sin acceso».
