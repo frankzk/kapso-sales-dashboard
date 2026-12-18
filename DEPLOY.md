@@ -85,6 +85,14 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 18-12-2026 · Consolidado: «Ticket promedio» abre el ticket de otros periodos (sin migración, MOM §17.4.4)
+
+Owner: «cuando en consolidado le doy click a ticket promedio que me abra un drawer con el comparativo en diferentes periodos del ticket promedio… ayer, 3 dias, 7 dias, 30 dias, 90 dias, mes actual, mes anterior (noviembre) y así 2 meses más atrás.»
+
+- La celda «Ticket promedio» (Consolidado y página de cada tienda) abre un panel con el ticket de Ayer, 3, 7, 30 y 90 días, Este mes, Noviembre, Octubre y Septiembre: pedidos, ticket y el ticket que se ve contra el de cada periodo. El mismo cálculo que la celda (todas las ventas, `ventas_por_origen`); la fila del periodo elegido dice «El que ves».
+- Se lee al abrir el panel (`GET /api/dashboard/ticket`), no con la página. Sin la 0268 la celda es «Ticket promedio del bot» y no abre nada.
+- Verificar tras el deploy: Consolidado → «3 días» → tocar «Ticket promedio»: el panel abre con 9 filas; «3 días» lleva «El que ves» y su ticket es el de la celda (S/ 165 en la captura del owner). Abrir una tienda y tocar la celda: las cifras son solo de esa tienda.
+
 ### 17-12-2026 · Repro Lima: «Sin guía» de Programados con su cuenta por día, y la llamada saca la novedad de Trabados (sin migración, MOM §9.5 y §9.6)
 
 Owner: «Que diga todos. Y sin guía, para saber exactamente cuáles se nos están quedando sin guía. Y menciona cuántos hay en cada uno.» Y #KP210566: «pedido trabajado pero está en la sección de trabado».

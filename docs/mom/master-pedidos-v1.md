@@ -17786,6 +17786,43 @@ el 31-10-2026; no cambia con este arreglo):
   cuenta por el lead; si nació antes, cuenta como pedido «web» del anuncio
   (Kenku, 7 días: 16 de 35).
 
+### 17.4.4 «Ticket promedio» se abre: el ticket en otros periodos (18-12-2026)
+
+Owner: «cuando en consolidado le doy click a ticket promedio que me abra un
+drawer con el comparativo en diferentes periodos del ticket promedio. justo en
+los periodos de ayer, 3 dias, 7 dias, 30 dias, 90 dias, mes actual, mes
+anterior (noviembre) y así 2 meses más atrás».
+
+- **Dónde.** La celda «Ticket promedio» de «Ventas del periodo», en el
+  Consolidado (todas las tiendas que ve quien mira) y en la página de cada
+  tienda (solo esa tienda). Tocarla abre un panel lateral; la celda sigue
+  diciendo lo mismo que antes.
+- **Periodos.** Ayer, 3 días (hoy y los 3 anteriores), 7, 30 y 90 días; este
+  mes (del 1 a hoy) y los tres meses anteriores enteros, con su nombre
+  («Noviembre», «Octubre», «Septiembre»; en enero, «Diciembre 2026»). Son los
+  mismos rangos que los chips del periodo, en el día local de la primera
+  tienda, como ellos.
+- **Cálculo.** El de la celda: ingresos ÷ pedidos de **todas** las ventas
+  (`ventas_por_origen`, §17.4), sin los cancelados, cada tienda desde el día en
+  que Kapta cuenta todas sus ventas. Un periodo que empieza antes de ese día lo
+  dice («desde el 4 jul»); una tienda que todavía no contaba en ningún día del
+  periodo se nombra («sin Tienda Dos»); la que no cuenta en ninguno, al pie.
+  Sin pedidos, «sin ventas» y sin ticket: nunca un ticket de cero.
+- **Comparación.** Cada fila compara el ticket que se está mirando (el de la
+  celda) con el de ese periodo, en % y con la lectura de la celda: verde si el
+  que se mira es más alto, rojo si es más bajo. La fila que coincide con el
+  periodo elegido lleva «El que ves» y no se compara consigo misma.
+- **Solo con todas las ventas.** Sin la migración 0268, con error o sin ninguna
+  tienda que contar, la celda es «Ticket promedio del bot» y no abre panel: no
+  se compara el ticket del bot con el de toda la tienda.
+- **Cuándo se lee.** Al abrir el panel (o al pasar por encima de la celda), de
+  una vez: del primer día del periodo más antiguo a hoy (`GET
+  /api/dashboard/ticket`, `?tienda=` en la página de una tienda, con las
+  puertas de la página: sin acceso a ventas, 403). La página no espera por él.
+  Abierto otra vez antes de 5 minutos, enseña lo ya leído.
+- Código: `lib/ticket-history.ts`, `components/ticket-history.tsx`,
+  `getOriginRows` en `lib/access.ts`. Prueba: `test/ticket-history.test.ts`.
+
 ### 17.5 Cómo van las ventas: hoy, esta semana y este mes contra el anterior a esta altura (25-10-2026)
 
 Arriba de todo el Consolidado, antes de «Operación», el bloque «Cómo van las

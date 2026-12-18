@@ -46,11 +46,20 @@ export function Figure({
  * `pts` es para tasas («+0.4 pts»): el cambio relativo de un 4 % que pasa a 5 %
  * diría «+25 %», que no es lo que pasó.
  */
-export function Change({ pct, unit = "pct" }: { pct: number | null; unit?: "pct" | "pts" }) {
+export function Change({
+  pct,
+  unit = "pct",
+  title = "Contra el periodo anterior",
+}: {
+  pct: number | null;
+  unit?: "pct" | "pts";
+  /** Contra qué se compara, al pasar por encima. */
+  title?: string;
+}) {
   if (pct === null) return <span className="text-xs font-medium text-ink-500">sin base</span>;
   const tone = pct > 0 ? "text-ok-fg" : pct < 0 ? "text-crit-fg" : "text-ink-500";
   return (
-    <span className={cn("text-[13px] font-semibold tabular-nums", tone)} title="Contra el periodo anterior">
+    <span className={cn("text-[13px] font-semibold tabular-nums", tone)} title={title}>
       {pct > 0 ? "+" : pct < 0 ? "−" : ""}
       {nf1.format(Math.abs(pct))}
       {unit === "pct" ? "\u00a0%" : "\u00a0pts"}

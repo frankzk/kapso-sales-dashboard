@@ -34,6 +34,7 @@ import {
   parseOriginRows,
   parseSourceConversion,
   summarizeSourceConversion,
+  type OriginDayRow,
   type OriginSalesResult,
   type SourceConversionResult,
 } from "@/lib/consolidado-origen";
@@ -1120,6 +1121,26 @@ export async function getOriginSales(storeIds: string[], range: DateRange): Prom
     prevRows: compare ? all.filter((r) => r.date < range.from) : null,
     plan,
   };
+}
+
+/**
+ * Todas las ventas por tienda, día local y canal en un tramo, sin el periodo
+ * anterior: el panel «Ticket promedio» del Consolidado lee de una vez sus
+ * periodos (de ayer al tercer mes atrás) y los suma en lib/ticket-history.ts.
+ */
+export async function getOriginRows(
+  storeIds: string[],
+  range: DateRange,
+): Promise<{ status: "ok"; rows: OriginDayRow[]; plan: WindowPlan } | Exclude<OriginSalesResult, { status: "ok" }>> {
+  if (!storeIds.length) return { status: "ok", rows: [], plan: emptyPlan() };
+  const planned = await windowPlanFor(storeIds, range);
+  if ("error" in planned) return { status: "error", message: planned.error };
+  const { plan } = planned;
+  if (!plan.windows.length) return { status: "sin_cobertura", plan };
+  const res = await rpcPerWindow(await createServerSupabase(), "ventas_por_origen", plan.windows);
+  if ("missing" in res) return { status: "sin_migracion" };
+  if ("error" in res) return { status: "error", message: res.error };
+  return { status: "ok", rows: res.data.flatMap(parseOriginRows), plan };
 }
 
 /**

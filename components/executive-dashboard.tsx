@@ -45,6 +45,7 @@ import { opsButtonClass } from "@/components/ops-styles";
 import { Change, Figure, FIGURE_FRAME, pctText as pct } from "@/components/figures";
 import { ConsolidadoFilters, ConsolidadoNav, PendingDim, type PeriodLink } from "@/components/consolidado-filters";
 import { ModuleBoard, type ModuleCell, type ModuleGroup } from "@/components/module-board";
+import { TicketFigure } from "@/components/ticket-history";
 import { BarsGlyph, ColumnsGlyph, DotsGlyph, LineGlyph, StackGlyph, type DotTone } from "@/components/dashboard-viz";
 import { CHANNEL_SHADE, CLOSING_GROUP_SHADE, SOURCE_SERIES, VIZ, trendColor } from "@/components/palette";
 import { DailyBars, DailyLine, SalesAttributionModule, StackedDailyBars, TrendLines } from "@/components/lazy-dashboard-modules";
@@ -662,9 +663,27 @@ export function PeriodHeading({ links, range, compare }: { links: PeriodLinks; r
   );
 }
 
-/** Las cifras del periodo: ingresos, pedidos y ticket contra el anterior y, con Meta, el gasto y el CPA. */
-export function PeriodFigures({ h, currency }: { h: PeriodHeadline; currency: string }) {
+/**
+ * Las cifras del periodo: ingresos, pedidos y ticket contra el anterior y, con Meta, el gasto y el CPA.
+ * Con `ticket` y todas las ventas contadas, «Ticket promedio» abre su panel con
+ * el ticket de otros periodos (owner, 18-12-2026; MOM §17.4).
+ */
+export function PeriodFigures({
+  h,
+  currency,
+  ticket,
+}: {
+  h: PeriodHeadline;
+  currency: string;
+  ticket?: { tienda: string | null; range: DateRange; meta: string };
+}) {
   const { originNote, originBanner, cpaFigures, head, headCmp, period, of } = h;
+  const ticketProps = {
+    label: `Ticket promedio${of}`,
+    value: money(head.aov, currency),
+    delta: headCmp ? <Change pct={headCmp.aovDeltaPct} /> : undefined,
+    className: cpaFigures ? "col-span-2 xl:col-span-1" : "col-span-2 lg:col-span-1",
+  };
   return (
     <>
       {originNote && (
@@ -692,12 +711,18 @@ export function PeriodFigures({ h, currency }: { h: PeriodHeadline; currency: st
           delta={headCmp ? <Change pct={headCmp.ordersDeltaPct} /> : undefined}
           sub={head.cancelled ? `${nf.format(head.cancelled)} cancelados aparte` : undefined}
         />
-        <Figure
-          label={`Ticket promedio${of}`}
-          value={money(head.aov, currency)}
-          delta={headCmp ? <Change pct={headCmp.aovDeltaPct} /> : undefined}
-          className={cpaFigures ? "col-span-2 xl:col-span-1" : "col-span-2 lg:col-span-1"}
-        />
+        {/* Solo con todas las ventas: el panel compara el mismo cálculo, no el de los pedidos del bot. */}
+        {ticket && period ? (
+          <TicketFigure
+            {...ticketProps}
+            tienda={ticket.tienda}
+            viewed={{ range: ticket.range, aov: head.aov, orders: head.orders }}
+            currency={currency}
+            meta={ticket.meta}
+          />
+        ) : (
+          <Figure {...ticketProps} />
+        )}
         {cpaFigures && (
           <>
             <Figure label="Gasto en Meta" value={cpaFigures.spend} sub={cpaFigures.spendSub} />
@@ -2056,7 +2081,7 @@ export function ExecutiveDashboard({
       <section aria-labelledby="ventas-periodo" className="flex flex-col gap-4">
         <PeriodHeading links={links} range={range} compare={h.compare} />
         <PendingDim className="flex flex-col gap-6">
-          <PeriodFigures h={h} currency={currency} />
+          <PeriodFigures h={h} currency={currency} ticket={{ tienda: scope === "all" ? null : scope, range, meta: periodMeta }} />
           <ModuleBoard groups={groups} />
         </PendingDim>
       </section>
