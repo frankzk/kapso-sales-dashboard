@@ -328,7 +328,8 @@ Reglas:
   - **No activa:** anulada, entregada, transferida o devuelta (`custody_state = devuelto` o `returned_at`); una «por
     definir» todavía en casa (la guía se le escribe encima); la que su courier ya reportó como no entregada y no está
     reprogramada (Aliclik `NOT_RESPOND`/`REFUSED`/`CANCEL`/`ANNULLED` o que ya vuelve; Swayp en devolución 8/9/12;
-    Tanders `RETURNING`/`RETURNED`; GF `INCIDENT`/`REFUSED`/`RETURNING`; Grupo GF con «No entregado»); y la que sigue
+    Tanders `RETURNING`/`RETURNED`; GF `INCIDENT`/`REFUSED`/`RETURNING`, también `INCIDENT:RESCHEDULE_OTHER_COURIER`;
+    Grupo GF con «No entregado»); y la que sigue
     en ruta **sin reporte pasado el día de su ruta**. El día de su ruta es el último cambio de estado que reportó su
     courier (Actividad, `courier_status`; así una caja que el courier vuelve a recoger hoy sigue activa) o, si el
     courier no reportó nada, cuando salió. Agencia (Shalom, Olva), que viaja varios días, no se vence por día.
@@ -351,6 +352,17 @@ Reglas:
     anulada; crearla desde Kapta sí pasaba. Ahora frena solo una entrega o una salida activa con esta definición
     (`salidaQueFrenaVincular`, lib/aliclik-output-policy.ts, con `withLastCourierChange`); la Swayp que vuelve sigue sin
     frenar (§11.11). La guía GF no se anula al vincular: si GF todavía la tiene abierta, se coordina con GF.
+  - **GF: «Reprogramación con el mismo motorizado» o «con otro courier» (owner, 18-12-2026).** «Si Alexis dice Repro
+    para X días, se mantiene con Alexis» y la guía GF reprogramada (`INCIDENT:RESCHEDULE_REQUESTED`) seguía activa: no
+    dejaba generar la guía de otro courier. Regla del owner: si el cliente pidió el **día siguiente**, sigue con el
+    mismo motorizado; si pidió **2 días o más**, sale con **otro courier**. GF lo elige al pasar en limpio la visita y lo
+    informa con su propio código: `INCIDENT:RESCHEDULE_REQUESTED` (sigue con GF: activa, como antes) o
+    `INCIDENT:RESCHEDULE_OTHER_COURIER` (el motorizado devuelve la caja a GF: **no activa**, deja generar la guía del
+    otro courier; Kapta intenta anular la guía GF como con cualquier guía GF no activa y, si la caja sigue con el
+    motorizado, queda abierta hasta que vuelva). En Repro Lima es una novedad que programa Kapta (`isCustomerNovelty`)
+    con motivo «reprogramado» (`gfCourierChainReason`), y se lee «Pidió otra fecha: sale con otro courier». La fecha
+    pedida llega en la nota de la visita. Pruebas en `test/salida-activa.test.ts`, `test/lima-retry-gf-courier.test.ts`
+    y `test/repro-lima-blocks.test.ts`; en GF, `test/external-repro-other-courier.test.ts`.
   - Regla pura `salidaActiva` (lib/shipment-output.ts) y `withLastCourierChange` (lib/salida-activa-server.ts);
     pruebas en `test/salida-activa.test.ts`. Antes, la guía de Aliclik con «no contesta» y la que seguía en ruta sin
     reporte seguían contando como activas (#KP207468 salió con Aliclik y con GF el mismo día).
@@ -6380,7 +6392,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     `CUSTOMER_ABSENT` no estaba, `ORDER_DROPPED` (la visita fallida sin
     motivo) «se cayó el pedido» desde el 08-12-2026 (era «otro»), `OTHER` y
     cualquier otra incidencia «otro»; `REFUSED` rechazo,
-    `RESCHEDULE_REQUESTED` reprogramado, `WRONG_ADDRESS` dirección errada y
+    `RESCHEDULE_REQUESTED` y `RESCHEDULE_OTHER_COURIER` (18-12-2026)
+    reprogramado, `WRONG_ADDRESS` dirección errada y
     `NO_CASH` sin dinero no siguen la cadena; `DUPLICATE` y
     `CANCELLED_BY_STORE` no son una visita. La guía GF anulada o devuelta
     después de salir también es un intento de GF Courier, con motivo «otro».
@@ -7809,11 +7822,27 @@ no cambia `MOM_RESOLUTION_VERSION` ni necesita migración:
     novedad (21-11-2026, #KP207270). La novedad, «Llamar después» y «Por cerrar» mandan; la guía que
     el courier no recogió en su día es un estancado de Sacar a reparto.
   - Sus partes son sus días (Hoy de lunes a sábado, Mañana y Después) y suman
-    el paso; dentro van también «Hoy sin guía» (alerta desde las 10:30),
-    «Mañana sin guía» (todo lo de mañana sin guía; lo que creará la
-    automática se dice aparte y no alarma, 17-11-2026) y «Reprogramados». La celda dice «N mañana · M después · K sin
-    guía», con lo sin guía en `warn-fg`. La lista va por día, lo vencido
-    primero.
+    el paso; dentro va también «Reprogramados». El primer chip dice
+    **«Todos»** (owner, 17-12-2026: «que diga todos»), no «Todos (programados)»:
+    el «Dentro de Programados:» ya nombra el paso. La celda dice «N mañana · M
+    después · K sin guía», con lo sin guía en `warn-fg`. La lista va por día, lo
+    vencido primero.
+  - **«Sin guía», siempre a la vista y con su cuenta en cada día (owner,
+    17-12-2026: «para saber exactamente cuáles se nos están quedando sin guía.
+    Y menciona cuántos hay en cada uno»).** Debajo de los días, una segunda
+    fila «Sin guía:» con **Todos** (`programados_sin_guia`: todo Programados
+    sin guía del courier ni rótulo, el día que sea), **Hoy** (`hoy_sin_guia`,
+    solo si hoy se reparte), **Mañana** (`manana_sin_guia`) y **Después**
+    (`despues_sin_guia`), cada uno con su cifra **aunque sea 0** (en 0 queda
+    apagado: ese día ya está cubierto). Antes «Hoy sin guía» y «Mañana sin
+    guía» solo aparecían cuando había alguno y lo de después sin guía no se
+    contaba en ninguna parte. La alerta no cambia: Hoy lo es desde las 10:30;
+    Mañana, si alguno no lo crea la automática (lo que creará se dice aparte,
+    «de mañana, N las crea la automática», y no alarma, 17-11-2026); Después
+    todavía tiene tiempo y no alarma. Sin guía es lo mismo que la celda y la
+    lista ya usan (`cls.guide`): ni guía viva del courier, ni entrega
+    reportada, ni rótulo o etapa con rótulo. Solo lee: no crea guías ni
+    estados.
   - **No entregados y Sacar a reparto son lo que no tiene día** (los
     estancados): Sacar a reparto = Guía sin recoger + Nunca salieron + Más de
     30 días + Ya salieron, sin día. **Con el courier** = En ruta + la guía sin
@@ -7978,7 +8007,8 @@ de la última llamada (`lima_repro_calls.note`, en la misma consulta).
       clienta (`courierNovelty`, con la regla de «Lima trabados»,
       `isCustomerNovelty`), sin que el paquete esté volviendo. Con GF Courier:
       `INCIDENT:NO_ANSWER`, `INCIDENT:CUSTOMER_ABSENT`, `INCIDENT:WRONG_ADDRESS`
-      y `REFUSED`; `INCIDENT:RESCHEDULE_REQUESTED` no (lo reprograma GF).
+      y `REFUSED`; `INCIDENT:RESCHEDULE_REQUESTED` no (lo reprograma GF);
+      `INCIDENT:RESCHEDULE_OTHER_COURIER` sí (18-12-2026: sale con otro courier).
       También un «Por reprogramar Lima» con esa guía viva: GF deja la
       incidencia viva y sale con la misma guía si la reprograma (§29.17). Al
       momento, sin esperar el día de reparto entero del trabado: es una
@@ -8902,7 +8932,8 @@ de Grupo GF guardado en un enlace no filtra y dice a dónde se fue) y la fila lo
 dice en «Próximo paso». GF Courier dice la novedad con sus códigos:
 `INCIDENT:NO_ANSWER`, `INCIDENT:CUSTOMER_ABSENT`, `INCIDENT:WRONG_ADDRESS` y
 `REFUSED` cuentan para «El courier reporta una novedad con la clienta»;
-`INCIDENT:RESCHEDULE_REQUESTED` es su «Reprogramado» y no (`isCustomerNovelty`).
+`INCIDENT:RESCHEDULE_REQUESTED` es su «Reprogramado» y no (`isCustomerNovelty`);
+`INCIDENT:RESCHEDULE_OTHER_COURIER` (18-12-2026, «sale con otro courier») sí: lo programa Kapta.
 Tampoco cuenta la guía GF que GF ya volvió a programar después de la novedad
 (`gfRescheduled`, 21-11-2026, #KP207270): tiene su día y está en Programados
 (§9.5). Los umbrales, el reloj y las reglas no cambian.
@@ -8934,13 +8965,27 @@ reparto completos):
 | Por despachar | Guía creada y el courier no lo recogió | Guía viva de otro courier (Aliclik con su día de recojo pasado, Swayp…) | 1 | Operaciones | Coordinar el recojo o crear la guía con otro |
 | En curso | En reparto sin resultado del motorizado | Salida de Grupo GF (propia o «por definir») recibida, en tránsito o en reparto, sin reporte de la parada | 2 | Operaciones | Pedir al motorizado el resultado o recibir el paquete en oficina |
 | En curso | El courier dice entregado y Kapta no cerró | Guía `entregado`, o viva con `DELIVERED` (Tanders la deja `en_ruta` hasta validar la constancia, §9.4) | 1 | Operaciones | Validar el cobro (Tanders: cargar la constancia en Validar pagos) |
-| En curso | El courier reporta una novedad con la clienta | Último estado: no contesta, ausente, ya no lo quiere, rechazo o dirección (no «Reprogramado») | 1 | Asesora | Llamar a la clienta y acordar la entrega o la devolución |
+| En curso | El courier reporta una novedad con la clienta | Último estado: no contesta, ausente, ya no lo quiere, rechazo o dirección (no «Reprogramado»), y en un día de reparto entero ni cambió ni se la llamó | 1 | Asesora | Llamar a la clienta y acordar la entrega o la devolución |
 | En curso | Sin resultado del courier | Courier externo sin entrega ni fallo; Tanders con umbral 1 (su paquete queda libre el día hábil siguiente, `tandersReleaseCutoff`) | 3 | Operaciones | Pedir al courier el estado de la guía y dónde está el paquete |
 | En curso | Retorno sin llegar al almacén | En retorno o retorno solicitado | 3 | Almacén | Recibir en Almacén → Devoluciones o reclamarla al courier |
 | Preparación | Sin rótulo | Por generar rótulo, sin envío programado a futuro | 1 | Operaciones | Elegir la ruta y generar el rótulo en la ficha |
 | Preparación | Rótulo o guía creada y caja sin escanear | Por armar | 1 | Almacén | Armar la caja y escanearla en Almacén |
 | Preparación | Incidencia de preparación sin resolver | Incidencia de preparación | 1 | Almacén | Resolver la incidencia en Almacén |
 | Preparación | Sin rótulo hace más de 30 días | Por generar rótulo, más de 30 días desde la compra (como «Antiguo por revisar», §9.5) | 1 | Asesora | Confirmar si la venta sigue; si no, anularla en la tienda |
+
+**La llamada reinicia el reloj de la novedad (owner, 17-12-2026, #KP210566:
+«pedido trabajado pero está en la sección de trabado»).** La novedad llevaba
+siete llamadas de la asesora, la última ese día, y la fila decía «Trabado · 12
+días»: el reloj corría desde la salida a ruta y no veía las llamadas.
+**Trabado es quieto, no sin respuesta:** la última llamada de la asesora reinicia el reloj de «El courier reporta una novedad con la clienta»,
+conteste o no la clienta, si es posterior a la novedad (la salida a ruta o la
+subetapa). Es la misma última llamada de gestión de entrega que ya usa Repro
+Lima (`management.lastCallAt`: Repro Lima, Anura, el agente de voz, Leads y
+Envíos; no las anteriores a la compra). Vuelve a estar trabado si pasa un día
+de reparto entero sin otra llamada ni otro reporte, y la fila lo dice desde esa
+llamada: «Última llamada: mar 15/12. Último estado del courier: …». Los demás
+motivos no cambian: son del courier, de Operaciones o del Almacén, y una llamada
+a la clienta no los mueve.
 
 Las tarjetas van en ese orden; dentro de cada motivo, lo que más días de
 reparto lleva primero. «Operaciones» es Seguimiento Lima y Despacho GF (§15);
@@ -10470,6 +10515,26 @@ eligen dentro de la lista. «En seguimiento», búsqueda y los demás filtros no
 recortan. `save_lead_routing` guarda `dailyCapacity` con revisión y auditoría
 (ausente conserva la de antes); `lead_store_distribution` la devuelve como
 `capacity`. Instalación sin cambios de asignaciones, reservas ni leads.
+
+**Una parte de la lista del día para los leads de hoy (18-12-2026, decisión del
+owner: «Reservar para nuevos»).** Las asesoras con «Leads por día» decían que
+«solo ven chats de días anteriores». Medido el 18-12-2026 en la cola de Kenku: 21
+carritos y 427 leads con distrito o producto de días anteriores puntúan por encima
+de un chat nuevo que solo saludó o conversó (en Kenku, «conversó» pesa 4 en su
+primera hora y 1,5 después; «interés» de más de 24 h, 3 × frescura), así que
+llenaban el cupo de Kenku (25, 100 o 175 según sus porcentajes), y un lead nuevo
+así entraba solo en su primera hora. De los 47 leads de Kenku de ese día en la
+cola, 45 eran «conversó» o «frío».
+
+Ahora el 20 % del cupo de cada tienda (redondeado: 25 → 5, 100 → 20, 175 → 35;
+sin porcentajes, el 20 % de N) se guarda para los leads que entraron HOY, en el
+día local de su tienda (`first_seen_at`). El cupo se llena así: primero los más
+prioritarios hasta dejar libre esa parte —un lead de hoy muy prioritario entra
+aquí y no la gasta—; luego los leads de hoy que aún no entraron, los más recientes
+primero; si no hay suficientes, su sitio vuelve a la prioridad. Lo que una tienda
+no llena se completa como antes. La cabecera suma «· N de hoy». Sigue siendo una
+vista, no una reserva, y sin «Leads por día» nada cambia (`lib/lead-daily-list.ts`,
+`DAILY_NEW_SHARE`).
 
 **La reserva por cita se suelta sola (08-11-2026, decisión del owner, opción c; 0322).**
 Con el reparto activo, la asesora que agenda «volver a llamar» se queda el lead
@@ -17740,6 +17805,43 @@ el 31-10-2026; no cambia con este arreglo):
   el `utm_id` del anuncio (`utm_medium = ctwa`). Si su lead nació en el periodo,
   cuenta por el lead; si nació antes, cuenta como pedido «web» del anuncio
   (Kenku, 7 días: 16 de 35).
+
+### 17.4.4 «Ticket promedio» se abre: el ticket en otros periodos (18-12-2026)
+
+Owner: «cuando en consolidado le doy click a ticket promedio que me abra un
+drawer con el comparativo en diferentes periodos del ticket promedio. justo en
+los periodos de ayer, 3 dias, 7 dias, 30 dias, 90 dias, mes actual, mes
+anterior (noviembre) y así 2 meses más atrás».
+
+- **Dónde.** La celda «Ticket promedio» de «Ventas del periodo», en el
+  Consolidado (todas las tiendas que ve quien mira) y en la página de cada
+  tienda (solo esa tienda). Tocarla abre un panel lateral; la celda sigue
+  diciendo lo mismo que antes.
+- **Periodos.** Ayer, 3 días (hoy y los 3 anteriores), 7, 30 y 90 días; este
+  mes (del 1 a hoy) y los tres meses anteriores enteros, con su nombre
+  («Noviembre», «Octubre», «Septiembre»; en enero, «Diciembre 2026»). Son los
+  mismos rangos que los chips del periodo, en el día local de la primera
+  tienda, como ellos.
+- **Cálculo.** El de la celda: ingresos ÷ pedidos de **todas** las ventas
+  (`ventas_por_origen`, §17.4), sin los cancelados, cada tienda desde el día en
+  que Kapta cuenta todas sus ventas. Un periodo que empieza antes de ese día lo
+  dice («desde el 4 jul»); una tienda que todavía no contaba en ningún día del
+  periodo se nombra («sin Tienda Dos»); la que no cuenta en ninguno, al pie.
+  Sin pedidos, «sin ventas» y sin ticket: nunca un ticket de cero.
+- **Comparación.** Cada fila compara el ticket que se está mirando (el de la
+  celda) con el de ese periodo, en % y con la lectura de la celda: verde si el
+  que se mira es más alto, rojo si es más bajo. La fila que coincide con el
+  periodo elegido lleva «El que ves» y no se compara consigo misma.
+- **Solo con todas las ventas.** Sin la migración 0268, con error o sin ninguna
+  tienda que contar, la celda es «Ticket promedio del bot» y no abre panel: no
+  se compara el ticket del bot con el de toda la tienda.
+- **Cuándo se lee.** Al abrir el panel (o al pasar por encima de la celda), de
+  una vez: del primer día del periodo más antiguo a hoy (`GET
+  /api/dashboard/ticket`, `?tienda=` en la página de una tienda, con las
+  puertas de la página: sin acceso a ventas, 403). La página no espera por él.
+  Abierto otra vez antes de 5 minutos, enseña lo ya leído.
+- Código: `lib/ticket-history.ts`, `components/ticket-history.tsx`,
+  `getOriginRows` en `lib/access.ts`. Prueba: `test/ticket-history.test.ts`.
 
 ### 17.5 Cómo van las ventas: hoy, esta semana y este mes contra el anterior a esta altura (25-10-2026)
 

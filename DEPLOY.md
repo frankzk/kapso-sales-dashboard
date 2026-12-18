@@ -94,6 +94,38 @@ Owner, con la captura de Kenku: Ads Manager da 24 compras a «CBO KC ETHIOPIAN 0
 - El CPA, el CPA ÷ ticket y la decisión no cambian; sí «Por anuncio», el CPA atribuido de cada anuncio y la acción («Bajar primero» / «Sube»).
 - Verificar tras el deploy: Consolidado, 15–17 dic, CPA por producto → Ethiopian → «Ver de dónde salen sus pedidos» → «Por anuncio»: «CBO KC ETHIOPIAN 0211 CINCO» con unos 21 pedidos y CPA atribuido de unos S/ 66, sin «Bajar primero».
 
+### 18-12-2026 · Consolidado: «Ticket promedio» abre el ticket de otros periodos (sin migración, MOM §17.4.4)
+
+Owner: «cuando en consolidado le doy click a ticket promedio que me abra un drawer con el comparativo en diferentes periodos del ticket promedio… ayer, 3 dias, 7 dias, 30 dias, 90 dias, mes actual, mes anterior (noviembre) y así 2 meses más atrás.»
+
+- La celda «Ticket promedio» (Consolidado y página de cada tienda) abre un panel con el ticket de Ayer, 3, 7, 30 y 90 días, Este mes, Noviembre, Octubre y Septiembre: pedidos, ticket y el ticket que se ve contra el de cada periodo. El mismo cálculo que la celda (todas las ventas, `ventas_por_origen`); la fila del periodo elegido dice «El que ves».
+- Se lee al abrir el panel (`GET /api/dashboard/ticket`), no con la página. Sin la 0268 la celda es «Ticket promedio del bot» y no abre nada.
+- Verificar tras el deploy: Consolidado → «3 días» → tocar «Ticket promedio»: el panel abre con 9 filas; «3 días» lleva «El que ves» y su ticket es el de la celda (S/ 165 en la captura del owner). Abrir una tienda y tocar la celda: las cifras son solo de esa tienda.
+
+### 18-12-2026 · Leads: la lista del día guarda el 20 % para los leads de hoy (sin migración, MOM «Una parte de la lista del día para los leads de hoy»)
+
+Owner: las vendedoras «solo ven chats de días anteriores»; decidió «Reservar para nuevos».
+
+- Los leads del 981 sí entraban (114 nuevos el 17-12, el último a las 4:48 pm). Lo que no los dejaba ver era la
+  lista del día de las asesoras con «Leads por día» (3, con 250 y Kenku al 10, 40 y 70 %): en Kenku, 21 carritos y
+  427 leads con distrito o producto de días anteriores puntúan por encima de un chat nuevo que solo saludó o
+  conversó, y llenaban el cupo; un lead nuevo así entraba solo en su primera hora.
+- `dailyLeadList` guarda el 20 % del cupo de cada tienda para los leads de hoy (día local de la tienda), los más
+  recientes primero. Lo más prioritario sigue entrando antes; sin leads de hoy suficientes, el sitio vuelve a la
+  prioridad. La cabecera dice «· N de hoy». Sin «Leads por día» no cambia nada.
+- Pruebas: `test/lead-daily-list.test.ts`.
+- Verificar tras el deploy: una asesora con «Leads por día» ve en su lista leads de hoy de Kenku y la cabecera dice
+  «· N de hoy».
+
+### 17-12-2026 · Repro Lima: «Sin guía» de Programados con su cuenta por día, y la llamada saca la novedad de Trabados (sin migración, MOM §9.5 y §9.6)
+
+Owner: «Que diga todos. Y sin guía, para saber exactamente cuáles se nos están quedando sin guía. Y menciona cuántos hay en cada uno.» Y #KP210566: «pedido trabajado pero está en la sección de trabado».
+
+- Flujo del día: el primer chip de lo de adentro dice «Todos» (antes «Todos (programados)», «Todos (novedad del courier)»…).
+- Programados: debajo de los días, la fila «Sin guía:» con Todos, Hoy, Mañana y Después y la cifra de cada uno, siempre a la vista (en 0, apagado). «Después sin guía» y «Programados sin guía» son filtros nuevos (`?atencion=despues_sin_guia`, `programados_sin_guia`). Las alertas no cambian (Hoy desde las 10:30; Mañana si la automática no la crea).
+- Trabados · «El courier reporta una novedad con la clienta»: la última llamada de la asesora después de la novedad reinicia el reloj, conteste o no. Con una llamada hoy o ayer ya no sale como trabado; vuelve si pasa un día de reparto entero sin llamar, y la fila dice «Última llamada: …». Los demás motivos no cambian.
+- Verificar tras el deploy: Repro Lima → Programados: «Dentro de Programados: Todos 105 · Hoy · Mañana · Después · Reprogramados» y debajo «Sin guía: Todos N · Hoy N · Mañana N · Después N», con Todos = Hoy + Mañana + Después. Novedad del courier → Trabados: #KP210566 (llamada hoy) ya no está y la cifra de Trabados baja.
+
 ### 17-12-2026 · CPA por producto: el pedido cuenta el día que entra, aunque la clienta escribiera antes (sin migración, MOM §17.8)
 
 Owner: «la gente no decide su compra el mismo día, a veces tarda días en pedir. La idea es dividir el gasto del día entre los pedidos que entraron ese mismo día.»

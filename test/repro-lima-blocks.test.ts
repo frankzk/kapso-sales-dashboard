@@ -417,7 +417,7 @@ describe("los siete pasos suman el total (owner, 15-11-2026: «estos 5 no suman 
     expect(limaNextStep(day[0]!, undefined, c.get("auto")!, TODAY)).toBe("Sale mañana: la guía GF automática la crea en minutos; si no puede, avisa por Telegram.");
     const { ReproLimaBlocks } = await import("@/components/repro-lima-blocks");
     const html = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts, today: TODAY, active: "programados", onPick: () => {} }));
-    expect(html).toContain("de ellas, 1 la crea la automática");
+    expect(html).toContain("de mañana, 1 la crea la automática");
     // Sin la automática, todo lo de mañana sin guía alarma, como antes.
     expect(limaBoardCounts(day, classifyLimaRows(day, cases, TODAY)).sub.manana_sin_guia).toBe(3);
   });
@@ -450,6 +450,41 @@ describe("los siete pasos suman el total (owner, 15-11-2026: «estos 5 no suman 
     const sun = limaBoardCounts(day, classifyLimaRows(day, [], TODAY));
     expect(sun.agenda.hoy ?? 0).toBe(0);
     expect(sun.sub.hoy_sin_guia).toBe(0);
+  });
+  it("«Sin guía» de Programados: todos y la cuenta de cada día, siempre a la vista (owner, 17-12-2026)", async () => {
+    const TUE = "2026-11-17";
+    const day = [
+      row({ orderId: "hoy-sin", programmedFor: TUE }),
+      row({ orderId: "hoy-rotulo", substage: "por_armar", programmedFor: TUE, ops: ops({ liveCouriers: ["propio"] }) }),
+      row({ orderId: "manana-sin", scheduledOn: "2026-11-18" }),
+      row({ orderId: "despues-sin", scheduledOn: "2026-11-20" }),
+      row({ orderId: "despues-sin-2", scheduledOn: "2026-11-21" }),
+    ];
+    const c = classifyLimaRows(day, [], TUE);
+    const counts = limaBoardCounts(day, c);
+    // Antes lo de después sin guía no se contaba en ninguna parte.
+    expect(counts.sub).toMatchObject({ programados_sin_guia: 4, hoy_sin_guia: 1, manana_sin_guia: 1, despues_sin_guia: 2 });
+    expect(limaBoardRows(day, c, "programados_sin_guia").map((r) => r.orderId).sort()).toEqual(["despues-sin", "despues-sin-2", "hoy-sin", "manana-sin"]);
+    expect(limaBoardRows(day, c, "despues_sin_guia").map((r) => r.orderId).sort()).toEqual(["despues-sin", "despues-sin-2"]);
+    const { ReproLimaBlocks, activeStep } = await import("@/components/repro-lima-blocks");
+    for (const key of ["programados_sin_guia", "despues_sin_guia"] as const) {
+      expect(activeStep(key)).toBe("programados");
+      expect(boardFilter(key, TUE)).toBe(key);
+    }
+    const html = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts, today: TUE, active: "programados", onPick: () => {} }));
+    // «Todos», no «Todos (programados)».
+    expect(html).not.toContain("Todos (programados)");
+    expect(html).toContain('aria-label="Programados sin guía por día"');
+    const row2 = html.slice(html.indexOf('aria-label="Programados sin guía por día"'));
+    expect(row2).toMatch(/Todos<span[^>]*>4<\/span>/);
+    expect(row2).toMatch(/Hoy<span[^>]*>1</);
+    expect(row2).toMatch(/Después<span[^>]*>2<\/span>/);
+    // Un día cubierto sigue a la vista, en 0 y apagado.
+    const covered = limaBoardCounts([day[1]!], classifyLimaRows([day[1]!], [], TUE));
+    const htmlCovered = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts: covered, today: TUE, active: "programados", onPick: () => {} }));
+    const row2Covered = htmlCovered.slice(htmlCovered.indexOf('aria-label="Programados sin guía por día"'));
+    expect(row2Covered).toMatch(/disabled=""[^>]*>Mañana<span[^>]*>0<\/span>/);
+    expect(row2Covered).toMatch(/disabled=""[^>]*>Después<span[^>]*>0<\/span>/);
   });
   it("un no entregado que ya tiene su guía nueva esperando recojo es un Programado, no por gestionar (owner, 16-11-2026, #KP204876)", () => {
     // Alexis no lo entregó el 10/11 (Por reprogramar Lima) y el 14/11 se le creó otra guía Aliclik para el lunes.
@@ -628,10 +663,13 @@ describe("cada trabado tiene su sitio (§9.6, owner 15-11-2026)", () => {
     expect(stuckFilter("armado_sin_caja")).toBe("armado_sin_caja");
   });
   it("GF Courier dice la novedad con sus códigos; «pidió otra fecha» no lo es", () => {
-    for (const code of ["INCIDENT:NO_ANSWER", "INCIDENT:CUSTOMER_ABSENT", "INCIDENT:WRONG_ADDRESS", "REFUSED", "NOT_RESPOND", "no contesta"]) expect(isCustomerNovelty(code), code).toBe(true);
+    // «Reprogramación con otro courier» de GF (18-12-2026): la reprograma Kapta, no GF.
+    for (const code of ["INCIDENT:NO_ANSWER", "INCIDENT:CUSTOMER_ABSENT", "INCIDENT:WRONG_ADDRESS", "INCIDENT:RESCHEDULE_OTHER_COURIER", "REFUSED", "NOT_RESPOND", "no contesta"]) expect(isCustomerNovelty(code), code).toBe(true);
     for (const code of ["INCIDENT:RESCHEDULE_REQUESTED", "OUT_FOR_DELIVERY", "RETURNING", null]) expect(isCustomerNovelty(code), String(code)).toBe(false);
-    const gf = row({ stage: "en_curso", substage: "en_reparto", courier: "gf_courier", macroSince: "2026-11-10T15:00:00Z", ops: ops({ liveCouriers: ["gf_courier"], reportedStatus: "INCIDENT:NO_ANSWER" }) });
+    const gf = row({ stage: "en_curso", substage: "en_reparto", courier: "gf_courier", macroSince: "2026-11-10T15:00:00Z", management: undefined, ops: ops({ liveCouriers: ["gf_courier"], reportedStatus: "INCIDENT:NO_ANSWER" }) });
     expect(limaStuck(gf, TODAY)?.reason).toBe("novedad_con_clienta");
+    // Con la llamada de ayer de la asesora, la están trabajando: no está trabado (owner, 17-12-2026).
+    expect(limaStuck({ ...gf, management: { hasCall: true, lastCallAt: "2026-11-14T15:00:00Z", lastCallResult: "no_contesta", movedToLimaAt: null } }, TODAY)).toBeNull();
   });
 });
 
@@ -650,9 +688,10 @@ describe("las piezas en pantalla", () => {
     // La celda de Programados: sus días y lo de mañana sin guía, como alerta.
     expect(html).toContain("1 mañana · ");
     expect(html).toContain("1 sin guía</span>");
-    // Elegido, sus días son sus partes y «Mañana sin guía» su alerta.
+    // Elegido, sus días son sus partes y, en la fila «Sin guía», lo de mañana es su alerta (owner, 17-12-2026).
     const prog = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts, today: TODAY, active: "programados", onPick: () => {} }));
-    for (const text of [">Programados</b>:", "Mañana · Lun 16", "Después", "Mañana sin guía"]) expect(prog, text).toContain(text);
+    for (const text of [">Programados</b>:", "Mañana · Lun 16", "Después", ">Sin guía</b>:"]) expect(prog, text).toContain(text);
+    expect(prog.slice(prog.indexOf(">Sin guía</b>:"))).toMatch(/<\/svg>Mañana<span[^>]*bg-warn-bg[^>]*>1</);
     // «Nunca salieron» con su nombre en la nota del paso y como filtro de adentro (owner, 16-11-2026).
     expect(html).toContain("1 nunca salieron");
     const inside = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts, today: TODAY, active: "nunca_salieron", onPick: () => {} }));
@@ -667,7 +706,10 @@ describe("las piezas en pantalla", () => {
     const late = renderToStaticMarkup(createElement(ReproLimaBlocks, { counts: tueCounts, today: "2026-11-17", active: "programados", onPick: () => {}, guideAlert: true }));
     expect(early).toContain("Es alerta desde las 10:30.");
     expect(late).not.toContain("Es alerta desde las 10:30.");
-    expect(late).toContain("Hoy sin guía");
+    // En la fila «Sin guía» (17-12-2026): antes, chip neutro; desde las 10:30, la píldora con el triángulo.
+    const sinGuia = (html: string) => html.slice(html.indexOf(">Sin guía</b>:"));
+    expect(sinGuia(early)).not.toContain("</svg>Hoy<span");
+    expect(sinGuia(late)).toMatch(/<\/svg>Hoy<span[^>]*bg-warn-bg[^>]*>1</);
     // La barra de reparto cierra con el total: los tramos en el orden de las celdas.
     expect(html).toContain(`= <b class="font-semibold text-ink-900">${counts.todos}</b> pedidos`);
     // Los plegados no llevan número de paso: solo los seis del trabajo («Nuevos», 17-11-2026).

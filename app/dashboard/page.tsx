@@ -330,6 +330,7 @@ async function ConsolidatedContent({
     })(),
   );
 
+  const links = periodLinks({ stores, scope: "all", range, timezone: first.timezone, now: new Date().toISOString() });
   return (
     <ExecutiveFrame
       stores={stores}
@@ -357,7 +358,7 @@ async function ConsolidatedContent({
     >
       <section aria-labelledby="ventas-periodo" className="flex flex-col gap-4">
         <PeriodHeading
-          links={periodLinks({ stores, scope: "all", range, timezone: first.timezone, now: new Date().toISOString() })}
+          links={links}
           range={range}
           compare={
             <Suspense fallback={null}>
@@ -367,7 +368,7 @@ async function ConsolidatedContent({
         />
         <div className="flex flex-col gap-6">
           <Suspense fallback={<PeriodFiguresSkeleton />}>
-            <PeriodFiguresLoader promise={headlinePromise} currency={currency} />
+            <PeriodFiguresLoader promise={headlinePromise} currency={currency} ticket={{ tienda: null, range, meta: links.periodMeta }} />
           </Suspense>
           <Suspense fallback={<ModuleBoardSkeleton />}>
             <PeriodBoardLoader promise={boardPromise} stores={stores} range={range} currency={currency} timezone={first.timezone} />
@@ -421,7 +422,15 @@ async function PeriodCompare({ promise }: { promise: Promise<PeriodHeadline> }) 
 }
 
 /** Ingresos, pedidos, ticket y CPA del periodo: lo primero del periodo que se ve. Un fallo no tumba el resto. */
-async function PeriodFiguresLoader({ promise, currency }: { promise: Promise<PeriodHeadline>; currency: string }) {
+async function PeriodFiguresLoader({
+  promise,
+  currency,
+  ticket,
+}: {
+  promise: Promise<PeriodHeadline>;
+  currency: string;
+  ticket: ComponentProps<typeof PeriodFigures>["ticket"];
+}) {
   let h: PeriodHeadline;
   try {
     h = await promise;
@@ -435,7 +444,7 @@ async function PeriodFiguresLoader({ promise, currency }: { promise: Promise<Per
   }
   return (
     <PendingDim className="flex flex-col gap-6">
-      <PeriodFigures h={h} currency={currency} />
+      <PeriodFigures h={h} currency={currency} ticket={ticket} />
     </PendingDim>
   );
 }
