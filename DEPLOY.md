@@ -85,6 +85,21 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 18-12-2026 · Leads: la lista del día guarda el 20 % para los leads de hoy (sin migración, MOM «Una parte de la lista del día para los leads de hoy»)
+
+Owner: las vendedoras «solo ven chats de días anteriores»; decidió «Reservar para nuevos».
+
+- Los leads del 981 sí entraban (114 nuevos el 17-12, el último a las 4:48 pm). Lo que no los dejaba ver era la
+  lista del día de las asesoras con «Leads por día» (3, con 250 y Kenku al 10, 40 y 70 %): en Kenku, 21 carritos y
+  427 leads con distrito o producto de días anteriores puntúan por encima de un chat nuevo que solo saludó o
+  conversó, y llenaban el cupo; un lead nuevo así entraba solo en su primera hora.
+- `dailyLeadList` guarda el 20 % del cupo de cada tienda para los leads de hoy (día local de la tienda), los más
+  recientes primero. Lo más prioritario sigue entrando antes; sin leads de hoy suficientes, el sitio vuelve a la
+  prioridad. La cabecera dice «· N de hoy». Sin «Leads por día» no cambia nada.
+- Pruebas: `test/lead-daily-list.test.ts`.
+- Verificar tras el deploy: una asesora con «Leads por día» ve en su lista leads de hoy de Kenku y la cabecera dice
+  «· N de hoy».
+
 ### 17-12-2026 · Repro Lima: «Sin guía» de Programados con su cuenta por día, y la llamada saca la novedad de Trabados (sin migración, MOM §9.5 y §9.6)
 
 Owner: «Que diga todos. Y sin guía, para saber exactamente cuáles se nos están quedando sin guía. Y menciona cuántos hay en cada uno.» Y #KP210566: «pedido trabajado pero está en la sección de trabado».
