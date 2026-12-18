@@ -663,7 +663,8 @@ describe("cada trabado tiene su sitio (§9.6, owner 15-11-2026)", () => {
     expect(stuckFilter("armado_sin_caja")).toBe("armado_sin_caja");
   });
   it("GF Courier dice la novedad con sus códigos; «pidió otra fecha» no lo es", () => {
-    for (const code of ["INCIDENT:NO_ANSWER", "INCIDENT:CUSTOMER_ABSENT", "INCIDENT:WRONG_ADDRESS", "REFUSED", "NOT_RESPOND", "no contesta"]) expect(isCustomerNovelty(code), code).toBe(true);
+    // «Reprogramación con otro courier» de GF (18-12-2026): la reprograma Kapta, no GF.
+    for (const code of ["INCIDENT:NO_ANSWER", "INCIDENT:CUSTOMER_ABSENT", "INCIDENT:WRONG_ADDRESS", "INCIDENT:RESCHEDULE_OTHER_COURIER", "REFUSED", "NOT_RESPOND", "no contesta"]) expect(isCustomerNovelty(code), code).toBe(true);
     for (const code of ["INCIDENT:RESCHEDULE_REQUESTED", "OUT_FOR_DELIVERY", "RETURNING", null]) expect(isCustomerNovelty(code), String(code)).toBe(false);
     const gf = row({ stage: "en_curso", substage: "en_reparto", courier: "gf_courier", macroSince: "2026-11-10T15:00:00Z", management: undefined, ops: ops({ liveCouriers: ["gf_courier"], reportedStatus: "INCIDENT:NO_ANSWER" }) });
     expect(limaStuck(gf, TODAY)?.reason).toBe("novedad_con_clienta");

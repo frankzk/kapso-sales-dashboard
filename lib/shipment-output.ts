@@ -517,6 +517,9 @@ export function courierReportoNoEntrega(o: SalidaExistente): boolean {
   if (courier === "aliclik") return ALICLIK_FALLO.has(status) || aliclikVuelveSinEntregar(o);
   if (courier === "fenix") return o.swayp_state != null && SWAYP_DEVOLUCION.has(Number(o.swayp_state));
   if (courier === "tanders") return ["RETURNING", "RETURNED"].includes(tandersStatusCode(o.reported_status));
+  // GF `INCIDENT:RESCHEDULE_OTHER_COURIER` (owner, 18-12-2026: «Reprogramación con otro courier», pidió 2 días o más)
+  // tampoco la entrega GF: su motorizado devuelve la caja y el pedido sale con otro courier. Solo
+  // `INCIDENT:RESCHEDULE_REQUESTED` (sigue con el mismo motorizado) es su reprogramada.
   if (courier === "gf_courier") return /^(INCIDENT(?!:RESCHEDULE_REQUESTED)|REFUSED|RETURNING)\b/.test(status);
   return gfNoEntregadaReportada(o);
 }

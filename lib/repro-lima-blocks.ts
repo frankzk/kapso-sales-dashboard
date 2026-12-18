@@ -1239,6 +1239,7 @@ const GF_STATUS_TEXT: Record<string, string> = {
   "INCIDENT:CUSTOMER_ABSENT": "Incidencia: no estaba",
   "INCIDENT:WRONG_ADDRESS": "Incidencia: dirección errada",
   "INCIDENT:RESCHEDULE_REQUESTED": "Pidió otra fecha",
+  "INCIDENT:RESCHEDULE_OTHER_COURIER": "Pidió otra fecha: sale con otro courier",
   REFUSED: "Rechazado en la puerta",
   RETURNING: "Retornando",
   RETURNED: "Devuelto al almacén de GF",

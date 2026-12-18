@@ -114,6 +114,9 @@ export function gfCourierChainReason(reportedStatus: string | null | undefined):
   if (sub === "NO_ANSWER") return "no_contesta";
   if (sub === "CUSTOMER_ABSENT") return "no_estaba";
   if (sub === "RESCHEDULE_REQUESTED") return "reprogramado";
+  // «Reprogramación con otro courier» de GF (owner, 18-12-2026): pidió 2 días o más; GF devuelve la caja y Kapta lo
+  // programa con otro courier. También es un reprogramado, no la cadena de «no contesta».
+  if (sub === "RESCHEDULE_OTHER_COURIER") return "reprogramado";
   if (sub === "WRONG_ADDRESS") return "direccion_errada";
   if (sub === "NO_CASH") return "sin_dinero";
   // Ni duplicado ni anulado por la tienda son una visita a la puerta.

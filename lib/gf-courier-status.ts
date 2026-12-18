@@ -27,7 +27,8 @@ export function mapGfStatus(code: GfStatusCode | string, subStatus: string | nul
     case "OUT_FOR_DELIVERY":
       return { ...base, deliveryStatus: "en_ruta", operational: "en_ruta", preparationState: "listo_despacho", custodyState: "courier" };
     case "INCIDENT":
-      // Una visita fallida sigue viva en la calle; nunca es devolución (especificación §7).
+      // Una visita fallida sigue viva en la calle; nunca es devolución (especificación §7). `RESCHEDULE_OTHER_COURIER`
+      // (owner, 18-12-2026) es una visita fallida más: la caja vuelve a GF y el pedido sale con otro courier.
       return subStatus === "RESCHEDULE_REQUESTED"
         ? { ...base, deliveryStatus: "en_ruta", operational: "reprogramado", preparationState: "listo_despacho", custodyState: "courier" }
         : { ...base, deliveryStatus: "en_ruta", operational: "intento_de_entrega", attemptFailed: true, preparationState: "listo_despacho", custodyState: "courier" };
