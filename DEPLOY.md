@@ -85,6 +85,18 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 19-12-2026 · CPA: los dólares de Meta a S/ 3.50, no 3.75 (sin migración, MOM §17.2, §17.7 y §17.8)
+
+Owner: «El tipo de cambio anda como en 3.50 soles el dólar en Perú. Quizás por eso el CPA me sale un poco más elevado.»
+
+- `USD_TO_PEN` pasa de 3.75 (fijado el 13-10-2026) a 3.50. Es el mismo cambio para LTV : CPA, el CPA del periodo y
+  el CPA por producto, y vale para todos los meses, también los pasados. La pantalla dice «US$ a S/ 3.50».
+- Qué mueve (diciembre hasta el 18): Aurela gasta todo en dólares (US$ 6.821), así que su gasto en soles y su CPA
+  bajan 6,7 %. Kenku tiene 3 cuentas en dólares (US$ 13.516) y 4 en soles (S/ 60.253): su gasto en soles baja ~3 %.
+- Pruebas: `test/ltv.test.ts`, `test/periodo-cpa.test.ts`, `test/producto-cpa.test.ts`.
+- Verificar tras el deploy: en Consolidado, «Gasto en Meta» dice «US$ a S/ 3.50» y el CPA del periodo baja en la
+  misma proporción.
+
 ### 18-12-2026 · CPA por producto: el anuncio de un pedido web por su nombre (sin migración, MOM §17.8)
 
 Owner, con la captura de Kenku: Ads Manager da 24 compras a «CBO KC ETHIOPIAN 0211 CINCO» y Kapta le ponía 0 pedidos y «Bajar primero».

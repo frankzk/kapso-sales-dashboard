@@ -17249,8 +17249,10 @@ ratio en `lib/ltv.ts`):
   entregado: en contraentrega, lo que no se entrega no se cobra. No resta el
   costo de producto, porque no está cargado en Costos.
 - **Costo (CPA):** el gasto de Meta del mes ÷ las clientas nuevas con entrega
-  ese mes. Las cuentas de Meta en dólares se convierten a S/ 3.75, el cambio
-  que fijó el dueño. Otros canales pagados no entran; una moneda que no se
+  ese mes. Las cuentas de Meta en dólares se convierten a S/ 3.50, el cambio
+  que fijó el dueño (3.75 desde el 13-10-2026; 3.50 desde el 19-12-2026: «el
+  tipo de cambio anda como en 3.50 soles el dólar»). El cambio es uno solo y
+  vale para todos los meses, también los pasados. Otros canales pagados no entran; una moneda que no se
   sabe convertir no se suma y se avisa.
 - **Ratio:** valor ÷ gasto del mes, que es lo mismo que LTV por clienta ÷ CPA.
 - **Cuándo se lee.** Un horizonte se lee cuando la última clienta nueva del mes
@@ -18014,7 +18016,7 @@ total y, en «Por tienda», las columnas «Gasto Meta» y «CPA» de cada una.
 
 - **Gasto:** el de TODAS las cuentas de Meta guardadas de la tienda
   (`meta_ad_insights_daily` por `meta_ad_performance`), estén activas o no. Las
-  cuentas en dólares pasan a soles a 3.75, el cambio de §17.2; otra moneda no
+  cuentas en dólares pasan a soles a 3.50, el cambio de §17.2; otra moneda no
   se suma y se avisa.
 - **Pedidos:** TODOS los de la tienda, los mismos de la cabecera (§17.4: todos
   los canales, sin cancelados, por el día local de la tienda y desde el día en
@@ -18082,7 +18084,7 @@ se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
 
 - **Días, moneda y tiendas:** los mismos del CPA del periodo (§17.7): solo los
   días con el gasto completo, el día local de la tienda, los dólares a soles a
-  3.75, y solo las tiendas cuyo CPA del periodo se muestra.
+  3.50, y solo las tiendas cuyo CPA del periodo se muestra.
 - **Pedidos del producto:** TODOS los de la tienda en esos días que lo llevan,
   sin cancelados (la misma base que el CPA del periodo). Un producto son las
   líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1).
