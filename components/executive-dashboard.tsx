@@ -54,7 +54,7 @@ import { BotVsAdvisor, CHANNEL_COLS } from "@/components/bot-vs-advisor";
 import { ClosingChannels } from "@/components/closing-channels";
 import { CLOSING_GROUPS, GROUP_LABEL, type ClosingChannelResult, type ClosingGroupKey } from "@/lib/closing-channel";
 import { coverageCopy, noCoverageCopy, type WindowPlan } from "@/lib/sales-coverage";
-import { USD_TO_PEN, type PeriodCpaResult, type StoreCpa } from "@/lib/periodo-cpa";
+import { USD_TO_PEN_LABEL, type PeriodCpaResult, type StoreCpa } from "@/lib/periodo-cpa";
 import type { ProductCpaResult } from "@/lib/producto-cpa";
 import { ProductCpaPanel } from "@/components/product-cpa";
 import {
@@ -489,7 +489,7 @@ export function periodHeadline({ stores, singleStore, range, currency, rollups, 
     }
     const notes: string[] = [];
     if (cpa.cut) notes.push(cpa.through ? `hasta el ${shortDay(cpa.through)}` : "hasta el último día completo de cada tienda");
-    if (cpa.converted) notes.push(cpa.currency === "PEN" ? `US$ a S/ ${USD_TO_PEN}` : `cambio fijo de ${USD_TO_PEN} entre US$ y S/`);
+    if (cpa.converted) notes.push(cpa.currency === "PEN" ? `US$ a S/ ${USD_TO_PEN_LABEL}` : `cambio fijo de ${USD_TO_PEN_LABEL} entre US$ y S/`);
     if (cpa.unknownCurrencies.length) notes.push(`sin el gasto en ${cpa.unknownCurrencies.join(", ")}`);
     if (cpa.partial.length) notes.push(`a la última sincronización le faltó alguna cuenta${singleStore ? "" : ` (${listNames(cpa.partial)})`}`);
     if (!singleStore && cpa.noMeta.length) notes.push(`${listNames(cpa.noMeta)} sin Meta: sus pedidos no cuentan`);

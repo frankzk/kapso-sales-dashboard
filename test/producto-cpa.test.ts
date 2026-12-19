@@ -233,7 +233,7 @@ describe("productCpa: el reparto del gasto", () => {
     expect(out.stores[0]!.campaigns[0]!.suggested).toBe(true);
   });
 
-  it("los dólares pasan a soles a 3.75", () => {
+  it("los dólares pasan a soles a 3.50", () => {
     const out = run({
       cpa: [cpaInput([
         { adId: AD_ACEITE_1, currency: "USD", spend: 40 },
@@ -242,8 +242,8 @@ describe("productCpa: el reparto del gasto", () => {
       confirmations: [confirmed(CAMP_ACEITE, "Aceite de Comino Negro")],
       orders: [order("2026-12-02", [ACEITE])],
     });
-    expect(out.stores[0]!.rows[0]!.spend).toBe(200);
-    expect(out.stores[0]!.spend).toBe(200);
+    expect(out.stores[0]!.rows[0]!.spend).toBe(190);
+    expect(out.stores[0]!.spend).toBe(190);
   });
 
   it("otra moneda no se suma y se avisa", () => {
