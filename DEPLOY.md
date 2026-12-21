@@ -87,8 +87,11 @@ Verificar:
 
 ### 20-12-2026 · Repro Lima: la guía desde Operar cuenta como gestión y pasa al siguiente (0388, MOM §9.5 «La guía generada desde «Operar» cuenta como gestión»)
 
-**Migración `0388_lima_repro_record_operar.sql`: aplicar en Supabase fuera del horario de atención, antes o junto con
-el código.** Sin ella, crear la salida igual pasa al siguiente, pero la gestión no se anota (la acción responde «No se
+**Migración `0388_lima_repro_record_operar.sql`: ya aplicada en producción el 20-12-2026 a las 9:00 pm de Lima**
+(domingo, sin candados vivos). Verificada en producción: el canal acepta `operar`; solo service_role ejecuta la
+función; `lima_repro_record` sigue sin aceptar `operar`; probada con un caso real dentro de un bloque que se deshace
+(anota «Confirma · operar · fenix · mantener · nuevos», el mismo envío no anota otra y una segunda salida del día
+responde `ya_confirmado`; no quedó ninguna fila). Sin ella, crear la salida igual pasa al siguiente, pero la gestión no se anota (la acción responde «No se
 pudo registrar la gestión.» y el aviso lo dice). Se puede correr dos veces; no borra ni cambia datos.
 
 Owner: «que cuente la gestión y pase a siguiente pedido si genero la guía desde operar».
