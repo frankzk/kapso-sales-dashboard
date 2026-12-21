@@ -7224,6 +7224,37 @@ pulsar si la lista ya no da uno, al pasar no se recarga la página entera
 siguiente una vez. Los logs lo cuentan: `repro:next`, `repro:next-missing`,
 `repro:next-reverted`.
 
+**La guía generada desde «Operar» cuenta como gestión (20-12-2026, decisión del
+owner: «que cuente la gestión y pase a siguiente pedido si genero la guía desde
+operar»; 0388).** Hasta entonces, un pedido del tablero que se resolvía creando
+su salida en la Mesa de ruta de la ficha no dejaba gestión (no sumaba en
+«Gestión del equipo», «Atendidos hoy» ni «+N resueltos hoy») y la ficha se
+quedaba en ese pedido. Ahora, solo en un pedido abierto desde el tablero de
+Repro Lima (su fila de Repro Lima, el paso que le dio el tablero y la lista del
+tablero abierta), al crear su salida desde Operar:
+
+- Se anota una gestión «Confirma» por el canal `operar`, a nombre de quien creó
+  la salida, con el courier del acuerdo que le corresponde (Swayp = `fenix`,
+  Grupo GF = `propio`, GF Courier, Aliclik, Tanders, Urpi, Axel), la fecha del
+  día en Lima, la caja del caso (o «mantener») y el paso del tablero. El
+  historial la muestra como «Confirma (guía desde Operar)». Solo se anota: no
+  toca el caso ni la salida (la gestión normal programaría, movería o anularía
+  guías). Usa el caso del episodio vigente, abierto o recién cerrado al crear
+  la salida, y suelta el candado propio.
+- No se cuenta dos veces: si el caso ya tiene un «Confirma» de hoy (se confirmó
+  en la pestaña Repro Lima y la salida se creó después, desde «Abrir la Mesa de
+  ruta del pedido»), no se anota otra; un doble clic tampoco. Shalom y Olva no
+  son couriers de Repro Lima: su salida pasa al siguiente sin anotar gestión.
+- La ficha pasa al siguiente pedido de la lista del tablero, en su pestaña
+  «Repro Lima», con el aviso arriba («Salida creada desde Operar · gestión
+  registrada.»). GF Courier, Aliclik y el rótulo de Grupo GF pasan en el acto;
+  Tanders, Shalom, Swayp, Axel, Urpi y Olva, al cerrar su ventana, que enseña
+  el código y el rótulo.
+- Abierta fuera del tablero (Master de Pedidos), crear una salida no cambia
+  nada. `lima_repro_record_operar` (service_role) inserta; `lima_repro_calls`
+  sigue append-only. Pruebas: `test/repro-lima-operar.test.ts` y
+  `scripts/sql/lima_repro_record_operar_smoke.sql`.
+
 **Fechas.**
 
 - Hoy o después, hasta 60 días (`rescheduleDateProblem`). Se comprueba en la

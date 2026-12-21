@@ -402,6 +402,8 @@ echo "  ✅ lead por lead y en los conteos dice lo mismo que la 0369; el plan ya
 echo "▶ El carrito del corte sin recalcular la RLS por lead (0387): la misma regla, también con la sesión de una usuaria"
 $PSQL -f "$ROOT/scripts/sql/lead_queue_cart_alive_private_smoke.sql"
 echo "  ✅ lead por lead y en los conteos dice lo mismo que la 0369, sin sesión y con la de una usuaria; quien no ve la tienda no ve sus leads; el carrito va por private, SECURITY DEFINER con search_path fijo, sin anon; dos veces es una"
+echo "▶ La guía desde Operar cuenta como gestión de Repro Lima (0388)"
+$PSQL -f "$ROOT/scripts/sql/lima_repro_record_operar_smoke.sql"
 echo "▶ Productividad por sección (0333): autor, fecha, alcance, resultados, sin duplicados técnicos ni atribución por etapa actual"
 $PSQL -f "$ROOT/scripts/sql/operations_productivity_smoke.sql"
 

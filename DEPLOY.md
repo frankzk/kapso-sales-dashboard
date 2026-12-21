@@ -85,6 +85,31 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 20-12-2026 · Repro Lima: la guía desde Operar cuenta como gestión y pasa al siguiente (0388, MOM §9.5 «La guía generada desde «Operar» cuenta como gestión»)
+
+**Migración `0388_lima_repro_record_operar.sql`: aplicar en Supabase fuera del horario de atención, antes o junto con
+el código.** Sin ella, crear la salida igual pasa al siguiente, pero la gestión no se anota (la acción responde «No se
+pudo registrar la gestión.» y el aviso lo dice). Se puede correr dos veces; no borra ni cambia datos.
+
+Owner: «que cuente la gestión y pase a siguiente pedido si genero la guía desde operar».
+
+- `lima_repro_calls.channel` acepta `operar`. `lima_repro_record_operar` (service_role) inserta una fila «Confirma»
+  por `operar` con el courier del acuerdo, el día en Lima, la caja del caso (o «mantener») y el paso del tablero. No
+  toca el caso ni la salida. No anota si el caso ya tiene un «Confirma» de hoy, si el `operation_id` ya existe o si la
+  salida es de Shalom/Olva. `lima_repro_record` (la gestión normal) sigue sin aceptar `operar`.
+- La ficha, solo en un pedido abierto desde el tablero: al crear la salida en la Mesa de ruta anota la gestión
+  (`recordReproGuideFromOperar`) y pasa al siguiente del tablero. GF Courier, Aliclik y el rótulo de Grupo GF, en el
+  acto; Tanders, Shalom, Swayp, Axel, Urpi y Olva, al cerrar su ventana.
+- «Gestión del equipo», «Atendidos hoy», «+N resueltos hoy» y la productividad por sección la cuentan sin más cambios.
+- Pruebas: `test/repro-lima-operar.test.ts` y `scripts/sql/lima_repro_record_operar_smoke.sql` (en `verify-db.sh`).
+
+Verificar tras aplicarla y desplegar:
+
+1. Desde el tablero de Repro Lima, abrir un pedido, ir a Operar y crear su salida (p. ej. Aliclik): la ficha pasa al
+   siguiente con «Salida creada desde Operar · gestión registrada.», y en «Gestión del equipo» suma una gestión.
+2. Con «Confirma» guardado antes en la pestaña Repro Lima y la salida creada después: pasa al siguiente con «la
+   gestión ya se contó al confirmar» y no suma otra.
+
 ### 19-12-2026 · CPA: los dólares de Meta a S/ 3.50, no 3.75 (sin migración, MOM §17.2, §17.7 y §17.8)
 
 Owner: «El tipo de cambio anda como en 3.50 soles el dólar en Perú. Quizás por eso el CPA me sale un poco más elevado.»
