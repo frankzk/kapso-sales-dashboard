@@ -66,10 +66,12 @@ import { OrderCompanionPanel } from "@/components/order-companion-panel";
 import { OrderChatbyPanel } from "@/components/order-chatby-panel";
 import { OrderKapsoPanel } from "@/components/order-kapso-panel";
 import { ReproLimaPanel, type ReproNotice, type ReproSaved } from "@/components/repro-lima-panel";
-import { loadReproRow } from "@/app/dashboard/pedidos/repro-lima/actions";
+import { loadReproRow, recordReproGuideFromOperar } from "@/app/dashboard/pedidos/repro-lima/actions";
+import { operarHandoffText, type OperarSalida } from "@/lib/repro-lima-operar";
+import { reproStepHint } from "@/lib/repro-lima-step-hint";
 import type { ReproRow } from "@/lib/repro-lima-access";
 import { isReproLimaCandidate, reproAttendMode } from "@/lib/repro-lima-pending";
-import { advanceReproLima, clearReproLimaHandoff, handOffReproLima, reproLimaHandoff, reproLimaNext, reproLimaQueueVersion, subscribeReproLimaQueue } from "@/lib/repro-lima-queue";
+import { advanceReproLima, clearReproLimaHandoff, dropReproLimaClaim, handOffReproLima, reproLimaBoardOpen, reproLimaHandoff, reproLimaNext, reproLimaQueueVersion, subscribeReproLimaQueue } from "@/lib/repro-lima-queue";
 import { DRAWER_PARAM, orderDrawerHref } from "@/lib/order-drawer-href";
 import { reportClientPerformanceMetric } from "@/lib/client-performance";
 import { AliclikDuplicatePanel } from "@/components/aliclik-duplicate-panel";
@@ -1188,6 +1190,67 @@ export function OrderDrawer({
     }, REPRO_NEXT_CHECK_MS);
   }
 
+  // La guía desde «Operar» (owner, 20-12-2026: «que cuente la gestión y pase a
+  // siguiente pedido si genero la guía desde operar»; lib/repro-lima-operar.ts,
+  // 0388). Solo en un pedido abierto desde el tablero: su fila de Repro Lima, el
+  // paso que le dio el tablero y la lista del tablero viva. Al crear la salida
+  // se anota la gestión; se pasa al siguiente en el acto (GF Courier, Aliclik,
+  // Grupo GF) o al cerrar el modal que enseña el código y el rótulo (Tanders,
+  // Shalom, Swayp, Axel, Urpi, Olva).
+  const operarAdvanceRef = useRef<{ orderId: string; text: string } | null>(null);
+  const operarNoteRef = useRef<Promise<boolean> | null>(null);
+
+  async function noteOperarSalida(salida: OperarSalida): Promise<boolean> {
+    if (!reproRow || !reproStepHint(orderId) || !reproLimaBoardOpen()) return false;
+    const result = await recordReproGuideFromOperar({
+      orderId,
+      operationId: crypto.randomUUID(),
+      salida,
+      fromStep: reproStepHint(orderId),
+    }).catch(() => ({ recorded: false, error: "No se pudo registrar la gestión." }));
+    dropReproLimaClaim(orderId);
+    operarAdvanceRef.current = { orderId, text: operarHandoffText(result) };
+    return true;
+  }
+
+  /** Pasa al siguiente del tablero después de una salida creada desde Operar. */
+  function advanceAfterOperar(): void {
+    const pending = operarAdvanceRef.current;
+    operarAdvanceRef.current = null;
+    if (!pending || pending.orderId !== orderId) return;
+    const next = reproLimaNext(orderId) ?? reproNextRef.current;
+    // El último de la lista: la gestión ya se anotó y la ficha se queda en él.
+    if (!next || next === orderId) {
+      setNotice(pending.text);
+      return;
+    }
+    handOffReproLima(next, { orderName: detail?.row.order_name ?? "", text: pending.text });
+    goToNextRepro(orderId, next);
+    advanceReproLima(orderId, next, true);
+  }
+
+  /** Sin modal: anota y pasa al siguiente en el acto. */
+  function operarSalidaCreated(salida: OperarSalida): void {
+    void noteOperarSalida(salida).then((noted) => {
+      if (noted) advanceAfterOperar();
+    });
+  }
+
+  /** Con modal: anota al crear; pasa al siguiente al cerrarlo (`closeOperarModal`). */
+  function operarSalidaCreatedInModal(salida: OperarSalida): void {
+    operarNoteRef.current = noteOperarSalida(salida);
+  }
+
+  function closeOperarModal(): void {
+    const noted = operarNoteRef.current;
+    operarNoteRef.current = null;
+    if (noted) {
+      void noted.then((ok) => {
+        if (ok) advanceAfterOperar();
+      });
+    }
+  }
+
   function onReproSaved(saved: ReproSaved, advance: boolean) {
     const text = saved.error ?? saved.notice ?? "Guardado.";
     // Lo que pide algo (un error, como «no se pudo programar», o crear la
@@ -1311,7 +1374,9 @@ export function OrderDrawer({
 
   function selectRoute(route: RouteCandidate) {
     if (route.action === "gf_courier") {
-      void runGf(() => createGfCourierGuide(orderId));
+      void runGf(() => createGfCourierGuide(orderId)).then((ok) => {
+        if (ok) operarSalidaCreated("gf_courier");
+      });
       return;
     }
     if (route.key === "propio") {
@@ -1467,6 +1532,12 @@ export function OrderDrawer({
   // su tarjeta de la mesa de ruta la nombra con «Reimprimir rótulo».
   const readyOutput = detail ? pickFillableRouteOutput(detail.guides) : null;
   const printNewOutputLabel = () =>
+    runPrintNewOutputLabel().then((ok) => {
+      // La salida de Grupo GF ya existe aunque el PDF no baje.
+      if (ok) operarSalidaCreated("grupo_gf");
+      return ok;
+    });
+  const runPrintNewOutputLabel = () =>
     run(async () => {
       const resolved = await resolveLabelsForOrders([orderId]);
       if (!resolved.shipmentIds.length) {
@@ -2524,6 +2595,7 @@ export function OrderDrawer({
                     onCreated={() => {
                       void reload();
                       onSaved();
+                      operarSalidaCreated("aliclik");
                     }}
                     onScheduleInstead={withSection(
                       scheduleInsteadSection(detail.row, classifyOperation(detail.row)),
@@ -2986,10 +3058,14 @@ export function OrderDrawer({
       {tandersOpen && (
         <TandersGuideModal
           orderId={orderId}
-          onClose={() => setTandersOpen(false)}
+          onClose={() => {
+            setTandersOpen(false);
+            closeOperarModal();
+          }}
           onCreated={() => {
             void reload();
             onSaved();
+            operarSalidaCreatedInModal("tanders");
           }}
         />
       )}
@@ -2998,10 +3074,14 @@ export function OrderDrawer({
         <ShalomGuideModal
           orderId={orderId}
           initialMode={shalomInitialMode}
-          onClose={() => setShalomOpen(false)}
+          onClose={() => {
+            setShalomOpen(false);
+            closeOperarModal();
+          }}
           onCreated={() => {
             void reload();
             onSaved();
+            operarSalidaCreatedInModal("shalom");
           }}
         />
       )}
@@ -3009,10 +3089,14 @@ export function OrderDrawer({
         <DirectFenixGuideModal
           initialOrderId={orderId}
           origen={swaypOrigen}
-          onClose={() => setSwaypOpen(false)}
+          onClose={() => {
+            setSwaypOpen(false);
+            closeOperarModal();
+          }}
           onCreated={() => {
             void reload();
             onSaved();
+            operarSalidaCreatedInModal("swayp");
           }}
         />
       )}
@@ -3021,10 +3105,14 @@ export function OrderDrawer({
           orderId={orderId}
           route={manualRoute as RouteCandidate & { key: "axel" | "urpi" | "olva" }}
           activeOutputs={detail?.routePlan.activeOutputCount ?? 0}
-          onClose={() => setManualRoute(null)}
+          onClose={() => {
+            setManualRoute(null);
+            closeOperarModal();
+          }}
           onCreated={() => {
             void reload();
             onSaved();
+            operarSalidaCreatedInModal(manualRoute.key as "axel" | "urpi" | "olva");
           }}
         />
       )}

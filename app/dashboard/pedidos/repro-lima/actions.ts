@@ -54,6 +54,7 @@ import { wooKaptaCancelOperationId } from "@/lib/woo-cancel-server";
 import { legacySaleCancelOperationId } from "@/lib/legacy-sale-cancel-server";
 import { priorOutputsWith, reproBoxAction } from "@/lib/repro-box-action";
 import { isLimaStep } from "@/lib/repro-lima-step-hint";
+import { operarGuideCourier, type OperarGuideResult } from "@/lib/repro-lima-operar";
 import {
   agreementDateProblem,
   faltaSalidaWhy,
@@ -1378,5 +1379,62 @@ export async function loadReproRow(orderId: string): Promise<{ row: ReproRow | n
     return { row: data.rows[0] ?? null };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// La guía desde «Operar» cuenta como gestión (owner, 20-12-2026; 0388)
+// ---------------------------------------------------------------------------
+
+/**
+ * Anota la gestión de un pedido del tablero cuya salida se creó en la Mesa de
+ * ruta de la ficha: una fila «Confirma» por el canal `operar`, sin tocar el
+ * caso ni la salida (la gestión normal programaría o anularía guías). Usa el
+ * caso del episodio vigente, abierto o recién cerrado (crear la salida puede
+ * sacar al pedido de la etapa y cerrar el caso). Suelta el candado propio: el
+ * pedido ya está resuelto. No revalida: la ficha pasa al siguiente y pide la
+ * lista de fondo (`advanceReproLima`).
+ */
+export async function recordReproGuideFromOperar(input: {
+  orderId: string;
+  /** Un `crypto.randomUUID()` por salida: un doble clic no anota dos. */
+  operationId: string;
+  salida: string;
+  /** El paso del tablero (`reproStepHint`). */
+  fromStep?: string | null;
+}): Promise<OperarGuideResult> {
+  const scope = await requireReproLima();
+  if ("error" in scope) return { recorded: false, error: scope.error };
+  if (!isUuid(input.orderId)) return { recorded: false, error: "No encontramos el pedido." };
+  if (!isUuid(input.operationId)) return { recorded: false, error: "Falta el identificador del envío." };
+  const courier = operarGuideCourier(input.salida);
+  if (!courier) return { recorded: false, reason: "courier" };
+  const admin = createAdminSupabase();
+  try {
+    const f = await factsOf(admin, input.orderId);
+    if (!f?.storeId) return { recorded: false, error: "No encontramos el pedido." };
+    if (!scope.storeIds.has(f.storeId)) return { recorded: false, error: REPRO_OUTSIDE_STORE };
+    const sameEpisode = (row: ReproCaseRow | null) => (row && row.episode_key === f.episode.key ? row : null);
+    const theCase = sameEpisode(f.open) ?? sameEpisode(f.latestClosed);
+    if (!theCase) return { recorded: false, reason: "sin_caso" };
+    const { data, error } = await admin.rpc("lima_repro_record_operar", {
+      p_case: theCase.id,
+      p_actor: scope.userId,
+      p_operation: input.operationId,
+      p_courier: courier,
+      p_from_step: isLimaStep(input.fromStep) ? input.fromStep : null,
+    });
+    if (error) return { recorded: false, error: "No se pudo registrar la gestión." };
+    const out = (data ?? {}) as { recorded?: boolean; duplicate?: boolean; reason?: string };
+    await admin
+      .from("lima_repro_cases")
+      .update({ claimed_by: null, claimed_until: null })
+      .eq("id", theCase.id)
+      .eq("claimed_by", scope.userId);
+    if (out.recorded) return { recorded: true };
+    if (out.duplicate) return { recorded: false, reason: "duplicate" };
+    return { recorded: false, reason: out.reason === "ya_confirmado" ? "ya_confirmado" : "courier" };
+  } catch (cause) {
+    return { recorded: false, error: cause instanceof Error ? cause.message : "No se pudo registrar la gestión." };
   }
 }
