@@ -12,12 +12,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   creds: null as Record<string, unknown> | null,
   send: vi.fn(),
+  conversations: vi.fn(),
+  lastInbound: vi.fn(),
 }));
 
 vi.mock("@/lib/ingest", () => ({ getStoreCreds: async () => h.creds }));
-vi.mock("@/lib/kapso", () => ({ sendWhatsappText: h.send }));
+vi.mock("@/lib/kapso", () => ({
+  sendWhatsappText: h.send,
+  listConversationsByPhone: h.conversations,
+  fetchLastInboundAt: h.lastInbound,
+}));
 vi.mock("@/lib/crypto", () => ({ decryptOrNull: (v: string | null) => (v ? "4821" : null) }));
 
+import { sendKeyForFlowPayment } from "@/lib/flow/key";
 import { deliverPickupKey } from "@/lib/pickup-key-delivery";
 
 type Row = Record<string, unknown>;
@@ -90,13 +97,15 @@ beforeEach(() => {
   h.creds = { shalom_pickup_key_autosend_enabled: true, kapso_api_key: "k", shalom_transit_phone_number_id: "pn" };
   h.send.mockReset();
   h.send.mockResolvedValue({ ok: true, id: "wamid.1" });
+  h.conversations.mockReset().mockResolvedValue([]);
+  h.lastInbound.mockReset().mockResolvedValue(null);
 });
 
 // En las puertas automáticas la suelta el pago que se acaba de validar: la
 // diferencia de S/ 159 de #KP139240.
 const deliver = (
   db: ReturnType<typeof fakeDb>,
-  trigger: "validar" | "estado_yape" | "ficha" = "estado_yape",
+  trigger: "validar" | "estado_yape" | "flow" | "ficha" = "estado_yape",
   actor: string | null = null,
   releasedByPaymentId: string | null = "pay-dif",
 ) => deliverPickupKey(db.admin, { storeId: STORE, orderId: ORDER, actor, trigger, releasedByPaymentId });
@@ -222,7 +231,7 @@ describe("deliverPickupKey", () => {
     h.send.mockResolvedValue({ ok: false, error: "fuera de ventana" });
     const db = fakeDb(tables());
     const res = await deliver(db);
-    expect(res).toEqual({ sent: false, note: "La clave NO se envió (fuera de ventana)." });
+    expect(res).toEqual({ sent: false, pending: true, note: "La clave NO se envió (fuera de ventana)." });
     expect(db.inserts).toEqual([]);
   });
 });
@@ -238,5 +247,76 @@ describe("el cableado", () => {
     expect(ficha).toContain('if (!perms.can("shalom.reveal_pickup_key"))');
     expect(ficha).toContain('trigger: "ficha",');
     expect(read("components/pickup-key-panel.tsx")).toContain("Enviar clave por WhatsApp");
+  });
+});
+
+// ── La ventana de 24 h se le pregunta a Kapso (22-12-2026) ───────────────────
+
+describe("la ventana de 24 h, cuando lo que sabe Kapta dice «cerrada»", () => {
+  // #KP214336: la clienta escribió «ya pagué» a una persona. Ni el bot contestó
+  // ni llegó un Yape, así que el último rastro era de más de un día antes.
+  const VIEJA = "2026-10-09T13:15:00Z";
+
+  it("escribió hace una hora al número que manda la clave → sale", async () => {
+    h.conversations.mockResolvedValue([{ id: "conv-1", phone_number_id: "pn" }]);
+    h.lastInbound.mockResolvedValue(NOW.getTime() - 3_600_000);
+    const res = await deliver(fakeDb(tables({ lastAlert: VIEJA })));
+    expect(res.sent).toBe(true);
+    // Preguntado por el número desde el que sale: la ventana es por número.
+    expect(h.conversations).toHaveBeenCalledWith(expect.anything(), "51900000000", "pn");
+  });
+
+  it("la conversación es de OTRO número de la tienda → cerrada", async () => {
+    h.conversations.mockResolvedValue([{ id: "conv-2", phone_number_id: "otro" }]);
+    h.lastInbound.mockResolvedValue(NOW.getTime());
+    const res = await deliver(fakeDb(tables({ lastAlert: VIEJA })));
+    expect(res).toMatchObject({ sent: false, pending: true });
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it("Kapso no contesta → cerrada, sin lanzar", async () => {
+    h.conversations.mockRejectedValue(new Error("caído"));
+    expect(await deliver(fakeDb(tables({ lastAlert: VIEJA })))).toMatchObject({ sent: false, pending: true });
+  });
+
+  it("si ya consta abierta no se le pregunta", async () => {
+    await deliver(fakeDb(tables()));
+    expect(h.conversations).not.toHaveBeenCalled();
+  });
+});
+
+// ── La puerta de Flow ────────────────────────────────────────────────────────
+
+describe("sendKeyForFlowPayment", () => {
+  const flow = (db: ReturnType<typeof fakeDb>, paymentId = "pay-dif") =>
+    sendKeyForFlowPayment(db.admin, { storeId: STORE, orderId: ORDER, paymentId });
+  const events = (db: ReturnType<typeof fakeDb>) => db.inserts.filter((i) => i.table === "order_events").map((i) => i.row);
+
+  it("el pago de Flow que completa el pedido manda la clave, firmada por Flow", async () => {
+    const db = fakeDb(tables());
+    expect((await flow(db)).sent).toBe(true);
+    expect(events(db)).toEqual([expect.objectContaining({ kind: "key_shared", actor: null, source: "flow" })]);
+  });
+
+  it("le tocaba salir y no salió: el pedido lo dice", async () => {
+    const db = fakeDb(tables({ lastAlert: null }));
+    expect(await flow(db)).toMatchObject({ sent: false, pending: true });
+    expect(events(db)).toEqual([expect.objectContaining({ kind: "key_not_sent", source: "flow" })]);
+    expect(String(events(db)[0]!.note)).not.toContain("4821");
+  });
+
+  it("no le tocaba (falta la diferencia, ya consta la entrega, envío apagado): sin aviso", async () => {
+    const adelanto = fakeDb(tables({
+      payments: [{ id: "pay-ade", order_id: ORDER, kind: "adelanto", validation_status: "validado", amount: 30 }],
+      master: { payment_state: "adelanto_validado", financial_status: "pending" },
+    }));
+    expect((await flow(adelanto, "pay-ade")).sent).toBe(false);
+    const entregada = fakeDb(tables({ shares: [{ id: "s1", order_id: ORDER }] }));
+    expect((await flow(entregada)).sent).toBe(false);
+    h.creds = { ...h.creds, shalom_pickup_key_autosend_enabled: false };
+    const apagado = fakeDb(tables());
+    expect((await flow(apagado)).sent).toBe(false);
+    expect([...events(adelanto), ...events(entregada), ...events(apagado)]).toEqual([]);
+    expect(h.send).not.toHaveBeenCalled();
   });
 });

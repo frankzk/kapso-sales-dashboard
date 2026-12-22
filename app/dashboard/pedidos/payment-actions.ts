@@ -48,7 +48,7 @@ import {
 } from "@/lib/pickup-key";
 import { KEY_MASK, keySendWindowOpen, pickupKeyMessage } from "@/lib/pickup-key-message";
 import { getStoreCreds } from "@/lib/ingest";
-import { deliverPickupKey, keyDeliveryContext } from "@/lib/pickup-key-delivery";
+import { deliverPickupKey, keyDeliveryContext, latestIso, liveLastInboundAt } from "@/lib/pickup-key-delivery";
 import {
   describeDuplicate,
   findDuplicate,
@@ -66,6 +66,7 @@ import type { OrderMasterRow } from "@/lib/types";
 import { classifyOperation } from "@/lib/order-macro-stage";
 import { implicitConfirmationEvent, writesImplicitConfirmation } from "@/lib/confirmation-dispatch";
 import { raiseRepeatedVoucherAlert } from "@/lib/repeated-voucher-alert";
+import { sendKeyForFlowPayment } from "@/lib/flow/key";
 import { describeFlowReceipt, flowRegistrationStatus, type FlowReceiptCheck } from "@/lib/flow/verify";
 
 const MASTER_PATH = "/dashboard/pedidos";
@@ -366,16 +367,20 @@ export async function loadPaymentPanel(
   let keyPreview = "";
   if (unlocks.length) {
     const delivery = await keyDeliveryContext(admin, ctx.storeId, orderId, ctx.row.pickup_state);
-    const entrante = [
+    let entrante = latestIso(
       delivery.lastInboundAt,
       // El propio comprobante que se va a validar, si llegó por WhatsApp: es el
       // mensaje de la clienta aunque todavía no haya dejado otro rastro.
       ...payments
         .filter((p) => unlocks.includes(p.id) && visionSource(p.vision) === "wa_cobranza_shalom")
         .map((p) => p.registered_at),
-    ]
-      .filter((t): t is string => Boolean(t))
-      .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+    );
+    // Lo mismo que hará el envío: si por aquí consta cerrada, se le pregunta a
+    // Kapso, para que la pantalla no anuncie una ventana cerrada con el chat abierto.
+    const sender = creds?.shalom_transit_phone_number_id ?? creds?.whatsapp_phone_number_id;
+    if (!keySendWindowOpen(entrante, new Date().toISOString()) && delivery.phone && creds?.kapso_api_key && sender) {
+      entrante = latestIso(entrante, await liveLastInboundAt(creds.kapso_api_key, delivery.phone, sender));
+    }
     keyWindowOpen = keySendWindowOpen(entrante, new Date().toISOString());
     keyPreview = pickupKeyMessage(delivery.facts, KEY_MASK);
   }
@@ -921,10 +926,19 @@ export async function registerPayment(
       liquidationNote: "Cobro confirmado por Flow: el dinero de este pedido está confirmado.",
       onlyIfStatus: "pendiente_revision",
     });
+    // Validado por la pasarela, la clave sale como con el estado de cuenta de
+    // Yape: solo si este pago completa el pedido (lib/pickup-key-delivery.ts).
+    const key = applied.ok
+      ? await sendKeyForFlowPayment(admin, { storeId: ctx.storeId, orderId, paymentId: row.id })
+      : null;
     revalidatePath(MASTER_PATH);
     revalidatePath(PAYMENT_REVIEW_PATH);
     if (applied.ok) {
-      return { notice: "Pago de Flow verificado con la pasarela: quedó registrado y validado." };
+      return {
+        notice:
+          "Pago de Flow verificado con la pasarela: quedó registrado y validado." +
+          (key?.sent || key?.pending ? ` ${key.note}` : ""),
+      };
     }
     return {
       notice: `Pago de Flow registrado, pero no se pudo validar solo (${applied.error}). Valídalo desde la bandeja.`,

@@ -85,6 +85,36 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 22-12-2026 · Los pagos con link de Flow se registran solos y sueltan la clave (MOM §12)
+
+Sin migración, variables ni permisos nuevos. **Cron nuevo** en `vercel.json`: `/api/cron/flow-reconcile`, diez
+veces por hora (`3,8,13,18,28,33,38,43,53,58 * * * *`; deja libres el 23 y el 48, de otros procesos).
+
+El caso: #KP214336 pagó S/ 348 con el link y Kapta no se enteró. Ninguno de los 67 links desde septiembre se confirmó
+por el aviso de Flow, y el registro no decía por qué.
+
+- El repaso le pregunta a Flow por los links sin comprobante, registra y valida los pagados y, si el pago completa un
+  pedido de agencia, manda la clave por WhatsApp (mismas rejas que Yape: envío automático encendido, 24 h, una vez).
+- El aviso y el repaso comparten función: comprobante por la validación de siempre, hora de Lima (antes quedaba 5 h
+  corrida) y nunca dos veces la misma orden.
+- La constancia de Flow subida a mano también suelta la clave.
+- La ventana de 24 h se le pregunta a Kapso cuando lo que sabe Kapta dice «cerrada».
+- El aviso lee el token venga como venga y anota cada rechazo con su motivo (`[flowcl-webhook] rechazado`).
+
+**Al desplegar escribe datos reales.** La primera pasada consulta los links de los últimos 120 días: registra los
+pagados que nadie cargó y puede mandar claves a clientas dentro de las 24 h. Los ya cargados a mano con su orden solo
+quedan atados al link.
+
+Verificar:
+1. `GET /api/cron/flow-reconcile?dry=1` con `Authorization: Bearer $CRON_SECRET`: cuenta los pagados
+   (`resultados.pagado_dry`) sin escribir ni enviar nada.
+2. Tras una pasada, el log `[flow-reconcile]` trae conteos y `errores: []`. En la base:
+   `select status, count(*), count(payment_id), count(register_error) from flowcl_payment_links group by 1;`
+3. Un link pagado: el pedido muestra el pago «Validado por la pasarela» y, si quedó completo, «Clave de recojo enviada»
+   o «Clave de recojo sin enviar» con el motivo.
+4. Con el próximo pago por link, buscar `[flowcl-webhook]` en los logs: `outcome` si el aviso entró, o `rechazado` con
+   su motivo. `secreto_distinto` = el link se creó con otro secreto del webhook (§5v.1).
+
 ### 20-12-2026 · Repro Lima: la guía desde Operar cuenta como gestión y pasa al siguiente (0388, MOM §9.5 «La guía generada desde «Operar» cuenta como gestión»)
 
 **Migración `0388_lima_repro_record_operar.sql`: ya aplicada en producción el 20-12-2026 a las 9:00 pm de Lima**
@@ -6752,6 +6782,8 @@ esperado solo la primera vez —después se reenvía el mismo mientras el import
 no cambie—. Filas en `anulado` con `last_status->>'create_error'` son cobros
 que Flow rechazó; con `status='pagado'` y `register_error` relleno, dinero que
 entró y no se pudo anotar como comprobante: eso hay que mirarlo a mano.
+Desde el 22-12-2026 el repaso (`/api/cron/flow-reconcile`, diez veces por hora) registra los pagos aunque el aviso de Flow no
+llegue, y ese caso también sale en el pedido como «Pago de Flow por revisar».
 
 **El riesgo que no desaparece.** Un link vivo cobra el importe con el que
 nació. Si la clienta paga parte por Yape, el siguiente botón crea uno nuevo por

@@ -176,6 +176,9 @@ export class FlowClient {
   }
 
   private async request(path: string, init: RequestInit): Promise<unknown> {
+    // Para los mensajes de error: la consulta lleva la apiKey, el token del
+    // cobro y la firma, y esos mensajes llegan al log y a la respuesta.
+    const route = path.split("?")[0];
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let res: Response;
@@ -187,9 +190,9 @@ export class FlowClient {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (controller.signal.aborted) {
-        throw new FlowTimeoutError(`Flow no respondió en ${this.timeoutMs} ms (${path}).`);
+        throw new FlowTimeoutError(`Flow no respondió en ${this.timeoutMs} ms (${route}).`);
       }
-      throw new FlowTimeoutError(`No hubo respuesta de Flow (${path}): ${msg}`);
+      throw new FlowTimeoutError(`No hubo respuesta de Flow (${route}): ${msg}`);
     } finally {
       clearTimeout(timer);
     }
@@ -207,7 +210,7 @@ export class FlowClient {
     // afirmar algo que nadie dijo.
     if (json === null || typeof json !== "object") {
       throw new FlowTimeoutError(
-        `Respuesta no-JSON de Flow (HTTP ${res.status}, ${path}): ${text.slice(0, 200)}`,
+        `Respuesta no-JSON de Flow (HTTP ${res.status}, ${route}): ${text.slice(0, 200)}`,
       );
     }
 
