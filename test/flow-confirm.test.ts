@@ -1,5 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeFlowDb, type FlowRow } from "./helpers/flow-db";
+
+const h = vi.hoisted(() => ({ apply: vi.fn() }));
+vi.mock("@/lib/payment-validation", () => ({ applyPaymentValidation: h.apply }));
+
 import {
   confirmFlowPayment,
   describeFlowPayment,
@@ -13,13 +18,14 @@ import type { FlowPaymentStatus } from "@/lib/flow/types";
  *
  * LO QUE SE PROTEGE ACÁ es que el dinero no se invente ni se pierda:
  *  · no se cree el aviso (que llega sin firma y sin monto),
- *  · la misma entrega dos veces no crea dos comprobantes,
- *  · y si el comprobante no se puede registrar, el cobro queda MARCADO en vez
- *    de devolver «ok» y desaparecer.
+ *  · el aviso y el repaso a la vez no crean dos comprobantes,
+ *  · se valida por el mismo camino que cualquier pago,
+ *  · y si no se puede registrar, el cobro queda MARCADO en el link y en el
+ *    pedido en vez de devolver «ok» y desaparecer.
  */
 
 /** Un link vivo, sin pagar todavía. */
-function link(over: Record<string, unknown> = {}) {
+function link(over: FlowRow = {}): FlowRow {
   return {
     id: "link-1",
     store_id: "store-1",
@@ -30,6 +36,9 @@ function link(over: Record<string, unknown> = {}) {
     currency: "PEN",
     status: "creado",
     payment_id: null,
+    flow_token: "TOK",
+    flow_order: 181182854,
+    register_error: null,
     ...over,
   };
 }
@@ -50,108 +59,98 @@ function statusPagado(over: Partial<FlowPaymentStatus> = {}): FlowPaymentStatus 
   };
 }
 
-function fakeAdmin(opts: { link?: Record<string, unknown> | null; insertError?: string } = {}) {
-  const updates: { table: string; patch: Record<string, unknown> }[] = [];
-  const inserts: { table: string; row: Record<string, unknown> }[] = [];
-
-  const from = (table: string) => ({
-    select: () => ({
-      eq: () => ({
-        maybeSingle: async () => ({ data: opts.link ?? null, error: null }),
-      }),
-    }),
-    update: (patch: Record<string, unknown>) => ({
-      eq: async () => {
-        updates.push({ table, patch });
-        return { error: null };
-      },
-    }),
-    insert: (row: Record<string, unknown>) => {
-      // `order_events` se inserta sin `.select()`, así que la cadena tiene que
-      // ser además «esperable».
-      const chain: any = {
-        select: () => ({
-          single: async () => {
-            inserts.push({ table, row });
-            return opts.insertError
-              ? { data: null, error: { message: opts.insertError } }
-              : { data: { id: "pago-1" }, error: null };
-          },
-        }),
-        then: (res: any, rej: any) => {
-          inserts.push({ table, row });
-          return Promise.resolve({ error: null }).then(res, rej);
-        },
-      };
-      return chain;
-    },
+function setup(opts: { link?: FlowRow | null; payments?: FlowRow[]; total?: number | null; status?: FlowPaymentStatus } = {}) {
+  const db = fakeFlowDb({
+    flowcl_payment_links: opts.link === null ? [] : [opts.link ?? link()],
+    order_payments: opts.payments ?? [],
+    order_master: [{ order_id: "order-1", order_total: opts.total === undefined ? 120 : opts.total }],
   });
-
-  return { admin: { from } as unknown as SupabaseClient, updates, inserts };
+  const getStatus = vi.fn(async () => opts.status ?? statusPagado());
+  const client = { getStatus } as unknown as FlowClient;
+  const confirm = (token = "TOK") => confirmFlowPayment(token, { admin: db.admin, client });
+  return { db, getStatus, confirm, payments: db.tables.order_payments!, theLink: () => db.tables.flowcl_payment_links![0]!, events: () => db.tables.order_events ?? [] };
 }
 
-function fakeClient(status: FlowPaymentStatus) {
-  const getStatus = vi.fn(async () => status);
-  return { client: { getStatus } as unknown as FlowClient, getStatus };
-}
+beforeEach(() => {
+  h.apply.mockReset();
+  // El efecto que importa acá: la fila pasa a «validado» si sigue como estaba.
+  h.apply.mockImplementation(async (admin: SupabaseClient, input: { payment: { id: string }; onlyIfStatus?: string }) => {
+    const { data } = await admin
+      .from("order_payments")
+      .update({ validation_status: "validado" })
+      .eq("id", input.payment.id)
+      .eq("validation_status", input.onlyIfStatus!)
+      .select("id");
+    return data?.length ? { ok: true, confirmado: false } : { ok: false, error: "cambió", stale: true };
+  });
+});
 
 describe("no se cree el aviso", () => {
   it("consulta a Flow antes de escribir nada", async () => {
-    const { admin, inserts } = fakeAdmin({ link: link() });
-    const { client, getStatus } = fakeClient(statusPagado());
-
-    await confirmFlowPayment("TOK", { admin, client });
-
-    expect(getStatus).toHaveBeenCalledWith("TOK");
-    // Y lo que se escribe sale de ahí, no del aviso.
-    expect(inserts[0]?.row.amount).toBe(20);
+    const t = setup();
+    await t.confirm();
+    expect(t.getStatus).toHaveBeenCalledWith("TOK");
+    expect(t.payments[0]?.amount).toBe(20);
   });
 
-  it("un aviso sin token no llega a la base", async () => {
-    const { admin } = fakeAdmin({ link: link() });
-    const { client, getStatus } = fakeClient(statusPagado());
-    const res = await confirmFlowPayment("", { admin, client });
-    expect(res.outcome).toBe("desconocido");
-    expect(getStatus).not.toHaveBeenCalled();
+  it("un aviso sin token no llega a Flow", async () => {
+    const t = setup();
+    expect((await t.confirm("")).outcome).toBe("desconocido");
+    expect(t.getStatus).not.toHaveBeenCalled();
   });
 
   it("un token que no es nuestro no es un error: no hay nada que hacer", async () => {
     // Devolver 5xx haría que Flow reintentara para siempre un token ajeno.
-    const { admin } = fakeAdmin({ link: null });
-    const { client, getStatus } = fakeClient(statusPagado());
-    const res = await confirmFlowPayment("TOK-AJENO", { admin, client });
-    expect(res.outcome).toBe("desconocido");
-    expect(getStatus).not.toHaveBeenCalled();
+    const t = setup({ link: null });
+    expect((await t.confirm("TOK-AJENO")).outcome).toBe("desconocido");
+    expect(t.getStatus).not.toHaveBeenCalled();
+  });
+
+  it("si la base no responde LANZA: no es «ese token no es nuestro»", async () => {
+    const t = setup();
+    t.db.fail("flowcl_payment_links", "select", { message: "timeout" });
+    await expect(t.confirm()).rejects.toThrow(/No se pudo leer el link/);
   });
 });
 
 describe("idempotencia", () => {
   it("la misma entrega dos veces no crea dos comprobantes", async () => {
-    // Flow reentrega; el link ya tiene su pago.
-    const { admin, inserts } = fakeAdmin({ link: link({ payment_id: "pago-1" }) });
-    const { client, getStatus } = fakeClient(statusPagado());
-
-    const res = await confirmFlowPayment("TOK", { admin, client });
-
-    expect(res.outcome).toBe("duplicado");
-    expect(res.paymentId).toBe("pago-1");
-    expect(inserts).toHaveLength(0);
+    const t = setup();
+    expect((await t.confirm()).outcome).toBe("registrado");
+    const segunda = await t.confirm();
+    expect(segunda).toMatchObject({ outcome: "duplicado", paymentId: "id-1" });
+    expect(t.payments).toHaveLength(1);
     // Ni siquiera se molesta en preguntar: ya está resuelto.
-    expect(getStatus).not.toHaveBeenCalled();
+    expect(t.getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("el aviso y el repaso a la vez: un comprobante, un solo «registrado»", async () => {
+    // Los dos leyeron el link sin pago; solo uno puede mandar la clave.
+    const t = setup();
+    const [a, b] = await Promise.all([t.confirm(), t.confirm()]);
+    expect(t.payments).toHaveLength(1);
+    expect([a.outcome, b.outcome].sort()).toEqual(["duplicado", "registrado"]);
+    expect(t.theLink()).toMatchObject({ status: "pagado", payment_id: "id-1", register_error: null });
+    expect(t.events().filter((e) => e.kind === "flow_payment_held")).toEqual([]);
+  });
+
+  it("si se cortó entre registrar y validar, la siguiente vuelta lo termina", async () => {
+    const t = setup();
+    h.apply.mockResolvedValueOnce({ ok: false, error: "conexión perdida" });
+    await expect(t.confirm()).rejects.toThrow(/No se pudo validar el pago de Flow/);
+    expect(t.payments[0]).toMatchObject({ validation_status: "pendiente_revision" });
+    expect(await t.confirm()).toMatchObject({ outcome: "registrado", paymentId: "id-1" });
+    expect(t.payments).toHaveLength(1);
+    expect(t.payments[0]).toMatchObject({ validation_status: "validado" });
   });
 });
 
 describe("cuando Flow dice que NO está pagada", () => {
   it("pendiente: no crea comprobante y guarda lo que dijo", async () => {
-    const { admin, inserts, updates } = fakeAdmin({ link: link() });
-    const { client } = fakeClient(statusPagado({ status: 1, paymentData: null }));
-
-    const res = await confirmFlowPayment("TOK", { admin, client });
-
-    expect(res.outcome).toBe("sin_pagar");
-    expect(inserts).toHaveLength(0);
-    expect(updates[0]?.patch.status).toBe("creado");
-    expect(updates[0]?.patch.flow_status).toBe(1);
+    const t = setup({ status: statusPagado({ status: 1, paymentData: null }) });
+    expect((await t.confirm()).outcome).toBe("sin_pagar");
+    expect(t.payments).toEqual([]);
+    expect(t.theLink()).toMatchObject({ status: "creado", flow_status: 1 });
   });
 
   it("rechazada y anulada quedan con ese estado en el link", async () => {
@@ -159,92 +158,169 @@ describe("cuando Flow dice que NO está pagada", () => {
       [3, "rechazado"],
       [4, "anulado"],
     ] as const) {
-      const { admin, updates } = fakeAdmin({ link: link() });
-      const { client } = fakeClient(statusPagado({ status: flowStatus, paymentData: null }));
-      const res = await confirmFlowPayment("TOK", { admin, client });
-      expect(res.outcome).toBe("sin_pagar");
-      expect(updates[0]?.patch.status).toBe(esperado);
+      const t = setup({ status: statusPagado({ status: flowStatus, paymentData: null }) });
+      expect((await t.confirm()).outcome).toBe("sin_pagar");
+      expect(t.theLink().status).toBe(esperado);
     }
+  });
+
+  it("un link que Kapta dejó de ofrecer no vuelve a ofrecerse por preguntarle a Flow", async () => {
+    // `ensureFlowPaymentLink` reutiliza los «creado»: volverlo a «creado»
+    // pondría dos cobros vivos por el mismo pedido.
+    const t = setup({ link: link({ status: "anulado" }), status: statusPagado({ status: 1, paymentData: null }) });
+    await t.confirm();
+    expect(t.theLink().status).toBe("anulado");
   });
 });
 
 describe("cuando Flow confirma el pago", () => {
-  it("crea el comprobante pendiente de revisión y lo ata al link", async () => {
-    const { admin, inserts, updates } = fakeAdmin({ link: link() });
-    const { client } = fakeClient(statusPagado());
+  it("lo registra, lo valida por el camino de siempre y lo ata al link", async () => {
+    const t = setup();
+    const res = await t.confirm();
+    // Quien llama manda la clave con esto.
+    expect(res).toMatchObject({ outcome: "registrado", paymentId: "id-1", orderId: "order-1", storeId: "store-1", linkId: "link-1" });
 
-    const res = await confirmFlowPayment("TOK", { admin, client, nowIso: "2026-09-17T12:00:00Z" });
-
-    expect(res.outcome).toBe("registrado");
-    expect(res.paymentId).toBe("pago-1");
-    // La ruta lo necesita para recalcular el Master: es donde se ve el saldo.
-    expect(res.orderId).toBe("order-1");
-
-    const pago = inserts[0]!;
-    expect(pago.table).toBe("order_payments");
-    expect(pago.row).toMatchObject({
+    expect(t.payments[0]).toMatchObject({
       store_id: "store-1",
       order_id: "order-1",
       kind: "adelanto",
       amount: 20,
-      paid_at: "2026-09-12 15:03:11",
+      operation_number: "181182854",
+      // Flow da la hora de Lima sin zona: guardada tal cual quedaba 5 h corrida.
+      paid_at: "2026-09-12T20:03:11.000Z",
+      validation_status: "validado",
     });
-    // ENTRA YA VALIDADO, y esto es lo que lo distingue de un Yape: un Yape es
-    // la foto de una pantalla y hay que mirarla; esto es la pasarela diciendo
-    // con firma que el dinero entró. `validated_by` va en NULL porque no lo
-    // validó ninguna persona.
-    expect(pago.row.validation_status).toBe("validado");
-    expect(pago.row.validated_at).toBe("2026-09-17T12:00:00Z");
-    expect(pago.row).not.toHaveProperty("validated_by");
     // Sin imagen que mirar, el drawer necesita leer de dónde salió.
-    expect(String(pago.row.notes)).toMatch(/Flow.*181182854/);
+    expect(String(t.payments[0]!.notes)).toMatch(/Flow.*181182854/);
 
-    const patch = updates.at(-1)!.patch;
-    expect(patch.status).toBe("pagado");
-    expect(patch.payment_id).toBe("pago-1");
-    expect(patch.register_error).toBeNull();
+    // La validación compartida: cierra alertas, confirma la agencia, recalcula.
+    expect(h.apply).toHaveBeenCalledTimes(1);
+    const input = h.apply.mock.calls[0]![1];
+    expect(input).toMatchObject({
+      who: { storeId: "store-1", actor: null, source: "flow" },
+      onlyIfStatus: "pendiente_revision",
+      payload: { flow_order: "181182854", link_id: "link-1" },
+    });
+    expect(input.note).toMatch(/Validado por la pasarela/);
 
-    // Y la línea de tiempo tiene que poder explicar por qué aparece validado
-    // sin que nadie lo validara.
-    const evento = inserts.find((i) => i.table === "order_events")!;
-    expect(evento.row).toMatchObject({ order_id: "order-1", kind: "payment", new_status: "validado" });
-    expect(String(evento.row.note)).toMatch(/Validado por la pasarela/);
-    expect(evento.row.actor).toBeUndefined();
+    expect(t.theLink()).toMatchObject({ status: "pagado", payment_id: "id-1", register_error: null, paid_at: "2026-09-12T20:03:11.000Z" });
   });
 
   it("registra lo que se PAGÓ, no lo que pedimos", async () => {
     // Si entró otra cifra, lo que consta tiene que ser la que entró. Dar por
     // cobrado el importe pedido es no enterarse nunca de una diferencia.
-    const { admin, inserts } = fakeAdmin({ link: link({ amount: 20 }) });
-    const { client } = fakeClient(
-      statusPagado({ amount: 20, paymentData: { date: null, media: "Yape", amount: 18.5 } }),
-    );
+    const t = setup({ status: statusPagado({ amount: 20, paymentData: { date: null, media: "Yape", amount: 18.5 } }) });
+    await t.confirm();
+    expect(t.payments[0]).toMatchObject({ amount: 18.5, paid_at: null });
+  });
 
-    await confirmFlowPayment("TOK", { admin, client });
-    expect(inserts[0]?.row.amount).toBe(18.5);
+  it("uno que Kapta dejó de ofrecer y se pagó igual, también entra", async () => {
+    const t = setup({ link: link({ status: "anulado" }) });
+    expect((await t.confirm()).outcome).toBe("registrado");
+    expect(t.theLink().status).toBe("pagado");
   });
 });
 
-describe("cuando el comprobante no cabe", () => {
-  it("el dinero queda MARCADO en el link, no se traga el error", async () => {
-    // `order_payments_kind_uniq` permite un solo adelanto vivo por pedido: si
-    // alguien subió un Yape mientras tanto, el insert falla. El pago existe.
-    const { admin, updates } = fakeAdmin({
-      link: link(),
-      insertError: 'duplicate key value violates unique constraint "order_payments_kind_uniq"',
+describe("cuando alguien ya subió la constancia de Flow a mano", () => {
+  const cargado = (over: FlowRow = {}): FlowRow => ({
+    id: "pago-mano",
+    order_id: "order-1",
+    kind: "diferencia",
+    amount: 20,
+    operation_number: "181182854",
+    validation_status: "validado",
+    vision: {},
+    ...over,
+  });
+
+  it("validada: el link queda atado a ese pago y no se anuncia como nuevo", async () => {
+    // #KP202367 y tres más: pagadas por Flow y cargadas a mano. «registrado»
+    // mandaría otra vez la clave.
+    const t = setup({ payments: [cargado()] });
+    expect(await t.confirm()).toMatchObject({ outcome: "duplicado", paymentId: "pago-mano" });
+    expect(t.payments).toHaveLength(1);
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(t.theLink()).toMatchObject({ status: "pagado", payment_id: "pago-mano", register_error: null });
+  });
+
+  it("sin validar: la valida la pasarela", async () => {
+    const t = setup({ payments: [cargado({ validation_status: "pendiente_revision" })] });
+    expect(await t.confirm()).toMatchObject({ outcome: "registrado", paymentId: "pago-mano" });
+    expect(t.payments).toHaveLength(1);
+    expect(t.payments[0]!.validation_status).toBe("validado");
+  });
+
+  it("con un monto mayor que lo que entró: no se valida", async () => {
+    const t = setup({ payments: [cargado({ validation_status: "pendiente_revision", amount: 200 })] });
+    expect((await t.confirm()).outcome).toBe("sin_registrar");
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(t.theLink()).toMatchObject({ payment_id: "pago-mano" });
+    expect(String(t.theLink().register_error)).toMatch(/S\/ 200\.00/);
+  });
+
+  it("observada: decide la persona", async () => {
+    const t = setup({ payments: [cargado({ validation_status: "revision_admin" })] });
+    expect((await t.confirm()).outcome).toBe("sin_registrar");
+    expect(h.apply).not.toHaveBeenCalled();
+  });
+
+  it("en OTRO pedido: no se mueve ni se duplica", async () => {
+    const t = setup({ payments: [cargado({ order_id: "order-9" })] });
+    expect((await t.confirm()).outcome).toBe("sin_registrar");
+    expect(t.payments).toHaveLength(1);
+    expect(t.theLink().payment_id).toBeNull();
+    expect(String(t.theLink().register_error)).toMatch(/otro pedido/);
+  });
+});
+
+describe("cuando el pago no se puede registrar", () => {
+  it("el dinero queda MARCADO en el link y en el pedido, una sola vez", async () => {
+    // Un solo adelanto vivo por pedido: si alguien subió un Yape mientras
+    // tanto, el insert falla. El pago existe.
+    const t = setup();
+    t.db.fail("order_payments", "insert", {
+      code: "23505",
+      message: 'duplicate key value violates unique constraint "order_payments_initial_payment_uniq"',
     });
-    const { client } = fakeClient(statusPagado());
-
-    const res = await confirmFlowPayment("TOK", { admin, client });
-
+    const res = await t.confirm();
     expect(res.outcome).toBe("sin_registrar");
     expect(res.paymentId).toBeUndefined();
-
-    const patch = updates.at(-1)!.patch;
     // Pagado, sí: Flow lo confirmó. Pero con el motivo escrito al lado.
-    expect(patch.status).toBe("pagado");
-    expect(String(patch.register_error)).toMatch(/order_payments_kind_uniq/);
-    expect(patch.payment_id).toBeUndefined();
+    expect(t.theLink()).toMatchObject({ status: "pagado", payment_id: null });
+    expect(String(t.theLink().register_error)).toMatch(/order_payments_initial_payment_uniq/);
+    expect(t.events()).toEqual([expect.objectContaining({ order_id: "order-1", kind: "flow_payment_held", source: "flow" })]);
+
+    await t.confirm();
+    expect(t.events()).toHaveLength(1);
+    expect(t.getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("un fallo pasajero de la base LANZA y se reintenta: no se da por imposible", async () => {
+    const t = setup();
+    t.db.fail("order_payments", "insert", { message: "connection reset" });
+    await expect(t.confirm()).rejects.toThrow(/No se pudo registrar el pago de Flow/);
+    expect(t.theLink()).toMatchObject({ register_error: null, payment_id: null });
+    expect((await t.confirm()).outcome).toBe("registrado");
+  });
+
+  it("el pedido ya estaba pagado completo: no se suma dos veces", async () => {
+    // La misma compra cargada con el nº de la tarjeta, o un pago doble.
+    const t = setup({
+      total: 120,
+      payments: [
+        { id: "a", order_id: "order-1", kind: "adelanto", amount: 30, validation_status: "validado", operation_number: "111" },
+        { id: "b", order_id: "order-1", kind: "diferencia", amount: 90, validation_status: "validado", operation_number: "222" },
+      ],
+    });
+    expect((await t.confirm()).outcome).toBe("sin_registrar");
+    expect(t.payments).toHaveLength(2);
+    expect(String(t.theLink().register_error)).toMatch(/ya estaba pagado completo/);
+  });
+
+  it("sin nº de orden no hay candado contra el doble registro: no se escribe", async () => {
+    const t = setup({ link: link({ flow_order: null }), status: statusPagado({ flowOrder: 0 }) });
+    expect((await t.confirm()).outcome).toBe("sin_registrar");
+    expect(t.payments).toEqual([]);
   });
 });
 

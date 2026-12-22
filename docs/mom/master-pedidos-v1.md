@@ -14303,6 +14303,43 @@ sugerencia de las opciones. Pruebas en `test/swayp-primero.test.ts`.
       - **Pago que ya entró por un link de Kapta.** No se registra dos veces:
         los pagos por link guardan ahora la orden de Flow como nº de operación,
         y el registro busca la orden en los links.
+      - **También suelta la clave (22-12-2026).** Si ese pago completa el
+        pedido, la clave sale sola, como con el link.
+    - **Kapta le pregunta a Flow, no solo espera su aviso (22-12-2026).**
+      - **El caso.** #KP214336 pagó su saldo de S/ 348 con el link y Kapta no se
+        enteró: el aviso de Flow no llegó a registrarse. De 67 links creados
+        desde septiembre, ninguno se confirmó solo; cuatro pagados se cargaron a
+        mano.
+      - **El repaso.** Diez veces por hora (`/api/cron/flow-reconcile`, minutos 3,
+        8, 13, 18, 28, 33, 38, 43, 53 y 58) Kapta le pregunta a Flow por cada link **sin comprobante** de los
+        últimos 120 días: los vigentes en cada vuelta, y los vencidos una última
+        vez pasado un día de su vencimiento. También los que dejó de ofrecer: si
+        se pagaron igual, el dinero entró. Preguntar no vuelve a ofrecer un link
+        `anulado`.
+      - **Un solo camino.** El aviso y el repaso usan la misma función
+        (`confirmFlowPayment`): el comprobante entra con la orden de Flow como nº
+        de operación, el monto que entró y la hora de Lima que da Flow, y se
+        valida con la **misma función que cualquier pago** —cierra alertas,
+        confirma la agencia y recalcula el Master—. Si los dos llegan a la vez,
+        queda un solo comprobante.
+      - **Constancia ya cargada a mano con esa orden:** no se duplica. Validada,
+        el link queda atado a ella. Pendiente, la valida la pasarela, salvo que
+        diga más de lo que entró. Observada, decide la persona.
+      - **No se registra solo, y se dice**, si el pedido **ya estaba pagado
+        completo** (pudo pagar dos veces, o es el mismo pago con otro número),
+        si la orden figura en otro pedido, si ya hay otro adelanto o pago total
+        vivo que choca, o si Flow no informa monto u orden. El link guarda el
+        motivo (`register_error`) y el pedido recibe **«Pago de Flow por
+        revisar»** (`flow_payment_held`) en su línea de tiempo, una sola vez.
+      - **La clave de recojo sale al confirmar Flow**, con las mismas rejas que
+        el estado de cuenta de Yape (§16.2): solo si **este** pago completa lo
+        validado, con el envío automático de la tienda encendido, dentro de la
+        ventana de 24 h y si no consta ya una entrega. Si le tocaba salir y no
+        salió, el pedido dice **«Clave de recojo sin enviar»** (`key_not_sent`)
+        con el motivo: la entrega una persona. No se reintenta sola.
+      - **Un aviso rechazado deja su motivo en el registro** del servidor
+        (secreto ausente o distinto, sin token, tienda sin credenciales), nunca
+        el secreto ni el token.
     - **Nunca dos cobros vivos por el mismo saldo.** Si ya hay un link vivo por
       el mismo importe se reenvía ese; solo un importe distinto justifica otro,
       y el anterior se deja de ofrecer. Pulsar el botón dos veces no puede
@@ -14547,6 +14584,14 @@ sugerencia de las opciones. Pruebas en `test/swayp-primero.test.ts`.
           dentro. Sin constancia de que la clienta escribiera, la ventana se da
           por cerrada: dar por entregada una clave que nunca salió es peor que
           no enviarla.
+          - **La constancia se busca en el chat (22-12-2026).** Kapta miraba solo
+            sus rastros —la respuesta automática y el comprobante—, y una clienta
+            que le escribe a una persona no deja ninguno: la clave de #KP214336
+            se daba por fuera de ventana con el chat abierto. Si esos rastros
+            dicen «cerrada», se le pregunta a Kapso cuándo escribió ella **al
+            número desde el que sale la clave**; la ventana es por número. Vale
+            para todas las puertas y para lo que anuncia la pantalla. Si Kapso no
+            contesta, queda cerrada.
         - **Interruptor por tienda, apagado de nacimiento.** Manda la llave del
           paquete sin que nadie vuelva a mirar después del clic.
       - **No hay «es mía» ni «no es mía».** Se copiaron del pop-up de asesoras,
@@ -15876,7 +15921,8 @@ vincula nada: se hace al confirmar «Vincular guía externa», por el mismo cami
   manualmente un adelanto con operación pero sin importe: ni la foto ni su lectura
   aportaban monto, y el Master sumaba S/ 0.00. Una validación exige un importe
   finito mayor que cero; operación y cuenta receptora no sustituyen ese dato.
-  La misma guarda rige en validatePayment, su núcleo compartido con Flow/estado
+  La misma guarda rige en validatePayment, su núcleo compartido con Flow (la
+  constancia, el link y su repaso)/estado
   de cuenta y los botones del Master y Validar pagos. El UPDATE condiciona el
   monto leído para no firmar un pago cuyo importe cambió entretanto. Completar
   una operación no saca de información incompleta si todavía falta el monto.
