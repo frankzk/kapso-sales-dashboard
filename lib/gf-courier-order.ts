@@ -148,9 +148,16 @@ export function gfNotesInSync(note: string | null, gf: string | null | undefined
  * 10-12-2026: «algo que cierre en Leads Tania Millones o Rosario Millones Albornoz o cualquiera de ellas debería entrar
  * directamente como confirmado a GF Courier»). La guía automática de un pedido que nadie cerró en Leads (formulario web,
  * chatbot) y sin día no: en GF pasa por «Por llamar» si su motorizado sale solo con confirmados (Alexis).
+ *
+ * `callAgain` (owner, 22-12-2026; `gfMustCallAgain`, lib/gf-failed-visit.ts): la guía sale después de una visita fallida y
+ * la clienta no acordó otra fecha desde entonces. La persona que la creó y la venta de Leads ya no la confirman; un día
+ * acordado, sí.
  */
-export function gfGuideConfirmed(input: { actor: string | null; scheduledDate: string | null | undefined; closedInLeads?: boolean }): boolean {
-  return Boolean(input.actor) || Boolean(input.scheduledDate) || Boolean(input.closedInLeads);
+export function gfGuideConfirmed(input: {
+  actor: string | null; scheduledDate: string | null | undefined; closedInLeads?: boolean; callAgain?: boolean;
+}): boolean {
+  if (input.scheduledDate) return true;
+  return !input.callAgain && (Boolean(input.actor) || Boolean(input.closedInLeads));
 }
 
 /**
