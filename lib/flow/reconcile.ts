@@ -7,8 +7,8 @@
 // puede depender de eso.
 //
 // LA REGLA. Diez veces por hora se le pregunta a Flow por cada link sin comprobante:
-// todos los vigentes, y los vencidos una última vez, un día después de vencer
-// (un pago hecho al filo tarda en confirmarse). También los que Kapta dejó de
+// los vigentes, y los vencidos hasta que Flow los dé por cerrados (tarda unos
+// días en anularlos, y mientras tanto siguen pendientes). También los que Kapta dejó de
 // ofrecer: si se pagaron igual, el dinero entró. Lo pagado sigue el MISMO camino
 // que el aviso (`confirmFlowPayment`) y, si completa el pedido, manda la clave.
 //
@@ -18,12 +18,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { FlowClient } from "./client";
 import { confirmFlowPayment, type ConfirmOutcome } from "./confirm";
 import { sendKeyForFlowPayment } from "./key";
-import { FlowApiError, isFlowPaid } from "./types";
+import { FLOW_STATUS, FlowApiError, isFlowPaid } from "./types";
 import { storeFlowClient } from "./verify";
 
-/** Hasta cuándo atrás se miran links: los vencidos se consultan una sola vez. */
+/** Hasta cuándo atrás se miran links. */
 export const FLOW_LOOKBACK_DAYS = 120;
-/** Cuánto después de vencer se hace la última consulta. */
+/** Cuánto después de vencer se sigue consultando pase lo que pase. */
 export const FLOW_GRACE_HOURS = 24;
 
 const HOUR = 3_600_000;
@@ -35,15 +35,19 @@ export interface PendingLinkRow {
   expires_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Lo último que dijo Flow; null si nunca se le preguntó. */
+  flow_status: number | null;
 }
 
 /**
  * ¿Hay que preguntarle a Flow por este link? Sí mientras esté vigente (con su
- * día de gracia) y, vencido, solo si la última consulta fue antes de que
- * terminara la gracia. Cada consulta actualiza `updated_at`, así que un link
- * vencido se pregunta una vez y se deja. Pura.
+ * día de gracia) o si la última consulta fue antes de que terminara la gracia.
+ * Después, solo mientras Flow lo tenga PENDIENTE: el 22-12-2026 tenía así dos
+ * links vencidos hacía dos y tres días, y anulados los de cinco. Rechazado o
+ * anulado, se deja. Pura.
  */
-export function linkNeedsCheck(link: Pick<PendingLinkRow, "expires_at" | "created_at" | "updated_at">): boolean {
+export function linkNeedsCheck(link: Pick<PendingLinkRow, "expires_at" | "created_at" | "updated_at" | "flow_status">): boolean {
+  if (link.flow_status === FLOW_STATUS.pendiente) return true;
   const expires = Date.parse(link.expires_at ?? "") || Date.parse(link.created_at) + 30 * 24 * HOUR;
   return Date.parse(link.updated_at) < expires + FLOW_GRACE_HOURS * HOUR;
 }
@@ -89,7 +93,7 @@ export async function reconcileFlowLinks(
   // tiempo, la siguiente empieza por lo que faltó.
   const { data, error } = await admin
     .from("flowcl_payment_links")
-    .select("id,store_id,flow_token,expires_at,created_at,updated_at")
+    .select("id,store_id,flow_token,expires_at,created_at,updated_at,flow_status")
     .is("payment_id", null)
     .is("register_error", null)
     .not("flow_token", "is", null)
@@ -140,11 +144,12 @@ export async function reconcileFlowLinks(
     } catch (e) {
       result.errores.push(`${link.id}: ${e instanceof Error ? e.message : String(e)}`);
       // Flow no reconoce la orden en esta cuenta: repetirlo no lo arregla. Se
-      // anota la consulta, y un link vencido no se vuelve a preguntar.
+      // anota la consulta (también que Flow no dijo nada de ella), y un link
+      // vencido no se vuelve a preguntar.
       if (!opts.dryRun && e instanceof FlowApiError && (e.status === 400 || e.status === 404) && !e.isUnknownApiKey) {
         await admin
           .from("flowcl_payment_links")
-          .update({ last_status: { consulta_error: e.message }, updated_at: new Date().toISOString() })
+          .update({ flow_status: null, last_status: { consulta_error: e.message }, updated_at: new Date().toISOString() })
           .eq("id", link.id);
       }
     }

@@ -67,7 +67,7 @@ beforeEach(() => {
 });
 
 describe("qué links se consultan", () => {
-  const at = (iso: string) => ({ created_at: "2026-12-10T00:00:00Z", expires_at: "2026-12-14T00:00:00Z", updated_at: iso });
+  const at = (iso: string, flow_status: number | null = null) => ({ created_at: "2026-12-10T00:00:00Z", expires_at: "2026-12-14T00:00:00Z", updated_at: iso, flow_status });
 
   it("vigente: en cada vuelta", () => {
     expect(linkNeedsCheck(at("2026-12-13T23:55:00Z"))).toBe(true);
@@ -75,7 +75,14 @@ describe("qué links se consultan", () => {
   it("vencido y sin consultar desde entonces: una vez más", () => {
     expect(linkNeedsCheck(at("2026-12-10T00:00:00Z"))).toBe(true);
   });
-  it("vencido y ya consultado pasada la gracia: nunca más", () => {
+  it("vencido, y Flow ya lo cerró: nunca más", () => {
+    for (const cerrado of [3, 4]) expect(linkNeedsCheck(at("2026-12-15T00:00:01Z", cerrado))).toBe(false);
+  });
+  it("vencido, pero Flow lo sigue teniendo pendiente: se sigue mirando", () => {
+    // Flow tarda días en anularlo: #KP213209 llevaba tres vencido y pendiente.
+    expect(linkNeedsCheck(at("2026-12-17T00:00:00Z", 1))).toBe(true);
+  });
+  it("vencido, y Flow no reconoce la orden: se preguntó una vez y se deja", () => {
     expect(linkNeedsCheck(at("2026-12-15T00:00:01Z"))).toBe(false);
   });
 });

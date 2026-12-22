@@ -102,6 +102,7 @@ por el aviso de Flow, y el registro no decía por qué.
   primera pasada (12:38) dejó por eso #KP214336 «por revisar», y es también por lo que ninguna constancia subida a mano
   se validaba sola. Corregido el mismo día. Para que el repaso vuelva a tomar ese link:
   `update flowcl_payment_links set status = 'creado', register_error = null where flow_order = 193119532 and payment_id is null;`
+- Un link vencido se sigue consultando mientras Flow lo tenga pendiente: tarda unos días en anularlo.
 - La ventana de 24 h se le pregunta a Kapso cuando lo que sabe Kapta dice «cerrada».
 - El aviso lee el token venga como venga y anota cada rechazo con su motivo (`[flowcl-webhook] rechazado`).
 

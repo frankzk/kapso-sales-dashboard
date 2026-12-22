@@ -14312,8 +14312,9 @@ sugerencia de las opciones. Pruebas en `test/swayp-primero.test.ts`.
         mano.
       - **El repaso.** Diez veces por hora (`/api/cron/flow-reconcile`, minutos 3,
         8, 13, 18, 28, 33, 38, 43, 53 y 58) Kapta le pregunta a Flow por cada link **sin comprobante** de los
-        últimos 120 días: los vigentes en cada vuelta, y los vencidos una última
-        vez pasado un día de su vencimiento. También los que dejó de ofrecer: si
+        últimos 120 días: los vigentes, y los vencidos hasta que Flow los dé por
+        rechazados o anulados (tarda unos días, y mientras tanto siguen
+        pendientes). También los que dejó de ofrecer: si
         se pagaron igual, el dinero entró. Preguntar no vuelve a ofrecer un link
         `anulado`.
       - **Un solo camino.** El aviso y el repaso usan la misma función
