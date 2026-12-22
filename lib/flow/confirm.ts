@@ -112,6 +112,14 @@ function linkStatusFor(flowStatus: number | undefined, actual: string): string {
   }
 }
 
+/** Un monto de Flow, venga como número o como texto («348.00»). Pura. */
+function flowAmount(value: number | string | null | undefined): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  // Solo dígitos con punto decimal: ante otro formato, mejor sin dato que mal leído.
+  if (typeof value === "string" && /^\d+(\.\d+)?$/.test(value.trim())) return Number(value);
+  return null;
+}
+
 /**
  * Lo que de verdad se pagó, no lo que pedimos.
  *
@@ -120,12 +128,13 @@ function linkStatusFor(flowStatus: number | undefined, actual: string): string {
  * por lo que sea entró otra cifra, lo que consta en el pedido tiene que ser la
  * que entró. Dar por cobrado lo que pedimos es la forma elegante de no
  * enterarse de una diferencia.
+ *
+ * Flow manda los dos montos como TEXTO. Leídos solo como número, todo pago
+ * parecía sin monto: #KP214336 (22-12-2026) quedó «por revisar» con sus S/ 348
+ * en la respuesta, y ninguna constancia subida a mano se validaba sola.
  */
 export function paidAmountOf(status: FlowPaymentStatus): number | null {
-  const pagado = status.paymentData?.amount;
-  if (typeof pagado === "number" && Number.isFinite(pagado)) return pagado;
-  if (typeof status.amount === "number" && Number.isFinite(status.amount)) return status.amount;
-  return null;
+  return flowAmount(status.paymentData?.amount) ?? flowAmount(status.amount);
 }
 
 /**

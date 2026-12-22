@@ -98,6 +98,10 @@ por el aviso de Flow, y el registro no decía por qué.
 - El aviso y el repaso comparten función: comprobante por la validación de siempre, hora de Lima (antes quedaba 5 h
   corrida) y nunca dos veces la misma orden.
 - La constancia de Flow subida a mano también suelta la clave.
+- Los montos de Flow llegan como texto («348.00») y Kapta solo los leía como número: el pago parecía sin monto. La
+  primera pasada (12:38) dejó por eso #KP214336 «por revisar», y es también por lo que ninguna constancia subida a mano
+  se validaba sola. Corregido el mismo día. Para que el repaso vuelva a tomar ese link:
+  `update flowcl_payment_links set status = 'creado', register_error = null where flow_order = 193119532 and payment_id is null;`
 - La ventana de 24 h se le pregunta a Kapso cuando lo que sabe Kapta dice «cerrada».
 - El aviso lee el token venga como venga y anota cada rechazo con su motivo (`[flowcl-webhook] rechazado`).
 

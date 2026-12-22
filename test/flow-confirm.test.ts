@@ -206,6 +206,23 @@ describe("cuando Flow confirma el pago", () => {
     expect(t.theLink()).toMatchObject({ status: "pagado", payment_id: "id-1", register_error: null, paid_at: "2026-09-12T20:03:11.000Z" });
   });
 
+  it("con los montos como TEXTO, que es como los manda Flow de verdad", async () => {
+    // La forma exacta de una respuesta de producción (#KP214336). Las pruebas
+    // la tenían con números, como dice el manual, y por eso no lo cazaron.
+    const t = setup({
+      link: link({ kind: "diferencia", amount: "348.00", flow_order: 193119532 }),
+      total: 378,
+      payments: [{ id: "ade", order_id: "order-1", kind: "adelanto", amount: "30.00", validation_status: "validado", operation_number: "1" }],
+      status: statusPagado({
+        flowOrder: 193119532,
+        amount: "348",
+        paymentData: { date: "2026-12-22 10:58:12", media: "TC", amount: "348.00", currency: "PEN", fee: "12.99", balance: 335.01 },
+      }),
+    });
+    expect(await t.confirm()).toMatchObject({ outcome: "registrado" });
+    expect(t.payments[1]).toMatchObject({ kind: "diferencia", amount: 348, operation_number: "193119532", paid_at: "2026-12-22T15:58:12.000Z" });
+  });
+
   it("registra lo que se PAGÓ, no lo que pedimos", async () => {
     // Si entró otra cifra, lo que consta tiene que ser la que entró. Dar por
     // cobrado el importe pedido es no enterarse nunca de una diferencia.
@@ -331,6 +348,13 @@ describe("paidAmountOf", () => {
 
   it("cae al de la orden si Flow no detalla el pago", () => {
     expect(paidAmountOf(statusPagado({ amount: 20, paymentData: null }))).toBe(20);
+  });
+
+  it("lee el texto de Flow, y nada que no sea un monto claro", () => {
+    expect(paidAmountOf(statusPagado({ amount: "268", paymentData: { amount: "248.20" } }))).toBe(248.2);
+    for (const raro of ["", "1,234.50", "S/ 20", "NaN", "-5"]) {
+      expect(paidAmountOf(statusPagado({ amount: raro, paymentData: { amount: raro } })), raro).toBeNull();
+    }
   });
 
   it("devuelve null antes que un número inventado", () => {

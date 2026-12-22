@@ -80,10 +80,11 @@ export interface FlowPaymentData {
   date?: string | null;
   /** El medio con el que se pagó de verdad («Yape», «webpay»…). */
   media?: string | null;
-  amount?: number | null;
+  /** TEXTO en producción («348.00»), aunque el manual diga número. */
+  amount?: number | string | null;
   currency?: string | null;
-  /** Comisión de Flow. */
-  fee?: number | null;
+  /** Comisión de Flow. También llega como texto. */
+  fee?: number | string | null;
   /** Lo que queda por abonar tras la comisión. */
   balance?: number | null;
   transferDate?: string | null;
@@ -99,7 +100,8 @@ export interface FlowPaymentStatus {
   status: number;
   subject: string;
   currency: string;
-  amount: number;
+  /** TEXTO en producción («348»), aunque el manual diga número. */
+  amount: number | string;
   /** Email del pagador. */
   payer: string;
   optional?: unknown;

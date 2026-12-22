@@ -30,9 +30,10 @@ const PAGADA: FlowPaymentStatus = {
   status: 2,
   subject: "Pedido",
   currency: "PEN",
-  amount: 116,
+  // Como texto, que es como los manda Flow en producción.
+  amount: "116",
   payer: "cliente@correo.pe",
-  paymentData: { date: "2026-10-14 14:18:43", media: "TC", amount: 116 },
+  paymentData: { date: "2026-10-14 14:18:43", media: "TC", amount: "116.00" },
 };
 
 describe("Flow por nº de orden", () => {
