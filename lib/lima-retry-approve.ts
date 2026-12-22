@@ -359,7 +359,7 @@ async function approveGfRetry(input: RetryApproveInput, manualVariant: RetryVari
   const userId = system ? null : actor.userId;
 
   if (input.dry) {
-    const preview = await previewGfGuideFor(row.order_id, admin, { userId });
+    const preview = await previewGfGuideFor(row.order_id, admin, { userId, failedVisitAt: input.raw.failed.at });
     if (preview.ok) {
       const parts = [
         `GF Courier · cobrar S/ ${preview.amountToCollect.toFixed(2)}`,
@@ -376,7 +376,8 @@ async function approveGfRetry(input: RetryApproveInput, manualVariant: RetryVari
   const motive = system
     ? autoRetryMotive(input.raw, chain.failedText)
     : `${chainChipText(chain)} aprobado en Repro Lima. ${chain.failedText}.`;
-  const result = await createGfGuideFor(row.order_id, { userId, reason: motive }, admin);
+  // Con `failedVisitAt` la guía va a «Por llamar» en GF, la apruebe una persona o el sistema (owner, 22-12-2026).
+  const result = await createGfGuideFor(row.order_id, { userId, reason: motive, failedVisitAt: input.raw.failed.at }, admin);
   if (!result.ok) {
     if (result.code === GF_NOT_COVERED_CODE) {
       await recordChainEvent(admin, row, actor, CHAIN_EVENT_KINDS.dismissed,

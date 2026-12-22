@@ -6505,7 +6505,9 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     que propone el agente no aparece. **No espera** a que Aliclik cierre la guía
     que falló (no es otra guía de Aliclik y la que falló ya no es una salida
     activa) ni mira la salud de Aliclik. Su llave es
-    `GF_COURIER_WRITE_ENABLED`.
+    `GF_COURIER_WRITE_ENABLED`. **Nace sin confirmar** (owner, 22-12-2026,
+    §29.17): GF la llama antes de salir, salvo que la clienta haya acordado una
+    fecha después del fallo.
   - **Simulación** (`previewGfGuideFor`): las mismas lecturas y compuertas de
     Kapta y el mismo cuerpo a la validación de GF, sin crear. «Habría creado la
     guía» dice el monto a cobrar y el distrito; un SKU que GF no tiene lo sube
@@ -24176,11 +24178,39 @@ fecha se movió («Cambiar fecha»), la fecha la pidió la clienta, o venía pro
 Kapta pone su parte:
 
 - **Al crear la guía** (`createGfGuideFor`), manda `confirmed: true` si la guía nace coordinada (`gfGuideConfirmed`):
-  - la creó una persona: Mesa de ruta o Repro Lima;
+  - la creó una persona: Mesa de ruta o Repro Lima (salvo después de una visita fallida, ver abajo);
   - o el pedido lleva un día acordado: «Programar envío» (`dispatch_scheduled_on`) o el día del acuerdo de Repro Lima;
   - o la venta la cerró una vendedora en Leads (ver abajo).
   La guía automática sin día de un pedido que nadie cerró en Leads (formulario web, chatbot) no lo lleva: es la que GF
-  llama.
+  llama. Tampoco la que sale después de una visita fallida (ver abajo).
+- **Después de una visita fallida se vuelve a llamar (owner, 22-12-2026).** El owner preguntó qué pedidos llegan
+  «confirmados» desde Kapta «y no pasan el filtro de llamada nuevamente», pidió separarlos por grupo y decidió: el
+  reintento tras fallar AUTOECOM va a «Por llamar», «salvo que tengan una fecha acordada con la clienta», también si es
+  venta de Leads; la guía hecha a mano «tras visita fallida o "No contesta"», «manda este a por llamar»; y las demás
+  hechas a mano, «estos si a confirmados». El botón no pregunta nada.
+
+  | Guía GF nueva | Nace |
+  | --- | --- |
+  | Reintento de Lima tras fallar AUTOECOM (`approveGfRetry`), lo apruebe una persona o el sistema, con venta de Leads o sin ella | Por llamar |
+  | A mano, después de una visita fallida o de que GF llamara y no contestara, con venta de Leads o sin ella | Por llamar |
+  | Cualquiera de las dos, con una fecha acordada con la clienta después del fallo y que no pasó | Confirmada |
+  | A mano sin fallo previo: pedido nuevo del formulario o del chatbot, venta de Leads, con fecha acordada, con una gestión registrada, o rehecha sin que la anterior saliera | Confirmada |
+
+  - **Visita fallida** (`lastFailedVisitAt`): la caja salió y su courier reportó que no la entregó
+    (`courierReportoNoEntrega`: Aliclik `NOT_RESPOND`, `REFUSED`, `CANCEL`, `ANNULLED`; la devolución de Swayp o Tanders);
+    la parada de Grupo GF quedó «No entregado»; GF reportó novedad o rechazo (`intento_de_entrega`, que sigue contando
+    aunque la guía se anule después); GF llamó antes de salir y no contestó; o Kapta ya aprobó un reintento.
+  - **No lo es:** la guía que nunca salió, la visita en la que la clienta pidió otra fecha (`reprogramado`) ni la caja que
+    llegó a la oficina sin reporte: nadie fue a la puerta.
+  - **La fecha acordada** es la de siempre («Programar envío» o el acuerdo abierto de Repro Lima con GF) o el último acuerdo
+    de Repro Lima con cualquier courier, si es posterior al fallo y su día no pasó. Una fecha anterior a la visita ya se
+    usó: no confirma.
+  - **La venta de Leads es anterior a la visita**, así que tampoco confirma; `confirmLeadsSalesInGf` salta estas guías.
+  - Si no se pueden leer las salidas o los hechos, la guía sale igual, sin confirmar: una llamada de más.
+  - Medido en los 14 días al 22-12-2026: 55 reintentos (unos 4 al día) y 9 guías a mano pasan de confirmadas a «Por
+    llamar». De los 55, ninguno tenía una fecha acordada después del fallo.
+  - Qué hace GF con una guía sin confirmar no cambia: solo la retiene en «Por llamar» en la zona de un motorizado que sale
+    con confirmados (Alexis).
 - **Venta cerrada en Leads (owner, 10-12-2026).** «Los pedidos que se confirman en Leads o que se crean en Leads deberían
   entrar directamente como confirmados a GF Courier… algo que cierre en Leads Tania Millones o Rosario Millones Albornoz o
   cualquiera de ellas». Si el pedido tiene su venta registrada (`order_sales`: «Generar pedido» o un carrito que la
@@ -24203,9 +24233,10 @@ Kapta pone su parte:
 - **Repro Lima** ya cambia el día de la guía GF (`changeGfGuideDateFor`): GF lo cuenta como confirmado.
 
 Código: `lib/gf-courier-order.ts` (`gfGuideConfirmed`, `confirmed` en el cuerpo), `lib/gf-courier.ts` (`confirmOrder`),
-`lib/gf-courier-guide.ts` (`confirmGfGuideFor`; la venta en Leads se lee en `prepareGfGuide`) y
+`lib/gf-courier-guide.ts` (`confirmGfGuideFor`; la venta en Leads se lee en `prepareGfGuide`), `lib/gf-failed-visit.ts`
+(`gfMustCallAgain`; la lectura, en `lib/gf-failed-visit-server.ts`) y
 `registerConfirmationAttempt` en `app/dashboard/pedidos/actions.ts`.
-Pruebas: `test/gf-courier-order.test.ts` y `test/gf-leads-confirmed.test.ts`.
+Pruebas: `test/gf-courier-order.test.ts`, `test/gf-leads-confirmed.test.ts` y `test/gf-failed-visit.test.ts`.
 Pruebas: `test/gf-auto-guide.test.ts`.
 
 #### La nota del pedido en el rótulo de GF (owner, 20-11-2026)

@@ -140,7 +140,7 @@ describe("«Aprobar» y la pasada crean por GF Courier, sin Aliclik", () => {
 
   it("la simulación pregunta a GF sin crear y dice el monto y el distrito", async () => {
     expect(await run(system, true)).toEqual({ outcome: "simulada", transport: "GF Courier", detail: "GF Courier · cobrar S/ 99.00 · Miraflores" });
-    expect(h.previewCalls).toEqual([{ orderId: "o1", userId: null }]);
+    expect(h.previewCalls).toEqual([{ orderId: "o1", userId: null, failedVisitAt: "2026-10-30T17:00:00Z" }]);
     expect(h.createCalls).toEqual([]);
     expect(events).toEqual([]);
     h.preview = { ok: true, amountToCollect: 0, district: null, skuToUpload: "SKU-9" };
@@ -159,7 +159,7 @@ describe("«Aprobar» y la pasada crean por GF Courier, sin Aliclik", () => {
 
   it("Activo crea la guía de GF con el motivo automático y deja el hecho con la variante", async () => {
     expect(await run(system)).toEqual({ outcome: "creada", transport: "GF Courier", guide: "GF-77" });
-    expect(h.createCalls).toEqual([{ orderId: "o1", userId: null, reason: expect.stringContaining("Reintento 2 de 2 por GF Courier automático") }]);
+    expect(h.createCalls).toEqual([{ orderId: "o1", userId: null, reason: expect.stringContaining("Reintento 2 de 2 por GF Courier automático"), failedVisitAt: "2026-10-30T17:00:00Z" }]);
     expect(events).toEqual([expect.objectContaining({
       table: "order_events", kind: "lima_retry_approved", actor: null, source: "system",
       reason: "Reintento 2 de 2 · GF Courier automático: guía con GF Courier (GF-77).",
@@ -171,7 +171,8 @@ describe("«Aprobar» y la pasada crean por GF Courier, sin Aliclik", () => {
   it("a mano: la persona firma, el hecho lleva la variante y el aviso de otro día pasa al mensaje", async () => {
     h.create = { ...h.create, nextDayNote: "GF la sacará el lunes." };
     expect(await run({ userId: "ana" })).toEqual({ outcome: "creada", transport: "GF Courier", guide: "GF-77", note: "GF la sacará el lunes." });
-    expect(h.createCalls[0]).toMatchObject({ userId: "ana", reason: expect.stringContaining("aprobado en Repro Lima") });
+    // Con el fallo, GF la llama antes de salir aunque la apruebe una persona (owner, 22-12-2026; lib/gf-failed-visit.ts).
+    expect(h.createCalls[0]).toMatchObject({ userId: "ana", failedVisitAt: "2026-10-30T17:00:00Z", reason: expect.stringContaining("aprobado en Repro Lima") });
     expect(events[0]).toMatchObject({ actor: "ana", source: "manual", payload: expect.objectContaining({ variant: "autoecom_gfcourier:no_contesta" }) });
   });
 
