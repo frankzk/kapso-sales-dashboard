@@ -16,6 +16,7 @@ import "server-only";
 //   6. SKU_NOT_FOUND (owner, 26-11-2026, #KP201969): Kapta sube ese SKU al catálogo de la tienda en GF y reintenta con
 //      la misma clave (GF no guarda un rechazo en su idempotencia). Uno por vuelta, como mucho uno por línea.
 import { otherCourierBlocksGf, otherCourierLabel } from "@/lib/gf-other-courier";
+import { ordersToCallAgain } from "@/lib/gf-failed-visit-server";
 import { gfBoxBackInWarehouse, gfGhostCancelNote, gfGhostReplacedBy } from "@/lib/gf-ghost-guide";
 import { salidaActiva, type SalidaExistente } from "@/lib/shipment-output";
 import { SALIDA_ACTIVA_COLUMNS, withLastCourierChange } from "@/lib/salida-activa-server";
@@ -81,8 +82,9 @@ export async function createGfGuideFor(
    * `scheduledFor` (YYYY-MM-DD de Lima): el día que se le pide a GF (`scheduled_date`). Manda sobre el «Programar
    * envío» del pedido (`dispatch_scheduled_on`): Repro Lima crea la guía para el día acordado con la clienta
    * (owner, 15-11-2026; MOM §9.5). Un día que ya pasó no se manda.
+   * `failedVisitAt`: cuándo falló el intento anterior, si quien la crea ya lo sabe (el reintento de Lima).
    */
-  ctx: { userId: string | null; reason?: string | null; scheduledFor?: string | null },
+  ctx: { userId: string | null; reason?: string | null; scheduledFor?: string | null; failedVisitAt?: string | null },
   admin: SupabaseClient = createAdminSupabase(),
 ): Promise<GfGuideResult> {
   if (!env.gfCourierWriteEnabled()) return { ok: false, error: "GF Courier por API está apagado (GF_COURIER_WRITE_ENABLED)." };
@@ -182,7 +184,7 @@ type GfPrepared = {
  */
 async function prepareGfGuide(
   orderId: string,
-  ctx: { userId: string | null; scheduledFor?: string | null },
+  ctx: { userId: string | null; scheduledFor?: string | null; failedVisitAt?: string | null },
   admin: SupabaseClient,
 ): Promise<({ ok: true } & GfPrepared) | { ok: false; error: string; kaptaBlock?: boolean }> {
   const scheduledFor = ctx.scheduledFor?.trim() || null;
@@ -221,6 +223,11 @@ async function prepareGfGuide(
   const closedInLeads = !sale.error && (sale.data ?? []).length > 0;
   const day = scheduledFor ?? (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
     ?? await reproAgreedGfDay(admin, orderId);
+  // Tras una visita fallida, GF la llama antes de salir, salvo fecha acordada (owner, 22-12-2026). Si no se puede leer,
+  // sale sin confirmar: una llamada de más. La primera guía del pedido no tiene nada que mirar.
+  const isFirst = !shipments.data?.length && !others.data?.length && !ctx.failedVisitAt;
+  const again = isFirst || day ? null : await ordersToCallAgain(admin, [orderId], ctx.failedVisitAt);
+  const callAgain = again ? !again.ok || again.orders.has(orderId) : false;
   // Hoy no se le pide a GF: decide su corte, y pasado el corte la guía sale el siguiente día de reparto (#KP211416).
   const today = limaTodayKey();
   const asked = gfRequestedDay(day, today);
@@ -232,7 +239,7 @@ async function prepareGfGuide(
     scheduledFor: asked,
     // «Confirmado» en GF: la creó una persona, tiene un día acordado (owner, 20-11-2026) o la venta se cerró en Leads
     // (owner, 10-12-2026). Cuenta el día que tocaba, aunque sea hoy y no se le pida a GF.
-    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day, closedInLeads }),
+    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day, closedInLeads, callAgain }),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).
     observations: gfOrderNote(order.data.raw),
     lines,
@@ -252,7 +259,7 @@ export type GfGuidePreview =
  * el mismo cuerpo a POST /v1/orders/validate, que aplica las reglas de GF (cobertura, SKU, datos) sin crear, sin
  * reservar stock y sin Idempotency-Key. No escribe nada. Lo usa la simulación del reintento de Lima (08-12-2026).
  */
-export async function previewGfGuideFor(orderId: string, admin: SupabaseClient, ctx: { userId: string | null } = { userId: null }): Promise<GfGuidePreview> {
+export async function previewGfGuideFor(orderId: string, admin: SupabaseClient, ctx: { userId: string | null; failedVisitAt?: string | null } = { userId: null }): Promise<GfGuidePreview> {
   const prep = await prepareGfGuide(orderId, ctx, admin);
   if (!prep.ok) return prep;
   const res = await gfCourier.validateOrder({ apiToken: prep.store.token }, prep.built.input);
@@ -341,7 +348,8 @@ export const GF_LEADS_CONFIRM_PER_RUN = 20;
  * directamente como confirmado a GF Courier»). La guía nueva ya nace confirmada (`gfGuideConfirmed`); esto confirma la que
  * entró sin confirmar antes de la regla, o cuando la lectura de la venta falló al crearla. Solo la guía viva que GF reporta
  * `CREATED:TO_CALL`, con venta en `order_sales` y que Kapta nunca confirmó (ni al crearla ni después): una sola vez, así un
- * «No contesta» que GF marque luego no se pisa. Si una lectura falla, no confirma nada en esa pasada.
+ * «No contesta» que GF marque luego no se pisa. Tampoco la que salió después de una visita fallida (owner, 22-12-2026,
+ * `gfMustCallAgain`): esa va a «Por llamar» a propósito. Si una lectura falla, no confirma nada en esa pasada.
  */
 export async function confirmLeadsSalesInGf(admin: SupabaseClient, limit = GF_LEADS_CONFIRM_PER_RUN):
   Promise<{ candidates: number; confirmed: number; errors: string[] }> {
@@ -360,7 +368,10 @@ export async function confirmLeadsSalesInGf(admin: SupabaseClient, limit = GF_LE
   if (failed?.error) return { ...out, errors: [`ventas de Leads: ${failed.error.message}`] };
   const sale = new Set((sold.data ?? []).map((r) => r.order_id as string));
   const before = new Set([...(created.data ?? []), ...(confirmedAfter.data ?? [])].map((r) => r.order_id as string));
-  const todo = ids.filter((id) => sale.has(id) && !before.has(id));
+  const unconfirmed = ids.filter((id) => sale.has(id) && !before.has(id));
+  const again = await ordersToCallAgain(admin, unconfirmed);
+  if (!again.ok) return { ...out, errors: [`visitas fallidas: ${again.error}`] };
+  const todo = unconfirmed.filter((id) => !again.orders.has(id));
   out.candidates = todo.length;
   for (const orderId of todo.slice(0, limit)) {
     const r = await confirmGfGuideFor(orderId, { userId: null, note: "Venta cerrada en Leads" }, admin);
