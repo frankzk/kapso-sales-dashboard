@@ -17,6 +17,7 @@ import { createAliclikGuide, previewAliclikGuide, type AliclikPreview } from "@/
 import { createGfCourierGuide } from "@/app/dashboard/pedidos/gf-courier-actions";
 import { programDayLabel } from "@/lib/dispatch-day";
 import type { LimaPendingOrder } from "@/lib/repro-lima-pending";
+import { transportPickup } from "@/lib/aliclik-dispatch-date";
 import { defaultAliclikTransport, quickGuideToast } from "@/lib/repro-lima-blocks";
 
 type Feedback = {
@@ -73,6 +74,8 @@ function AliclikQuick({ row, size, onDone, onOpenFicha }: { row: QuickRow; size:
   const ok = preview?.ok ? preview : null;
   const extra = ok?.additionalOutput;
   const chosen = ok?.couriers?.find((c) => c.transportId === transportId) ?? null;
+  // El recojo de la cotización es el del transporte propuesto; con otro elegido, el corte de ese.
+  const pickup = chosen && chosen.transportId !== defaultAliclikTransport(ok?.couriers) ? transportPickup(chosen.schedule) : ok?.dispatch;
   const missing = !ok ? null
     : extra?.blocked ? extra.message
       : !chosen ? "Aliclik no ofrece un transporte que se pueda elegir para esta dirección."
@@ -141,10 +144,10 @@ function AliclikQuick({ row, size, onDone, onOpenFicha }: { row: QuickRow; size:
                 <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
                   <dt className="text-ink-500">Cobra en la puerta</dt>
                   <dd className="font-semibold tabular-nums text-ink-900">S/ {(ok.collectTotal ?? 0).toFixed(2)}</dd>
-                  {ok.dispatch?.date && (
+                  {pickup?.date && (
                     <>
                       <dt className="text-ink-500">Lo recoge</dt>
-                      <dd className="text-ink-900">el {programDayLabel(ok.dispatch.date)}{ok.dispatch.fallsOnSunday ? " (cae en domingo: revisa la fecha en su portal)" : ""}</dd>
+                      <dd className="text-ink-900">el {programDayLabel(pickup.date)}{pickup.fallsOnSunday ? " (cae en domingo: revisa la fecha en su portal)" : ""}</dd>
                     </>
                   )}
                 </dl>

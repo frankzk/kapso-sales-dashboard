@@ -41,7 +41,7 @@ import { prepayOrderCheck, type PrepayOrderRow } from "@/lib/prepay-list-server"
 import { LEGACY_SALE_CANCEL_REASON } from "@/lib/legacy-sale-cancel";
 import { env } from "@/lib/env";
 import { cancelGfGuideFor, cancelInactiveGfGuides } from "@/lib/gf-courier-guide";
-import { dispatchFallsOnSunday, expectedDispatchDate } from "@/lib/aliclik-dispatch-date";
+import { expectedDispatchDate, transportPickup } from "@/lib/aliclik-dispatch-date";
 import { getStoreCreds } from "@/lib/ingest";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import { ownBoxStillWithRider, replacedByGuideNotice } from "@/lib/gf-replaced-output";
@@ -60,7 +60,7 @@ import { implicitConfirmationEvent, writesImplicitConfirmation } from "@/lib/con
 import { DUPLICATE_READ_ERROR, loadAliclikDuplicateHold } from "@/lib/aliclik-duplicate-access";
 import type { DuplicateHold } from "@/lib/aliclik-duplicate";
 import { classifyOperation } from "@/lib/order-macro-stage";
-import { alreadyLeftWithAutoecom, limaTransportPolicy, type PriorAliclikGuide } from "@/lib/aliclik-lima";
+import { limaTransportPolicy, suggestedTransport } from "@/lib/aliclik-lima";
 import { normalizePhone } from "@/lib/phone";
 import { pinSinCorroborar } from "@/lib/pin-corroborado";
 import { categoryOf } from "@/lib/shipments";
@@ -352,7 +352,8 @@ export interface AliclikPreview {
    * que Aliclik deduce del pin. Texto ya redactado para enseñar.
    */
   pinSinCorroborar?: string;
-  couriers?: (AliclikCourierQuote & { selectable: boolean; reason?: string })[];
+  /** `preferred`: el que se propone aunque otro cueste menos (AUTOECOM en Lima). */
+  couriers?: (AliclikCourierQuote & { selectable: boolean; reason?: string; preferred?: boolean })[];
   /** Nombre del pedido (#KP…). La operadora tiene que VER sobre cuál crea. */
   orderName?: string | null;
   /** Lo que Aliclik cobrará en la puerta. Es la cifra que hay que enseñar. */
@@ -735,23 +736,12 @@ export async function previewAliclikGuideFor(
   // la que el portal de Aliclik elige por defecto: el bloque viaja con
   // `flagDeliveryExpress: false` y sin ventana horaria.
   const quoted = couriers.map((c) => ({ ...asNormalDelivery(c), selectable: true }));
-  // En Lima solo AUTOECOM; si Aliclik no lo ofrece, el que ofrezca, con aviso
-  // (MOM §9, «Aliclik en Lima», 26-10-2026). La creación vuelve a cotizar y
-  // exige `selectable`, así que la regla vale también del lado del servidor.
-  //
-  // Ya salió con AUTOECOM y vuelve a enviarse: recién ahí también ALIDRIVER
-  // (02-11-2026). Si no se pueden leer sus guías, la regla de siempre.
+  // En Lima, AUTOECOM propuesto y ALIDRIVER elegible a mano (owner, 23-12-2026);
+  // si Aliclik no ofrece AUTOECOM, el que ofrezca, con aviso (MOM §9, «Aliclik
+  // en Lima»). La creación vuelve a cotizar y exige `selectable`, así que la
+  // regla vale también del lado del servidor.
   const isLima = classifyOperation(ctx.row) === "lima";
-  let afterAutoecom = false;
-  if (isLima) {
-    const { data: prior } = await admin
-      .from("shipments")
-      .select("courier,aliclik_transport_name,dispatched_at")
-      .eq("order_id", ctx.row.order_id)
-      .eq("courier", "aliclik");
-    afterAutoecom = alreadyLeftWithAutoecom((prior ?? []) as PriorAliclikGuide[]);
-  }
-  const lima = isLima ? limaTransportPolicy(quoted, { afterAutoecom }) : null;
+  const lima = isLima ? limaTransportPolicy(quoted) : null;
   const annotated = lima?.couriers ?? quoted;
   const warnings = lima?.warning ? [...(resolved.warnings ?? []), lima.warning] : resolved.warnings;
   const outputPolicy = await readAliclikOutputPolicy(admin, ctx);
@@ -787,22 +777,17 @@ export async function previewAliclikGuideFor(
 /**
  * Cuándo recogerán el paquete, y si Aliclik va a equivocarse al fecharlo.
  *
- * Se calcula sobre el courier más barato entre los seleccionables, que es el que
- * el panel preselecciona y el que la asesora elige casi siempre. No sobre todos:
+ * Se calcula sobre el transporte que el panel preselecciona
+ * (`suggestedTransport`), el que la asesora elige casi siempre. No sobre todos:
  * enseñar una fecha por courier convertiría un aviso en una tabla, y el aviso
- * solo importa cuando hay algo que advertir.
+ * solo importa cuando hay algo que advertir. Si la asesora elige otro, el panel
+ * recalcula la fecha con el corte de ese (`transportPickup`).
  */
 function dispatchOutlook(
-  couriers: (AliclikCourierQuote & { selectable: boolean })[],
+  couriers: (AliclikCourierQuote & { selectable: boolean; preferred?: boolean })[],
 ): { date: string; fallsOnSunday: boolean } | undefined {
-  const chosen = couriers
-    .filter((c) => c.selectable)
-    .sort((a, b) => a.deliveryCost - b.deliveryCost)[0];
-  if (!chosen) return undefined;
-  return {
-    date: expectedDispatchDate(chosen.schedule),
-    fallsOnSunday: dispatchFallsOnSunday(chosen.schedule),
-  };
+  const chosen = suggestedTransport(couriers);
+  return chosen ? transportPickup(chosen.schedule) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -1187,7 +1172,8 @@ export async function createAliclikGuideFor(
   // El bloque `courier` se reenvía VERBATIM tal y como lo devolvió la cotización.
   // Recomponerlo a mano sería inventar tarifas: los costos son los que Aliclik
   // calculó para este destino concreto.
-  const { selectable: _s, reason: _r, ...courierBlock } = courier;
+  // Lo que añade Kapta (`selectable`, `reason`, `preferred`) no viaja.
+  const { selectable: _s, reason: _r, preferred: _p, ...courierBlock } = courier;
 
   const body = {
     // La nota lleva la marca del pedido. Es lo que permite reencontrar la guía

@@ -2,26 +2,28 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  ALIDRIVER_AFTER_AUTOECOM_NOTE,
   AUTOECOM_MISSING_WARNING,
-  AUTOECOM_ONLY_REASON,
   AUTOECOM_OR_ALIDRIVER_REASON,
-  alreadyLeftWithAutoecom,
   isAlidriver,
   isAutoecom,
   limaTransportPolicy,
+  suggestedTransport,
 } from "@/lib/aliclik-lima";
+import { autoTransport } from "@/lib/aliclik-scheduled";
+import { defaultAliclikTransport } from "@/lib/repro-lima-blocks";
+import { transportPickup } from "@/lib/aliclik-dispatch-date";
 import { TANDERS_NEW_GUIDES_ENABLED, TANDERS_NEW_GUIDES_OFF_MESSAGE } from "@/lib/tanders/new-guides";
 import { REPRO_COURIER_CHOICES, REPRO_COURIER_LABEL, isReproCourier } from "@/lib/repro-lima";
 
 /**
- * Aliclik en Lima, solo con AUTOECOM, y Tanders sin guías nuevas (MOM §9,
- * «Aliclik en Lima», 26-10-2026, decisión del owner).
+ * Aliclik en Lima —AUTOECOM propuesto, ALIDRIVER a mano— y Tanders sin guías
+ * nuevas (MOM §9, «Aliclik en Lima», 26-10-2026 y 23-12-2026, decisiones del
+ * owner).
  */
 
 const read = (path: string) => readFileSync(resolve(__dirname, "..", path), "utf8");
 
-type Quote = { transportName?: string | null; selectable: boolean; reason?: string; transportId: number };
+type Quote = { transportName?: string | null; selectable: boolean; reason?: string; transportId: number; deliveryCost: number; preferred?: boolean };
 
 describe("isAutoecom: el nombre que dé Aliclik", () => {
   it("sin espacios, guiones ni mayúsculas", () => {
@@ -32,62 +34,75 @@ describe("isAutoecom: el nombre que dé Aliclik", () => {
 });
 
 describe("limaTransportPolicy: qué transporte se puede elegir en Lima", () => {
-  const alidriver: Quote = { transportId: 1, transportName: "ALIDRIVER", selectable: true };
-  const autoecom: Quote = { transportId: 7, transportName: "AUTOECOM", selectable: true };
+  // ALIDRIVER más barato a propósito: el precio no decide cuál se propone.
+  const alidriver: Quote = { transportId: 1, transportName: "ALIDRIVER", selectable: true, deliveryCost: 9 };
+  const autoecom: Quote = { transportId: 30, transportName: "AutoEcom Logistic", selectable: true, deliveryCost: 13.5 };
+  const otro: Quote = { transportId: 9, transportName: "Otro Courier", selectable: true, deliveryCost: 5 };
 
-  it("con AUTOECOM en la cotización, solo AUTOECOM", () => {
-    const { couriers, warning } = limaTransportPolicy([alidriver, autoecom]);
-    expect(couriers.find((c) => c.transportId === 7)).toMatchObject({ selectable: true });
-    expect(couriers.find((c) => c.transportId === 1)).toMatchObject({ selectable: false, reason: AUTOECOM_ONLY_REASON });
+  it("AUTOECOM y ALIDRIVER siempre, sin pedir un envío anterior; los demás no (owner, 23-12-2026)", () => {
+    const { couriers, warning } = limaTransportPolicy([alidriver, autoecom, otro]);
+    expect(couriers.find((c) => c.transportId === 30)).toMatchObject({ selectable: true, preferred: true });
+    expect(couriers.find((c) => c.transportId === 1)).toEqual(alidriver);
+    expect(couriers.find((c) => c.transportId === 9)).toMatchObject({ selectable: false, reason: AUTOECOM_OR_ALIDRIVER_REASON });
     expect(warning).toBeNull();
+  });
+
+  it("AUTOECOM viene elegido aunque ALIDRIVER cueste menos, en los dos paneles y en los automáticos", () => {
+    for (const quote of [[alidriver, autoecom, otro], [autoecom, alidriver]]) {
+      const { couriers } = limaTransportPolicy(quote);
+      expect(suggestedTransport(couriers)?.transportId).toBe(30);
+      expect(autoTransport(couriers)?.transportId).toBe(30);
+      expect(defaultAliclikTransport(couriers)).toBe(30);
+    }
   });
 
   it("sin AUTOECOM, el que Aliclik ofrezca, con el aviso (decisión del owner)", () => {
     const { couriers, warning } = limaTransportPolicy([alidriver]);
     expect(couriers).toEqual([alidriver]);
+    expect(suggestedTransport(couriers)?.transportId).toBe(1);
     expect(warning).toBe(AUTOECOM_MISSING_WARNING);
   });
 
-  it("un AUTOECOM express fuera de hora sigue sin poderse elegir", () => {
+  it("un AUTOECOM que no se puede agendar sigue cerrado, y se propone ALIDRIVER", () => {
     const fueraDeHora: Quote = { ...autoecom, selectable: false, reason: "Express disponible solo entre 05:01 y 14:00" };
     const { couriers } = limaTransportPolicy([fueraDeHora, alidriver]);
-    expect(couriers.every((c) => !c.selectable)).toBe(true);
+    expect(couriers.find((c) => c.transportId === 30)).toMatchObject({ selectable: false, reason: fueraDeHora.reason });
+    expect(suggestedTransport(couriers)?.transportId).toBe(1);
   });
 
-  it("la cotización la aplica solo en Lima, y crear la guía exige `selectable`", () => {
+  it("fuera de Lima no hay preferido: el más barato, aunque Aliclik ofrezca AUTOECOM", () => {
+    expect(suggestedTransport([autoecom, alidriver])?.transportId).toBe(1);
+    expect(suggestedTransport([])).toBeNull();
+    expect(suggestedTransport(undefined)).toBeNull();
+  });
+
+  it("distingue los dos nombres", () => {
+    expect(isAlidriver("ALIDRIVER")).toBe(true);
+    expect(isAlidriver("AutoEcom Logistic")).toBe(false);
+  });
+
+  it("la cotización la aplica solo en Lima, crear exige `selectable` y a Aliclik no viaja lo que añade Kapta", () => {
     const src = read("lib/aliclik-guide.ts");
     expect(src).toContain('const isLima = classifyOperation(ctx.row) === "lima";');
-    expect(src).toContain("const lima = isLima ? limaTransportPolicy(quoted, { afterAutoecom }) : null;");
+    expect(src).toContain("const lima = isLima ? limaTransportPolicy(quoted) : null;");
     expect(src).toContain("if (!courier.selectable)");
+    expect(src).toContain("const { selectable: _s, reason: _r, preferred: _p, ...courierBlock } = courier;");
   });
 });
 
-describe("Después de AUTOECOM, ALIDRIVER (02-11-2026, #KP143987)", () => {
-  const alidriver: Quote = { transportId: 1, transportName: "ALIDRIVER", selectable: true };
-  const autoecom: Quote = { transportId: 30, transportName: "AutoEcom Logistic", selectable: true };
-  const otro: Quote = { transportId: 9, transportName: "Otro Courier", selectable: true };
-
-  it("si ya salió con AUTOECOM, se puede elegir AUTOECOM o ALIDRIVER; los demás no", () => {
-    const { couriers, warning } = limaTransportPolicy([alidriver, autoecom, otro], { afterAutoecom: true });
-    expect(couriers.find((c) => c.transportId === 1)).toMatchObject({ selectable: true });
-    expect(couriers.find((c) => c.transportId === 30)).toMatchObject({ selectable: true });
-    expect(couriers.find((c) => c.transportId === 9)).toMatchObject({ selectable: false, reason: AUTOECOM_OR_ALIDRIVER_REASON });
-    expect(warning).toBe(ALIDRIVER_AFTER_AUTOECOM_NOTE);
+describe("el recojo es el del transporte elegido", () => {
+  it("cada uno con su corte: a las 15:00 de un miércoles, el de las 14:00 pasa a mañana y el de las 16:30 no", () => {
+    const now = new Date("2026-12-23T20:00:00Z");
+    expect(transportPickup("14:00", now)).toEqual({ date: "2026-12-24", fallsOnSunday: false });
+    expect(transportPickup("16:30", now)).toEqual({ date: "2026-12-23", fallsOnSunday: false });
   });
 
-  it("sin haber salido con AUTOECOM, ALIDRIVER sigue cerrado", () => {
-    const { couriers } = limaTransportPolicy([alidriver, autoecom], { afterAutoecom: false });
-    expect(couriers.find((c) => c.transportId === 1)).toMatchObject({ selectable: false, reason: AUTOECOM_ONLY_REASON });
-  });
-
-  it("cuenta la guía AUTOECOM despachada aunque hoy esté anulada; no la anulada sin salir ni la de ALIDRIVER", () => {
-    expect(isAlidriver("ALIDRIVER")).toBe(true);
-    expect(isAlidriver("AutoEcom Logistic")).toBe(false);
-    // AUR5X246218871979: AutoEcom, despachada el 29-10, hoy anulada.
-    expect(alreadyLeftWithAutoecom([{ courier: "aliclik", aliclik_transport_name: "AutoEcom Logistic", dispatched_at: "2026-10-29T13:58:09Z" }])).toBe(true);
-    expect(alreadyLeftWithAutoecom([{ courier: "aliclik", aliclik_transport_name: "AutoEcom Logistic", dispatched_at: null }])).toBe(false);
-    expect(alreadyLeftWithAutoecom([{ courier: "aliclik", aliclik_transport_name: "ALIDRIVER", dispatched_at: "2026-10-29T13:58:09Z" }])).toBe(false);
-    expect(alreadyLeftWithAutoecom([])).toBe(false);
+  it("los dos paneles lo recalculan al cambiar de transporte", () => {
+    for (const file of ["components/aliclik-guide-panel.tsx", "components/repro-lima-quick-guide.tsx"]) {
+      const src = read(file).replace(/\s+/g, " ");
+      expect(src, file).toContain("transportPickup(chosen.schedule)");
+      expect(src, file).not.toMatch(/(preview|ok)\.dispatch\.date/);
+    }
   });
 });
 
@@ -122,5 +137,7 @@ describe("el MOM", () => {
     const mom = read("docs/mom/master-pedidos-v1.md");
     expect(mom).toContain("#### Aliclik en Lima, solo con AUTOECOM, y Tanders sin guías nuevas (26-10-2026)");
     expect(mom).toContain("`limaTransportPolicy`");
+    expect(mom).toContain("**ALIDRIVER, a mano y siempre (owner, 23-12-2026).**");
+    expect(mom).toContain("**Los automáticos no eligen ALIDRIVER.**");
   });
 });
