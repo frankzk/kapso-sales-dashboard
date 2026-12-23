@@ -102,3 +102,11 @@ export function dispatchFallsOnSunday(
 ): boolean {
   return dayOfWeek(naiveDispatchDate(schedule, now)) === 0;
 }
+
+/** Cuándo recogerán con este transporte, y si Aliclik lo va a fechar en domingo. Pura. */
+export function transportPickup(
+  schedule: string | null | undefined,
+  now: Date = new Date(),
+): { date: string; fallsOnSunday: boolean } {
+  return { date: expectedDispatchDate(schedule, now), fallsOnSunday: dispatchFallsOnSunday(schedule, now) };
+}

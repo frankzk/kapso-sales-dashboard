@@ -3716,7 +3716,9 @@ Kapta (su principal es la `<anexo>-websocket`). Migración 0313.
 #### Aliclik en Lima, solo con AUTOECOM, y Tanders sin guías nuevas (26-10-2026)
 
 **Decisión del owner (26-10-2026).** Aliclik entra a Lima y Tanders deja de
-crear guías. En Lima, Aliclik se usa **solo con su transporte AUTOECOM**.
+crear guías. En Lima, Aliclik salía **solo con su transporte AUTOECOM**; desde
+el 23-12-2026 AUTOECOM viene propuesto y **ALIDRIVER se puede elegir a mano en
+cualquier pedido** (abajo, «ALIDRIVER, a mano y siempre»).
 
 - **El plan de rutas de Lima** (`buildOrderRoutePlan`, `lib/order-route-plan.ts`)
   ofrece Grupo GF, **Aliclik** (en el lugar de Tanders), Swayp y, plegados,
@@ -3725,23 +3727,36 @@ crear guías. En Lima, Aliclik se usa **solo con su transporte AUTOECOM**.
   de Aliclik (§11) igual que en Provincia COD. El envío programado automático
   de Aliclik sigue sin tocar Lima.
 - **AUTOECOM** (`limaTransportPolicy`, `lib/aliclik-lima.ts`): en un pedido de
-  Lima, si la cotización de Aliclik trae AUTOECOM, **solo AUTOECOM se puede
-  elegir** («En Lima se envía solo con AUTOECOM.»). Si no lo trae, se puede
-  elegir el transporte que Aliclik ofrezca (mejor salir con otro que no salir)
-  y la cotización lo avisa. El nombre se compara sin espacios, guiones ni
+  Lima, si la cotización de Aliclik trae AUTOECOM, **AUTOECOM viene elegido**,
+  aunque ALIDRIVER cueste menos. También se puede elegir ALIDRIVER; los demás,
+  no («En Lima se envía con AUTOECOM o ALIDRIVER.»). Si no trae AUTOECOM, se
+  puede elegir el transporte que Aliclik ofrezca (mejor salir con otro que no
+  salir) y la cotización lo avisa. El nombre se compara sin espacios, guiones ni
   mayúsculas: Kapta nunca había cotizado una dirección de Lima (sus 7.476
   guías de Aliclik eran ALIDRIVER), así que la primera cotización de Lima
   confirma cómo lo llama Aliclik. **Confirmado el 26-10-2026: Aliclik lo llama
   «AutoEcom Logistic»**, que la comparación reconoce. La creación vuelve a cotizar y exige que el
   transporte se pueda elegir: la regla vale también en el servidor.
-- **Después de AUTOECOM, ALIDRIVER (02-11-2026, decisión del owner).** Si el
-  pedido **ya salió con AUTOECOM** —una guía Aliclik suya con ese transporte y
-  despachada, aunque hoy esté anulada o devuelta (`alreadyLeftWithAutoecom`)—
-  y se vuelve a enviar por Aliclik, **recién entonces se puede elegir
-  ALIDRIVER**; AUTOECOM sigue disponible y los demás no («En Lima, después de
-  AUTOECOM, se envía con AUTOECOM o ALIDRIVER.»). La cotización lo avisa. Una
-  guía AUTOECOM anulada antes de salir no cuenta. Caso: #KP143987, guía
-  AUR5X246218871979 (AutoEcom, despachada el 29-10, anulada).
+- **ALIDRIVER, a mano y siempre (owner, 23-12-2026).** «Quiero liberar la
+  opción de mandar con Ali Driver. Lo teníamos medio bloqueado solo para cuando
+  ya se intentó con AutoEcom, pero quiero que, sí preseleccionado esté AutoEcom
+  siempre, pero permíteme elegir manualmente Ali Driver siempre».
+  - **Dónde:** en la ficha («Crear guía en Aliclik») y en «Guía Aliclik» de
+    Repro Lima, en el primer envío y en los siguientes, sin motivo ni aviso.
+    AUTOECOM viene marcado siempre, también si el pedido ya salió con él. La
+    chapa «Más barata» sigue diciendo cuál cuesta menos, aunque no sea la
+    elegida. Al cambiar de transporte, «Recojo» muestra la fecha de ese
+    (`transportPickup`).
+  - **Los automáticos no eligen ALIDRIVER.** Chatby, el agente y la guía del día
+    programado usan el transporte propuesto (`suggestedTransport`): en Lima,
+    AUTOECOM. Antes tomaban el más barato de los elegibles, y con ALIDRIVER
+    abierto se habrían ido por él sin que nadie lo decidiera. Provincia COD no
+    cambia: el más barato. La cadena de reintentos (§9.5) sigue mandando por
+    ALIDRIVER cuando le toca, y un ALIDRIVER como primer intento no abre cadena.
+  - **Antes:** del 26-10 al 02-11-2026 ALIDRIVER estaba cerrado en Lima, y
+    después solo se abría si el pedido ya había salido con AUTOECOM (#KP143987,
+    guía AUR5X246218871979).
+  - Pruebas: `test/aliclik-lima.test.ts`.
 - **El detalle del Excel de Aliclik (03-11-2026, owner, `0304`).** La API de
   Aliclik solo da tres estados (entrega, despacho, llamada): «CANCEL ·
   TO_RETURN · CONFIRMED» no dice por qué. El Excel del portal sí: «SUB ESTADO»
@@ -5963,8 +5978,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   permiso nuevo `repro_lima.retries` y ve solo esa tarjeta, sin «Atender»:
   llamar y acordar siguen siendo de la tienda.
 - **Entrega 1:** la guía la crea una persona desde la ficha, con el transporte
-  que indica la chapa (AUTOECOM; ALIDRIVER ya se habilita después de AUTOECOM,
-  §11 «Aliclik en Lima»).
+  que indica la chapa (AUTOECOM viene elegido; ALIDRIVER se elige a mano, §9
+  «Aliclik en Lima»).
 - **Entrega 2, la bandeja (03-11-2026).** En cada fila de «Reintentos Aliclik»:
   - **«Aprobar · AUTOECOM/ALIDRIVER»** crea ya la guía de Aliclik con ese
     transporte (`approveAliclikRetry`). Antes recalcula la cadena con los
@@ -9601,8 +9616,7 @@ candado.
 crear **la misma** guía dos veces, no de que el pedido vuelva a salir por
 Aliclik. Hasta hoy una intención completada (`sent`) quedaba viva para siempre,
 aunque su guía terminara anulada, y el pedido ya no podía salir otra vez por
-Aliclik: lo que piden la cadena de reintentos (§9.5) y «después de AUTOECOM,
-ALIDRIVER» (§9). Caso: #KP200108, guía AUTOECOM AUR5X510805505383 anulada el
+Aliclik: lo que pide la cadena de reintentos (§9.5). Caso: #KP200108, guía AUTOECOM AUR5X510805505383 anulada el
 02-11; «Aprobar · ALIDRIVER» respondía «Este pedido ya tiene una guía en
 Aliclik».
 

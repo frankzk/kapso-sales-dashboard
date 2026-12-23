@@ -45,6 +45,8 @@ import {
   type RecurringGpsCandidate,
 } from "@/app/dashboard/pedidos/aliclik-actions";
 import { isShortenedMapsLink, parseCoordinateInput } from "@/lib/aliclik-geo";
+import { transportPickup } from "@/lib/aliclik-dispatch-date";
+import { suggestedTransport } from "@/lib/aliclik-lima";
 import { formatGpsCoordinate, gpsMapsUrl, sameGpsPoint } from "@/lib/guide-gps";
 import {
   aliclikRouteRiskGate,
@@ -230,12 +232,9 @@ export function AliclikGuidePanel({
         return;
       }
       setRetries(0);
-      // Preselecciona el courier más barato entre los seleccionables: es lo que
-      // la operadora elige el 90 % de las veces.
-      const cheapest = (res.couriers ?? [])
-        .filter((c) => c.selectable)
-        .sort((a, b) => a.deliveryCost - b.deliveryCost)[0];
-      setTransportId(cheapest?.transportId ?? null);
+      // Preselecciona el que Kapta propone: AUTOECOM en Lima, aunque ALIDRIVER
+      // cueste menos (owner, 23-12-2026); en lo demás, el más barato.
+      setTransportId(suggestedTransport(res.couriers)?.transportId ?? null);
       if (!res.ok && res.error) setMessage({ kind: "error", text: res.error, at: "quote" });
       } finally {
         setBusy(null);
@@ -325,6 +324,13 @@ export function AliclikGuidePanel({
   const cheapestId = (preview?.couriers ?? [])
     .filter((c) => c.selectable)
     .sort((a, b) => a.deliveryCost - b.deliveryCost)[0]?.transportId;
+  // El recojo que calculó el servidor es el del transporte propuesto. Con otro
+  // elegido manda el corte de ese, que puede ser otro día.
+  const chosen = preview?.couriers?.find((c) => c.transportId === transportId);
+  const pickup =
+    chosen && chosen.transportId !== suggestedTransport(preview?.couriers)?.transportId
+      ? transportPickup(chosen.schedule)
+      : preview?.dispatch;
   const roundedDown =
     preview?.ok &&
     preview.orderTotal != null &&
@@ -711,11 +717,11 @@ export function AliclikGuidePanel({
                     clienta—; el pin de Aliclik contra el nuestro es el detector
                     de pines mal puestos. */}
                 <dl className="divide-y divide-line rounded-md ring-1 ring-line">
-                  {preview.dispatch && (
+                  {pickup && (
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-3 py-2">
                       <dt className="text-[13px] leading-5 text-ink-500">Recojo</dt>
-                      <dd className={cn("text-sm", preview.dispatch.fallsOnSunday ? "font-semibold text-warn-fg" : "text-ink-900")}>
-                        {formatDispatchDate(preview.dispatch.date)}
+                      <dd className={cn("text-sm", pickup.fallsOnSunday ? "font-semibold text-warn-fg" : "text-ink-900")}>
+                        {formatDispatchDate(pickup.date)}
                       </dd>
                     </div>
                   )}
@@ -750,7 +756,7 @@ export function AliclikGuidePanel({
 
                 {/* Se marca cuando Aliclik va a fecharlo en domingo, el día que
                     no recogen y el que provoca la discusión con el motorizado. */}
-                {preview.dispatch?.fallsOnSunday && (
+                {pickup?.fallsOnSunday && (
                   <Banner tone="warn" title="Aliclik lo fechará en domingo">
                     <p>
                       Ya pasó la hora de corte, así que a Aliclik le toca fecharlo en <b className="font-semibold text-ink-900">domingo</b>,

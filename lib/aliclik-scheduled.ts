@@ -10,7 +10,8 @@
 // que lo recojan ese mismo día— crea la guía de los pedidos de Provincia COD que
 // están en Preparación · Por generar rótulo con fecha programada para HOY. Por
 // el mismo camino que el botón (lib/aliclik-guide.ts) y con la transportadora
-// que el panel preselecciona: la más barata de las que se pueden agendar.
+// que el panel preselecciona: la más barata de las que se pueden agendar (en
+// Lima, AUTOECOM: lib/aliclik-lima.ts).
 //
 // QUÉ NO HACE. No toca un pedido sin fecha programada, ni uno de Lima o Agencia,
 // ni uno cuya fecha es otro día. No escribe motivos por nadie: si una compuerta
@@ -21,6 +22,7 @@
 //
 // Pura: lo que lee la base y llama a Aliclik vive en lib/aliclik-scheduled-server.ts.
 
+import { suggestedTransport } from "@/lib/aliclik-lima";
 import { classifyOperation } from "@/lib/order-macro-stage";
 import { dispatchDateLabel } from "@/lib/dispatch-date";
 import { limaDayKey } from "@/lib/order-confirmation";
@@ -104,14 +106,15 @@ export function scheduledHold(input: {
 }
 
 /**
- * La transportadora del automático: la más barata de las que se pueden agendar
- * ahora. Es la que el panel preselecciona y la que la asesora elige casi siempre
- * (components/aliclik-guide-panel.tsx).
+ * La transportadora del automático: la que el panel preselecciona
+ * (components/aliclik-guide-panel.tsx). La más barata de las que se pueden
+ * agendar ahora; en Lima, AUTOECOM aunque ALIDRIVER cueste menos: ALIDRIVER solo
+ * lo elige una persona (owner, 23-12-2026).
  */
-export function autoTransport<T extends { selectable: boolean; deliveryCost: number }>(
+export function autoTransport<T extends { selectable: boolean; deliveryCost: number; preferred?: boolean }>(
   couriers: readonly T[] | null | undefined,
 ): T | null {
-  return [...(couriers ?? [])].filter((c) => c.selectable).sort((a, b) => a.deliveryCost - b.deliveryCost)[0] ?? null;
+  return suggestedTransport(couriers);
 }
 
 /**

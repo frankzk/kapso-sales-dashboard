@@ -85,6 +85,22 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 23-12-2026 · Aliclik en Lima: ALIDRIVER se puede elegir siempre a mano (sin migración, MOM §9 «ALIDRIVER, a mano y siempre»)
+
+Sin migración, variables ni permisos nuevos.
+
+- En Lima, la ficha y «Guía Aliclik» de Repro Lima dejan elegir ALIDRIVER desde el primer envío. Hasta hoy solo se
+  abría si el pedido ya había salido con AUTOECOM. AUTOECOM viene marcado siempre, aunque ALIDRIVER cueste menos.
+- Chatby, el agente y la guía del día programado siguen saliendo por AUTOECOM en Lima: antes elegían el más barato de
+  los elegibles y ahora usan el transporte propuesto. Provincia COD no cambia.
+- «Recojo» muestra la fecha del transporte elegido.
+
+Verificar:
+1. Un pedido de Lima sin envíos previos, «Crear guía en Aliclik» › «Cotizar»: AutoEcom Logistic marcado y ALIDRIVER
+   elegible.
+2. Las guías automáticas de Lima no pasan a ALIDRIVER, salvo los reintentos a los que les toca:
+   `select s.aliclik_transport_name, count(*) from shipments s join order_master m on m.order_id = s.order_id where s.courier = 'aliclik' and m.macro_operation = 'lima' and s.created_at > '2026-12-23' group by 1;`
+
 ### 22-12-2026 · Los pagos con link de Flow se registran solos y sueltan la clave (MOM §12)
 
 Sin migración, variables ni permisos nuevos. **Cron nuevo** en `vercel.json`: `/api/cron/flow-reconcile`, diez

@@ -724,14 +724,14 @@ export function buildOrderRoutePlan(input: OrderRoutePlanInput): OrderRoutePlan 
     const groupCutoff = sameDayCutoffMinute(input.grupoGfCourier?.sameDayCutoff);
     // Axel ya no se sugiere (09-10-2026): casi no se usa, y sugerirlo antes
     // del mediodía lo ponía con el anillo azul por delante de Tanders.
-    // Tanders deja de crear guías y Aliclik entra a Lima, solo con AUTOECOM
-    // (26-10-2026, decisión del owner, MOM §9 «Aliclik en Lima»): ocupa el
-    // lugar de Tanders detrás de Grupo GF.
+    // Tanders deja de crear guías y Aliclik entra a Lima (26-10-2026, decisión
+    // del owner, MOM §9 «Aliclik en Lima»): ocupa el lugar de Tanders detrás de
+    // Grupo GF. Propone AUTOECOM; ALIDRIVER se elige a mano (23-12-2026).
     const aliclik = (recommended: boolean) =>
       candidate(
         "aliclik",
         "Según la cotización de Aliclik",
-        "Aliclik con AUTOECOM: guía y rótulo de Aliclik.",
+        "Aliclik con AUTOECOM, o ALIDRIVER si lo eliges: guía y rótulo de Aliclik.",
         { recommended },
       );
     let lead: RouteCandidate[];
