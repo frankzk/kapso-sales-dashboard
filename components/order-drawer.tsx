@@ -61,7 +61,7 @@ import {
   IconX,
 } from "@/components/icons";
 import { AliclikGuidePanel } from "@/components/aliclik-guide-panel";
-import { cancelGfCourierGuide, createGfCourierGuide } from "@/app/dashboard/pedidos/gf-courier-actions";
+import { cancelGfCourierGuide, createGfCourierGuide, sendGfCourierAnotherBox } from "@/app/dashboard/pedidos/gf-courier-actions";
 import { OrderCompanionPanel } from "@/components/order-companion-panel";
 import { OrderChatbyPanel } from "@/components/order-chatby-panel";
 import { OrderKapsoPanel } from "@/components/order-kapso-panel";
@@ -133,7 +133,7 @@ import { GfOutputCancelButton } from "@/components/gf-output-cancel-button";
 import { GfCourierCancelButton } from "@/components/gf-courier-cancel-button";
 import { courierDisplayName } from "@/lib/dispatched-with";
 import { courierKey } from "@/lib/dispatch";
-import { gfCancelRequested } from "@/lib/gf-courier-status";
+import { gfCancelRequested, gfCancelledBoxPending } from "@/lib/gf-courier-status";
 import { gfOutputIsCancelableBeforeDispatch } from "@/lib/gf-output-cancel";
 import { cancelWooOrder } from "@/app/dashboard/pedidos/woo-cancel-actions";
 import { cancelLegacyShopifySale } from "@/app/dashboard/pedidos/legacy-sale-cancel-actions";
@@ -1361,9 +1361,9 @@ export function OrderDrawer({
   function runGf(action: () => Promise<GfCourierDeskResult>): Promise<boolean> {
     return new Promise((resolve) => {
       startGf(async () => {
-        const result = await action().catch(() => ({ error: "No se pudo hablar con el servidor. Inténtalo de nuevo." }));
+        const result: GfCourierDeskResult = await action().catch(() => ({ error: "No se pudo hablar con el servidor. Inténtalo de nuevo." }));
         setGfResult(result);
-        if (!result.error) {
+        if (!result.error || result.changed) {
           void reload();
           onSaved();
         }
@@ -2178,6 +2178,16 @@ export function OrderDrawer({
                     pending: gfPending,
                     result: gfResult,
                     onCancel: (reason) => runGf(() => cancelGfCourierGuide(orderId, reason)),
+                    anotherBox: canCancelGfGuide && canCreateGfGuide
+                      ? {
+                          today: limaTodayKey(),
+                          onSend: (input) =>
+                            runGf(() => sendGfCourierAnotherBox(orderId, input)).then((ok) => {
+                              if (ok) operarSalidaCreated("gf_courier");
+                              return ok;
+                            }),
+                        }
+                      : null,
                   }}
                 />
               </div>
@@ -2371,6 +2381,13 @@ export function OrderDrawer({
                             (g.delivery_status === "pendiente" || g.delivery_status === "en_ruta") && (
                             <span className="text-[13px] font-medium text-warn-fg">
                               Anulación pedida a GF: falta que GF saque el paquete de preparación y la confirme.
+                            </span>
+                          )}
+                          {/* Anulada con la caja en la calle («Sacar con otra caja»,
+                              26-12-2026): la primera caja todavía tiene que volver. */}
+                          {courierKey(g.courier) === "gf_courier" && gfCancelledBoxPending(estado) && (
+                            <span className="text-[13px] font-medium text-warn-fg">
+                              Esta caja ya no se entrega: el motorizado la devuelve y GF la cierra.
                             </span>
                           )}
                           {canCancelGfGuide && courierKey(g.courier) === "gf_courier" && g.guide_code &&

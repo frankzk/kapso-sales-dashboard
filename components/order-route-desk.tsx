@@ -14,7 +14,7 @@ import { AliclikOutlookLadder } from "@/components/aliclik-outlook";
 import type { AliclikOutlook } from "@/lib/aliclik-outlook";
 import { shipmentIsReturning, shipmentStateLabel } from "@/lib/order-status";
 import { courierStatusText } from "@/lib/repro-lima-blocks";
-import { gfCancelRequested } from "@/lib/gf-courier-status";
+import { gfAnotherBoxOffered, gfCancelRequested } from "@/lib/gf-courier-status";
 
 /** Etapa dentro de GF (owner, 17-11-2026): «por asignar», «asignado · falta cotejo»… Solo las que dicen «En GF». */
 const gfStageText = (reported: string | null | undefined) => {
@@ -54,6 +54,8 @@ export interface GfCourierDeskResult {
   allowed?: unknown[];
   /** Timeout: se reintenta con la misma clave y GF no duplica la guía. */
   pending?: boolean;
+  /** Hubo un error, pero algo ya cambió: la ficha se relee. */
+  changed?: boolean;
 }
 
 export function OrderRouteDesk({
@@ -114,6 +116,16 @@ export function OrderRouteDesk({
     result: GfCourierDeskResult | null;
     /** `true` si GF la anuló: la tarjeta cierra el motivo. */
     onCancel: (reason: string) => Promise<boolean>;
+    /**
+     * «Sacar con otra caja» (owner, 26-12-2026, #AUR903818): la visita falló y
+     * la caja sigue con el motorizado. Anula su guía y crea la siguiente. Solo
+     * con los dos permisos, anular y crear.
+     */
+    anotherBox?: {
+      /** Hoy en Lima: el primer día que se puede acordar. */
+      today: string;
+      onSend: (input: { reason: string; day: string | null; shipmentId: string }) => Promise<boolean>;
+    } | null;
   };
 }) {
   const blockers = gate?.blockers ?? [];
@@ -121,8 +133,14 @@ export function OrderRouteDesk({
   const [showRare, setShowRare] = useState(false);
   // Anular la guía GF es destructivo y poco frecuente: primero el botón, el
   // motivo se pide solo al elegirlo.
-  const [gfCancelling, setGfCancelling] = useState(false);
+  const [gfPanel, setGfPanel] = useState<"cancel" | "another" | null>(null);
   const [gfReason, setGfReason] = useState("");
+  const [gfDay, setGfDay] = useState("");
+  const openGfPanel = (panel: "cancel" | "another" | null) => {
+    setGfPanel(panel);
+    setGfReason("");
+    setGfDay("");
+  };
   const uid = useId();
   // La guía GF viva que se puede anular desde su tarjeta. Una que GF ya está
   // devolviendo no se anula: el paquete viene de regreso.
@@ -134,6 +152,17 @@ export function OrderRouteDesk({
     Boolean(route.blockingOutput) &&
     !shipmentIsReturning(route.blockingOutput!) &&
     !gfCancelRequested(route.blockingOutput!.reportedStatus);
+  // La visita falló y el pedido tiene que salir ya con otro motorizado. Con el
+  // pedido cerrado no se crea otra guía, así que tampoco se ofrece.
+  const gfAnotherBox = (route: RouteCandidate) =>
+    gfCancellable(route) &&
+    Boolean(gfCourier?.anotherBox) &&
+    !blockedActions.has(route.action) &&
+    gfAnotherBoxOffered(route.blockingOutput!.reportedStatus);
+  // El formulario abierto, solo mientras su acción siga valiendo para la guía
+  // de la tarjeta: al releer la ficha la guía puede ser otra.
+  const gfPanelOf = (route: RouteCandidate) =>
+    gfPanel === "another" ? (gfAnotherBox(route) ? gfPanel : null) : gfPanel && gfCancellable(route) ? gfPanel : null;
   // Lo que decide cada modalidad, para la destacada y para las filas.
   const stateOf = (route: RouteCandidate) => {
     // Por MODALIDAD, no por pedido: con el pedido cerrado, Tanders y
@@ -230,7 +259,67 @@ export function OrderRouteDesk({
     const { pending, result } = gfCourier;
     return (
       <>
-        {gfCancelling && gfCancellable(route) && (
+        {gfPanelOf(route) === "another" && (
+          <div className="mt-2.5 space-y-3 rounded-lg bg-white p-3 ring-1 ring-inset ring-line">
+            <p className="text-[13px] leading-5 text-ink-700">
+              Anula esta guía y crea otra, que Almacén arma con producto nuevo. Avisa al motorizado que tiene la primera
+              caja: ya no la entrega y la devuelve a GF.
+            </p>
+            <div>
+              <label htmlFor={`${uid}-gf-motivo`} className="block text-[13px] font-medium leading-5 text-ink-700">
+                Motivo
+              </label>
+              <input
+                id={`${uid}-gf-motivo`}
+                autoFocus
+                value={gfReason}
+                maxLength={200}
+                onChange={(event) => setGfReason(event.target.value)}
+                placeholder="Ej.: la caja vuelve en unos días y la clienta la quiere ya"
+                className={cn(FIELD_BOX, "mt-1 h-9 w-full px-3 pointer-coarse:h-11")}
+              />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-gf-dia`} className="block text-[13px] font-medium leading-5 text-ink-700">
+                Día que acordó la clienta (opcional)
+              </label>
+              <input
+                id={`${uid}-gf-dia`}
+                type="date"
+                value={gfDay}
+                min={gfCourier.anotherBox!.today}
+                onChange={(event) => setGfDay(event.target.value)}
+                aria-describedby={`${uid}-gf-dia-ayuda`}
+                className={cn(FIELD_BOX, "mt-1 h-9 px-3 pointer-coarse:h-11")}
+              />
+              <p id={`${uid}-gf-dia-ayuda`} className="mt-1 text-xs leading-5 text-ink-600">
+                Sin día, GF puede dejarla en «Por llamar» hasta que la clienta confirme.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <OpsButton
+                size="sm"
+                variant="primary"
+                disabled={pending || gfReason.trim().length < 5}
+                onClick={async () => {
+                  const sent = await gfCourier.anotherBox!.onSend({
+                    reason: gfReason,
+                    day: gfDay || null,
+                    shipmentId: route.blockingOutput!.id,
+                  });
+                  if (sent) openGfPanel(null);
+                }}
+                className="pointer-coarse:h-11"
+              >
+                {pending ? "Creando…" : "Anular y crear la nueva"}
+              </OpsButton>
+              <OpsButton size="sm" variant="ghost" disabled={pending} onClick={() => openGfPanel(null)} className="pointer-coarse:h-11">
+                Cancelar
+              </OpsButton>
+            </div>
+          </div>
+        )}
+        {gfPanelOf(route) === "cancel" && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <input
               autoFocus
@@ -245,10 +334,7 @@ export function OrderRouteDesk({
               variant="danger"
               disabled={pending || gfReason.trim().length < 5}
               onClick={async () => {
-                if (await gfCourier.onCancel(gfReason)) {
-                  setGfCancelling(false);
-                  setGfReason("");
-                }
+                if (await gfCourier.onCancel(gfReason)) openGfPanel(null);
               }}
               className="pointer-coarse:h-11"
             >
@@ -258,10 +344,7 @@ export function OrderRouteDesk({
               size="sm"
               variant="ghost"
               disabled={pending}
-              onClick={() => {
-                setGfCancelling(false);
-                setGfReason("");
-              }}
+              onClick={() => openGfPanel(null)}
               className="pointer-coarse:h-11"
             >
               Cancelar
@@ -298,16 +381,29 @@ export function OrderRouteDesk({
       <div className="flex shrink-0 flex-wrap gap-2 sm:max-w-[16rem] sm:flex-col sm:items-end">
         {gfCancellable(route) ? (
           // La guía GF viva se anula desde su tarjeta; el motivo se pide abajo.
-          !gfCancelling && (
-            <OpsButton
-              size="sm"
-              variant="secondary"
-              disabled={gfPending}
-              onClick={() => setGfCancelling(true)}
-              className="pointer-coarse:h-11"
-            >
-              Anular guía
-            </OpsButton>
+          !gfPanelOf(route) && (
+            <>
+              {gfAnotherBox(route) && (
+                <OpsButton
+                  size="sm"
+                  variant="secondary"
+                  disabled={gfPending}
+                  onClick={() => openGfPanel("another")}
+                  className="pointer-coarse:h-11"
+                >
+                  Sacar con otra caja
+                </OpsButton>
+              )}
+              <OpsButton
+                size="sm"
+                variant={gfAnotherBox(route) ? "ghost" : "secondary"}
+                disabled={gfPending}
+                onClick={() => openGfPanel("cancel")}
+                className="pointer-coarse:h-11"
+              >
+                Anular guía
+              </OpsButton>
+            </>
           )
         ) : gfPrint ? (
           <OpsButton

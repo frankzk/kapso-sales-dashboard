@@ -4845,7 +4845,7 @@ en el caso con quién decidió y cuándo. Almacén la lee en «Reintentos por sa
 | Orden | Qué pasó | Acción | Salida, QR y rótulo | Lista para |
 | --- | --- | --- | --- | --- |
 | 1 | El cliente ya no lo quiere, o quien decide cierra el caso sin llamada (plazo sugerido o cinco salidas usadas, §9.5) | **Desarmar y cerrar**: Almacén la desarma cuando está en oficina (cuaderno «DESARMAR»). No anula la venta | La salida no vuelve a salir | El día en que la caja está en oficina |
-| 2 | La caja sigue con el motorizado o vuelve con Tanders o Swayp, y el cliente la quiere ya («No esperar la caja»). Con la caja que no consta, solo en un caso reabierto después de «Desarmar y cerrar» (§9.5) | **Caja nueva desde stock**: con Grupo GF, «Sacar con salida nueva» en Despacho del día (§29.13); con otro courier, su salida desde la Mesa de ruta. La anterior se desarma al recibirla, o si aparece | Nuevos; cuenta para las cinco. En el caso reabierto con la salida propia de Grupo GF que estaba en oficina, **la misma salida**: se reimprime su rótulo (mismo QR) y Grupo GF la toma en Despacho del día; no nace salida ni cuenta para las cinco | Grupo GF: hoy si se confirma hasta el corte, en el anaquel antes de las 12:30. Tanders o Axel: hoy, antes del recojo. Swayp: desde mañana |
+| 2 | La caja sigue con el motorizado o vuelve con Tanders o Swayp, y el cliente la quiere ya («No esperar la caja»). Con la caja que no consta, solo en un caso reabierto después de «Desarmar y cerrar» (§9.5) | **Caja nueva desde stock**: con Grupo GF, «Sacar con salida nueva» en Despacho del día (§29.13); con GF Courier por API, «Sacar con otra caja» en la Mesa de ruta (§29.17, 26-12-2026); con otro courier, su salida desde la Mesa de ruta. La anterior se desarma al recibirla, o si aparece | Nuevos; cuenta para las cinco. En el caso reabierto con la salida propia de Grupo GF que estaba en oficina, **la misma salida**: se reimprime su rótulo (mismo QR) y Grupo GF la toma en Despacho del día; no nace salida ni cuenta para las cinco | Grupo GF: hoy si se confirma hasta el corte, en el anaquel antes de las 12:30. Tanders o Axel: hoy, antes del recojo. Swayp: desde mañana |
 | 3 | Cambia el producto, la talla, el color o la cantidad, o la caja está abierta o dañada | **Desarmar y rearmar** | Nuevos; cuenta para las cinco | Desde mañana: se prepara la noche anterior |
 | 4 | Cambia el courier, o el pedido no tiene una salida propia viva | **Salida nueva y rearmado**. De otro courier a Grupo GF, el rótulo nuevo va encima del anterior, tapando su QR (09-10-2026, arriba). De Grupo GF a otro courier, se rearma y se retira la etiqueta vieja | Nuevos; cuenta para las cinco | Desde mañana: se prepara la noche anterior |
 | 5 | Cambia la dirección o la referencia —corregida antes en el editor de destino de la salida— o el monto, y sigue con el mismo courier | **Reimprimir el rótulo de la misma salida**: se retira el rótulo viejo (o se tacha el monto), se marca «REIMPRESO dd-mm» y el despachador compara el monto | Misma salida y QR; rótulo reimpreso | Desde mañana: se prepara la noche anterior |
@@ -23838,6 +23838,33 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
   sigue con los demás pedidos. Vale para «Anular en GF Courier», para la guía de Aliclik o Swayp que la reemplaza y para
   el acuerdo de Repro Lima con otro courier. Hasta el 24-11 (regla del 17-11: «con motorizado no se anula desde Kapta»)
   había que pedirle a GF que la retirara de la carga, y esa espera podía durar toda la mañana.
+- **«Sacar con otra caja»: la visita falló y la caja sigue con el motorizado (owner, 26-12-2026, #AUR903818: «esta vez
+  lo quiero sacar con otro motorizado interno», «Alexis me lo va a retornar en unos días todavía»).** Es la única
+  excepción a la regla anterior. La guía estaba en «No contestó», Alexis tardaba días en devolver la caja y el pedido no
+  podía salir con otro motorizado de GF: Kapta no anulaba la guía ni creaba otra encima. La tarjeta «GF Courier» de la
+  Mesa de ruta ofrece «Sacar con otra caja» (`sendGfCourierAnotherBox` → `sendGfWithAnotherBoxFor`), que en un paso:
+  1. comprueba la guía nueva en GF sin crearla (`/v1/orders/validate`, con las mismas compuertas de Kapta). Si no
+     pasaría (cobertura, dirección, SKU agotado, otra salida activa), **no anula nada** y dice por qué;
+  2. relee la guía anterior en GF y la anula con la caja en la calle. GF deja esa caja como devolución esperada del
+     motorizado y la guía queda `CANCEL_REQUESTED`, que para Kapta ya es anulada;
+  3. crea la guía siguiente (`-S2`, `-S3`…), que Almacén arma con producto nuevo. El motorizado se elige en GF.
+  - **Cuándo** (`gfAnotherBoxBlocked`): GF informa `INCIDENT` y la caja no está en su almacén. No con la visita todavía
+    en curso (`OUT_FOR_DELIVERY`); ni rechazada (`REFUSED`, `RETURNING`: GF no anula esa guía); ni reprogramada con el
+    mismo motorizado (`INCIDENT:RESCHEDULE_REQUESTED`), que vuelve a salir con él; ni con la caja de vuelta en GF
+    (`BACK_IN_WAREHOUSE` o asignada a otra carga), donde basta «Anular guía» y crear la nueva. El botón se ofrece por el
+    estado guardado (`gfAnotherBoxOffered`); dónde está la caja lo decide siempre la relectura en GF, y si GF no
+    responde no se anula.
+  - **Son dos salidas físicas.** La primera conserva su guía y su historia: queda anulada, con el hecho `courier_status`
+    («…con la caja todavía con el motorizado, que debe devolverla a GF», `box_to_return`) y, en «Salidas y guías», «Esta
+    caja ya no se entrega: el motorizado la devuelve y GF la cierra» hasta que GF la pase a `CANCELLED`. GF la recibe
+    del motorizado como cualquier devolución. La persona que la usa le avisa al motorizado que ya no la entregue.
+  - **Llamada.** Es una guía a mano después de una visita fallida: va a «Por llamar», salvo que se escriba el «Día que
+    acordó la clienta», que viaja como fecha acordada y la deja confirmada.
+  - **Permisos:** anular y crear guías de GF Courier, los dos. Pide el motivo. No aplica el tope de cinco salidas, igual
+    que al crear cualquier guía de GF Courier. «Anular guía», la guía de Aliclik o Swayp y Repro Lima siguen sin anular
+    una caja que está en la calle.
+  - Si GF anula y no crea la nueva, el aviso lo dice y queda «Crear guía en GF Courier», que la reintenta con la misma
+    clave. Pruebas en `test/gf-another-box.test.ts`.
 - **Anulada en el acto también si ya había salido una vez (GF 087, 25-11-2026).** #AUR901417, #AUR901330, #AUR901448 y
   #AUR901420 salieron, no contestaron, volvieron, se desarmaron y se armaron de nuevo; al pasarlos a Aliclik quedaron en
   «Anulación en curso» en GF hasta «Confirmar desarmado», porque GF no completaba sola la anulación de ningún pedido que
@@ -24207,7 +24234,7 @@ Kapta pone su parte:
   | Guía GF nueva | Nace |
   | --- | --- |
   | Reintento de Lima tras fallar AUTOECOM (`approveGfRetry`), lo apruebe una persona o el sistema, con venta de Leads o sin ella | Por llamar |
-  | A mano, después de una visita fallida o de que GF llamara y no contestara, con venta de Leads o sin ella | Por llamar |
+  | A mano, después de una visita fallida o de que GF llamara y no contestara, con venta de Leads o sin ella; también con «Sacar con otra caja» (26-12-2026) | Por llamar |
   | Cualquiera de las dos, con una fecha acordada con la clienta después del fallo y que no pasó | Confirmada |
   | A mano sin fallo previo: pedido nuevo del formulario o del chatbot, venta de Leads, con fecha acordada, con una gestión registrada, o rehecha sin que la anterior saliera | Confirmada |
 
