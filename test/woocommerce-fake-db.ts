@@ -46,7 +46,7 @@ const UNIQUE: Record<string, string[]> = {
 // Las tablas cuyo `insert(...).select()` devuelve la fila insertada (con su
 // `id`), como PostgREST. Solo las que lo necesitan, para no cambiar lo que las
 // demás pruebas ya esperan.
-const RETURNING_INSERT = new Set(["pago_online_runs", "pago_online_sends", "pago_online_exceptions"]);
+const RETURNING_INSERT = new Set(["pago_online_runs", "pago_online_sends", "pago_online_exceptions", "gf_order_requests"]);
 
 let seq = 0;
 

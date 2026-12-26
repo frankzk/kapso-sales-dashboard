@@ -58,6 +58,11 @@ export function gfCancelRequested(reportedStatus: string | null | undefined): bo
   return /^CANCEL_REQUESTED\b/i.test((reportedStatus ?? "").trim());
 }
 
+/** ¿La guía ya está anulada para Kapta y su caja, que salió con un motorizado, todavía no la cierra GF? */
+export function gfCancelledBoxPending(s: { deliveryStatus: string; custodyState?: string | null; reportedStatus?: string | null }): boolean {
+  return s.deliveryStatus === "anulado" && s.custodyState === "courier" && gfCancelRequested(s.reportedStatus);
+}
+
 /** Lo que se dice cuando GF recibió la anulación de una guía ya preparada y falta que la confirme. */
 export function gfCancelRequestedText(trackingId: string): string {
   return `Guía ${trackingId} anulada. GF ya no la asigna a ningún motorizado; su almacén solo desarma la caja.`;
@@ -78,6 +83,32 @@ export const GF_STAGE_BACK_IN_WAREHOUSE = "BACK_IN_WAREHOUSE";
 const GF_STAGES_ASSIGNED = ["AWAITING_OFFICE_CHECK", "AWAITING_RIDER"];
 
 /**
+ * ¿Se ofrece «Sacar con otra caja»? (owner, 26-12-2026, #AUR903818). Con la visita fallida (`INCIDENT`) que ya no sale
+ * con el mismo motorizado; la reprogramada (`RESCHEDULE_REQUESTED`) sigue con él. Kapta no sabe si la caja ya volvió a
+ * GF (la etapa no se guarda): eso lo decide `gfAnotherBoxBlocked` con la guía releída en GF.
+ */
+export function gfAnotherBoxOffered(reportedStatus: string | null | undefined): boolean {
+  return /^INCIDENT(?!:RESCHEDULE_REQUESTED$)(:|$)/i.test((reportedStatus ?? "").trim());
+}
+
+/**
+ * ¿Por qué no se puede sacar con otra caja? `null` si la visita falló y la caja sigue en la calle, con el motorizado.
+ * GF informa la etapa de un `INCIDENT` solo cuando la caja ya está en su almacén (guardada o en una carga nueva).
+ */
+export function gfAnotherBoxBlocked(order: Pick<GfOrder, "status" | "stage">): string | null {
+  const code = order.status?.code ?? "";
+  const stage = order.stage?.code ?? "";
+  if (code === "OUT_FOR_DELIVERY") return "El motorizado todavía tiene este pedido en reparto: espera su resultado antes de sacar otra caja.";
+  if (code === "REFUSED" || code === "RETURNING") return "La clienta rechazó el pedido y la caja está en devolución: GF no anula esa guía.";
+  if (code !== "INCIDENT") return `GF ya no tiene esta guía como visita fallida${order.status?.name ? ` («${order.status.name}»)` : ""}. Recarga el pedido.`;
+  if (!gfAnotherBoxOffered(gfReportedStatus(code, order.status?.sub_status ?? null)))
+    return "La clienta pidió otra fecha y la caja vuelve a salir con el mismo motorizado: no hace falta otra.";
+  if (stage === GF_STAGE_BACK_IN_WAREHOUSE) return "La caja ya volvió al almacén de GF: no hace falta otra. Usa «Anular guía» y crea la nueva.";
+  if (stage) return `La caja ya volvió a GF y está asignada${order.stage?.rider_name ? ` a ${order.stage.rider_name}` : ""} para salir otra vez. Para cambiarla, usa «Anular guía» y crea la nueva.`;
+  return null;
+}
+
+/**
  * ¿La caja ya está en reparto con el motorizado? Devuelve el motivo para no anularla desde Kapta, o null.
  *
  * Es lo único que frena (owner, 25-11-2026: «la única limitante que deberíamos de poner es si la guía ya está en reparto
@@ -90,6 +121,9 @@ export function gfCancelBlockedByRider(order: Pick<GfOrder, "status" | "stage">)
   // Volvió por «no contestó» y está en el almacén de GF, guardada o asignada a una carga nueva que todavía no sale
   // (owner, 24-11-2026, #KP206846, #KP206937, #KP206970): se anula.
   if (code === "INCIDENT" && (stage === GF_STAGE_BACK_IN_WAREHOUSE || GF_STAGES_ASSIGNED.includes(stage))) return null;
+  // La visita falló y la caja sigue con el motorizado: la salida es otra caja (owner, 26-12-2026, #AUR903818).
+  if (gfAnotherBoxBlocked(order) === null)
+    return "La guía ya está en reparto con un motorizado: no se anula desde Kapta hasta que la caja vuelva a GF. Para que el pedido salga ya, usa «Sacar con otra caja» en la Mesa de ruta.";
   if (["OUT_FOR_DELIVERY", "INCIDENT", "REFUSED", "RETURNING"].includes(code))
     return "La guía ya está en reparto con un motorizado: no se anula desde Kapta. Coordina el retorno con GF Courier.";
   return null;
