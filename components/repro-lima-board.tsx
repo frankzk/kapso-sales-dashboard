@@ -47,6 +47,7 @@ import { LIMA_STUCK_HOME_LABEL, limaStuckItems, limaStuckRule, stuckFilter, stuc
 import { approveAliclikRetry } from "@/app/dashboard/pedidos/repro-lima/retry-actions";
 import { agendarReproLima, type AgendarResult } from "@/app/dashboard/pedidos/repro-lima/agenda-actions";
 import { retryApproveNoLocation } from "@/lib/lima-retry-auto";
+import { CHAIN_NEXT_LABEL, bulkRetryConfirmText, bulkRetryNext, pickRetryOption, type ChainNext } from "@/lib/lima-retry-chain";
 import {
   LIMA_SUB_FILTERS,
   agendaWindow,
@@ -480,6 +481,17 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
   // aprueba esos; sin marcar, todos los listos, como antes. En las demás listas
   // la casilla elige qué se programa en lote (owner, 15-11-2026).
   const targets = retryApprovalTargets(readyToApprove, picked);
+  // Con qué courier salen (owner, 26-12-2026): donde hay dos opciones, el de la regla o el que
+  // elija la persona; las demás cadenas siguen con el suyo. Los que con ese courier todavía no
+  // pueden (Aliclik no cierra la guía que falló) no salen, ni salen con otro.
+  const [bulkCourier, setBulkCourier] = useState<ChainNext | null>(null);
+  const bulkOptions = targets.rows.flatMap((row) => {
+    const chain = caseById.get(row.orderId)?.retryChain;
+    return chain ? [{ row, chain, next: bulkRetryNext(chain, bulkCourier) }] : [];
+  });
+  const twoWay = bulkOptions.find((o) => o.chain.alternative)?.chain ?? null;
+  const bulkReady = bulkOptions.filter((o) => pickRetryOption(o.chain, o.next)?.ready);
+  const bulkWaiting = bulkOptions.length - bulkReady.length;
   const toggle = (orderId: string) => setPicked((current) => {
     const next = new Set(current);
     if (next.has(orderId)) next.delete(orderId); else next.add(orderId);
@@ -504,15 +516,15 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
     purpose: "mover",
   };
   async function approveAll() {
-    const rows = targets.rows;
+    const rows = bulkReady;
     if (!rows.length || bulk) return;
-    if (!window.confirm(`Se crearán ${rows.length} ${rows.length === 1 ? "guía" : "guías"} de Aliclik${targets.picked ? " (las elegidas)" : ""}. ¿Seguir?`)) return;
+    if (!window.confirm(bulkRetryConfirmText(rows.map((o) => o.next), targets.picked))) return;
     const failed: Array<{ orderName: string; error: string }> = [];
     let created = 0;
     setBulk({ done: 0, total: rows.length });
-    for (const [i, row] of rows.entries()) {
+    for (const [i, { row, next }] of rows.entries()) {
       try {
-        const result = await approveAliclikRetry(row.orderId);
+        const result = await approveAliclikRetry(row.orderId, next);
         if (result.error) failed.push({ orderName: row.orderName, error: result.error });
         else created += 1;
       } catch {
@@ -800,11 +812,21 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
           />
           {inRetries && (
             <>
-              <OpsButton size="sm" variant="primary" disabled={!targets.rows.length || Boolean(bulk)} onClick={() => void approveAll()} className="pointer-coarse:h-11">
+              {twoWay && (
+                <div role="group" aria-label="Courier de los que tienen dos opciones" className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[13px] font-medium text-ink-700">Aprobar con</span>
+                  <ChoiceChip label={CHAIN_NEXT_LABEL[twoWay.next]} active={!bulkCourier} onClick={() => { if (!bulk) setBulkCourier(null); }} />
+                  <ChoiceChip label={CHAIN_NEXT_LABEL[twoWay.alternative!.next]} active={bulkCourier === twoWay.alternative!.next} onClick={() => { if (!bulk) setBulkCourier(twoWay.alternative!.next); }} title="Solo cambia los que tienen dos opciones. Aliclik pide el GPS: los que no lo tienen se quedan en la lista." />
+                </div>
+              )}
+              <OpsButton size="sm" variant="primary" disabled={!bulkReady.length || Boolean(bulk)} onClick={() => void approveAll()} className="pointer-coarse:h-11">
                 {bulk
                   ? `Creando ${bulk.done} de ${bulk.total}…`
-                  : targets.picked ? `Aprobar elegidos (${targets.rows.length})` : `Aprobar todos los listos (${readyToApprove.length})`}
+                  : targets.picked ? `Aprobar elegidos (${bulkReady.length})` : `Aprobar todos los listos (${bulkReady.length})`}
               </OpsButton>
+              {bulkWaiting > 0 && !bulk && (
+                <span className="text-[13px] text-warn-fg">{bulkWaiting === 1 ? "1 espera" : `${bulkWaiting} esperan`} a que Aliclik cierre la guía que falló.</span>
+              )}
               {targets.picked && !bulk && (
                 <OpsButton size="sm" variant="ghost" onClick={() => setPicked(new Set())} className="pointer-coarse:h-11">Quitar elección</OpsButton>
               )}

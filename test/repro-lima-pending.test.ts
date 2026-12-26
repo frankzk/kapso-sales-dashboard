@@ -953,9 +953,9 @@ describe("Reintentos Aliclik: elegir cuáles aprobar (owner, 06-11-2026)", () =>
     expect(board).toContain('purpose: "aprobar",');
     expect(board).toContain('purpose: "mover",');
     expect(board).toContain("selectable: (row) => pathOf(row).kind !== null,");
-    expect(board).toContain("const rows = targets.rows;");
-    expect(board).toContain("`Aprobar elegidos (${targets.rows.length})`");
-    expect(board).toContain("`Aprobar todos los listos (${readyToApprove.length})`");
+    expect(board).toContain("const rows = bulkReady;");
+    expect(board).toContain("`Aprobar elegidos (${bulkReady.length})`");
+    expect(board).toContain("`Aprobar todos los listos (${bulkReady.length})`");
     expect(board).toContain("setPicked(new Set());");
   });
 });

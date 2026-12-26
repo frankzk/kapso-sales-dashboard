@@ -213,7 +213,7 @@ describe("la bandeja, «Aprobar», la pasada y el MOM", () => {
     expect(actions).toContain("const who = await gate(chain.next);");
     expect(actions).toContain("if (chainNextIsAliclik(chain.next)) {");
     const tray = read("components/repro-lima-pending.tsx");
-    expect(tray).toContain("<Badge tone=\"brand\" wrap>{chainChipText(chain)}</Badge>");
+    expect(tray).toContain("<Badge tone=\"brand\" wrap>{chainOptionsText(chain)}</Badge>");
     expect(tray).toContain("const transport = CHAIN_NEXT_LABEL[chain.next];");
     expect(read("lib/repro-lima-access.ts")).toContain("const aliclikOpen = chainNextIsAliclik(chain.next) && aliclikAttemptStillOpen(chain.failed, f.failedOutput);");
   });

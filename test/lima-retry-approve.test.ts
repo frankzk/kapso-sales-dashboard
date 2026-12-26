@@ -261,6 +261,65 @@ describe("«Aprobar» dice lo mismo que antes de la entrega 3", () => {
   });
 });
 
+describe("dos opciones: GF Courier o ALIDRIVER (owner, 26-12-2026)", () => {
+  const ALIDRIVER = { transportId: 9, transportName: "ALIDRIVER", deliveryCost: 11, selectable: true };
+  const FAILED = "Falló con Aliclik AUTOECOM el 02/11: no contestó";
+  const two = (alternative: Record<string, unknown> = {}) => {
+    h.raw = { ...RAW, of: 2, next: "gf_courier", failed: { carrier: "autoecom", reason: "no_contesta", at: "2026-11-02T17:00:00Z" } };
+    h.chain = {
+      ...CHAIN, of: 2, next: "gf_courier", failedText: FAILED, variant: "autoecom_gfcourier:no_contesta",
+      alternative: { next: "alidriver", variant: "autoecom_alidriver_2:no_contesta", ready: true, aliclikOpen: false, ...alternative },
+    };
+    h.preview = { ok: true, collectTotal: 120, couriers: [AUTOECOM, ALIDRIVER] };
+  };
+
+  it("con ALIDRIVER crea la guía de Aliclik y el hecho lleva su propia variante", async () => {
+    two();
+    expect(await approveAliclikRetry("o1", "alidriver")).toEqual({ notice: "Guía con ALIDRIVER creada: AL-1.", done: true });
+    expect((h.calls.create[0]![1] as { transportId: number }).transportId).toBe(9);
+    expect(h.events).toEqual([expect.objectContaining({
+      kind: "lima_retry_approved", actor: "ana",
+      reason: "Reintento Aliclik 2 de 2 aprobado: guía con ALIDRIVER (AL-1).",
+      payload: { attempt: 2, of: 2, transport: "ALIDRIVER", guide: "AL-1", failed: FAILED, variant: "autoecom_alidriver_2:no_contesta" },
+    })]);
+  });
+
+  it("si Aliclik no ofrece ALIDRIVER, el pedido se queda en la bandeja: le queda GF Courier", async () => {
+    two();
+    h.preview = { ok: true, collectTotal: 120, couriers: [AUTOECOM] };
+    expect(await approveAliclikRetry("o1", "alidriver")).toEqual({ error: "Aliclik no ofrece ALIDRIVER para esta dirección. Puedes aprobarlo con GF Courier." });
+    expect(h.events).toEqual([]);
+    expect(h.revalidated).toEqual([]);
+  });
+
+  it("con la guía que falló abierta en Aliclik, ALIDRIVER espera", async () => {
+    two({ ready: false, aliclikOpen: true });
+    expect((await approveAliclikRetry("o1", "alidriver")).error).toContain("Aliclik todavía no cierra la guía que falló");
+    expect(h.calls.preview).toEqual([]);
+  });
+
+  it("sin GPS, ALIDRIVER dice por qué y no cotiza", async () => {
+    two();
+    h.located = { miss: "sin_edificio" };
+    expect((await approveAliclikRetry("o1", "alidriver")).error).toContain("Google no dio el edificio");
+    expect(h.calls.preview).toEqual([]);
+  });
+
+  it("un courier que la fila ya no ofrece no crea nada con otro", async () => {
+    const gone = { error: "Este pedido ya no ofrece ese courier: su reintento cambió. Recarga la lista.", done: true };
+    expect(await approveAliclikRetry("o1", "alidriver")).toEqual(gone);
+    expect(await approveAliclikRetry("o1", "gf_courier")).toEqual(gone);
+    expect(h.calls.preview).toEqual([]);
+    // El de la regla, dicho o sin decir, es el de siempre.
+    expect(await approveAliclikRetry("o1", "autoecom")).toMatchObject({ notice: "Guía con AUTOECOM creada: AL-1." });
+  });
+
+  it("«Pedir GPS» también busca en esa fila", async () => {
+    two();
+    expect((await findRetryLocation("o1")).notice).toBe("El pedido ya tiene su GPS: se puede aprobar.");
+  });
+});
+
 describe("la pasada automática por el mismo núcleo", () => {
   it("lee con el scope de la organización, sin persona, con el origen reintento_lima", async () => {
     expect(await system()).toEqual({ outcome: "creada", transport: "AUTOECOM", guide: "AL-1" });

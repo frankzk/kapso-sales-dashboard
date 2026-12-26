@@ -24,7 +24,7 @@
 // Pura: sin base ni red. La lectura está en lib/lima-retry-history-access.ts.
 
 import { parseChainFailureText } from "@/lib/lima-retry-chain";
-import { isRetryVariant, type RetryStep, type RetryVariant } from "@/lib/lima-retry-auto";
+import { RETRY_CHOICE_STEP, isRetryHistoryVariant, type RetryHistoryVariant, type RetryStep } from "@/lib/lima-retry-auto";
 
 /** Cuántos días atrás se cuentan los reintentos. */
 export const RETRY_HISTORY_DAYS = 90;
@@ -62,7 +62,7 @@ export interface RetryHistoryCount {
   open: number;
 }
 
-export type RetryHistory = Partial<Record<RetryVariant, RetryHistoryCount>>;
+export type RetryHistory = Partial<Record<RetryHistoryVariant, RetryHistoryCount>>;
 
 /**
  * La variante de un hecho «Aprobar» (`lima_retry_approved`). Desde el
@@ -70,21 +70,23 @@ export type RetryHistory = Partial<Record<RetryVariant, RetryHistoryCount>>;
  * anteriores hechos a mano traen el intento, de cuántos, el transporte y el
  * texto del fallo, y con eso se deduce. Null si no se puede saber. Pura.
  */
-export function retryEventVariant(payload: Record<string, unknown> | null | undefined): RetryVariant | null {
+export function retryEventVariant(payload: Record<string, unknown> | null | undefined): RetryHistoryVariant | null {
   if (!payload) return null;
-  if (isRetryVariant(payload.variant)) return payload.variant;
+  if (isRetryHistoryVariant(payload.variant)) return payload.variant;
   const failed = parseChainFailureText(typeof payload.failed === "string" ? payload.failed : null);
   if (!failed) return null;
   const transport = String(payload.transport ?? "").trim().toUpperCase();
   const of = Number(payload.of);
-  let step: RetryStep | null = null;
+  let step: RetryStep | typeof RETRY_CHOICE_STEP | null = null;
   if (transport === "AUTOECOM") {
     step = failed.carrier === "alexis" ? "alexis_autoecom" : failed.carrier === "urpi" ? "urpi_autoecom" : null;
   } else if (transport === "ALIDRIVER" && failed.carrier === "autoecom") {
-    // La cadena de dos por ALIDRIVER ya no es un paso (08-12-2026): sale por GF Courier.
-    step = of === 3 ? "autoecom_alidriver_3" : null;
+    // La cadena de dos por ALIDRIVER ya no es un paso automático (08-12-2026), pero
+    // una persona la puede elegir (26-12-2026): se cuenta aparte.
+    step = of === 3 ? "autoecom_alidriver_3" : of === 2 ? RETRY_CHOICE_STEP : null;
   }
-  return step ? `${step}:${failed.reason}` : null;
+  const variant = step ? `${step}:${failed.reason}` : null;
+  return isRetryHistoryVariant(variant) ? variant : null;
 }
 
 /** Cómo terminó la guía de un reintento por su `delivery_status`. Pura. */
@@ -100,7 +102,7 @@ export function retryGuideOutcome(deliveryStatus: string | null | undefined): ke
  * variante y el `delivery_status` de su guía. Sin variante no se cuenta. Pura.
  */
 export function buildRetryHistory(
-  retries: readonly { variant: RetryVariant | null; deliveryStatus: string | null | undefined }[],
+  retries: readonly { variant: RetryHistoryVariant | null; deliveryStatus: string | null | undefined }[],
 ): RetryHistory {
   const out: RetryHistory = {};
   for (const retry of retries) {
