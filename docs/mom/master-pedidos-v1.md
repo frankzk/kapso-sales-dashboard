@@ -31464,6 +31464,30 @@ reemplaza entera en cada envío.
     > rechazaron —121 sin haber recibido nunca nada— y solo 1 estaba en la
     > lista. El owner: «Sí, desde 1 rechazo». Con la 0334 entran 141 clientes
     > por esta regla (la lista pasa de ~3.243 a ~3.384).
+  - **Todo rechazo cuenta, aunque el pedido se anule después (25-12-2026, 0389).**
+    #KP214275 (Kenku, Lima): Aliclik avisó `REFUSED` el 23-12 a las 17:10, el
+    pedido se anuló y el cliente nunca entró. El owner: «Todo rechazo en la
+    puerta entra a lista negra». Los rechazos se perdían de tres formas:
+    1. **El pedido anulado.** Los hechos de la migración de arriba
+       (`cancelled_woocommerce`, `legacy_shopify_sale_cancelled`,
+       `woo_sale_ended_pending_return`) los deja, desde noviembre, casi toda
+       anulación normal. Un pedido **rechazado en la puerta** cuenta aunque
+       tenga uno de esos hechos; sin rechazo, sigue sin contar.
+    2. **La guía que siguió su camino.** Se miraba solo lo que la guía dice hoy,
+       y GF Courier pasa de «Rechazada en puerta» a «Devuelta». Ahora también
+       se lee la línea de tiempo (`courier_status`): si la guía dijo rechazo
+       alguna vez, cuenta.
+    3. **Swayp.** Sus novedades 15 («no ha comprado ningún producto») y 16 («ya
+       no desea el producto») son rechazos en la puerta
+       (`swaypLabelSaysRejection`) y no se miraban.
+    Lo demás no cambia: quien recibió algún pedido queda fuera, la agencia no
+    cuenta, la excepción de Kapta manda y en Lima la automática no frena los
+    pedidos de Kapta (§41.12). Medido el 26-12-2026: la lista pasa de 4.490 a
+    4.844 (entran 354 —329 de Lima y 25 de provincia— y no sale nadie). Un
+    rechazo por culpa de la tienda (llegó otro modelo) también entra: se saca
+    con «Exceptuar de la Lista negra». Pruebas:
+    `test/lista-negra-rechazo.test.ts` y
+    `scripts/sql/lista_negra_todo_rechazo_smoke.sql`.
 - **Prioridad del motivo** cuando cumple varias: devuelto, rechazo, anulador.
 - **Un anulado después de salir, solo, ya no basta** (cambio del owner del
   09-11-2026 sobre la consulta de referencia del pedido de las tiendas, que
