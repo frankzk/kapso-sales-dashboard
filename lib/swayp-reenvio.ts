@@ -436,7 +436,8 @@ export async function createFenixGuideViaApi(args: {
     idBusiness: env.swaypIdBusiness(),
     skuMap: await loadSwaypSkuMap(args.admin, args.storeId),
   });
-  if (!built.ok) return { ok: false, reason: built.error };
+  // Sin el punto final: quien lo enseña lo pone («… para chupaca.. El reenvío»).
+  if (!built.ok) return { ok: false, reason: built.error.replace(/\.+$/, "") };
 
   const opts = swaypOptsFromEnv();
   try {

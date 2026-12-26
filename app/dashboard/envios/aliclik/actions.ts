@@ -15,6 +15,8 @@ import { getAccessibleStores } from "@/lib/access";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { getStoreCreds } from "@/lib/ingest";
 import {
+  aliclikLiveSince,
+  goneFromAliclik,
   latestSyncedAt,
   loadAllAliclikSkus,
   loadShopifySkuDetails,
@@ -88,6 +90,21 @@ export async function syncCatalog(
   };
 }
 
+/** Cuándo se sincronizó por última vez el catálogo de Aliclik de la tienda. */
+async function latestCatalogSync(
+  admin: ReturnType<typeof createAdminSupabase>,
+  storeId: string,
+): Promise<string | null> {
+  const { data } = await admin
+    .from("aliclik_skus")
+    .select("synced_at")
+    .eq("store_id", storeId)
+    .order("synced_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return (data as { synced_at: string | null } | null)?.synced_at ?? null;
+}
+
 /** Asocia un SKU de Shopify a un EAN de Aliclik. Decisión humana: `manual`. */
 export async function mapSku(
   _prev: CatalogActionState,
@@ -103,13 +120,19 @@ export async function mapSku(
 
   // El EAN tiene que existir en el espejo: mapear a un EAN inventado produciría
   // un 400 de Aliclik en el peor momento posible, con la clienta esperando.
-  const { data: exists } = await ctx.admin
-    .from("aliclik_skus")
-    .select("ean")
-    .eq("store_id", storeId)
-    .eq("ean", ean)
-    .maybeSingle();
+  const [{ data: exists }, latest] = await Promise.all([
+    ctx.admin
+      .from("aliclik_skus")
+      .select("ean,synced_at")
+      .eq("store_id", storeId)
+      .eq("ean", ean)
+      .maybeSingle(),
+    latestCatalogSync(ctx.admin, storeId),
+  ]);
   if (!exists) return { error: "Ese EAN no está en el catálogo de Aliclik. Sincroniza primero." };
+  // La sincronización no borra lo que Aliclik retiró: asociarlo daría el mismo 400.
+  const gone = goneFromAliclik((exists as { synced_at: string | null }).synced_at, latest);
+  if (gone) return { error: `Ese producto no aparece en el catálogo de Aliclik desde el ${gone}. Elige otro.` };
 
   const { error } = await ctx.admin.from("aliclik_sku_map").upsert(
     { store_id: storeId, shopify_sku: shopifySku, ean, source: "manual", created_by: ctx.userId },
@@ -162,6 +185,8 @@ export interface CatalogRow {
   aliclikVariant: string | null;
   warehouseName: string | null;
   stockVirtual: number | null;
+  /** Está asociado a un producto que Aliclik ya no trae: desde cuándo (dd/mm/aaaa). */
+  goneSince: string | null;
   agencyEligible: boolean;
   /** Candidato propuesto por nombre, cuando no hay mapeo. */
   suggestion: { ean: string; name: string } | null;
@@ -171,6 +196,8 @@ export interface CatalogView {
   rows: CatalogRow[];
   mapped: number;
   unmapped: number;
+  /** Asociados a un producto que ya no está en el catálogo de Aliclik (26-12-2026). */
+  gone: number;
   /** Cuántos productos NO tienen codbar de Swayp: son los que no pueden salir
    *  por su API. Se cuenta aparte del de Aliclik porque son mapeos distintos. */
   swaypUnmapped: number;
@@ -234,7 +261,11 @@ export async function loadCatalogView(storeId: string): Promise<CatalogView> {
     cargarMapaSwayp(admin, storeId),
   ]);
 
+  const syncedAt = latestSyncedAt(skus);
   const byEan = new Map(skus.map((s) => [s.ean, s]));
+  // Lo que Aliclik retiró sigue en la tabla (el sync no borra): sirve para decir
+  // desde cuándo falta, nunca para proponerlo.
+  const live = skus.filter((s) => !goneFromAliclik(s.synced_at, syncedAt));
   const swaypMap = new Map(
     Array.from(swaypRes, ([sku, v]) => [
       sku,
@@ -251,7 +282,7 @@ export async function loadCatalogView(storeId: string): Promise<CatalogView> {
   // Índice por nombre normalizado, descartando los ambiguos (un mismo nombre en
   // dos EAN distintos no puede sugerirse: habría que adivinar).
   const byName = new Map<string, string | null>();
-  for (const s of skus) {
+  for (const s of live) {
     const n = normalizeProductName(s.product_name);
     if (!n) continue;
     if (!byName.has(n)) byName.set(n, s.ean);
@@ -267,7 +298,8 @@ export async function loadCatalogView(storeId: string): Promise<CatalogView> {
       // la de búsqueda también: un SKU en minúsculas se leía como «sin vincular».
       const sw = shopifySku ? swaypMap.get(normalizeSku(shopifySku)) : undefined;
       const hit = m ? byEan.get(m.ean) : undefined;
-      const suggestedEan = m ? null : (byName.get(normalizeProductName(title)) ?? null);
+      const goneSince = goneFromAliclik(hit?.synced_at, syncedAt);
+      const suggestedEan = m && !goneSince ? null : (byName.get(normalizeProductName(title)) ?? null);
       const suggested = suggestedEan ? byEan.get(suggestedEan) : undefined;
       return {
         rowKey,
@@ -283,6 +315,7 @@ export async function loadCatalogView(storeId: string): Promise<CatalogView> {
         aliclikVariant: hit?.sku_name ?? null,
         warehouseName: hit?.warehouse_name ?? null,
         stockVirtual: hit?.stock_virtual ?? null,
+        goneSince,
         agencyEligible: Boolean(hit?.is_agency_eligible),
         suggestion:
           suggested && suggestedEan
@@ -290,9 +323,10 @@ export async function loadCatalogView(storeId: string): Promise<CatalogView> {
             : null,
       };
     })
-    // Sin mapear primero: es la cola de trabajo.
+    // Sin mapear primero y después lo que Aliclik retiró: es la cola de trabajo.
     .sort((a, b) => {
       if (!a.ean !== !b.ean) return a.ean ? 1 : -1;
+      if (!a.goneSince !== !b.goneSince) return a.goneSince ? -1 : 1;
       return a.title.localeCompare(b.title, "es");
     });
 
@@ -300,10 +334,11 @@ export async function loadCatalogView(storeId: string): Promise<CatalogView> {
     rows,
     mapped: rows.filter((r) => r.ean).length,
     unmapped: rows.filter((r) => !r.ean).length,
+    gone: rows.filter((r) => r.goneSince).length,
     swaypUnmapped: rows.filter((r) => !r.codbar).length,
     missingSku: rows.filter((r) => !r.shopifySku).length,
-    catalogSize: skus.length,
-    syncedAt: latestSyncedAt(skus),
+    catalogSize: live.length,
+    syncedAt,
     source: source.platform,
     sourceNotice: catalogSourceNotice(source.platform, sourceProblems),
   };
@@ -329,6 +364,10 @@ export async function searchAliclikSkus(
     .from("aliclik_skus")
     .select("ean,sku,product_name,sku_name,stock_virtual,warehouse_name")
     .eq("store_id", storeId);
+  // Solo lo que Aliclik trae hoy: un producto retirado sigue en la tabla con su
+  // último stock y se podía volver a elegir.
+  const liveSince = aliclikLiveSince(await latestCatalogSync(ctx.admin, storeId));
+  if (liveSince) sel = sel.gte("synced_at", liveSince);
 
   // Se busca por nombre, por SKU y por EAN: quien mapea a mano tiene a la vista
   // cualquiera de los tres, según de dónde venga mirando.

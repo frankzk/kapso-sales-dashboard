@@ -85,6 +85,29 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 26-12-2026 · Swayp: Chupaca sale de la bodega de Huancayo (sin migración, MOM §11)
+
+Sin migración, variables ni permisos nuevos. `SWAYP_SENDERS` no cambia: usa el remitente de `huancayo`.
+
+- Chupaca (Junín) emite por la API de Swayp desde Huancayo, con destino `120901`. Antes la ficha decía «Swayp ok» y la
+  guía fallaba con «No hay bodega Swayp configurada para chupaca».
+
+Verificar: repetir «Crear nueva guía Swayp» en #KP210314. Si la API de Swayp no conociera el código, respondería «No se
+encontraron datos para la ciudad 120901»: habría que pedirles que lo activen.
+
+### 26-12-2026 · Catálogo de productos: avisa cuando Aliclik retiró un producto (sin migración, MOM §38.12)
+
+Sin migración, variables ni permisos nuevos.
+
+- Un producto asociado que no viene en el catálogo de Aliclik desde hace más de 3 horas ya no sale con ✓ y stock: dice
+  desde cuándo falta y deja asociarlo a otro ahí mismo. Aviso arriba y pestaña «Ya no están en Aliclik (N)».
+- La cotización de la guía lo avisa, sin bloquear. El rechazo de Aliclik por EAN desconocido dice qué corregir.
+- El buscador, el candidato por nombre y «Asociar» solo aceptan productos vigentes.
+- «SKUs en el catálogo de Aliclik» baja (en Kenku, de unos 5.300 a unos 4.200): antes contaba también los retirados.
+
+Verificar: en Aurela, «Catálogo de productos» muestra BeeWax (SKU 855652366, EAN 1480110112016) en «Ya no están en
+Aliclik», desde el 11/12/2026.
+
 ### 26-12-2026 · La guía de GF Courier se anula sola si otro courier ya entregó (sin migración, MOM §29.17)
 
 Sin migración, variables, permisos ni crons nuevos.

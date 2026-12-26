@@ -51,6 +51,8 @@ export interface AliclikSkuRow {
   format_time_agency: string | null;
   shalom_origin_in: string | null;
   is_agency_eligible: boolean;
+  /** Última sincronización en la que Aliclik trajo este producto. */
+  synced_at?: string | null;
 }
 
 export interface AliclikSkuMapRow {
@@ -412,9 +414,22 @@ export function resolveAliclikItems(
     };
   }
 
-  const warnings = short.map(
-    (i) => `Stock ajustado en ${i.title ?? i.ean}: piden ${i.quantity}, el catálogo marcaba ${i.stockVirtual}.`,
-  );
+  // 9. Lo que Aliclik ya no trae en su catálogo. Avisa y no bloquea: puede
+  //    estar agotado un rato, y es Aliclik quien decide al crear la guía. Su
+  //    stock guardado es de cuando se vio por última vez, así que no se menciona.
+  const latest = latestSyncedAt(skus);
+  const goneByEan = new Map<string, { title: string | null; since: string }>();
+  for (const r of resolved) {
+    const since = goneFromAliclik(r.sku!.synced_at, latest);
+    if (since) goneByEan.set(r.ean, { title: r.line.title, since });
+  }
+
+  const warnings = [
+    ...[...goneByEan].map(([ean, g]) => goneWarning(g.title, ean, g.since)),
+    ...short
+      .filter((i) => !goneByEan.has(i.ean))
+      .map((i) => `Stock ajustado en ${i.title ?? i.ean}: piden ${i.quantity}, el catálogo marcaba ${i.stockVirtual}.`),
+  ];
 
   const formatTimeAgency =
     resolved.map((r) => r.sku!.format_time_agency).find((t) => t && t.trim()) ?? null;
@@ -1205,18 +1220,75 @@ export async function loadCatalogFor(
  * sincronizada, anunciaba «sincronizado 22/9».
  */
 export function latestSyncedAt(
-  rows: readonly { synced_at: string | null }[],
+  rows: readonly { synced_at?: string | null }[],
 ): string | null {
   let latest: string | null = null;
   let latestMs = -Infinity;
   for (const row of rows) {
     const ms = row.synced_at ? Date.parse(row.synced_at) : NaN;
     if (Number.isFinite(ms) && ms > latestMs) {
-      latest = row.synced_at;
+      latest = row.synced_at ?? null;
       latestMs = ms;
     }
   }
   return latest;
+}
+
+/**
+ * Horas que un producto puede faltar en la sincronización antes de darlo por
+ * retirado. Se sincroniza cada hora: tres pasadas seguidas sin traerlo no son
+ * una lectura suelta que salió corta.
+ */
+export const ALICLIK_GONE_AFTER_HOURS = 3;
+
+/**
+ * ¿Aliclik retiró este producto de su catálogo? Devuelve cuándo se vio por
+ * última vez (dd/mm/aaaa, hora de Lima), o null si sigue.
+ *
+ * #KP216235 (26-12-2026): el shampoo REBROTA estaba asociado a un EAN que Aliclik
+ * dejó de traer el 12-11. El sync no borra filas, así que la pantalla lo enseñaba
+ * con ✓ y «stock 965», y Aliclik rechazó la guía siete veces: «No se encontraron
+ * los siguientes SKUs/EANs o son privados».
+ *
+ * Se compara con la última sincronización de la tienda, no con la hora de ahora:
+ * si la sincronización lleva un día caída, ningún producto se da por retirado.
+ * Pura.
+ */
+export function goneFromAliclik(
+  syncedAt: string | null | undefined,
+  latest: string | null | undefined,
+): string | null {
+  const seen = syncedAt ? Date.parse(syncedAt) : NaN;
+  const last = latest ? Date.parse(latest) : NaN;
+  if (!Number.isFinite(seen) || !Number.isFinite(last)) return null;
+  if (last - seen <= ALICLIK_GONE_AFTER_HOURS * 3_600_000) return null;
+  const [y, m, d] = new Date(seen - 5 * 3_600_000).toISOString().slice(0, 10).split("-");
+  return `${d}/${m}/${y}`;
+}
+
+/** Desde cuándo cuenta como vigente un producto: el corte de `goneFromAliclik`, para la consulta. Pura. */
+export function aliclikLiveSince(latest: string | null | undefined): string | null {
+  const last = latest ? Date.parse(latest) : NaN;
+  return Number.isFinite(last) ? new Date(last - ALICLIK_GONE_AFTER_HOURS * 3_600_000).toISOString() : null;
+}
+
+/** El aviso de la cotización. Pura. */
+export function goneWarning(title: string | null, ean: string, since: string): string {
+  return (
+    `${title ?? "Un producto"} (EAN ${ean}) no aparece en el catálogo de Aliclik desde el ${since}: ` +
+    "puede estar agotado o tener otro EAN. Si Aliclik rechaza la guía, corrige su asociación en Catálogo de productos."
+  );
+}
+
+/**
+ * Qué hacer cuando Aliclik rechaza la guía porque no conoce el EAN («No se
+ * encontraron los siguientes SKUs/EANs o son privados: 1400039731262»). Vacío
+ * con cualquier otro rechazo. Pura.
+ */
+export function aliclikUnknownEanHint(error: string | null | undefined): string {
+  return /no se encontraron los siguientes skus/i.test(error ?? "")
+    ? " Ese producto ya no está en Aliclik con ese EAN: corrige su asociación en Catálogo de productos y vuelve a cotizar. Repetir no lo arregla."
+    : "";
 }
 
 /** Igual que `loadCatalogFor`, pero con las columnas que la pantalla muestra. */

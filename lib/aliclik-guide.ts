@@ -81,6 +81,7 @@ import { releasableIntents, type CreationIntent, type IntentGuide } from "@/lib/
 import {
   loadCatalogFor,
   hydrateOrderLineSkusFromCatalog,
+  aliclikUnknownEanHint,
   resolveAliclikItems,
   type OrderLineInput,
   type ResolvedItem,
@@ -1314,7 +1315,7 @@ export async function createAliclikGuideFor(
       })
       .eq("id", intent.id);
     // El mensaje de Aliclik viene en español y accionable: se muestra literal.
-    return { error: `Aliclik rechazó el pedido: ${res.error}${gfNote}` };
+    return { error: `Aliclik rechazó el pedido: ${res.error}${gfNote}${aliclikUnknownEanHint(res.error)}` };
   }
 
   const orderNumber = (res.data.orderNumber ?? "").trim();
