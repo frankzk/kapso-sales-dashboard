@@ -49,13 +49,14 @@ import {
 } from "@/lib/aliclik-guide";
 import { isAlidriver, isAutoecom } from "@/lib/aliclik-lima";
 import { createGfGuideFor, previewGfGuideFor } from "@/lib/gf-courier-guide";
-import { CHAIN_EVENT_KINDS, CHAIN_NEXT_LABEL, chainChipText, type LimaRetryChain } from "@/lib/lima-retry-chain";
+import { CHAIN_EVENT_KINDS, CHAIN_NEXT_LABEL, chainChipText, isChainAlternative, type LimaRetryChain } from "@/lib/lima-retry-chain";
 import {
   retryCoordinateNote,
   retryGpsSource,
   autoRetryMotive,
   retryLocationMissing,
-  retryVariantOf,
+  retryHistoryVariantOf,
+  type RetryHistoryVariant,
   type RetryVariant,
 } from "@/lib/lima-retry-auto";
 import { limaTodayKey } from "@/lib/shipments";
@@ -206,7 +207,7 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
   const transport = RETRY_TRANSPORT_LABEL[chain.next];
   const today = input.today ?? limaTodayKey();
   // El automático ya deja su variante en el hecho (`recordChainEvent`).
-  const manualVariant = system ? null : retryVariantOf(input.raw);
+  const manualVariant = system ? null : retryHistoryVariantOf(input.raw);
   // AUTOECOM → GF Courier (08-12-2026): otra creación, sin Aliclik ni coordenada.
   if (chain.next === "gf_courier") return approveGfRetry(input, manualVariant);
 
@@ -247,8 +248,9 @@ export async function approveLimaRetry(input: RetryApproveInput): Promise<RetryA
   const courier = preview.couriers?.find((c) => wanted(c.transportName)) ?? null;
   if (!courier) {
     // Decisión del owner (03-11-2026): sin ese transporte para la dirección,
-    // el pedido pasa a Repro Lima. La simulación solo lo dice.
-    if (!input.dry) {
+    // el pedido pasa a Repro Lima. La simulación solo lo dice. Si ALIDRIVER era
+    // la otra opción de la fila (26-12-2026), el pedido se queda: le queda GF Courier.
+    if (!input.dry && !isChainAlternative(chain)) {
       await recordChainEvent(admin, row, actor, CHAIN_EVENT_KINDS.dismissed,
         `Aliclik no ofrece ${transport} para esta dirección: pasa a Repro Lima.`,
         { attempt: chain.attempt, of: chain.of, transport, why: "sin_transporte" });
@@ -352,7 +354,7 @@ function dryGfFailure(error: string, kaptaBlock: boolean, fromGf: boolean): stri
  * crear. Una dirección que GF no cubre pasa a Repro Lima, como Aliclik sin el
  * transporte.
  */
-async function approveGfRetry(input: RetryApproveInput, manualVariant: RetryVariant | null): Promise<RetryApproveResult> {
+async function approveGfRetry(input: RetryApproveInput, manualVariant: RetryHistoryVariant | null): Promise<RetryApproveResult> {
   const { admin, row, chain, actor } = input;
   const system = isSystem(actor);
   const transport = RETRY_TRANSPORT_LABEL.gf_courier;

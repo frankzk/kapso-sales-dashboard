@@ -28,12 +28,13 @@ import { guideFailedAt } from "@/lib/reproprovincia";
 import {
   aliclikAttemptStillOpen,
   chainFailureText,
+  chainAlternative,
   chainNextIsAliclik,
   chainReadyOn,
   type ChainCarrier,
   type ChainNext,
 } from "@/lib/lima-retry-chain";
-import { retryVariantOf, type RetryVariant } from "@/lib/lima-retry-auto";
+import { retryHistoryVariantOf, retryVariantOf, type RetryHistoryVariant } from "@/lib/lima-retry-auto";
 import type { RetryHistory } from "@/lib/lima-retry-history";
 import { loadRetryHistory } from "@/lib/lima-retry-history-access";
 import type { AgentLocationSuggestion } from "@/lib/agent-location";
@@ -213,7 +214,13 @@ export interface ReproRow {
      * El paso de la cadena y el motivo del fallo (lib/lima-retry-auto.ts): con
      * ella se lee el historial de la variante (`ReproLimaData.retryHistory`).
      */
-    variant: RetryVariant | null;
+    variant: RetryHistoryVariant | null;
+    /**
+     * La otra opción de la fila, que elige una persona (`chainAlternative`,
+     * 26-12-2026): ALIDRIVER donde la regla propone GF Courier. Con su propia
+     * espera: es otra guía de Aliclik y no sale con la que falló todavía abierta.
+     */
+    alternative?: { next: ChainNext; variant: RetryHistoryVariant | null; ready: boolean; aliclikOpen: boolean } | null;
     /** El paquete ya está en la oficina. Informativo: no hace falta para aprobar. */
     inOffice: boolean;
     /**
@@ -592,6 +599,9 @@ export function retryChainOf(
   // GF Courier no espera (08-12-2026): no es una segunda guía de Aliclik, y la
   // que falló ya no es una salida activa (`otherCourierBlocksGf`).
   const aliclikOpen = chainNextIsAliclik(chain.next) && aliclikAttemptStillOpen(chain.failed, f.failedOutput);
+  const sameDayOk = chainReadyOn(chain.failed, today, now);
+  const alt = chainAlternative(chain);
+  const altOpen = alt !== null && chainNextIsAliclik(alt) && aliclikAttemptStillOpen(chain.failed, f.failedOutput);
   return {
     attempt: chain.attempt,
     of: chain.of,
@@ -599,9 +609,10 @@ export function retryChainOf(
     failedText: chainFailureText(chain.failed),
     variant: retryVariantOf(chain),
     inOffice: f.box.kind === "en_oficina",
-    ready: chainReadyOn(chain.failed, today, now) && !aliclikOpen,
+    ready: sameDayOk && !aliclikOpen,
     aliclikOpen,
     carrier: chain.failed.carrier,
+    ...(alt ? { alternative: { next: alt, variant: retryHistoryVariantOf({ ...chain, next: alt }), ready: sameDayOk && !altOpen, aliclikOpen: altOpen } } : {}),
   };
 }
 

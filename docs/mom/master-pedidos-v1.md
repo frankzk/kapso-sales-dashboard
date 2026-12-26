@@ -6541,11 +6541,42 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     nacen apagadas. «Otro» (Aliclik lo reporta cancelado) se deja Apagado: la
     clienta ya dijo que no. Las de «AUTOECOM → ALIDRIVER (cadena de dos)» ya no
     existen; sus renglones (`autoecom_alidriver_2:*`) quedan en la base sin
-    leerse. Migración 0375.
+    leerse. Migración 0375. Desde el 26-12-2026 una persona puede elegir
+    ALIDRIVER en la bandeja («Dos opciones», abajo); el automático, no.
   - **El historial** de cada variante («Suele entregarse · 3 de 8») cuenta
     también las guías de GF Courier; una con incidencia cuenta como no
     entregada, porque GF no la cierra.
   - Pruebas: `test/lima-retry-autoecom-gf.test.ts`.
+- **Dos opciones: GF Courier o ALIDRIVER (owner, 26-12-2026).** El owner,
+  viendo que «Reintentos Aliclik» solo le daba «Aprobar · GF Courier»:
+  «¿puedes poner ambas opciones?».
+  - **Dónde.** Solo en la cadena que abrió AUTOECOM (de dos), donde la regla
+    propone GF Courier: la fila dice «Reintento 2 de 2 · GF Courier o
+    ALIDRIVER» y lleva los dos botones (`chainAlternative`). Las cadenas de tres
+    siguen con su único paso.
+  - **La regla y el automático no cambian.** GF Courier sigue siendo el paso que
+    propone la regla y el único que corre la pasada automática. ALIDRIVER solo
+    lo elige una persona. Es el mismo segundo y último intento: si falla, la
+    cadena se agota y sigue Repro Lima.
+  - **ALIDRIVER es otra guía de Aliclik** y pide lo de siempre: el permiso
+    `aliclik.create_guide`, el GPS (la chapa y «Pedir GPS» salen en estas filas)
+    y que Aliclik ya haya cerrado la guía que falló. Si no la cerró, ese botón
+    espera y lo dice; el de GF Courier no.
+  - **Si Aliclik no ofrece ALIDRIVER para la dirección**, el pedido se queda en
+    la bandeja y lo dice: le queda GF Courier. Si GF Courier no cubre la
+    dirección, pasa a Repro Lima, como antes.
+  - **Al aprobar varios**, «Aprobar con» elige GF Courier (preseleccionado) o
+    ALIDRIVER. Cambia solo los que tienen dos opciones; los demás salen con el
+    suyo. La confirmación dice cuántas guías salen con cada courier, y los que
+    esperan a que Aliclik cierre su guía no salen ni cambian de courier.
+  - **El botón manda su courier.** El servidor vuelve a leer la cadena y, si la
+    fila ya no ofrece ese courier, no crea la guía con otro.
+  - **El historial** se cuenta aparte para comparar: cada fila lleva la chapa de
+    GF Courier y la de ALIDRIVER (`autoecom_alidriver_2:*`, que vuelve a leerse
+    solo para esto; no es una variante del panel de Automatizaciones). El filtro
+    «Historial de entrega» sigue la opción de la regla.
+  - Pruebas: `test/lima-retry-dos-opciones.test.ts`,
+    `test/lima-retry-approve.test.ts`.
 - **Cada motivo por separado (owner, 08-12-2026).** El owner: «y no hay más
   motivos? como para desglosar y medir cada motivo independiende para activar
   la automatizacion sobre los motivos que realmente funcionan». A las dos

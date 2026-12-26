@@ -85,6 +85,18 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 26-12-2026 · Reintentos Aliclik: GF Courier o ALIDRIVER en la misma fila (sin migración, MOM §9.5)
+
+Sin migración, variables ni permisos nuevos.
+
+- Si AUTOECOM fue el primer intento, la fila lleva dos botones: «Aprobar · GF Courier» y «Aprobar · ALIDRIVER». ALIDRIVER
+  pide GPS y que Aliclik haya cerrado la guía que falló.
+- Al aprobar varios, «Aprobar con» elige el courier; por defecto, GF Courier. La confirmación dice cuántas van con cada uno.
+- La pasada automática no cambia: sigue por GF Courier.
+
+Verificar: en Repro Lima › Reintentos Aliclik, una fila «Reintento 2 de 2 · GF Courier o ALIDRIVER» muestra los dos botones
+y la chapa de historial de cada courier.
+
 ### 26-12-2026 · Swayp: Chupaca por confirmar, y un destino desconocido ya no traba el pedido (0390, MOM §11)
 
 Migración **0390**: pasa a `rejected` las emisiones que quedaron en revisión por «No se encontraron datos para la ciudad
