@@ -45,7 +45,7 @@ describe("guía GF de más (owner 24-11-2026)", () => {
     const cron = read("app/api/cron/gf-reconcile/route.ts");
     expect(cron).toContain("const ghost = await closeGhostGfGuide(admin, c.orderId, current.data);");
     const server = read("lib/gf-courier-guide.ts");
-    expect(server).toContain("userId: null, reason: `Ya salió con");
+    expect(server).toContain("userId: null, reason: delivered ? `Ya lo entregó ${label}` : `Ya salió con ${label}`,");
     expect(server).toMatch(/export async function closeGhostGfGuide[\s\S]*?catch \(cause\)/);
   });
 });

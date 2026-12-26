@@ -17,7 +17,7 @@ import "server-only";
 //      la misma clave (GF no guarda un rechazo en su idempotencia). Uno por vuelta, como mucho uno por línea.
 import { otherCourierBlocksGf, otherCourierLabel } from "@/lib/gf-other-courier";
 import { ordersToCallAgain } from "@/lib/gf-failed-visit-server";
-import { gfBoxBackInWarehouse, gfGhostCancelNote, gfGhostReplacedBy } from "@/lib/gf-ghost-guide";
+import { gfDeliveredByOther, gfDeliveredCancelNote, gfGhostCancelable, gfGhostCancelNote, gfGhostReplacedBy } from "@/lib/gf-ghost-guide";
 import { salidaActiva, type SalidaExistente } from "@/lib/shipment-output";
 import { SALIDA_ACTIVA_COLUMNS, withLastCourierChange } from "@/lib/salida-activa-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -546,16 +546,17 @@ export async function cancelInactiveGfGuides(
 
 /**
  * La guía GF que quedó de más se anula sola (owner, 24-11-2026, `lib/gf-ghost-guide.ts`): GF ya tiene la caja en su
- * almacén y el pedido salió con otro courier por decisión de una persona. `gf` es el estado actual que GF devolvió.
+ * almacén y el pedido salió con otro courier por decisión de una persona. También, desde el 26-12-2026, la de un pedido
+ * que otro courier ya entregó, la haya creado quien la haya creado. `gf` es el estado actual que GF devolvió.
  * Nunca lanza: lo llaman el webhook de GF y gf-reconcile, y un fallo aquí no puede tumbar su pasada.
  */
 export async function closeGhostGfGuide(
   admin: SupabaseClient, orderId: string, gf: GfOrder,
 ): Promise<{ closed: boolean; replacedBy?: string; error?: string }> {
   try {
-    if (!gfBoxBackInWarehouse(gf)) return { closed: false };
+    if (!gfGhostCancelable(gf)) return { closed: false };
     const tracking = (gf.tracking_id ?? "").trim();
-    const { data: rows, error } = await admin.from("shipments").select("courier,guide_code,delivery_status,returned_at,created_at").eq("order_id", orderId);
+    const { data: rows, error } = await admin.from("shipments").select("courier,guide_code,delivery_status,returned_at,created_at,closed_at").eq("order_id", orderId);
     if (error) return { closed: false, error: error.message };
     const gfRow = (rows ?? []).find((r) => r.courier === GF_COURIER && r.guide_code === tracking && ["pendiente", "en_ruta"].includes(r.delivery_status as string));
     if (!gfRow) return { closed: false };
@@ -564,17 +565,30 @@ export async function closeGhostGfGuide(
     const { data: regs, error: regsError } = await admin.from("order_events").select("guide_code,actor")
       .eq("order_id", orderId).eq("kind", "guide_registered").in("guide_code", others.map((o) => o.guide_code as string));
     if (regsError) return { closed: false, error: regsError.message };
+    // Cuándo supo Kapta de la entrega: el primer aviso «entregado» de esa guía; sin aviso, el cierre de la salida.
+    const deliveredAt = new Map<string, string>();
+    const deliveredCodes = others.filter((o) => o.delivery_status === "entregado").map((o) => o.guide_code as string);
+    if (deliveredCodes.length) {
+      const { data: done, error: doneError } = await admin.from("order_events").select("guide_code,created_at")
+        .eq("order_id", orderId).eq("new_status", "entregado").in("guide_code", deliveredCodes).order("created_at", { ascending: true });
+      if (doneError) return { closed: false, error: doneError.message };
+      for (const e of (done ?? []) as { guide_code: string; created_at: string }[])
+        if (!deliveredAt.has(e.guide_code)) deliveredAt.set(e.guide_code, e.created_at);
+    }
     const byPerson = new Set(((regs ?? []) as { guide_code: string; actor: string | null }[]).filter((e) => e.actor).map((e) => e.guide_code));
-    const other = gfGhostReplacedBy({
-      gf, gfCreatedAt: gfRow.created_at as string,
-      others: others.map((o) => ({
-        courier: o.courier as string | null, guide_code: o.guide_code as string, delivery_status: o.delivery_status as string,
-        returned_at: o.returned_at as string | null, created_at: o.created_at as string, by_person: byPerson.has(o.guide_code as string),
-      })),
-    });
+    const outputs = others.map((o) => ({
+      courier: o.courier as string | null, guide_code: o.guide_code as string, delivery_status: o.delivery_status as string,
+      returned_at: o.returned_at as string | null, created_at: o.created_at as string, by_person: byPerson.has(o.guide_code as string),
+      delivered_at: deliveredAt.get(o.guide_code as string) ?? (o.closed_at as string | null) ?? null,
+    }));
+    const rule = { gf, gfCreatedAt: gfRow.created_at as string, others: outputs };
+    const delivered = gfDeliveredByOther(rule);
+    const other = delivered ?? gfGhostReplacedBy(rule);
     if (!other) return { closed: false };
+    const label = otherCourierLabel(other.courier) ?? "otro courier";
     const res = await cancelGfGuideFor(orderId, tracking, {
-      userId: null, reason: `Ya salió con ${otherCourierLabel(other.courier) ?? "otro courier"}`, note: gfGhostCancelNote(other),
+      userId: null, reason: delivered ? `Ya lo entregó ${label}` : `Ya salió con ${label}`,
+      note: delivered ? gfDeliveredCancelNote(other) : gfGhostCancelNote(other),
     }, admin);
     if (!res.ok) return { closed: false, replacedBy: other.guide_code ?? undefined, error: res.error };
     await recomputeOrderMasterSafe(admin, [orderId]);

@@ -85,6 +85,26 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 26-12-2026 · La guía de GF Courier se anula sola si otro courier ya entregó (sin migración, MOM §29.17)
+
+Sin migración, variables, permisos ni crons nuevos.
+
+- Con el pedido entregado por Aliclik o Swayp, Kapta anula en GF Courier la guía que quedó abierta, aunque la otra guía la
+  haya creado el reintento automático. Con la caja en la calle espera a que vuelva a GF.
+- No toca una guía GF creada después de que Kapta supo de la entrega.
+- `gf-reconcile` revisa todas las guías GF vivas (la base le cortaba la lista en 1.000 y había 1.411).
+
+**Al publicar anula guías reales en GF**, sin costo: el 26-12-2026 había 68 pedidos así. Va de a unas 10 por pasada (cada
+20 minutos), así que la primera limpieza toma unas 2 a 3 horas. Las que GF tiene en la calle quedan para cuando vuelvan.
+
+Verificar:
+1. `select count(*) from order_events where note like 'Guía de GF Courier anulada sola por Kapta: % ya entregó%';` sube en
+   cada pasada.
+2. Lo que falta: `select count(*) from shipments g where g.courier = 'gf_courier' and g.delivery_status in ('pendiente','en_ruta') and g.returned_at is null and exists (select 1 from shipments o where o.order_id = g.order_id and o.courier in ('aliclik','fenix','swayp') and o.delivery_status = 'entregado' and o.returned_at is null);`
+   baja de 68 a las pocas que GF tiene en la calle.
+
+Volver atrás: revertir el commit. Las guías ya anuladas en GF no se reabren.
+
 ### 26-12-2026 · Lista negra: todo rechazo en la puerta entra, aunque el pedido se anule (0389, MOM §41.11)
 
 Migración **0389** (solo la función `pago_online_candidates`; no cambia datos). Sin variables ni permisos nuevos. El

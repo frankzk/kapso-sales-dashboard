@@ -23889,9 +23889,23 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
   de la guía GF, en preparación, en ruta o entregada), Kapta anula sola la guía GF: GF desarma la caja y el producto
   vuelve al estante; la Actividad dice «anulada sola por Kapta… ya salió con <courier> (guía …)». Lo hace al llegar
   el aviso de GF y en la pasada de gf-reconcile (por si el aviso se perdió o la caja volvió antes de esta regla). Es
-  la única excepción a «el automático no anula guías de nadie»: la decisión ya la tomó la persona que creó la otra
-  guía. Si la guía GF es la más nueva, la decisión vigente es GF y no se toca. Regla pura en `lib/gf-ghost-guide.ts`
+  la única excepción a «el automático no anula guías de nadie» mientras el pedido no está entregado: la decisión ya la
+  tomó la persona que creó la otra guía. Si la guía GF es la más nueva, la decisión vigente es GF y no se toca. Regla pura en `lib/gf-ghost-guide.ts`
   (`gfGhostReplacedBy`), servidor `closeGhostGfGuide`; pruebas en `test/gf-ghost-guide.test.ts`.
+- **Si otro courier ya entregó, la guía GF se anula sola (owner, 26-12-2026, #KP215780, #AUR903653, #KP214812 y
+  #KP214235: «claro, sería lo ideal»).** La regla de arriba pide que la otra guía la haya creado una persona, y los
+  reintentos automáticos de Lima (GF Courier → AutoEcom) la crean sin persona: Aliclik entregaba, la guía GF seguía
+  abierta y GF la volvía a sacar. El 26-12-2026 había 68 pedidos así, y en 20 GF volvió a salir después de la entrega.
+  Con la guía del otro courier (Aliclik, Swayp…) **entregada** y no devuelta, Kapta anula la guía GF sin importar quién
+  creó la otra ni cuál es más nueva. Dos límites: (1) la caja no está en la calle —guardada en el almacén de GF,
+  asignada a un motorizado que todavía no sale, o sin salir nunca—; en reparto, o con el motorizado después de una
+  visita fallida, espera a que vuelva; (2) la guía GF se creó **antes** de que Kapta supiera de la entrega (el primer
+  aviso «entregado» de esa guía): la creada después la pidió alguien sabiendo que el pedido estaba entregado y no se
+  toca. Mientras el otro courier no entrega, sigue la regla de arriba. Se aplica al llegar cada aviso de GF y en la
+  pasada de `gf-reconcile` (cada 20 minutos), que empieza por estas y deja de empezar anulaciones a los 255 s. La
+  Actividad dice «anulada sola por Kapta: Aliclik ya entregó el pedido (guía …)». Esa pasada lee **todas** las guías GF
+  vivas por páginas: hasta ese día pedía 2.000, la base devolvía 1.000 sin avisar y con 1.411 vivas el resto no se
+  revisaba. Regla pura `gfDeliveredByOther` y `gfGhostCandidates`; pruebas en `test/gf-delivered-by-other.test.ts`.
 - **«Kapta tiene mejoras nuevas» (owner, 24-11-2026: «un aviso muy amigable»).** Vercel deja cada pestaña en la
   versión con la que se abrió: el 23-11 una pestaña de antes de estos arreglos siguió diciendo «La guía ya salió con
   un motorizado». Cada 5 minutos, y al volver a la pestaña, el panel y Reparto preguntan la versión publicada
@@ -23926,7 +23940,8 @@ tiene guía GF viva, **Kapta anula sola la de GF** al crear la de Aliclik (`alic
 - Con la GF por anular, la de Aliclik no pide motivo de salida adicional. La tarjeta y la cotización de Aliclik
   avisan «Al crearla, Kapta anula la guía de GF Courier…».
 - **El automático no anula guías de nadie.** Una guía GF viva frena las guías automáticas de Aliclik (reintento de
-  Lima incluido): lo decide una persona.
+  Lima incluido): lo decide una persona. Excepciones: la guía GF que quedó de más y la de un pedido que otro courier
+  ya entregó (arriba).
 - **El acuerdo de Repro Lima con otro courier lo decide una persona** (owner, 24-11-2026, #KP207918 y #KP200821:
   «cuando generamos la reprogramación para dentro de unos días, no anula la guía de GF Courier ni tampoco lo pasó al
   flujo del día: programados»). Al guardar «Confirma fecha» con Aliclik, Swayp u otro courier que no es GF Courier,
