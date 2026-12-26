@@ -56,9 +56,23 @@ describe("un rechazo de Swayp (4xx) no traba el pedido",()=>{
     expect(x.updates.map((u)=>(u as {state:string}).state)).toEqual(["rejected","review"]);
   });
   it("un 5xx es incierto: sigue en revisión",async()=>{
-    const x=setup();create.mockRejectedValue(swaypError(500,'{"error":"No se encontraron datos para la ciudad 080107!"}'));
+    const x=setup();create.mockRejectedValue(swaypError(500,'{"error":"Internal Server Error"}'));
     await emitSwaypOnce(x.args);
-    expect(x.updates).toEqual([{state:"review",error:'Swayp API HTTP 500: {"error":"No se encontraron datos para la ciudad 080107!"}'}]);
+    expect(x.updates).toEqual([{state:"review",error:'Swayp API HTTP 500: {"error":"Internal Server Error"}'}]);
+  });
+  // 26-12-2026, #KP210314 (0390): sin ciudad no hay guía que crear, aunque lo conteste con un 500.
+  it("un destino que Swayp no conoce es un rechazo: no traba el pedido y dice qué hacer",async()=>{
+    const body='{"error":"ERROR (PROD): -> No se encontraron datos para la ciudad 120901!"}';
+    const x=setup();create.mockRejectedValue(swaypError(500,body));
+    const res=await emitSwaypOnce(x.args);
+    expect(x.updates).toEqual([{state:"rejected",error:`Swayp API HTTP 500: ${body}`,source_key:"g#rechazada-claim"}]);
+    const reason=(res as {reason:string}).reason;
+    expect(reason).toContain("Swayp la rechazó: «No se encontraron datos para la ciudad 120901!».");
+    expect(reason).toContain("pídele que lo active");
+    expect(reason).toContain("«Guía Swayp directa»");
+    const sql=require("node:fs").readFileSync("db/migrations/0390_swayp_unknown_city.sql","utf8") as string;
+    expect(sql).toContain("and error ~* '^Swayp API HTTP 500:.*no se encontraron datos para la ciudad [0-9]+'");
+    expect(sql).toMatch(/where state = 'review'\s+and child_id is null\s+and guide_code is null/);
   });
   it("si la reserva choca con un intento sin confirmar, dice cuál y qué respondió Swayp",async()=>{
     const rows=[{id:"e1",state:"review",error:"Swayp API HTTP 500: timeout",created_at:"2026-12-15T17:16:31Z",child_id:null,guide_code:null}];

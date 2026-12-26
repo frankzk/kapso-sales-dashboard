@@ -11612,15 +11612,18 @@ Sapallanga, Tres de Diciembre y Viques (`SWAYP_HUANCAYO_DISTRICTS`,
 - Cambia Jauja, que la operación había descartado el 15-08-2026: ahora está
   en la lista de Swayp. Lo que no está en la lista sigue como estaba: Sicaya,
   San Jerónimo de Tunán o San Agustín de Cajas no tienen cobertura.
-- **Chupaca también (owner, 26-12-2026, #KP210314).** «Swayp sí tiene chupaca».
-  No aparecía en la lista del panel del 07-11 y se quedó como satélite de
-  Huancayo solo para el stock: la ficha decía «Swayp ok» y al crear la guía
-  Kapta buscaba una bodega llamada «chupaca» («No hay bodega Swayp configurada
-  para chupaca»). Ahora es un destino más de Huancayo, con su código INEI
-  (`120901`), y una satélite sin bodega propia sale siempre de la que la atiende
-  (`buildSwaypGuideInput`). Los otros distritos de la provincia que no están en
-  la lista (Chongos Bajo, Yanacancha…) no se adivinan: la guía se rechaza con
-  «No se pudo identificar el distrito…».
+- **Chupaca, por confirmar con Swayp (owner, 26-12-2026, #KP210314).** «Swayp sí
+  tiene chupaca». No aparecía en la lista del panel del 07-11 y es satélite de
+  Huancayo: la ficha decía «Swayp ok» y al crear la guía Kapta buscaba una bodega
+  llamada «chupaca». Ahora una satélite sin bodega propia sale de la que la
+  atiende (`buildSwaypGuideInput`), con su código INEI (`120901`). **La API de
+  Swayp contestó «No se encontraron datos para la ciudad 120901»**: hasta que
+  Swayp la active, la guía la puede intentar una persona, y el agente de voz y
+  los automáticos no la ofrecen (no tiene bodega propia: `esCiudadPorApiSwayp`).
+  Cuando salga una, se agrega a `SWAYP_HUANCAYO_DISTRICTS`. El mismo día estuvo
+  unos minutos en esa lista y el agente de voz alcanzó a llamar a un cliente de
+  Chupaca. Los otros distritos de la provincia fuera de la lista (Chongos Bajo,
+  Yanacancha…) no se adivinan: «No se pudo identificar el distrito…».
 
 Pruebas en `test/swayp-junin.test.ts`.
 
@@ -13582,7 +13585,13 @@ antes de emitir otra guía», sin decir por qué. Ahora:
   productos: AURE026».») y qué hacer: si es un producto no autorizado, que
   Swayp lo habilite para la cuenta de Kapta o revisar su código en «Catálogo
   de productos»; después se puede volver a intentar (`lib/swayp-emission.ts`).
-- Lo **incierto no cambia**: un timeout, un 5xx o una respuesta sin número de
+- **Un destino que Swayp no conoce también es un rechazo (26-12-2026, 0390).** Lo
+  contesta con HTTP 500, «No se encontraron datos para la ciudad 120901!», pero
+  sin ciudad no hay guía que crear. La emisión pasa a `rejected`, el pedido no
+  queda trabado y el aviso dice qué hacer: pedirle a Swayp que active el destino
+  o, si su panel lo ofrece, crear la guía ahí y escribir su número en «Guía Swayp
+  directa» (`swaypUnknownCity`). La 0390 libera las que ya estaban así.
+- Lo **incierto no cambia**: un timeout, otro 5xx o una respuesta sin número de
   guía siguen en revisión y frenan, porque Swayp pudo haber creado el paquete.
   Cuando la reserva choca con una de esas, el aviso dice cuál intento, a qué
   hora y qué respondió Swayp, y pide revisar en su panel antes de emitir otra.
