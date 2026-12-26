@@ -20,7 +20,8 @@
 // dirección de recogida.
 
 import { z } from "zod";
-import { resolveUbigeo, warehouseUbigeo } from "@/lib/ubigeo";
+import { fenixWarehouseKey } from "@/lib/shipments";
+import { UBIGEO_BY_CITY, resolveUbigeo, warehouseUbigeo } from "@/lib/ubigeo";
 import type { SwaypCreateGuideInput } from "@/lib/swayp";
 import {
   buildProductos,
@@ -275,20 +276,27 @@ export function buildSwaypGuideInput(b: BuildGuideInput): BuildGuideResult {
     return { ok: false, error: "No se pudo determinar la ciudad de destino del envío." };
   }
 
-  const sender = b.senders[b.city];
+  // UNA SATÉLITE SIN BODEGA PROPIA SALE DE LA QUE LA ATIENDE. La cobertura y el
+  // stock ya traducen «chupaca» a Huancayo (`fenixWarehouseKey`); aquí se buscaba
+  // una bodega llamada «chupaca» y la guía fallaba con la ficha en «Swayp ok»
+  // (#KP210314, 26-12-2026). Puno y el Callao tienen su propio destino y su
+  // propio remitente: siguen con el suyo.
+  const city = UBIGEO_BY_CITY[b.city] ? b.city : fenixWarehouseKey(b.city);
+
+  const sender = b.senders[city];
   if (!sender) {
     return { ok: false, error: `No hay bodega Swayp configurada para ${b.city}.` };
   }
 
-  const origen = warehouseUbigeo(b.city);
+  const origen = warehouseUbigeo(city);
   if (!origen) return { ok: false, error: `${b.city} no es una ciudad con cobertura Swayp.` };
 
-  const destino = resolveUbigeo(b.city, b.district);
+  const destino = resolveUbigeo(city, b.district);
   if (!destino) return { ok: false, error: `${b.city} no es una ciudad con cobertura Swayp.` };
   if (!destino.exact) {
     return {
       ok: false,
-      error: `No se pudo identificar el distrito «${b.district ?? ""}» en ${b.city}; un ubigeo aproximado desviaría el paquete.`,
+      error: `No se pudo identificar el distrito «${b.district ?? ""}» en ${city}; un ubigeo aproximado desviaría el paquete.`,
     };
   }
 

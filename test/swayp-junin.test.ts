@@ -24,8 +24,8 @@ const SWAYP_PANEL_JUNIN = [
 ];
 
 describe("la lista de Swayp en Junín resuelve a Huancayo", () => {
-  it("son los 19 destinos de su panel, ni uno más", () => {
-    expect(Object.keys(SWAYP_HUANCAYO_DISTRICTS)).toHaveLength(SWAYP_PANEL_JUNIN.length);
+  it("son los 19 destinos de su panel y Chupaca, ni uno más", () => {
+    expect(Object.keys(SWAYP_HUANCAYO_DISTRICTS)).toHaveLength(SWAYP_PANEL_JUNIN.length + 1);
     for (const name of SWAYP_PANEL_JUNIN) {
       expect(deriveFenixCoverageCity(name, "Junín"), name).toBe("huancayo");
     }
@@ -57,7 +57,6 @@ describe("la lista de Swayp en Junín resuelve a Huancayo", () => {
     expect(deriveFenixCoverageCity("Sicaya", "Junín")).toBe("sicaya");
     expect(deriveFenixCoverageCity("San Jerónimo de Tunán", "Junín")).toBe("san jeronimo de tunan");
     expect(deriveFenixCoverageCity("Tarma", "Junín")).toBe("tarma");
-    expect(deriveFenixCoverageCity("Chupaca", "Junín")).toBe("chupaca");
     expect(deriveFenixCoverageCity("Yanacancha", "Chupaca")).toBe("chupaca");
     // Jauja entra como destino de la lista, no como ciudad ni almacén.
     expect(isFenixCity("Jauja")).toBe(false);
@@ -89,8 +88,6 @@ describe("el stock y la guía salen de la bodega de Huancayo", () => {
     expect(resolveUbigeo("huancayo", "Ahuac")?.code).toBe("120902");
     expect(resolveUbigeo("huancayo", "Huamancaca Chico")?.code).toBe("120905");
     expect(resolveUbigeo("huancayo", "Tres de Diciembre")?.code).toBe("120908");
-    // El de Chupaca no está en la lista de Swayp: no entra a la tabla.
-    expect(UBIGEO_BY_CITY.huancayo!.chupaca).toBeUndefined();
     expect(warehouseUbigeo("huancayo")).toBe("120101");
   });
 
@@ -114,6 +111,46 @@ describe("el stock y la guía salen de la bodega de Huancayo", () => {
   });
 });
 
+// Owner, 26-12-2026: «Swayp sí tiene chupaca». La ficha decía «Swayp ok» y la guía
+// fallaba con «No hay bodega Swayp configurada para chupaca.».
+describe("Chupaca sale de Huancayo (#KP210314)", () => {
+  const sender: SwaypSender = { nombre: "Kenku", nit: "20600000000", direccion: "Jr. Real 100", telefono: "959000000", email: "ventas@kenku.pe" };
+  const guide = (city: string, district: string, senders: Record<string, SwaypSender> = { huancayo: sender }) => buildSwaypGuideInput({
+    city, district, customerName: "Cliente Ejemplo", customerPhone: "959111222", address1: "Av. Eternidad 1098", reference: null,
+    lineItems: [{ title: "Cápsulas X", quantity: 1 }], codAmount: 149, senders,
+  });
+
+  it("con Junín o su provincia al lado resuelve a Huancayo, con su propio ubigeo", () => {
+    expect(deriveFenixCoverageCity("Chupaca", "Junín")).toBe("huancayo");
+    expect(deriveFenixCoverageCity("Chupaca", "Chupaca")).toBe("huancayo");
+    expect(resolveUbigeo("huancayo", "Chupaca")).toMatchObject({ code: "120901", exact: true });
+  });
+
+  it("la guía sale de la bodega de Huancayo hacia Chupaca, también si el envío guardó «chupaca» como ciudad", () => {
+    for (const city of ["huancayo", "chupaca"]) {
+      const r = guide(city, "Chupaca");
+      expect(r.ok, city).toBe(true);
+      if (!r.ok) continue;
+      expect(r.input.ciudadRemitente).toBe("120101");
+      expect(r.input.ciudadDestinatario).toBe("120901");
+    }
+  });
+
+  it("los otros distritos de la provincia no se adivinan, y sin bodega de Huancayo lo dice", () => {
+    expect(guide("chupaca", "Chongos Bajo")).toEqual({ ok: false, error: "No se pudo identificar el distrito «Chongos Bajo» en huancayo; un ubigeo aproximado desviaría el paquete." });
+    expect(guide("chupaca", "Chupaca", {})).toEqual({ ok: false, error: "No hay bodega Swayp configurada para chupaca." });
+  });
+
+  it("Puno y el Callao siguen con su propio remitente", () => {
+    expect(guide("puno", "Puno", { juliaca: sender })).toEqual({ ok: false, error: "No hay bodega Swayp configurada para puno." });
+    expect(guide("callao", "Callao", { lima: sender })).toEqual({ ok: false, error: "No hay bodega Swayp configurada para callao." });
+  });
+
+  it("el motivo llega sin su punto final: el aviso ya pone el suyo", () => {
+    expect(readFileSync(resolve(process.cwd(), "lib/swayp-reenvio.ts"), "utf8")).toContain('reason: built.error.replace(/\\.+$/, "")');
+  });
+});
+
 describe("el MOM", () => {
   const mom = readFileSync(resolve(process.cwd(), "docs/mom/master-pedidos-v1.md"), "utf8").replace(/\s+/g, " ");
   it("cuenta la regla, la lista, el caso y lo que cambió de Jauja", () => {
@@ -122,5 +159,6 @@ describe("el MOM", () => {
     expect(mom).toContain(SWAYP_PANEL_JUNIN.slice(0, 3).join(", ").replace("CHILCA", "Chilca").replace("CHUPURO", "Chupuro"));
     expect(mom).toContain("Jauja, que la operación había descartado el 15-08-2026");
     expect(mom).toContain("«Chilca» también es un distrito de Cañete");
+    expect(mom).toContain("**Chupaca también (owner, 26-12-2026, #KP210314).**");
   });
 });
