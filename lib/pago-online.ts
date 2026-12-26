@@ -14,8 +14,13 @@
 //     (B) el «anulador»: 5 o más pedidos con el 75 % o más `anulado`
 //         (cualquier anulado, antes o después de salir); o
 //     (C) quien rechazó al menos un pedido en la puerta (owner 12-11-2026,
-//         0334): «Rechazó el pedido» del motorizado de Grupo GF o `REFUSED`
-//         del courier. En Lima el rechazo termina `anulado` y no entraba.
+//         0334): «Rechazó el pedido» del motorizado de Grupo GF, `REFUSED`
+//         de Aliclik o GF Courier, o la novedad 15/16 de Swayp, hoy o en
+//         cualquier momento de la guía. En Lima el rechazo termina `anulado` y
+//         no entraba. «Todo rechazo en la puerta entra a lista negra» (owner
+//         25-12-2026, 0389): un pedido rechazado cuenta aunque la tienda lo
+//         anulara después, que es lo único que los hechos de la migración no
+//         quitan.
 //     El motivo, en ese orden de prioridad: devuelto, rechazo, anulador.
 //     Un anulado después de salir, solo, ya no basta (cambio del owner del
 //     09-11-2026 sobre la consulta de referencia de las tiendas).
@@ -109,7 +114,7 @@ export const PAGO_ONLINE_ANULADOR_RATIO = 0.75;
  * cancelación que llegó de WooCommerce, la venta vieja de Shopify cancelada y
  * la venta de Woo terminada con devolución pendiente. Un pedido con uno de
  * estos NO cuenta para la regla, ni como falla ni como entrega (owner,
- * 09-11-2026).
+ * 09-11-2026), salvo que lo rechazaran en la puerta (owner, 25-12-2026, 0389).
  */
 export const PAGO_ONLINE_MIGRATION_EVENT_KINDS: readonly string[] = [
   "cancelled_woocommerce",
@@ -125,7 +130,7 @@ export interface PagoOnlineOrderFact {
   dispatched_at?: string | null;
   /** Los `order_events.kind` del pedido; solo importan los de la migración. */
   event_kinds?: readonly string[] | null;
-  /** Lo rechazaron en la puerta (motorizado «Rechazó el pedido» o `REFUSED`). */
+  /** Lo rechazaron en la puerta, según cualquier courier y en cualquier momento (`rej` de la 0389). */
   door_rejected?: boolean | null;
 }
 
@@ -134,9 +139,14 @@ export function hasMigrationCancel(o: Pick<PagoOnlineOrderFact, "event_kinds">):
   return (o.event_kinds ?? []).some((k) => PAGO_ONLINE_MIGRATION_EVENT_KINDS.includes(k));
 }
 
-/** ¿El pedido cuenta para la regla? Contra entrega y sin hecho de la migración. Pura. */
-export function isCodOrder(o: Pick<PagoOnlineOrderFact, "coverage" | "event_kinds">): boolean {
-  return PAGO_ONLINE_COD_COVERAGES.includes((o.coverage ?? "").trim()) && !hasMigrationCancel(o);
+/**
+ * ¿El pedido cuenta para la regla? Contra entrega y sin hecho de la migración,
+ * salvo que lo rechazaran en la puerta (0389): desde noviembre esos hechos los
+ * deja casi toda anulación normal, y un rechazo anulado se perdía (#KP214275).
+ * Pura.
+ */
+export function isCodOrder(o: Pick<PagoOnlineOrderFact, "coverage" | "event_kinds" | "door_rejected">): boolean {
+  return PAGO_ONLINE_COD_COVERAGES.includes((o.coverage ?? "").trim()) && (!hasMigrationCancel(o) || o.door_rejected === true);
 }
 
 /** Por qué entra un cliente: (A) devolvió, (B) anula casi todo lo que pide o (C) rechazó en la puerta. */

@@ -777,4 +777,6 @@
 \ir migrations/0387_lead_queue_cart_alive_private.sql
 \echo 'Applying 0388_lima_repro_record_operar.sql'
 \ir migrations/0388_lima_repro_record_operar.sql
+\echo 'Applying 0389_lista_negra_todo_rechazo.sql'
+\ir migrations/0389_lista_negra_todo_rechazo.sql
 \echo 'Done.'

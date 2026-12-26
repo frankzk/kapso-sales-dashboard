@@ -85,6 +85,26 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 26-12-2026 · Lista negra: todo rechazo en la puerta entra, aunque el pedido se anule (0389, MOM §41.11)
+
+Migración **0389** (solo la función `pago_online_candidates`; no cambia datos). Sin variables ni permisos nuevos. El
+código y la migración se pueden aplicar en cualquier orden: la que corre es la de la base.
+
+- Un pedido rechazado en la puerta cuenta aunque después se anule en la tienda, y aunque la guía ya diga «Devuelta».
+- Suman los rechazos de Swayp (novedades 15 y 16). Antes solo contaban Aliclik, GF Courier y el motorizado propio.
+- La lista nueva aparece con la corrida de las 05:00 de Lima (o «Calcular ahora») y se manda a las tiendas ese día.
+
+Medido antes de aplicarla: de 4.490 a 4.844 clientes; entran 354 y no sale nadie. Está lejos del freno de cambio brusco
+(el doble).
+
+Verificar tras la corrida:
+1. `select run_date, status, phones, rechazos, guard from pago_online_runs order by started_at desc limit 2;` → `rechazos`
+   pasa de unos 190 a unos 550.
+2. `select store_id, status, phones_sent from pago_online_sends order by started_at desc limit 2;` → `enviado` en las dos.
+3. En Clientes › Lista negra, el celular de #KP214275 dice «Rechazó 1 pedido en la puerta y nunca recibió».
+
+Volver atrás: volver a crear `pago_online_candidates` como en la 0334.
+
 ### 23-12-2026 · Aliclik en Lima: ALIDRIVER se puede elegir siempre a mano (sin migración, MOM §9 «ALIDRIVER, a mano y siempre»)
 
 Sin migración, variables ni permisos nuevos.
