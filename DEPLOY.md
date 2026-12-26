@@ -85,15 +85,17 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
-### 26-12-2026 · Swayp: Chupaca sale de la bodega de Huancayo (sin migración, MOM §11)
+### 26-12-2026 · Swayp: Chupaca por confirmar, y un destino desconocido ya no traba el pedido (0390, MOM §11)
 
-Sin migración, variables ni permisos nuevos. `SWAYP_SENDERS` no cambia: usa el remitente de `huancayo`.
+Migración **0390**: pasa a `rejected` las emisiones que quedaron en revisión por «No se encontraron datos para la ciudad
+…» (tres al escribirla). Sin variables ni permisos nuevos.
 
-- Chupaca (Junín) emite por la API de Swayp desde Huancayo, con destino `120901`. Antes la ficha decía «Swayp ok» y la
-  guía fallaba con «No hay bodega Swayp configurada para chupaca».
+- La guía a Chupaca (Junín) se le pide a Swayp desde la bodega de Huancayo, con destino `120901`. Swayp contestó que no
+  conoce ese código: hay que pedirle que lo active. Mientras tanto solo la intenta una persona; el agente de voz y los
+  automáticos no la ofrecen.
+- Esa respuesta de Swayp (HTTP 500) cuenta como rechazo: no crea guía, no traba el pedido y el aviso dice qué hacer.
 
-Verificar: repetir «Crear nueva guía Swayp» en #KP210314. Si la API de Swayp no conociera el código, respondería «No se
-encontraron datos para la ciudad 120901»: habría que pedirles que lo activen.
+Cuando Swayp la active: crear la guía de un pedido de Chupaca y, si sale, agregar `chupaca` a `SWAYP_HUANCAYO_DISTRICTS`.
 
 ### 26-12-2026 · Catálogo de productos: avisa cuando Aliclik retiró un producto (sin migración, MOM §38.12)
 

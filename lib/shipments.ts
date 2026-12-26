@@ -570,10 +570,14 @@ export function isFenixCity(city: string | null | undefined): boolean {
  * Los destinos de Junín que Swayp reparte desde la bodega de Huancayo: la lista
  * de su panel («Ciudad de Destino», JUNIN), confirmada por el owner el
  * 07-11-2026 con #KP202768 («es a todos estos donde tiene cobertura swayp»).
- * Distrito → su provincia. Chupaca no estaba en esa lista: la sumó el owner el
- * 26-12-2026 con #KP210314 («Swayp sí tiene chupaca»). Era solo una satélite de
- * Huancayo para el stock, así que la ficha decía «Swayp ok» y la guía fallaba por
- * no tener bodega propia.
+ * Distrito → su provincia.
+ *
+ * CHUPACA NO ESTÁ, y es a propósito (26-12-2026, #KP210314). El owner dice que
+ * Swayp la tiene, pero su API contestó «No se encontraron datos para la ciudad
+ * 120901». Mientras tanto sigue como satélite de Huancayo: una persona puede
+ * intentar la guía (`buildSwaypGuideInput` la saca de Huancayo), y el agente de
+ * voz y los automáticos no la ofrecen porque no tiene bodega propia. Cuando una
+ * guía a Chupaca salga, se agrega aquí.
  *
  * Hace falta porque la dirección de Shopify trae el distrito («El Tambo») y el
  * departamento («Junín»), casi nunca la provincia: «Huancayo» no aparece en
@@ -584,13 +588,12 @@ export function isFenixCity(city: string | null | undefined): boolean {
  * remitente y la bodega de origen de Huancayo, y el ubigeo exacto del distrito
  * (los de otras provincias están en la tabla de Huancayo, como Sullana en la de
  * Piura). Solo con el departamento Junín o su propia provincia al lado: «Chilca»
- * también es un distrito de Cañete. Lo que no está aquí (Sicaya, San Jerónimo de
- * Tunán…) sigue como estaba.
+ * también es un distrito de Cañete. Lo que no está aquí (Chupaca, Sicaya, San
+ * Jerónimo de Tunán…) sigue como estaba.
  */
 export const SWAYP_HUANCAYO_DISTRICTS: Readonly<Record<string, string>> = {
   ahuac: "chupaca",
   chilca: "huancayo",
-  chupaca: "chupaca",
   chupuro: "huancayo",
   concepcion: "concepcion",
   "el tambo": "huancayo",

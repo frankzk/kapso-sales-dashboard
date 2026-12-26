@@ -109,8 +109,9 @@ export const UBIGEO_BY_CITY: Record<string, Record<string, string>> = {
     "viques": "120136",
     // Otras provincias de Junín que Swayp reparte desde la bodega de Huancayo
     // (su panel las lista bajo JUNIN; owner, 07-11-2026, #KP202768). Solo los
-    // distritos de esa lista, más el de Chupaca (owner, 26-12-2026, #KP210314).
-    // Códigos INEI, como Sullana en la tabla de Piura.
+    // distritos de esa lista, más el de Chupaca, que solo intenta una persona:
+    // la API de Swayp todavía no lo conoce (26-12-2026, #KP210314). Códigos INEI,
+    // como Sullana en la tabla de Piura.
     "concepcion": "120201",
     "matahuasi": "120210",
     "orcotuna": "120213",

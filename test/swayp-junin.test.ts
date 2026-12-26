@@ -15,7 +15,7 @@ import {
 } from "@/lib/shipments";
 import { UBIGEO_BY_CITY, resolveUbigeo, warehouseUbigeo } from "@/lib/ubigeo";
 import { evaluateDirectFenixStock, type FenixStockRow } from "@/lib/fenix";
-import { buildSwaypGuideInput, type SwaypSender } from "@/lib/swayp-guide";
+import { buildSwaypGuideInput, esCiudadPorApiSwayp, type SwaypSender } from "@/lib/swayp-guide";
 
 const SWAYP_PANEL_JUNIN = [
   "Ahuac", "CHILCA", "CHUPURO", "CONCEPCIÓN", "EL TAMBO", "HUALHUAS", "HUAMANCACA CHICO", "HUANCAN",
@@ -24,8 +24,8 @@ const SWAYP_PANEL_JUNIN = [
 ];
 
 describe("la lista de Swayp en Junín resuelve a Huancayo", () => {
-  it("son los 19 destinos de su panel y Chupaca, ni uno más", () => {
-    expect(Object.keys(SWAYP_HUANCAYO_DISTRICTS)).toHaveLength(SWAYP_PANEL_JUNIN.length + 1);
+  it("son los 19 destinos de su panel, ni uno más", () => {
+    expect(Object.keys(SWAYP_HUANCAYO_DISTRICTS)).toHaveLength(SWAYP_PANEL_JUNIN.length);
     for (const name of SWAYP_PANEL_JUNIN) {
       expect(deriveFenixCoverageCity(name, "Junín"), name).toBe("huancayo");
     }
@@ -111,18 +111,25 @@ describe("el stock y la guía salen de la bodega de Huancayo", () => {
   });
 });
 
-// Owner, 26-12-2026: «Swayp sí tiene chupaca». La ficha decía «Swayp ok» y la guía
-// fallaba con «No hay bodega Swayp configurada para chupaca.».
-describe("Chupaca sale de Huancayo (#KP210314)", () => {
+// Owner, 26-12-2026: «Swayp sí tiene chupaca». La guía fallaba con «No hay bodega
+// Swayp configurada para chupaca.»; ya se le pide a Swayp desde Huancayo, y Swayp
+// contestó «No se encontraron datos para la ciudad 120901». Hasta que lo active,
+// la intenta una persona y ningún automático la ofrece.
+describe("Chupaca: la intenta una persona, no los automáticos (#KP210314)", () => {
   const sender: SwaypSender = { nombre: "Kenku", nit: "20600000000", direccion: "Jr. Real 100", telefono: "959000000", email: "ventas@kenku.pe" };
   const guide = (city: string, district: string, senders: Record<string, SwaypSender> = { huancayo: sender }) => buildSwaypGuideInput({
     city, district, customerName: "Cliente Ejemplo", customerPhone: "959111222", address1: "Av. Eternidad 1098", reference: null,
     lineItems: [{ title: "Cápsulas X", quantity: 1 }], codAmount: 149, senders,
   });
 
-  it("con Junín o su provincia al lado resuelve a Huancayo, con su propio ubigeo", () => {
-    expect(deriveFenixCoverageCity("Chupaca", "Junín")).toBe("huancayo");
-    expect(deriveFenixCoverageCity("Chupaca", "Chupaca")).toBe("huancayo");
+  it("sigue como satélite: usa el stock de Huancayo, pero no es una ciudad que emita sola", () => {
+    for (const province of ["Junín", "Chupaca"]) {
+      const city = deriveFenixCoverageCity("Chupaca", province);
+      expect(city).toBe("chupaca");
+      expect(fenixWarehouseKey(city)).toBe("huancayo");
+      // La reja del agente de voz («sin_bodega_swayp») y la de los dos automáticos (`senders[city]`).
+      expect(esCiudadPorApiSwayp(city, { huancayo: sender })).toBe(false);
+    }
     expect(resolveUbigeo("huancayo", "Chupaca")).toMatchObject({ code: "120901", exact: true });
   });
 
@@ -159,6 +166,6 @@ describe("el MOM", () => {
     expect(mom).toContain(SWAYP_PANEL_JUNIN.slice(0, 3).join(", ").replace("CHILCA", "Chilca").replace("CHUPURO", "Chupuro"));
     expect(mom).toContain("Jauja, que la operación había descartado el 15-08-2026");
     expect(mom).toContain("«Chilca» también es un distrito de Cañete");
-    expect(mom).toContain("**Chupaca también (owner, 26-12-2026, #KP210314).**");
+    expect(mom).toContain("**Chupaca, por confirmar con Swayp (owner, 26-12-2026, #KP210314).**");
   });
 });

@@ -779,4 +779,6 @@
 \ir migrations/0388_lima_repro_record_operar.sql
 \echo 'Applying 0389_lista_negra_todo_rechazo.sql'
 \ir migrations/0389_lista_negra_todo_rechazo.sql
+\echo 'Applying 0390_swayp_unknown_city.sql'
+\ir migrations/0390_swayp_unknown_city.sql
 \echo 'Done.'

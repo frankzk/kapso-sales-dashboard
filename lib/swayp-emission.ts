@@ -12,13 +12,21 @@ export interface AutoEmission {
  * (15-12-2026, #KP213504: HTTP 400 «No tienes autorización para usar los
  * productos: AURE026»): la emisión queda `rejected` y no frena el siguiente
  * intento (0383). Un timeout, un 5xx o un 200 sin guía son inciertos —Swayp
- * pudo haber creado el paquete— y siguen en `review`. Pura.
+ * pudo haber creado el paquete— y siguen en `review`. La excepción es el destino
+ * que su sistema no conoce: lo contesta con un 500, pero sin ciudad no hay guía
+ * que crear (`swaypUnknownCity`). Pura.
  */
 export function swaypRejected(err: unknown): err is SwaypError {
   // Por su forma y no con `instanceof`: el error puede venir de otra copia del módulo.
   if (!err || typeof err !== "object") return false;
   const e = err as { name?: unknown; status?: unknown; body?: unknown };
-  return e.name === "SwaypError" && typeof e.status === "number" && e.status >= 400 && e.status < 500 && typeof e.body === "string";
+  if (e.name !== "SwaypError" || typeof e.status !== "number" || typeof e.body !== "string") return false;
+  return (e.status >= 400 && e.status < 500) || swaypUnknownCity(e.body);
+}
+
+/** «No se encontraron datos para la ciudad 120901!» (HTTP 500, 26-12-2026, #KP210314): Swayp no tiene ese destino. Pura. */
+export function swaypUnknownCity(said: string | null | undefined): boolean {
+  return /no se encontraron datos para la ciudad\s+\d+/i.test(said ?? "");
 }
 
 /** El motivo que dio Swayp, sin su envoltorio: «No tienes autorización para usar los productos: AURE026». Pura. */
@@ -37,7 +45,9 @@ export function swaypSaid(err: SwaypError): string {
 /** Qué hacer con un rechazo, en palabras de la operación. Pura. */
 export function swaypRejectionReason(err: SwaypError): string {
   const said = swaypSaid(err);
-  const hint = /autorizaci[oó]n para usar los productos/i.test(said)
+  const hint = swaypUnknownCity(said)
+    ? " Swayp no tiene activo ese destino en su sistema: pídele que lo active. Si su panel sí lo ofrece, crea la guía ahí y escribe su número en «Guía Swayp directa»"
+    : /autorizaci[oó]n para usar los productos/i.test(said)
     ? " Ese producto no está habilitado para la cuenta de Kapta en Swayp: pide a Swayp que lo habilite o revisa su código Swayp en «Catálogo de productos»; después vuelve a intentarlo"
     : " Corrígelo y vuelve a intentarlo";
   return `Swayp la rechazó: «${said}».${hint}`;
