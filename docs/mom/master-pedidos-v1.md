@@ -2250,6 +2250,9 @@ Ejemplos:
 | Entregado (no Agencia) sin ninguna salida ni motorizado, pagado completo a la tienda (v1.25, §6.5) | Finalizado | Entregado y cerrado |
 | Entregado (no Agencia) sin ninguna salida, sin pago completo validado | Por cerrar | Pendiente de liquidación |
 | Shopify anulado, paquete aún con courier | Por cerrar | Devolución física pendiente |
+| Entregado por otro courier y guía de GF Courier que salió, anulada y cerrada por GF (`CANCELLED`, 26-12-2026, §29.17) | Por cerrar | Pendiente de liquidación |
+| Anulado o devuelto, con esa misma guía de GF Courier cerrada y sin recibir en Kapta (26-12-2026, §29.17) | Por cerrar | Devolución pendiente de inventario |
+| Guía de GF Courier con la anulación solo pedida (`CANCEL_REQUESTED`): la caja sigue con el motorizado | Por cerrar | Devolución física pendiente |
 | Venta anulada en Kapta (`legacy_shopify_sale_cancelled`) con su caja todavía afuera, con el courier o el motorizado (13-11-2026, owner, #KP141229) | Por cerrar | Devolución física pendiente |
 | Venta anulada en Kapta con una caja preparada que sigue en la empresa | Por cerrar | Salida adicional activa |
 | Shopify anulado, nunca se despachó | Finalizado | Anulado cerrado |
@@ -23923,6 +23926,20 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
   Actividad dice «anulada sola por Kapta: Aliclik ya entregó el pedido (guía …)». Esa pasada lee **todas** las guías GF
   vivas por páginas: hasta ese día pedía 2.000, la base devolvía 1.000 sin avisar y con 1.411 vivas el resto no se
   revisaba. Regla pura `gfDeliveredByOther` y `gfGhostCandidates`; pruebas en `test/gf-delivered-by-other.test.ts`.
+- **Si GF ya cerró la guía, la caja no espera devolución (owner, 26-12-2026).** Al anular la guía GF de un pedido que
+  ya había entregado otro courier, el pedido se quedaba en «Por cerrar · Devolución física pendiente»: Kapta esperaba
+  que alguien registrara la recepción de una caja que GF ya tenía en su almacén. El 26-12-2026 había 285 pedidos así.
+  Una guía que salió con un motorizado solo llega a `CANCELLED` cuando la caja volvió a GF (las 431 que había tenían
+  su aviso de vuelta, `order.returned_to_warehouse`). Con `CANCELLED` la caja deja de contar como «afuera»:
+  - pedido **entregado**: sigue a «Pendiente de liquidación»;
+  - pedido **anulado o devuelto**: pasa a «Devolución pendiente de inventario», como cualquier caja que volvió.
+  - **No prueba el stock (§38.18).** Kapta no sella la recepción ni repone nada sola: «Recibir devolución» sigue en la
+    Mesa de cierre y va antes de «Reingresar a inventario» o «Cerrar como merma», igual que antes.
+  - **Sigue esperando** la guía con `CANCEL_REQUESTED` («Sacar con otra caja»), la que Kapta marcó anulada sin que GF
+    lo diga, el retorno que una persona solicitó en Kapta y cualquier otra caja del pedido que siga afuera.
+  Regla pura `gfBoxClosed` (`lib/gf-courier-status.ts`), aplicada en `closingReasons`; pruebas en
+  `test/gf-caja-cerrada-devolucion.test.ts`. No sube la versión del MOM: solo se recalculan los pedidos afectados
+  (DEPLOY.md).
 - **«Kapta tiene mejoras nuevas» (owner, 24-11-2026: «un aviso muy amigable»).** Vercel deja cada pestaña en la
   versión con la que se abrió: el 23-11 una pestaña de antes de estos arreglos siguió diciendo «La guía ya salió con
   un motorizado». Cada 5 minutos, y al volver a la pestaña, el panel y Reparto preguntan la versión publicada

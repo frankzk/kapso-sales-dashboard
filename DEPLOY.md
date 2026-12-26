@@ -110,6 +110,32 @@ Sin migración, variables ni permisos nuevos.
 Verificar: en Aurela, «Catálogo de productos» muestra BeeWax (SKU 855652366, EAN 1480110112016) en «Ya no están en
 Aliclik», desde el 11/12/2026.
 
+### 26-12-2026 · La caja que GF Courier ya cerró no espera devolución (sin migración, MOM §29.17)
+
+Sin migración, variables, permisos ni crons nuevos.
+
+- Con la guía GF en `CANCELLED`, el pedido sale de «Devolución física pendiente»: entregado, a «Pendiente de
+  liquidación»; anulado o devuelto, a «Devolución pendiente de inventario».
+- «Recibir devolución» sigue en la Mesa de cierre para esas cajas: el reingreso a stock la pide antes.
+- Con la anulación solo pedida (`CANCEL_REQUESTED`), u otra caja afuera, no cambia nada.
+
+No sube la versión del MOM (recalcularía todo el histórico). Después del despliegue, marcar como desfasadas las filas
+afectadas para que el barrido las recalcule (unas 340 el 26-12-2026, y subiendo
+mientras `gf-reconcile` anula las guías que quedaron de más):
+
+```sql
+update order_master om set macro_version = 'mom-v1.41-recalc'
+ where om.macro_stage = 'por_cerrar' and 'devolucion_fisica_pendiente' = any(om.macro_reasons)
+   and exists (select 1 from shipments s where s.order_id = om.order_id and s.courier = 'gf_courier'
+     and s.delivery_status = 'anulado' and s.reported_status = 'CANCELLED'
+     and s.returned_at is null and s.custody_state = 'courier');
+```
+
+Verificar: esa misma condición con `select count(*)` y `macro_substage = 'devolucion_fisica_pendiente'` baja de unos
+335 a unos 28, que son los pedidos con otra caja todavía afuera. Ninguna fila queda en `mom-v1.41-recalc`.
+
+Volver atrás: revertir el commit y correr el mismo `update` sobre los pedidos con esa guía.
+
 ### 26-12-2026 · La guía de GF Courier se anula sola si otro courier ya entregó (sin migración, MOM §29.17)
 
 Sin migración, variables, permisos ni crons nuevos.

@@ -7,6 +7,7 @@
 // Cambia cuando una nueva fase altera la precedencia o los motivos de cierre.
 // El cron usa esta versión para recalcular gradualmente todo el histórico sin
 // necesitar un script con credenciales locales.
+import { gfBoxClosed } from "@/lib/gf-courier-status";
 import { isNonMetroLimaLocation } from "@/lib/order-coverage";
 import { legacySaleCancelledAt } from "@/lib/legacy-sale-cancel";
 import { isReplacedOwnOutput, replacedOutputIds } from "@/lib/gf-replaced-output";
@@ -796,6 +797,20 @@ function hasReturned(guide: MacroGuideSnapshot): boolean {
   return guide.custody_state === "devuelto" || Boolean(guide.returned_at);
 }
 
+/**
+ * Salió con un motorizado de GF Courier y GF ya cerró la guía (`CANCELLED`): la
+ * caja está en su almacén aunque nadie la haya recibido en Kapta (MOM §29.17,
+ * 26-12-2026). No es `hasReturned`: no hay sello de recepción, así que ni
+ * prueba el reingreso a stock ni cierra nada sola.
+ */
+function backAtGfWarehouse(guide: MacroGuideSnapshot): boolean {
+  return (
+    hasExternalCustody(guide) &&
+    !hasReturned(guide) &&
+    gfBoxClosed({ courier: guide.courier, deliveryStatus: guide.delivery_status, reportedStatus: guide.reported_status })
+  );
+}
+
 function isActiveGuide(guide: MacroGuideSnapshot): boolean {
   return !hasReturned(guide) && ["pendiente", "en_ruta"].includes(guide.delivery_status);
 }
@@ -998,6 +1013,7 @@ function closingReasons(input: ResolveMacroStageInput): MacroSubstage[] {
       hasExternalCustody(guide) &&
       !hasReturned(guide) &&
       guide.delivery_status !== "entregado" &&
+      !backAtGfWarehouse(guide) &&
       !riderDelivered(guide),
   );
   const returnedGuides = guides.filter(hasReturned);
@@ -1021,10 +1037,13 @@ function closingReasons(input: ResolveMacroStageInput): MacroSubstage[] {
   ) {
     reasons.push("devolucion_fisica_pendiente");
   }
+  // La caja que GF ya cerró volvió igual que una recibida: en un pedido que no
+  // se entregó falta su reingreso a stock (o la merma), que confirma almacén.
   if (
-    returnedGuides.length > 0 &&
     ["anulado", "devuelto"].includes(legacy.general) &&
-    returnedGuides.some((guide) => !inventoryResolvedForGuide(guide, events))
+    [...returnedGuides, ...guides.filter(backAtGfWarehouse)].some(
+      (guide) => !inventoryResolvedForGuide(guide, events),
+    )
   ) {
     reasons.push("devolucion_pendiente_inventario");
   }

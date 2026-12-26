@@ -58,6 +58,17 @@ export function gfCancelRequested(reportedStatus: string | null | undefined): bo
   return /^CANCEL_REQUESTED\b/i.test((reportedStatus ?? "").trim());
 }
 
+/**
+ * ¿GF ya cerró esta guía anulada? (`CANCELLED`, owner 26-12-2026). Una guía que salió con un motorizado solo llega a
+ * `CANCELLED` cuando la caja volvió al almacén de GF: hasta entonces GF informa `INCIDENT` o `CANCEL_REQUESTED`. Es lo
+ * que apaga «Devolución física pendiente» sin que nadie registre la recepción en Kapta (`closingReasons`). No cuenta lo
+ * que Kapta marcó como anulado sin que GF lo diga: esa caja sigue por volver.
+ */
+export function gfBoxClosed(s: { courier: string | null; deliveryStatus: string; reportedStatus?: string | null }): boolean {
+  return (s.courier ?? "").trim().toLowerCase().replace(" ", "_") === "gf_courier"
+    && s.deliveryStatus === "anulado" && /^CANCELLED(:|$)/i.test((s.reportedStatus ?? "").trim());
+}
+
 /** ¿La guía ya está anulada para Kapta y su caja, que salió con un motorizado, todavía no la cierra GF? */
 export function gfCancelledBoxPending(s: { deliveryStatus: string; custodyState?: string | null; reportedStatus?: string | null }): boolean {
   return s.deliveryStatus === "anulado" && s.custodyState === "courier" && gfCancelRequested(s.reportedStatus);
