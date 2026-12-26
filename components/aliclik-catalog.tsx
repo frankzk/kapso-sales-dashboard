@@ -34,7 +34,7 @@ import {
   type CatalogView,
 } from "@/app/dashboard/envios/aliclik/actions";
 
-type Filter = "sin_mapear" | "mapeados" | "sin_swayp" | "sin_sku" | "todos";
+type Filter = "sin_mapear" | "retirados" | "mapeados" | "sin_swayp" | "sin_sku" | "todos";
 
 export function AliclikCatalog({
   view,
@@ -62,6 +62,7 @@ export function AliclikCatalog({
     const q = search.trim().toLowerCase();
     return view.rows.filter((r) => {
       if (filter === "sin_mapear" && r.ean) return false;
+      if (filter === "retirados" && !r.goneSince) return false;
       if (filter === "mapeados" && !r.ean) return false;
       if (filter === "sin_swayp" && r.codbar) return false;
       if (filter === "sin_sku" && r.shopifySku) return false;
@@ -122,6 +123,17 @@ export function AliclikCatalog({
         </div>
       )}
 
+      {view.gone > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span className="font-medium">
+            {view.gone === 1
+              ? "1 producto asociado ya no está en el catálogo de Aliclik."
+              : `${view.gone} productos asociados ya no están en el catálogo de Aliclik.`}
+          </span>{" "}
+          Aliclik rechaza la guía de un pedido que lo lleve. Puede estar agotado o tener otro EAN.
+        </div>
+      )}
+
       {view.swaypUnmapped > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <span className="font-medium">{view.swaypUnmapped} producto(s) sin vincular a Swayp.</span>{" "}
@@ -159,8 +171,9 @@ export function AliclikCatalog({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {(["sin_mapear", "mapeados", "sin_swayp", "sin_sku", "todos"] as Filter[])
+        {(["sin_mapear", "retirados", "mapeados", "sin_swayp", "sin_sku", "todos"] as Filter[])
           .filter((f) => f !== "sin_sku" || view.missingSku > 0 || filter === "sin_sku")
+          .filter((f) => f !== "retirados" || view.gone > 0 || filter === "retirados")
           .map((f) => (
           <button
             key={f}
@@ -174,6 +187,8 @@ export function AliclikCatalog({
           >
             {f === "sin_mapear"
               ? `Sin asociar Aliclik (${view.unmapped})`
+              : f === "retirados"
+              ? `Ya no están en Aliclik (${view.gone})`
               : f === "mapeados"
                 ? `Asociados Aliclik (${view.mapped})`
                 : f === "sin_swayp"
@@ -252,7 +267,8 @@ function CatalogRowCard({
   return (
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
+        {/* En el teléfono, el texto a todo el ancho y las acciones debajo. */}
+        <div className="min-w-0 flex-1 basis-full sm:basis-0">
           <p className="truncate text-sm font-medium text-slate-900">{row.title}</p>
           <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
             <span className="font-medium uppercase tracking-wide text-slate-400">
@@ -288,6 +304,17 @@ function CatalogRowCard({
             <p className="mt-1 text-xs text-rose-700">
               Abre este producto {catalogSourceIn(source)}, asigna un SKU a la variante y vuelve a sincronizar.
             </p>
+          ) : row.goneSince ? (
+            // Sin ✓ y sin stock: el que guardamos es de cuando se vio por última vez.
+            <p className="mt-1 text-xs text-amber-800">
+              <span className="font-medium">Ya no está en Aliclik desde el {row.goneSince}.</span> Puede estar agotado o
+              tener otro EAN: si es otro, búscalo y asócialo.
+              <span className="block text-slate-500">
+                Estaba asociado a EAN {row.ean}
+                {row.aliclikName ? ` · ${row.aliclikName}` : ""}
+                {row.warehouseName ? ` · ${row.warehouseName}` : ""}
+              </span>
+            </p>
           ) : row.ean ? (
             <p className="mt-1 text-xs text-emerald-700">
               ✓ EAN {row.ean}
@@ -311,12 +338,12 @@ function CatalogRowCard({
         </div>
 
         {canManage && (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
             {!row.shopifySku ? (
               <span className="max-w-xs rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 No se puede asociar sin SKU.
               </span>
-            ) : row.ean ? (
+            ) : row.ean && !row.goneSince ? (
               <form
                 action={(fd) => {
                   fd.set("store_id", storeId);
@@ -339,7 +366,7 @@ function CatalogRowCard({
                   fd.set("shopify_sku", row.shopifySku!);
                   onMap(fd);
                 }}
-                className="flex flex-col gap-2"
+                className="flex w-full flex-col gap-2 sm:w-auto"
               >
                 <input type="hidden" name="ean" value={choice} />
                 <SkuPicker

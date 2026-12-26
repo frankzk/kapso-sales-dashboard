@@ -11611,8 +11611,16 @@ Sapallanga, Tres de Diciembre y Viques (`SWAYP_HUANCAYO_DISTRICTS`,
   (`120905`) y Tres de Diciembre (`120908`).
 - Cambia Jauja, que la operación había descartado el 15-08-2026: ahora está
   en la lista de Swayp. Lo que no está en la lista sigue como estaba: Sicaya,
-  San Jerónimo de Tunán o San Agustín de Cajas no tienen cobertura, y Chupaca
-  (que no aparece en el panel) sigue como satélite de Huancayo, como estaba.
+  San Jerónimo de Tunán o San Agustín de Cajas no tienen cobertura.
+- **Chupaca también (owner, 26-12-2026, #KP210314).** «Swayp sí tiene chupaca».
+  No aparecía en la lista del panel del 07-11 y se quedó como satélite de
+  Huancayo solo para el stock: la ficha decía «Swayp ok» y al crear la guía
+  Kapta buscaba una bodega llamada «chupaca» («No hay bodega Swayp configurada
+  para chupaca»). Ahora es un destino más de Huancayo, con su código INEI
+  (`120901`), y una satélite sin bodega propia sale siempre de la que la atiende
+  (`buildSwaypGuideInput`). Los otros distritos de la provincia que no están en
+  la lista (Chongos Bajo, Yanacancha…) no se adivinan: la guía se rechaza con
+  «No se pudo identificar el distrito…».
 
 Pruebas en `test/swayp-junin.test.ts`.
 
@@ -29319,6 +29327,31 @@ SKU no hay nada que asociar. La fila suelta (en «Sin asociar Aliclik» y
 «Todos») dice lo mismo: «El SKU … está en el producto, no en la variación».
 Implementación: `lib/catalog-missing-sku.ts` y `components/aliclik-catalog.tsx`.
 Pruebas: `test/catalog-missing-sku.test.ts`.
+
+**Un producto que Aliclik retiró (owner, 26-12-2026).** #KP216235 (Kenku): el
+«Shampoo de Cebolla REBROTA» estaba asociado al EAN 1400039731262, que Aliclik
+dejó de traer el 12-11; el vigente era 1400009770031. La sincronización no borra
+filas, así que la pantalla lo mostraba con ✓ y «stock 965», y Aliclik rechazó la
+guía siete veces («No se encontraron los siguientes SKUs/EANs o son privados»).
+
+- **Retirado** es el producto que no vino en las sincronizaciones de más de
+  **3 horas** hasta la última (`goneFromAliclik`, `ALICLIK_GONE_AFTER_HOURS`; se
+  sincroniza cada hora). Se compara con la última sincronización de la tienda,
+  no con la hora de ahora: si la sincronización está caída, ninguno se da por
+  retirado.
+- **En «Catálogo de productos»**, en lugar del ✓ y el stock, la fila dice «Ya no
+  está en Aliclik desde el dd/mm/aaaa. Puede estar agotado o tener otro EAN: si
+  es otro, búscalo y asócialo.», con el buscador ahí mismo. Arriba, un aviso con
+  cuántos son y la pestaña «Ya no están en Aliclik (N)» (solo si hay). «SKUs en
+  el catálogo de Aliclik» cuenta los vigentes.
+- **Al cotizar la guía** sale el aviso con el EAN y la fecha. **No bloquea**: un
+  producto también sale del catálogo mientras está agotado, y decide Aliclik. Si
+  la rechaza por eso, el error dice que se corrija la asociación y que repetir no
+  lo arregla.
+- **No se puede elegir uno retirado**: ni en el buscador, ni como candidato por
+  nombre, ni al pulsar «Asociar». La asociación existente no se borra: si el
+  producto vuelve al catálogo, vuelve a valer sola.
+- Pruebas: `test/aliclik-producto-retirado.test.ts`.
 
 **El SKU que el pedido no guardó (17-11-2026).** Un pedido guarda sus productos
 como estaban al venderse. #AUR900965 (Aurela) se vendió el 16-11, cuando la

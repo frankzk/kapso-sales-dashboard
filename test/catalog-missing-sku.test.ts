@@ -101,7 +101,7 @@ describe("la pantalla", () => {
   const src = read("components/aliclik-catalog.tsx");
 
   it("tiene la pestaña, con su conteo, y la pinta agrupada", () => {
-    expect(src).toContain('["sin_mapear", "mapeados", "sin_swayp", "sin_sku", "todos"]');
+    expect(src).toContain('["sin_mapear", "retirados", "mapeados", "sin_swayp", "sin_sku", "todos"]');
     expect(src).toContain("`Sin SKU ${catalogSourceIn(view.source)} (${view.missingSku})`");
     expect(src).toContain('if (filter === "sin_sku" && r.shopifySku) return false;');
     expect(src).toContain("<MissingSkuGroups groups={missingGroups} source={view.source} />");
