@@ -557,7 +557,7 @@ export function addressMatchesOrder(
 /** Un número de pedido de las tiendas («#KP200123», «AUR900226»). */
 const ORDER_NUMBER = /(?:^|[^A-Za-z0-9])#?([A-Za-z]{2,4}\d{5,})(?![A-Za-z0-9])/g;
 
-function namesAnotherOrder(text: string, orderName: string): boolean {
+export function namesAnotherOrder(text: string, orderName: string): boolean {
   const own = orderName.replace(/^#/, "").toUpperCase();
   ORDER_NUMBER.lastIndex = 0;
   for (const m of text.matchAll(ORDER_NUMBER)) {
@@ -817,7 +817,7 @@ function soles(cents: number): string {
   return `S/ ${(cents / 100).toFixed(2)}`;
 }
 
-function limaStamp(iso: string | null): string {
+export function limaStamp(iso: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";

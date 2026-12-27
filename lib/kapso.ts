@@ -165,6 +165,8 @@ export async function listConversationsByPhone(
   opts: KapsoClientOpts,
   phone: string,
   phoneNumberId?: string | null,
+  /** Que un fallo de Kapso sea un error y no «sin conversaciones»: para quien no puede confundir las dos cosas. */
+  orThrow = false,
 ): Promise<KapsoConversation[]> {
   if (!phone) return [];
   let page: KapsoPage<KapsoConversation>;
@@ -177,7 +179,8 @@ export async function listConversationsByPhone(
       // números, el hilo se quedaba corto antes de llegar a ese tope.
       limit: 50,
     });
-  } catch {
+  } catch (e) {
+    if (orThrow) throw e;
     return [];
   }
   return (page.data ?? []).slice().sort((a, b) => {

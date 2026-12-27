@@ -151,6 +151,7 @@ function setup(over: { perms?: Permission[]; seed?: Record<string, Row[]> } = {}
     permissions: async () => new Set(over.perms ?? (["master.edit"] as Permission[])),
     kapso: { creds: async () => null, conversations: async () => [], lastInboundAt: async () => null, sendText: async () => ({ ok: false, error: "x" }) },
     aliclik: { quote: async () => ({ ok: false, code: "x", message: "x" }), create: async () => ({ status: "error", code: null, orderNumber: null, message: null }) },
+    guide: { facts: async () => ({ ok: false, code: "x", message: "x" }), confirm: async () => null },
     recompute,
   };
   return { actions: createAgentActions(ext), db, recompute };

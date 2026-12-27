@@ -7,8 +7,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
-import { AGENT_TOOLS, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
-import { MCP_PROTOCOL_VERSIONS } from "@/lib/mcp-server";
+import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
+import { AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS } from "@/lib/agent-guide-confirmation";
+import { AGENT_GUIDE_RETRY_HOURS } from "@/lib/agent-guide-queue";
+import { CHATBY_MESSAGES_LIMIT } from "@/lib/chatby-conversation";
+import { MCP_INSTRUCTIONS, MCP_PROTOCOL_VERSIONS } from "@/lib/mcp-server";
 import { ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
 import { OAUTH_CODE_TTL_MS, OAUTH_DEFAULT_SCOPES, OAUTH_REGISTRATIONS_PER_HOUR, OAUTH_SCOPES, authorizationServerMetadata } from "@/lib/agent-oauth";
 import {
@@ -86,6 +89,7 @@ describe("§42 Conector para agentes de IA", () => {
       "leer_conversacion",
       "consultar_politicas",
       "pedidos_sin_ubicacion",
+      "pedidos_para_guia",
       "agregar_nota",
       "proponer_ubicacion",
       "guardar_ubicacion",
@@ -363,5 +367,45 @@ describe("§42.10 Listar una etapa y lo que dijo Chatby", () => {
     expect(s4210).toContain("**sin leer Chatby otra vez**");
     expect(s4210).toContain("No confirma, no cambia estados y no marca nada");
     expect(section("#### Confirmó por Chatby (decisión del owner, 01-11-2026)")).toContain("**El botón «Confirmar pedido» se anota, pero no confirma** (08-11-2026).");
+  });
+});
+
+describe("§42.15 La guía por su cuenta", () => {
+  const s4215 = section("### 42.15 La guía por su cuenta: el mensaje con el que confirmó la clienta (27-12-2026)");
+
+  it("los números y los nombres son los del código", () => {
+    expect(AGENT_GUIDE_WINDOW_DAYS).toBe(30);
+    expect(s4215).toContain("de hace **30 días** a lo sumo");
+    expect(AGENT_CONFIRMATION_MAX_DAYS).toBe(7);
+    expect(s4215).toContain("de hace **7 días** a lo sumo");
+    expect(AGENT_GUIDE_RETRY_HOURS).toBe(6);
+    expect(s4215).toContain("**descansa 6 horas** antes de volver");
+    expect(CHATBY_MESSAGES_LIMIT).toBe(20);
+    expect(s4215).toContain("en Chatby (sus últimos 20 mensajes)");
+    expect(GUIDE_QUEUE_PAGE_MAX).toBe(30);
+    expect(section("### 42.3 Las herramientas de lectura")).toContain("hasta 30 por página (15 si no se dice)");
+    expect(s4215).toContain("Una duda es un «no» con su motivo");
+    expect(s4215).toContain("Con la guía creada, y nunca antes");
+    expect(s4215).toContain("`source = agente_ia`");
+  });
+
+  it("la herramienta y las instrucciones le dicen al agente lo mismo", () => {
+    const guide = AGENT_TOOLS.find((t) => t.name === "crear_guia_aliclik")!;
+    const list = AGENT_TOOLS.find((t) => t.name === "pedidos_para_guia")!;
+    expect(guide.description).toContain("solo vale para Provincia contraentrega en Por confirmar");
+    expect(guide.input.safeParse({ pedido: "KP1", origen: "rutina", confirmacion: "Confirmo mi pedido" }).success).toBe(true);
+    expect(list.description).toContain("Estar en la lista NO quiere decir que la clienta confirmó.");
+    expect(list.description).toContain(`a las ${AGENT_GUIDE_RETRY_HOURS} horas`);
+    expect(MCP_INSTRUCTIONS).toContain("pedidos_para_guia");
+  });
+
+  it("§6.1 y §42.9 llevan aquí, y DEPLOY dice que desplegar no crea guías", () => {
+    expect(section("### 42.9 Lo que el agente puede hacer: notas, WhatsApp y guía de Aliclik (parte 3, 08-11-2026; 0323)")).toContain("**La guía por su cuenta necesita la confirmación de la clienta** (§42.15");
+    const start = DEPLOY.indexOf("### 27-12-2026 · Conector de IA: la guía por su cuenta");
+    expect(start).toBeGreaterThan(-1);
+    const body = DEPLOY.slice(start, DEPLOY.indexOf("\n### ", start + 10));
+    expect(body).toContain("**Sin migración.**");
+    expect(body).toContain("**Desplegar no crea ninguna guía.**");
+    expect(body).toContain("**Marcha atrás.**");
   });
 });

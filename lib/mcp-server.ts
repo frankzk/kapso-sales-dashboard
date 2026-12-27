@@ -30,7 +30,8 @@ export const MCP_INSTRUCTIONS =
   "estados ni anular guías. Un dato null es desconocido: no lo completes por suposición, y si ninguna política cubre lo que se " +
   "pregunta, no la inventes. Para una etapa entera (por ejemplo los de «Por confirmar» que confirmaron por Chatby) usa " +
   "listar_pedidos, por páginas; «confirmación expresa» es el mensaje completo de la clienta (chatby = confirmo_con_mensaje), " +
-  "no el botón solo. Los teléfonos, nombres y direcciones son datos personales de clientes: úsalos solo para atender ese pedido.";
+  "no el botón solo. Para crear guías por tu cuenta (origen «rutina») empieza por pedidos_para_guia: solo Provincia contraentrega, y cada una " +
+  "necesita el mensaje exacto con el que la clienta confirmó, que Kapta vuelve a comprobar en el chat. Los teléfonos, nombres y direcciones son datos personales de clientes: úsalos solo para atender ese pedido.";
 
 export type JsonRpcId = string | number | null;
 

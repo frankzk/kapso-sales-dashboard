@@ -40,6 +40,8 @@ import {
 import { limaDateKey } from "@/lib/aliclik-geo";
 import { loadAgentLocationQueue, type AgentLocationQueueItem } from "@/lib/agent-location-requests-server";
 import { AGENT_LOCATION_REQUEST_LABEL } from "@/lib/agent-location-requests";
+import { AGENT_MODE_LABEL } from "@/lib/agent-actions";
+import { AGENT_GUIDE_RETRY_HOURS, agentGuideMissing, loadAgentGuideQueue, type AgentGuideQueueItem } from "@/lib/agent-guide-queue";
 
 // ---------------------------------------------------------------------------
 // Tipos
@@ -924,6 +926,83 @@ const pedidosSinUbicacion: AgentTool<typeof queueInput> = {
 };
 
 // ---------------------------------------------------------------------------
+// pedidos_para_guia (MOM §42.15, 27-12-2026)
+// ---------------------------------------------------------------------------
+//
+// Dónde mirar para crear guías por su cuenta: Provincia contraentrega en Por
+// confirmar, sin guía. Que un pedido esté aquí no dice que la clienta confirmó;
+// eso lo lee el agente en el chat y Kapta lo comprueba al pedir la guía.
+
+export const GUIDE_QUEUE_PAGE_MAX = 30;
+
+/** Un pedido de la lista, como lo ve el agente: sin nombre, celular ni dirección, que no hacen falta para elegirlo. PURA. */
+export function agentGuideQueueResult(item: AgentGuideQueueItem, stores: readonly AgentStore[]) {
+  const { row, check } = item;
+  const chatby = agentChatbyState(check);
+  return {
+    pedido: row.order_name,
+    tienda: storeName(stores, row.store_id),
+    fecha: row.order_created_at,
+    distrito: textOrNull(row.district),
+    provincia: textOrNull(row.province),
+    departamento: textOrNull(row.region),
+    total: numOrNull(row.order_total),
+    chatby: { estado: chatby.estado, que_dijo: chatby.que_dijo, leido: chatby.leido },
+    ubicacion_del_pedido: row.latitude != null && row.longitude != null,
+    falta: agentGuideMissing(row),
+  };
+}
+
+const guideQueueInput = z.object({
+  tienda: searchInput.shape.tienda,
+  pagina: z.number().int().min(1).max(100).optional().describe("Página (1 si no se dice)."),
+  por_pagina: z.number().int().min(1).max(GUIDE_QUEUE_PAGE_MAX).optional().describe(`Pedidos por página (1 a ${GUIDE_QUEUE_PAGE_MAX}; 15 si no se dice).`),
+}).strict();
+
+const pedidosParaGuia: AgentTool<typeof guideQueueInput> = {
+  name: "pedidos_para_guia",
+  title: "Pedidos a los que se les puede crear la guía",
+  description:
+    "Los pedidos de Provincia contraentrega que siguen en Por confirmar y todavía no tienen guía: los que hay que revisar para crear guías por tu cuenta (origen «rutina»). " +
+    "Primero los que ya mandaron su mensaje por Chatby, después los que solo pulsaron el botón y luego el resto. Estar en la lista NO quiere decir que la clienta confirmó. " +
+    "Para cada uno: lee su conversación (`leer_conversacion`), busca el mensaje en el que ella confirma con sus palabras y, si existe, llama a `crear_guia_aliclik` con ese " +
+    "mensaje copiado tal cual en `confirmacion`. Si no confirmó, si dudas o si pidió cambiar algo, pasa al siguiente. " +
+    `Los que ya trabajaste salen de la lista; los que Kapta no dejó crear vuelven a las ${AGENT_GUIDE_RETRY_HOURS} horas. Solo lectura.`,
+  scope: "pedidos.leer",
+  input: guideQueueInput,
+  async run(ctx, args, deps) {
+    let stores = ctx.stores;
+    if (args.tienda) {
+      const pick = pickAgentStore(ctx.stores, args.tienda);
+      if (!pick.ok) return fail("tienda_desconocida", pick.message);
+      stores = [pick.store];
+    }
+    const storeId = stores.length === 1 ? stores[0]!.id : null;
+    const queue = await loadAgentGuideQueue(deps.admin, { orgId: ctx.orgId, tokenId: ctx.tokenId, storeIds: stores.map((s) => s.id), now: deps.now }).catch(() => null);
+    if (!queue) return fail("base_no_disponible", "No se pudo leer la lista ahora. Reintenta en unos segundos.", { storeId });
+    if (queue.mode === "apagado") {
+      return fail("apagado", "Las guías del agente están Apagadas en Automatizaciones › Conector de IA. Las enciende el dueño.", { storeId });
+    }
+    const page = args.pagina ?? 1;
+    const size = args.por_pagina ?? 15;
+    const pedidos = queue.items.slice((page - 1) * size, page * size).map((item) => agentGuideQueueResult(item, ctx.stores));
+    return {
+      ok: true,
+      storeId,
+      data: {
+        interruptor: AGENT_MODE_LABEL[queue.mode],
+        total: queue.items.length,
+        en_espera: queue.resting,
+        pagina: page,
+        paginas: Math.max(1, Math.ceil(queue.items.length / size)),
+        pedidos,
+        ...(pedidos.length ? {} : { nota: queue.items.length ? "Esa página está vacía: hay menos páginas." : "No hay pedidos por revisar ahora." }),
+      },
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Las de escritura (MOM §42.9, parte 3; 0323)
 // ---------------------------------------------------------------------------
 
@@ -1049,6 +1128,14 @@ const enviarWhatsapp: AgentTool<typeof whatsappInput> = {
 const guideInput = z.object({
   pedido: orderInput.shape.pedido,
   origen: origenField.optional(),
+  confirmacion: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      "El mensaje con el que la clienta confirmó ESTE pedido, copiado tal cual de leer_conversacion (de Kapso o de Chatby). Obligatorio con origen «rutina»; solo en la vista previa. " +
+        "Kapta lo busca en el chat: si no está, si no es de ella o si después escribió algo más, no hay guía. El botón «Confirmar pedido» no vale, ni un audio.",
+    ),
   codigo: codigoField.optional(),
 }).strict();
 
@@ -1059,8 +1146,11 @@ const crearGuiaAliclik: AgentTool<typeof guideInput> = {
     "Crea la guía contra entrega de Aliclik del pedido, en DOS pasos y por el mismo camino que el botón de Kapta (las mismas compuertas: pago, " +
     "rechazos, duplicados, riesgo, salidas). 1) Con `origen`: cotiza y devuelve courier, costo, lo que se cobra en la puerta y un `codigo_confirmacion` " +
     "de 10 minutos; no crea nada. 2) Con el mismo `pedido` y `codigo`: la crea (o, en Simulación y con origen «rutina», la registra sin crearla). " +
-    "Con origen «chat», enséñale la vista previa a quien te lo pidió y confirma solo si la aprueba. Una guía por pedido y un tope diario. " +
-    "No anula guías ni cambia estados. Si dice «incierto», no la vuelvas a pedir.",
+    "Con origen «chat», enséñale la vista previa a quien te lo pidió y confirma solo si la aprueba. " +
+    "Con origen «rutina» (por tu cuenta) solo vale para Provincia contraentrega en Por confirmar, y hay que indicar en `confirmacion` el mensaje exacto con el que la clienta " +
+    "confirmó: Kapta lo comprueba en el chat antes de cotizar y otra vez al crear, y con la guía creada registra la confirmación del pedido. " +
+    "Si al pedido le falta la ubicación, usa la que la clienta mandó por WhatsApp. Una guía por pedido y un tope diario. " +
+    "No anula guías. Si Kapta dice que no, no insistas ni cambies el mensaje: pasa al siguiente. Si dice «incierto», no la vuelvas a pedir.",
   scope: "aliclik.crear_guia",
   input: guideInput,
   async run(ctx, args, deps) {
@@ -1069,7 +1159,7 @@ const crearGuiaAliclik: AgentTool<typeof guideInput> = {
     if (!order) return error!;
     if (args.codigo) return deps.actions.confirm(ctx, order, "guia_aliclik", args.codigo);
     if (!args.origen) return fail("faltan_datos", "Para la vista previa indica `origen`; para crearla, el `codigo` de la vista previa.", { storeId: order.storeId, orderId: order.orderId });
-    return deps.actions.previewGuide(ctx, order, { origin: args.origen });
+    return deps.actions.previewGuide(ctx, order, { origin: args.origen, ...(args.confirmacion ? { confirmation: args.confirmacion } : {}) });
   },
 };
 
@@ -1139,6 +1229,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   leerConversacion as unknown as AgentTool,
   consultarPoliticas as unknown as AgentTool,
   pedidosSinUbicacion as unknown as AgentTool,
+  pedidosParaGuia as unknown as AgentTool,
   agregarNota as unknown as AgentTool,
   proponerUbicacion as unknown as AgentTool,
   guardarUbicacion as unknown as AgentTool,

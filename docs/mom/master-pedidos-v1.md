@@ -763,7 +763,9 @@ al recibir y la dirección—, y el pedido seguía en Por confirmar hasta que al
 abría la ficha y leía la pestaña Chatby. Decisión del owner: **ese mensaje
 confirma solo, y el pedido confirmado así sale con su guía Aliclik sola, con un
 tope de 20 guías por día**; desde el 02-11-2026, **solo se confirma si la guía
-se creó**.
+se creó**. Lo que esta lectura no puede dar por bueno —la clienta confirmó con
+sus palabras, sin el monto o la dirección, o por Kapso— lo puede encontrar el
+agente de IA, con las comprobaciones de §42.15.
 
 - **Cuándo.** Cada 10 minutos, todo el día (`/api/cron/chatby-autoconfirm`,
   con `CRON_SECRET` como los demás). `?dry=1` lee y dice qué haría, sin escribir.
@@ -31915,6 +31917,7 @@ con un interruptor Apagado / Simulación / Activo y frenos que pone Kapta
 | `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026. Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
 | `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
+| `pedidos_para_guia` | `pedidos.leer` | La lista de trabajo de la guía por su cuenta (§42.15): los pedidos de Provincia contraentrega en Por confirmar («Sin llamar» o «Por confirmar») en los que el agente puede hacer algo, hasta 30 por página (15 si no se dice), con tienda, destino, total, lo que dijo la clienta en Chatby (§42.10), si el pedido trae ubicación y qué le falta. Sin nombre, celular ni dirección. |
 
 Lo que vale para todas (`lib/agent-tools.ts`):
 
@@ -32000,6 +32003,8 @@ sistema.
 - **Pasar a Activo.** WhatsApp y guías nacen en Simulación (§42.9). Tras una
   semana revisando «Lo que hizo el agente», el owner decide si los pasa a
   Activo y con qué topes.
+- **Los audios de confirmación.** El agente solo ve «audio»: una confirmación
+  hablada sigue siendo de una persona (§42.15).
 - **El origen lo declara el agente.** Kapta no puede verificar que una persona
   aprobó en el chat de Grok; lo mitigan la vista previa con código, los topes,
   el registro de cada acción y la revocación en un clic (§42.9).
@@ -32086,7 +32091,7 @@ Pruebas: `test/agent-connector.test.ts`, `test/store-policies.test.ts`,
 | `proponer_ubicacion` | `pedidos.nota` | `master.edit` | Deja la ubicación que investigó como **dato** (clase, latitud y longitud, en `agent_actions.details.ubicacion`) y como la misma nota de siempre en la Actividad (§42.11, 06-12-2026). No cambia la ubicación del pedido ni crea guías. |
 | `guardar_ubicacion` | `pedidos.ubicacion` | `master.edit` | Guarda en el pedido la coordenada de entrega, como «Corregir ubicación» (§42.14, 09-12-2026, 0378): **solo desde el chat** y en dos pasos (vista previa con código, confirmación). Queda en la Actividad como «Agente de IA». |
 | `enviar_whatsapp` | `whatsapp.enviar` | `master.edit` | Le escribe a la clienta del pedido por Kapso (`sendWhatsappText`, el envío de Leads), desde el número de su conversación más reciente. Hasta 1000 caracteres. Queda en la Actividad como «WhatsApp del agente de IA» (`kind = agent_whatsapp`). |
-| `crear_guia_aliclik` | `aliclik.crear_guia` | `aliclik.create_guide` | Crea la guía contra entrega por **el mismo camino que el botón y el envío programado** (`previewAliclikGuideFor`, `aliclikCreateGates`, `createAliclikGuideFor`), con el courier más barato que se puede agendar (`autoTransport`), sin persona y con origen `agente_ia`: «Guía de Aliclik creada por el agente de IA». |
+| `crear_guia_aliclik` | `aliclik.crear_guia` | `aliclik.create_guide` | Crea la guía contra entrega por **el mismo camino que el botón y el envío programado** (`previewAliclikGuideFor`, `aliclikCreateGates`, `createAliclikGuideFor`), con el courier más barato que se puede agendar (`autoTransport`), sin persona y con origen `agente_ia`: «Guía de Aliclik creada por el agente de IA». Si al pedido le falta la ubicación, usa la que la clienta mandó por WhatsApp. Con origen «rutina», además exige y comprueba el mensaje con el que ella confirmó (§42.15, 27-12-2026). |
 
 **Dos pasos para WhatsApp y guía.**
 
@@ -32122,6 +32127,9 @@ frenos de abajo no dependen de esa declaración.
   adelantado, lista de pago adelantado, rechazos en la puerta, riesgo de no
   entrega, posible duplicado, pago exigido y otras salidas. El agente no
   escribe motivos ni excepciones: lo que pide motivo lo decide una persona.
+- **La guía por su cuenta necesita la confirmación de la clienta** (§42.15,
+  27-12-2026): el agente indica con qué mensaje confirmó y Kapta lo comprueba en
+  el chat, en la vista previa y otra vez al crear. Solo Provincia contraentrega.
 - **Una vez y no más:**
   - una guía por pedido;
   - un WhatsApp por pedido **cada 4 horas**;
@@ -32437,6 +32445,107 @@ pasos, solo desde el chat y con su propio permiso: «si».
   solo la pide una persona, que ve la vista previa.
 
 Pruebas: `test/agent-guardar-ubicacion.test.ts`.
+
+### 42.15 La guía por su cuenta: el mensaje con el que confirmó la clienta (27-12-2026)
+
+**Por qué.** El owner: «Necesito que mis agentes de Grok puedan generar las guías
+de Aliclick cuando ya la confirmación está hecha y expresa. […] El objetivo en
+este momento es que ellos puedan generar las guías en automático o
+proactivamente al menos». El agente ya podía crear guías (§42.9), pero no sabía a
+qué pedidos les tocaba, Kapta no comprobaba que la clienta hubiera confirmado y
+la guía no usaba la ubicación que ella manda por WhatsApp: de 5 pedidos que se le
+pidieron en el chat, 4 fallaron por falta de ubicación.
+
+**Quién decide qué.** El agente lee la conversación y dice **con qué mensaje**
+confirmó la clienta: eso es lo que la confirmación automática de Chatby (§6.1) no
+puede hacer cuando el mensaje no trae el monto y la dirección. Kapta no le cree:
+vuelve a leer el chat y comprueba. **Una duda es un «no» con su motivo**, y el
+pedido sigue en Por confirmar para una persona.
+
+**Los pasos del agente** (origen «rutina»):
+
+1. `pedidos_para_guia`: a qué pedidos mirar. Estar en la lista **no** quiere decir
+   que la clienta confirmó.
+2. `leer_conversacion`: busca el mensaje en el que ella confirma.
+3. `crear_guia_aliclik` con ese mensaje, copiado tal cual, en `confirmacion`.
+   Kapta comprueba, cotiza y devuelve el código.
+4. `crear_guia_aliclik` con el código. Kapta **vuelve a leer el chat** y
+   comprueba todo otra vez: si ella escribió «ya no lo quiero» en esos minutos,
+   no se crea. En Simulación se registra lo que habría hecho.
+
+**El pedido** (`agentOrderBlock`, `lib/agent-guide-confirmation.ts`): solo
+Provincia contraentrega, en Por confirmar («Sin llamar» o «Por confirmar»), de
+hace **30 días** a lo sumo, vivo, en soles, sin pagos registrados, sin envío
+programado, sin «DNI y agencia Shalom», sin recojo en agencia y sin un rechazo
+anotado. Ni Lima (no pasa por confirmación) ni Agencia (confirma con el pago).
+
+**El mensaje** (`evaluateAgentConfirmation`) se busca en Chatby (sus últimos 20
+mensajes) y en Kapso (las conversaciones de esta compra), y se juzga **entero**,
+no el trozo que citó el agente. Vale si:
+
+- es **de la clienta**, escrito, de después de creado el pedido y de hace **7
+  días** a lo sumo;
+- dice que confirma («confirmo mi pedido», «quiero confirmar»), o es un «sí» («sí,
+  es correcto», «lo quiero») que contesta, en 72 h a lo sumo, a un mensaje de la
+  tienda que le pide confirmar;
+- habla de **este** pedido: lo nombra, o es el último que nombró la tienda. Si
+  nadie nombró ninguno, no vale cuando la clienta tiene otro pedido por confirmar
+  en cualquiera de las tiendas de la organización;
+- si trae el monto o la dirección, son los del pedido (las reglas de §6.1).
+
+**No vale:** el botón «Confirmar pedido» solo; un audio, una foto u otro adjunto;
+«ok», «gracias» o «listo»; una pregunta («¿cómo confirmo?»); lo que habla de otro
+momento («mañana le confirmo», «para el lunes»).
+
+**Lo que lo deja para una persona aunque haya confirmado:**
+
+- ella escribió, antes o después, que no lo quiere, o el equipo dejó una nota de
+  anulación;
+- habla de recoger en una agencia;
+- pidió cambiar algo (color, cantidad, dirección…): el pedido de Kapta puede no
+  ser ya el que ella confirmó;
+- **escribió algo más después**. Solo no cuentan: una cortesía, otra
+  confirmación, su ubicación, un sticker y «¿cuándo llega?» sin pedir fecha;
+- un chat no se pudo leer. Un chat que la tienda no tiene no cuenta.
+
+**La ubicación** (`agentGuidePoint`), con la misma regla que la guía de Chatby
+(§6.1): la del pedido si su dirección está completa o si una persona corrigió la
+ubicación; si no, la que la clienta mandó por WhatsApp en esta compra. Sin
+ninguna, no hay guía. Con origen «chat» se usa la de WhatsApp solo si al pedido
+le falta.
+
+**Lo demás no cambia:** las compuertas del botón (pago exigido por los
+antecedentes, rechazos en la puerta, duplicados, riesgo, otras salidas), una guía
+por pedido y el tope del día (§42.9). El agente no puede saltárselas.
+
+**La confirmación.** Con la guía creada, y nunca antes (como Chatby desde el
+02-11-2026), Kapta registra la confirmación del pedido por el registro de la mesa
+(`register_confirmation_attempt_v2`): canal «mensaje», `source = agente_ia`, sin
+persona, con el chat, el mensaje y su hora en `payload.agente`, y una nota con lo
+que ella dijo **sin copiar su dirección**. Si la guía queda incierta, no se
+registra. Si la guía se creó y el registro falla, la guía queda y el agente lo
+dice.
+
+**Desde el chat** (origen «chat») decide la persona que lo pidió: el mensaje es
+opcional. Si el agente lo indica y no confirma, la vista previa lo avisa sin
+frenar; si confirma, también se registra.
+
+**La lista** (`pedidos_para_guia`, `lib/agent-guide-queue.ts`): primero los que
+mandaron su mensaje y quedaron para una persona, después los que solo pulsaron el
+botón y luego el resto; dentro de cada grupo, el más reciente. No salen los
+pagados, programados, de agencia o con rechazo, ni los que el agente ya hizo (en
+Simulación, tampoco los que ya simuló). Un pedido que Kapta no dejó crear por algo
+suyo **descansa 6 horas** antes de volver; un tope o una caída no cuentan.
+
+**La pantalla.** «Lo que hizo el agente» muestra en cada guía lo que dijo la
+clienta, por qué chat y cuándo, y si sale con la ubicación que ella mandó: es lo
+que se revisa en Simulación antes de pasar a Activo.
+
+Sin migración. Código: `lib/agent-guide-confirmation.ts` (reglas puras),
+`lib/agent-guide-queue.ts`, `lib/agent-actions-flow.ts`,
+`lib/agent-actions-server.ts` y `lib/agent-tools.ts`. Pruebas:
+`test/agent-guide-confirmation.test.ts`, `test/agent-guide-server.test.ts` y
+`test/agent-actions.test.ts`.
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 

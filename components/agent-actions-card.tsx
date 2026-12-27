@@ -117,7 +117,8 @@ function SettingsForm({ org }: { org: AgentConnectorOrg }) {
       <p className={HELP}>
         Siempre, en cualquier posición: los permisos de quien conectó el agente; WhatsApp solo dentro de las 24 h desde el
         último mensaje de la clienta, uno por pedido cada 4 horas y nunca el mismo texto dos veces; una guía por pedido, con las
-        mismas compuertas que el botón. El agente no cambia estados ni anula guías. Las notas van solas.
+        mismas compuertas que el botón. Una guía por su cuenta es solo de Provincia contraentrega en Por confirmar, y Kapta
+        comprueba en el chat el mensaje con el que confirmó la clienta. El agente no cambia estados ni anula guías. Las notas van solas.
       </p>
       {(state.error || state.notice) && (
         <Banner tone={state.error ? "crit" : "ok"} role={state.error ? "alert" : "status"}>
@@ -142,13 +143,18 @@ function ActionItem({ a }: { a: AgentActionView }) {
           {a.orderName ?? "Pedido"}
         </a>
       </div>
-      {a.body && <p className="whitespace-pre-line break-words text-sm text-ink-700">{a.body}</p>}
+      {a.body && (
+        <p className="whitespace-pre-line break-words text-sm text-ink-700">
+          {a.guide?.confirmedIn ? `La clienta, por ${a.guide.confirmedIn}${a.guide.confirmedAt ? ` (${when(a.guide.confirmedAt)})` : ""}: «${a.body}»` : a.body}
+        </p>
+      )}
       {a.guide && (
         <p className="text-sm text-ink-700">
           {a.guide.courier ?? "Courier"}
           {a.guide.cost != null ? ` · envío S/ ${a.guide.cost.toFixed(2)}` : ""}
           {a.guide.collect != null ? ` · cobrar S/ ${a.guide.collect.toFixed(2)}` : ""}
           {a.guide.number ? ` · guía ${a.guide.number}` : ""}
+          {a.guide.customerPoint ? " · con la ubicación que mandó por WhatsApp" : ""}
         </p>
       )}
       <p className={HELP}>

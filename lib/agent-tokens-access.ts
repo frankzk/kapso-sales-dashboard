@@ -18,6 +18,7 @@ import {
   type AgentActionStatus,
   type AgentOrigin,
 } from "@/lib/agent-actions";
+import { AGENT_CHAT_LABEL } from "@/lib/agent-guide-confirmation";
 
 /** Una acción del agente, como la ve la pantalla (MOM §42.9). */
 export interface AgentActionView {
@@ -31,8 +32,21 @@ export interface AgentActionView {
   orderName: string | null;
   storeName: string;
   body: string | null;
-  /** Lo que importa de la guía: courier, costo, cobro y número. */
-  guide: { courier: string | null; cost: number | null; collect: number | null; number: string | null } | null;
+  /**
+   * Lo que importa de la guía: courier, costo, cobro y número. `confirmedIn` y
+   * `confirmedAt`: el chat y la hora del mensaje con el que confirmó la clienta,
+   * que va en `body`, si Kapta lo comprobó (MOM §42.15). `customerPoint`: sale con
+   * la ubicación que ella mandó por WhatsApp.
+   */
+  guide: {
+    courier: string | null;
+    cost: number | null;
+    collect: number | null;
+    number: string | null;
+    confirmedIn: string | null;
+    confirmedAt: string | null;
+    customerPoint: boolean;
+  } | null;
   errorCode: string | null;
   createdAt: string;
   resolvedAt: string | null;
@@ -195,6 +209,10 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
   const tokenLabel = new Map(tokenRows.map((t) => [t.id, t.label]));
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+  const confirmedBy = (v: unknown) => {
+    const c = (v ?? {}) as { canal?: unknown; fecha?: unknown };
+    return { confirmedIn: c.canal === "chatby" || c.canal === "kapso" ? AGENT_CHAT_LABEL[c.canal] : null, confirmedAt: str(c.fecha) };
+  };
   const actionView = (a: (typeof actionRows)[number]): AgentActionView => ({
     id: a.id,
     action: a.action,
@@ -208,7 +226,15 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
     body: a.body,
     guide:
       a.action === "guia_aliclik"
-        ? { courier: str(a.details?.courier), cost: num(a.details?.costo_envio), collect: num(a.details?.cobrar), number: str(a.details?.guia) }
+        ? {
+            courier: str(a.details?.courier),
+            cost: num(a.details?.costo_envio),
+            collect: num(a.details?.cobrar),
+            number: str(a.details?.guia),
+            // Con qué confirmó la clienta, si Kapta lo comprobó (MOM §42.15); su frase va en `body`.
+            ...confirmedBy(a.details?.confirmacion),
+            customerPoint: a.details?.ubicacion_de === "whatsapp",
+          }
         : null,
     errorCode: a.error_code,
     createdAt: a.created_at,

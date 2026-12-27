@@ -16,6 +16,13 @@
 //   5. Al confirmar se toma la fila (prevista → en curso, una sola vez), se
 //      vuelve a comprobar TODO y se hace, se simula o se rechaza.
 //
+// LA GUÍA POR SU CUENTA (origen «rutina», MOM §42.15): además, el agente dice
+// con qué mensaje confirmó la clienta y Kapta lo busca y lo comprueba en el
+// chat, en la vista previa y otra vez al confirmar (lib/agent-guide-confirmation.ts).
+// Solo Provincia contraentrega en Por confirmar. Con la guía creada, registra la
+// confirmación, igual que la automática de Chatby: primero la guía, después la
+// confirmación.
+//
 // Lo que no se sabe no autoriza: un permiso, un tope o una ventana que no se
 // pudo leer frenan la acción.
 
@@ -58,6 +65,19 @@ import {
   type AgentOrigin,
   type PriorAgentAction,
 } from "@/lib/agent-actions";
+import {
+  AGENT_CHAT_LABEL,
+  AGENT_CONFIRMATION_PROBLEMS,
+  agentConfirmationNote,
+  agentGuidePoint,
+  agentOrderBlock,
+  evaluateAgentConfirmation,
+  type AgentChatChannel,
+  type AgentConfirmation,
+  type AgentConfirmationRef,
+  type AgentGuideFacts,
+} from "@/lib/agent-guide-confirmation";
+import { limaStamp } from "@/lib/chatby-autoconfirm";
 import { bodyKey, generateConfirmationCode, hashConfirmationCode } from "@/lib/agent-action-codes";
 import { saveOrderCoordinate } from "@/lib/order-coordinate-save";
 import { agentLocationMapsUrl } from "@/lib/agent-location";
@@ -107,14 +127,24 @@ export interface AgentActionsExternal {
     sendText: (opts: KapsoClientOpts, params: { phoneNumberId: string; to: string; body: string }) => Promise<WhatsappSendResult>;
   };
   aliclik: {
-    /** Cotiza y pasa las compuertas de Kapta, sin crear nada. */
-    quote: (order: AgentOrderRef) => Promise<AgentGuideQuote>;
+    /**
+     * Cotiza y pasa las compuertas de Kapta, sin crear nada. `coordinate`: la
+     * ubicación que la clienta mandó por WhatsApp; null usa la del pedido.
+     */
+    quote: (order: AgentOrderRef, coordinate: string | null) => Promise<AgentGuideQuote>;
     /** Crea la guía por el camino del botón, con origen «agente_ia». */
     create: (
       order: AgentOrderRef,
       quote: { transportId: number; collectTotal: number | null },
-      origin: { reason: string; scheduledOn: string },
+      origin: { reason: string; scheduledOn: string; coordinate: string | null },
     ) => Promise<AgentGuideCreated>;
+  };
+  /** Lo que sostiene una guía: el pedido y los dos chats de la clienta, leídos ahora (MOM §42.15). */
+  guide: {
+    /** `onlyForPoint`: los chats hacen falta solo si el pedido no trae ubicación; con ella no se leen. */
+    facts: (order: AgentOrderRef, opts: { onlyForPoint: boolean }) => Promise<{ ok: true; facts: AgentGuideFacts } | { ok: false; code: string; message: string }>;
+    /** Registra la confirmación del pedido, con la guía ya creada. Devuelve el error, o null. */
+    confirm: (order: AgentOrderRef, input: { confirmation: AgentConfirmation; note: string; agent: string }) => Promise<string | null>;
   };
   /** Recalcula el Master del pedido; nunca falla hacia el agente. */
   recompute: (orderIds: string[]) => Promise<void>;
@@ -127,7 +157,8 @@ export interface AgentActions {
    */
   note: (ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin; details?: Record<string, unknown> }) => Promise<AgentToolOutcome>;
   previewWhatsapp: (ctx: AgentContext, order: AgentOrderRef, input: { text: string; origin: AgentOrigin }) => Promise<AgentToolOutcome>;
-  previewGuide: (ctx: AgentContext, order: AgentOrderRef, input: { origin: AgentOrigin }) => Promise<AgentToolOutcome>;
+  /** `confirmation`: el mensaje con el que confirmó la clienta. Obligatorio con origen «rutina» (MOM §42.15). */
+  previewGuide: (ctx: AgentContext, order: AgentOrderRef, input: { origin: AgentOrigin; confirmation?: string | null }) => Promise<AgentToolOutcome>;
   /** `guardar_ubicacion` (MOM §42.14, 0378): la vista previa del punto que se guardaría en el pedido. Solo desde el chat. */
   previewLocation: (ctx: AgentContext, order: AgentOrderRef, input: { lat: number; lng: number; fuente: string; origin: AgentOrigin }) => Promise<AgentToolOutcome>;
   confirm: (ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik" | "ubicacion", code: string) => Promise<AgentToolOutcome>;
@@ -506,7 +537,72 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
   // Guía de Aliclik
   // -------------------------------------------------------------------------
 
-  async function previewGuide(ctx: AgentContext, order: AgentOrderRef, input: { origin: AgentOrigin }): Promise<AgentToolOutcome> {
+  /**
+   * En qué se apoya la guía: con qué ubicación sale y qué mensaje de la clienta
+   * la confirma.
+   *
+   * Con origen «rutina» todo es obligatorio y una duda es un «no»: el pedido en
+   * Por confirmar de Provincia contraentrega, el mensaje comprobado y una
+   * ubicación. Con origen «chat» decide la persona que lo pidió: aquí solo se
+   * busca la ubicación del chat si al pedido le falta, y si citó un mensaje se
+   * le dice si confirma o no.
+   */
+  async function guideGrounds(
+    order: AgentOrderRef,
+    origin: AgentOrigin,
+    ref: AgentConfirmationRef | null,
+  ): Promise<
+    | { ok: true; coordinate: string | null; confirmation: AgentConfirmation | null; registers: boolean; doubt: string | null }
+    | { ok: false; code: string; message: string }
+  > {
+    const routine = origin === "rutina";
+    if (routine && !ref) return { ok: false, code: "falta_confirmacion", message: AGENT_CONFIRMATION_PROBLEMS.falta_confirmacion };
+    const loaded = await ext.guide
+      .facts(order, { onlyForPoint: !routine && !ref })
+      .catch(() => ({ ok: false as const, code: "chat_no_disponible", message: "No se pudo leer la conversación de la clienta ahora. Reintenta en unos minutos." }));
+    if (!loaded.ok) {
+      return routine ? loaded : { ok: true, coordinate: null, confirmation: null, registers: false, doubt: ref ? loaded.message : null };
+    }
+    const facts = loaded.facts;
+    const now = ext.now();
+    const blocked = agentOrderBlock(facts, now);
+    if (routine && blocked) return { ok: false, ...blocked };
+    const verdict = ref
+      ? evaluateAgentConfirmation({
+          messages: facts.messages,
+          ref,
+          orderName: order.orderName,
+          orderCreatedAt: facts.candidate.order.created_at,
+          totalAmount: facts.candidate.order.total_amount,
+          order: facts.candidate.master,
+          otherOrders: facts.otherOrders,
+          now,
+        })
+      : null;
+    if (routine && verdict && !verdict.ok) return verdict;
+    const confirmation = verdict?.ok ? verdict.confirmation : null;
+    const point = agentGuidePoint(facts);
+    if (routine && !point.ok) return point;
+    const useChatPoint = routine || !facts.point.hasCoordinate;
+    return {
+      ok: true,
+      coordinate: useChatPoint && point.ok ? point.coordinate : null,
+      confirmation,
+      // La confirmación es de Por confirmar en Provincia contraentrega: en lo demás no hay nada que registrar.
+      registers: confirmation !== null && blocked === null,
+      doubt: verdict && !verdict.ok ? verdict.message : null,
+    };
+  }
+
+  /** El mensaje que ya se encontró en la vista previa, para volver a comprobarlo al confirmar. */
+  function storedConfirmation(details: Record<string, unknown>): AgentConfirmationRef | null {
+    const c = details.confirmacion as { canal?: unknown; mensaje_id?: unknown } | null | undefined;
+    return c && (c.canal === "chatby" || c.canal === "kapso") && typeof c.mensaje_id === "string"
+      ? { channel: c.canal as AgentChatChannel, id: c.mensaje_id }
+      : null;
+  }
+
+  async function previewGuide(ctx: AgentContext, order: AgentOrderRef, input: { origin: AgentOrigin; confirmation?: string | null }): Promise<AgentToolOutcome> {
     const denied = await permissionBlock(ctx, order, "aliclik.create_guide");
     if (denied) return denied;
     const loaded = await loadSettings(ctx.orgId);
@@ -517,7 +613,9 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
     }
     const brake = await brakes(ctx, order, "guia_aliclik", settings, null, null);
     if (brake) return no(order, brake.code, brake.message);
-    const quote = await ext.aliclik.quote(order).catch((): AgentGuideQuote => ({ ok: false, code: "aliclik_no_disponible", message: "No se pudo cotizar en Aliclik ahora. Reintenta en unos minutos." }));
+    const grounds = await guideGrounds(order, input.origin, input.confirmation?.trim() ? { quote: input.confirmation } : null);
+    if (!grounds.ok) return no(order, grounds.code, grounds.message);
+    const quote = await ext.aliclik.quote(order, grounds.coordinate).catch((): AgentGuideQuote => ({ ok: false, code: "aliclik_no_disponible", message: "No se pudo cotizar en Aliclik ahora. Reintenta en unos minutos." }));
     if (!quote.ok) return no(order, quote.code, quote.message);
 
     const code = generateConfirmationCode();
@@ -526,11 +624,17 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
       ...baseRow(ctx, order, "guia_aliclik", input.origin),
       status: "prevista",
       mode: settings.guideMode,
+      // Lo que dijo la clienta, sin su dirección: es lo que el dueño revisa en Simulación.
+      ...(grounds.confirmation ? { body: grounds.confirmation.excerpt.slice(0, 2000) } : {}),
       details: {
         transport_id: quote.transportId,
         courier: quote.transportName,
         costo_envio: quote.deliveryCost,
         cobrar: quote.collectTotal,
+        ...(grounds.confirmation
+          ? { confirmacion: { canal: grounds.confirmation.channel, mensaje_id: grounds.confirmation.id, fecha: grounds.confirmation.at } }
+          : {}),
+        ...(grounds.coordinate ? { ubicacion_de: "whatsapp" } : {}),
       },
       code_hash: hashConfirmationCode(code),
       code_expires_at: expires,
@@ -546,7 +650,11 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
       cobrar_en_la_puerta: quote.collectTotal,
       total_del_pedido: quote.orderTotal,
       recojo: quote.pickupDate,
-      avisos: quote.warnings,
+      ubicacion: grounds.coordinate ? "La que la clienta mandó por WhatsApp." : "La del pedido.",
+      ...(grounds.confirmation
+        ? { confirmacion: { mensaje: grounds.confirmation.excerpt, fecha: grounds.confirmation.at, chat: AGENT_CHAT_LABEL[grounds.confirmation.channel] } }
+        : {}),
+      avisos: grounds.doubt ? [...quote.warnings, `Sobre el mensaje de confirmación: ${grounds.doubt}`] : quote.warnings,
       interruptor: AGENT_MODE_LABEL[settings.guideMode],
       origen: input.origin,
       al_confirmar: agentExecutionNote(settings.guideMode, input.origin),
@@ -586,9 +694,15 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
       await finish(row.id, "error", { mode, errorCode: "vista_previa_incompleta" });
       return no(order, "vista_previa_incompleta", "La vista previa no guardó el courier. Pide otra.");
     }
+    // El chat se vuelve a leer: pudo escribir «ya no lo quiero» en estos minutos.
+    const grounds = await guideGrounds(order, row.origin, storedConfirmation(details));
+    if (!grounds.ok) {
+      await finish(row.id, "rechazada", { mode, errorCode: grounds.code });
+      return no(order, grounds.code, grounds.message);
+    }
     if (what === "simular") {
       // Se vuelve a cotizar y a pasar las compuertas: lo simulado dice lo que la creación real haría hoy.
-      const quote = await ext.aliclik.quote(order).catch((): AgentGuideQuote => ({ ok: false, code: "aliclik_no_disponible", message: "No se pudo cotizar en Aliclik ahora." }));
+      const quote = await ext.aliclik.quote(order, grounds.coordinate).catch((): AgentGuideQuote => ({ ok: false, code: "aliclik_no_disponible", message: "No se pudo cotizar en Aliclik ahora." }));
       if (!quote.ok) {
         await finish(row.id, "rechazada", { mode, errorCode: quote.code });
         return no(order, quote.code, `Simulación: tampoco se habría creado. ${quote.message}`);
@@ -600,24 +714,39 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
         pedido: order.orderName,
         courier: quote.transportName,
         cobrar_en_la_puerta: quote.collectTotal,
-        nota: "Simulación: NO se creó la guía. Queda registrado lo que habría hecho, para que el dueño lo revise en Kapta.",
+        nota: "Simulación: NO se creó la guía ni se confirmó el pedido. Queda registrado lo que habría hecho, para que el dueño lo revise en Kapta.",
       });
     }
 
     // El día de Lima (el comienzo del día de Lima cae a las 05:00 UTC del mismo día).
-    const origin = { reason: "", scheduledOn: limaDayStartIso(ext.now()).slice(0, 10) };
+    const scheduledOn = limaDayStartIso(ext.now()).slice(0, 10);
+    const said = grounds.confirmation;
+    const reason = agentGuideReason(ctx.label, row.origin, said ? `por ${AGENT_CHAT_LABEL[said.channel]}${limaStamp(said.at)}` : null);
     const created = await ext.aliclik
-      .create(order, { transportId, collectTotal }, { ...origin, reason: agentGuideReason(ctx.label, row.origin) })
+      .create(order, { transportId, collectTotal }, { reason, scheduledOn, coordinate: grounds.coordinate })
       .catch((): AgentGuideCreated => ({ status: "incierta", code: "sin_respuesta", orderNumber: null, message: "Kapta no recibió la respuesta de la creación." }));
     const finalDetails = { ...details, ...(created.orderNumber ? { guia: created.orderNumber } : {}) };
     await finish(row.id, created.status, { mode, errorCode: created.code, details: finalDetails });
     if (created.status === "hecha") {
+      // Primero la guía y después la confirmación, como la automática de Chatby
+      // (§6.1): si esto falla, la guía ya existe y el pedido igual sale de Por
+      // confirmar; lo que falta es la constancia.
+      let confirmed: boolean | null = null;
+      if (said && grounds.registers) {
+        const note = agentConfirmationNote({ confirmation: said, agent: ctx.label, orderName: order.orderName, location: grounds.coordinate !== null });
+        const failed = await ext.guide.confirm(order, { confirmation: said, note, agent: ctx.label }).catch(() => "sin respuesta");
+        confirmed = failed === null;
+        await finish(row.id, "hecha", { mode, details: { ...finalDetails, confirmacion_registrada: confirmed } });
+      }
       return yes(order, {
         accion: "guia_aliclik",
         estado: "hecha",
         pedido: order.orderName,
         guia: created.orderNumber,
-        nota: created.message ?? "Guía creada. Quedó en la Actividad del pedido.",
+        ...(confirmed === null ? {} : { confirmacion_registrada: confirmed }),
+        nota:
+          (created.message ?? "Guía creada. Quedó en la Actividad del pedido.") +
+          (confirmed === false ? " La confirmación de la clienta no se pudo registrar: deja una nota en el pedido y no vuelvas a pedir la guía." : ""),
       });
     }
     if (created.status === "incierta") {
