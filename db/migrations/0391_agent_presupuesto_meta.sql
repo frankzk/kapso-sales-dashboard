@@ -1,6 +1,6 @@
 -- ============================================================================
 -- 0391_agent_presupuesto_meta.sql — El agente de IA sube y baja el presupuesto
--- de Meta (owner, 27-12-2026; MOM §42.15).
+-- de Meta (owner, 27-12-2026; MOM §42.16).
 --
 -- POR QUÉ. El owner, sobre cambiar el presupuesto desde Kapta: «lo que vamos a
 -- hacer es construirle la posibilidad de que un agente de Grok pueda subirlo y
@@ -62,4 +62,4 @@ alter table public.agent_actions add constraint agent_actions_target_check check
 create index if not exists agent_actions_target_idx on public.agent_actions (org_id, target_id, created_at desc) where target_id is not null;
 
 comment on column public.agent_actions.target_id is
-  'MOM §42.15: la campaña o el conjunto de Meta de la acción `presupuesto`. Vacío en las demás, que llevan `order_id`.';
+  'MOM §42.16: la campaña o el conjunto de Meta de la acción `presupuesto`. Vacío en las demás, que llevan `order_id`.';

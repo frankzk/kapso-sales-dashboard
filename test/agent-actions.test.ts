@@ -34,9 +34,10 @@ import {
   type PriorAgentAction,
 } from "@/lib/agent-actions";
 import { bodyKey, hashConfirmationCode } from "@/lib/agent-action-codes";
+import { agentChatMessages, type AgentGuideFacts } from "@/lib/agent-guide-confirmation";
 import { createAgentActions, type AgentActionsExternal, type AgentGuideCreated, type AgentGuideQuote, type AgentOrderRef } from "@/lib/agent-actions-flow";
 import { AGENT_TOOLS, agentChatbyTranscript, type AgentToolDeps } from "@/lib/agent-tools";
-import type { ChatbyConversation } from "@/lib/chatby-conversation";
+import type { ChatbyConversation, ChatbyMessage } from "@/lib/chatby-conversation";
 import { aliclikMotiveAllowed } from "@/lib/aliclik-output-policy";
 import { guideCreatorPhrase } from "@/lib/guide-note";
 
@@ -167,7 +168,33 @@ const QUOTE: AgentGuideQuote = {
   pickupDate: "2026-11-09",
 };
 
+/** El pedido y los chats de la clienta: confirmó por Chatby y el pedido trae su GPS. */
+function guideFacts(over: Partial<AgentGuideFacts> = {}, chat: [ChatbyMessage["kind"], string, string, Partial<ChatbyMessage>?][] = [["cliente", "2026-11-08T13:00:00.000Z", "Hola, confirmo mi pedido"]]): AgentGuideFacts {
+  return {
+    candidate: {
+      master: {
+        order_id: "ord-1", store_id: KENKU.id, macro_stage: "por_confirmar", macro_substage: "sin_llamar", shipping_mode: null, coverage: "contraentrega",
+        region: "Arequipa", province: "Arequipa", district: "Yanahuara", address: "Jr. Los Olivos 245", reference: null, payment_state: "sin_pago", customer_phone: "51987654321",
+      } as AgentGuideFacts["candidate"]["master"],
+      order: { name: "#KP204280", created_at: "2026-11-08T12:00:00.000Z", cancelled_at: null, total_amount: 89.9, total_refunded: 0, currency: "PEN", shopify_note: null } as AgentGuideFacts["candidate"]["order"],
+      contactNotes: [],
+    },
+    scheduledOn: null,
+    hasShalomDraft: false,
+    point: { hasCoordinate: true, source: "shopify" },
+    otherOrders: [],
+    messages: agentChatMessages(
+      chat.map(([kind, at, text, extra], i) => ({ id: `m${i}`, kind, at, text, template: null, button: false, media: null, mediaUrl: null, error: false, agent: null, location: null, ...extra })),
+      [],
+    ),
+    ...over,
+  };
+}
+const SAID = "Hola, confirmo mi pedido";
+
 function setup(over: {
+  facts?: () => Awaited<ReturnType<AgentActionsExternal["guide"]["facts"]>>;
+  confirmError?: string | null;
   perms?: Permission[] | null;
   settings?: Row | null;
   lastInbound?: number | null;
@@ -186,6 +213,8 @@ function setup(over: {
   const create = vi.fn(async () => over.created ?? { status: "hecha" as const, code: null, orderNumber: "ALI-555", message: "Guía creada." });
   const quote = vi.fn(async () => over.quote ?? QUOTE);
   const recompute = vi.fn(async () => undefined);
+  const facts = vi.fn(async () => over.facts?.() ?? { ok: true as const, facts: guideFacts() });
+  const register = vi.fn(async (_order: AgentOrderRef, _input: Parameters<AgentActionsExternal["guide"]["confirm"]>[1]) => over.confirmError ?? null);
   const ext: AgentActionsExternal = {
     admin: db.client,
     now: () => clock(),
@@ -197,9 +226,10 @@ function setup(over: {
       sendText: send,
     },
     aliclik: { quote, create },
+    guide: { facts, confirm: register },
     recompute,
   };
-  return { actions: createAgentActions(ext), db, send, create, quote, recompute, setNow: (d: Date) => (clock = () => d) };
+  return { actions: createAgentActions(ext), db, send, create, quote, recompute, facts, register, setNow: (d: Date) => (clock = () => d) };
 }
 
 const codeOf = (out: { ok: boolean; data?: unknown }) => (out as { data: { codigo_confirmacion: string } }).data.codigo_confirmacion;
@@ -294,6 +324,7 @@ describe("reglas puras", () => {
   it("el motivo de la guía dice quién y desde dónde", () => {
     expect(agentGuideReason("Grok", "chat")).toBe("Creada por el agente de IA «Grok»: se la pidieron y la aprobaron en el chat.");
     expect(agentGuideReason("", "rutina")).toBe("Creada por el agente de IA «Agente de IA» por su cuenta (rutina).");
+    expect(agentGuideReason("Grok", "rutina", "por Chatby del 27-12 a las 10:03")).toBe("Creada por el agente de IA «Grok» por su cuenta (rutina), con la confirmación de la clienta por Chatby del 27-12 a las 10:03.");
   });
 });
 
@@ -490,22 +521,118 @@ describe("guía de Aliclik", () => {
     expect(create).not.toHaveBeenCalled();
     const out = await actions.confirm(ctx, order, "guia_aliclik", codeOf(preview));
     expect(out).toMatchObject({ ok: true, data: { estado: "hecha", guia: "ALI-555" } });
-    expect(create).toHaveBeenCalledWith(order, { transportId: 7, collectTotal: 89.9 }, { reason: agentGuideReason("Grok", "chat"), scheduledOn: "2026-11-08" });
+    expect(create).toHaveBeenCalledWith(order, { transportId: 7, collectTotal: 89.9 }, { reason: agentGuideReason("Grok", "chat"), scheduledOn: "2026-11-08", coordinate: null });
     expect(db.tables.agent_actions![0]).toMatchObject({ status: "hecha", details: expect.objectContaining({ guia: "ALI-555" }) });
     // Una guía por pedido.
     expect(await actions.previewGuide(ctx, order, { origin: "chat" })).toMatchObject({ ok: false, code: "una_vez" });
   });
 
   it("Simulación con rutina: vuelve a cotizar y registra, sin crear", async () => {
-    const { actions, create, quote, db } = setup({ settings: { guide_mode: "simulacion" } });
-    const preview = await actions.previewGuide(ctx, order, { origin: "rutina" });
+    const { actions, create, quote, db, register } = setup({ settings: { guide_mode: "simulacion" } });
+    const preview = await actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID });
     expect(preview).toMatchObject({ ok: true, data: { interruptor: "Simulación" } });
     expect(await actions.confirm(ctx, order, "guia_aliclik", codeOf(preview))).toMatchObject({ ok: true, data: { estado: "simulada" } });
     expect(create).not.toHaveBeenCalled();
+    expect(register).not.toHaveBeenCalled();
     expect(quote).toHaveBeenCalledTimes(2);
     expect(db.tables.agent_actions![0]).toMatchObject({ status: "simulada", mode: "simulacion" });
     // Lo simulado no frena la guía que se pide en el chat.
     expect(await actions.previewGuide(ctx, order, { origin: "chat" })).toMatchObject({ ok: true });
+  });
+
+  // La guía por su cuenta (MOM §42.15).
+
+  it("rutina: sin el mensaje de la clienta no hay guía, y no se lee ni se cotiza nada", async () => {
+    const { actions, facts, quote, db } = setup();
+    for (const confirmation of [undefined, null, "  "]) {
+      expect(await actions.previewGuide(ctx, order, { origin: "rutina", confirmation })).toMatchObject({ ok: false, code: "falta_confirmacion" });
+    }
+    expect(facts).not.toHaveBeenCalled();
+    expect(quote).not.toHaveBeenCalled();
+    expect(db.tables.agent_actions!).toEqual([]);
+  });
+
+  it("rutina: un «no» del chat, del pedido o de la ubicación llega con su motivo y sin cotizar", async () => {
+    const unread = setup({ facts: () => ({ ok: false, code: "chat_no_disponible", message: "No se pudo leer." }) });
+    expect(await unread.actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID })).toMatchObject({ ok: false, code: "chat_no_disponible" });
+    const broken = setup({ facts: () => { throw new Error("boom"); } });
+    expect(await broken.actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID })).toMatchObject({ ok: false, code: "chat_no_disponible" });
+    const invented = setup();
+    expect(await invented.actions.previewGuide(ctx, order, { origin: "rutina", confirmation: "Sí, mándenlo ya" })).toMatchObject({ ok: false, code: "mensaje_no_encontrado" });
+    const scheduled = setup({ facts: () => ({ ok: true, facts: guideFacts({ scheduledOn: "2026-11-12" }) }) });
+    expect(await scheduled.actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID })).toMatchObject({ ok: false, code: "programado" });
+    const nowhere = setup({ facts: () => ({ ok: true, facts: guideFacts({ point: { hasCoordinate: false, source: null } }) }) });
+    expect(await nowhere.actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID })).toMatchObject({ ok: false, code: "sin_ubicacion" });
+    for (const s of [unread, broken, invented, scheduled, nowhere]) {
+      expect(s.quote).not.toHaveBeenCalled();
+      expect(s.db.tables.agent_actions!).toEqual([]);
+    }
+  });
+
+  it("rutina en Activo: crea con la ubicación de WhatsApp y después registra la confirmación", async () => {
+    const pin: [ChatbyMessage["kind"], string, string, Partial<ChatbyMessage>?][] = [
+      ["cliente", "2026-11-08T13:00:00.000Z", SAID],
+      ["cliente", "2026-11-08T13:01:00.000Z", "Ubicación", { location: { lat: -16.39, lng: -71.54 } }],
+    ];
+    const { actions, quote, create, register, db } = setup({ facts: () => ({ ok: true, facts: guideFacts({ point: { hasCoordinate: false, source: null } }, pin) }) });
+    const preview = await actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID });
+    expect(preview).toMatchObject({ ok: true, data: { confirmacion: { mensaje: SAID, chat: "Chatby" }, ubicacion: "La que la clienta mandó por WhatsApp." } });
+    // Lo que revisa el dueño: su frase, el mensaje y de dónde salió la ubicación.
+    expect(db.tables.agent_actions![0]).toMatchObject({
+      body: SAID,
+      details: { confirmacion: { canal: "chatby", mensaje_id: "m0", fecha: "2026-11-08T13:00:00.000Z" }, ubicacion_de: "whatsapp" },
+    });
+    const out = await actions.confirm(ctx, order, "guia_aliclik", codeOf(preview));
+    expect(out).toMatchObject({ ok: true, data: { estado: "hecha", guia: "ALI-555", confirmacion_registrada: true } });
+    const coordinate = (quote.mock.calls as unknown as [AgentOrderRef, string][])[0]![1];
+    expect(coordinate).toMatch(/^-16\.39\d*, -71\.54\d*$/);
+    expect(create).toHaveBeenCalledWith(order, { transportId: 7, collectTotal: 89.9 }, expect.objectContaining({ coordinate, reason: expect.stringContaining("con la confirmación de la clienta por Chatby") }));
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(register.mock.calls[0]![1]).toMatchObject({ agent: "Grok", confirmation: { id: "m0" }, note: expect.stringContaining("Kapta lo comprobó en el chat") });
+    expect(create.mock.invocationCallOrder[0]!).toBeLessThan(register.mock.invocationCallOrder[0]!);
+    expect(db.tables.agent_actions![0]).toMatchObject({ status: "hecha", details: expect.objectContaining({ guia: "ALI-555", confirmacion_registrada: true }) });
+  });
+
+  it("rutina: si la clienta escribe algo entre la vista previa y la creación, no se crea", async () => {
+    let chat = guideFacts();
+    const { actions, create, register, db } = setup({ facts: () => ({ ok: true, facts: chat }) });
+    const preview = await actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID });
+    chat = guideFacts({}, [["cliente", "2026-11-08T13:00:00.000Z", SAID], ["cliente", "2026-11-08T14:59:00.000Z", "Ya no lo quiero"]]);
+    expect(await actions.confirm(ctx, order, "guia_aliclik", codeOf(preview))).toMatchObject({ ok: false, code: "rechazo" });
+    expect(create).not.toHaveBeenCalled();
+    expect(register).not.toHaveBeenCalled();
+    expect(db.tables.agent_actions![0]).toMatchObject({ status: "rechazada", error_code: "rechazo" });
+  });
+
+  it("rutina: sin guía cierta no se confirma el pedido; y si la confirmación falla, la guía igual quedó", async () => {
+    const unsure = setup({ created: { status: "incierta", code: "sin_respuesta_aliclik", orderNumber: null, message: null } });
+    const a = await unsure.actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID });
+    expect(await unsure.actions.confirm(ctx, order, "guia_aliclik", codeOf(a))).toMatchObject({ ok: false, code: "incierto" });
+    expect(unsure.register).not.toHaveBeenCalled();
+    const failed = setup({ confirmError: "timeout" });
+    const b = await failed.actions.previewGuide(ctx, order, { origin: "rutina", confirmation: SAID });
+    expect(await failed.actions.confirm(ctx, order, "guia_aliclik", codeOf(b))).toMatchObject({
+      ok: true,
+      data: { guia: "ALI-555", confirmacion_registrada: false, nota: expect.stringContaining("no vuelvas a pedir la guía") },
+    });
+    expect(failed.db.tables.agent_actions![0]).toMatchObject({ status: "hecha" });
+  });
+
+  it("chat: decide la persona. El mensaje no es obligatorio, y si no confirma se le avisa sin frenar", async () => {
+    const { actions, register, facts } = setup({ facts: () => ({ ok: true, facts: guideFacts({ scheduledOn: "2026-11-12" }) }) });
+    const plain = await actions.previewGuide(ctx, order, { origin: "chat" });
+    expect(plain).toMatchObject({ ok: true, data: { avisos: [] } });
+    expect(facts).toHaveBeenLastCalledWith(order, { onlyForPoint: true });
+    expect(await actions.confirm(ctx, order, "guia_aliclik", codeOf(plain))).toMatchObject({ ok: true });
+    expect(register).not.toHaveBeenCalled();
+
+    const doubtful = setup();
+    expect(await doubtful.actions.previewGuide(ctx, order, { origin: "chat", confirmation: "Sí, mándenlo ya" })).toMatchObject({
+      ok: true,
+      data: { avisos: [expect.stringContaining("no está en el chat de la clienta")] },
+    });
+    const unread = setup({ facts: () => ({ ok: false, code: "chat_no_disponible", message: "No se pudo leer." }) });
+    expect(await unread.actions.previewGuide(ctx, order, { origin: "chat" })).toMatchObject({ ok: true });
   });
 
   it("si Aliclik no respondió, queda incierta y no se vuelve a pedir", async () => {
@@ -559,6 +686,8 @@ describe("las herramientas de escritura", () => {
     expect(fake.confirm).toHaveBeenCalledWith(ctx, order, "whatsapp", "abcdefghij");
     await tool("crear_guia_aliclik").run(ctx, { pedido: "#KP204280", origen: "chat" }, d);
     expect(fake.previewGuide).toHaveBeenCalledWith(ctx, order, { origin: "chat" });
+    await tool("crear_guia_aliclik").run(ctx, { pedido: "#KP204280", origen: "rutina", confirmacion: SAID }, d);
+    expect(fake.previewGuide).toHaveBeenLastCalledWith(ctx, order, { origin: "rutina", confirmation: SAID });
     await tool("crear_guia_aliclik").run(ctx, { pedido: "#KP204280", codigo: "abcdefghij" }, d);
     expect(fake.confirm).toHaveBeenCalledWith(ctx, order, "guia_aliclik", "abcdefghij");
     expect(await tool("enviar_whatsapp").run(ctx, { pedido: "#KP204280", texto: "Hola" }, d)).toMatchObject({ ok: false, code: "faltan_datos" });

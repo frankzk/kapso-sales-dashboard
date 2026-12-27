@@ -41,7 +41,7 @@ export const OAUTH_SCOPES: AgentScope[] = Object.keys(AGENT_SCOPES) as AgentScop
 
 /**
  * Las que vienen marcadas si el agente no pide ninguna: solo las de lectura de
- * pedidos. El gasto y el CPA (`anuncios.leer`, MOM §42.15) no le hacen falta a
+ * pedidos. El gasto y el CPA (`anuncios.leer`, MOM §42.16) no le hacen falta a
  * un agente que atiende pedidos: los marca la persona.
  * Las de escritura las marca la persona en la pantalla del permiso, o el agente
  * las pide por su nombre en `scope`.

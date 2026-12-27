@@ -93,7 +93,7 @@ export interface AgentActionSettings {
   guideMode: AgentMode;
   whatsappDailyCap: number;
   guideDailyCap: number;
-  /** El presupuesto de Meta (MOM §42.15, 0391). */
+  /** El presupuesto de Meta (MOM §42.16, 0391). */
   budgetMode: AgentMode;
   budgetDailyCap: number;
 }
@@ -266,12 +266,16 @@ export const AGENT_GUIDE_CAP_MAX = 100;
 /** El origen de la guía que crea el agente (`AliclikGuideOrigin.kind`). */
 export const AGENT_GUIDE_ORIGIN_KIND = "agente_ia";
 
-/** El motivo que queda en el hecho `guide_registered` de la guía del agente. PURA. */
-export function agentGuideReason(label: string, origin: AgentOrigin): string {
+/**
+ * El motivo que queda en el hecho `guide_registered` de la guía del agente.
+ * `confirmed`: con qué mensaje de la clienta salió la de la rutina (MOM §42.15),
+ * por ejemplo «por Chatby del 27-12 a las 10:03». PURA.
+ */
+export function agentGuideReason(label: string, origin: AgentOrigin, confirmed: string | null = null): string {
   const who = label.trim() || "Agente de IA";
   return origin === "chat"
     ? `Creada por el agente de IA «${who}»: se la pidieron y la aprobaron en el chat.`
-    : `Creada por el agente de IA «${who}» por su cuenta (rutina).`;
+    : `Creada por el agente de IA «${who}» por su cuenta (rutina)${confirmed ? `, con la confirmación de la clienta ${confirmed}` : ""}.`;
 }
 
 /** Lo que pasará al confirmar, dicho para el agente. PURA. */

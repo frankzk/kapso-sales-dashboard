@@ -749,7 +749,7 @@ export const AGENT_WHATSAPP_MODE_EVENT = "agent_whatsapp_mode";
 export const AGENT_GUIDE_MODE_EVENT = "agent_guide_mode";
 export const AGENT_WHATSAPP_CAP_EVENT = "agent_whatsapp_cap";
 export const AGENT_GUIDE_CAP_EVENT = "agent_guide_cap";
-/** El presupuesto de Meta (0391, MOM §42.15). */
+/** El presupuesto de Meta (0391, MOM §42.16). */
 export const AGENT_BUDGET_MODE_EVENT = "agent_budget_mode";
 export const AGENT_BUDGET_CAP_EVENT = "agent_budget_cap";
 

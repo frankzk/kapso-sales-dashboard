@@ -1,4 +1,4 @@
-// El agente de IA sube o baja el presupuesto diario de Meta (MOM §42.15): lo que
+// El agente de IA sube o baja el presupuesto diario de Meta (MOM §42.16): lo que
 // ve antes de decidir, la vista previa y la confirmación. Las reglas están en
 // lib/agent-budget.ts; Meta y el CPA entran por `AgentBudgetExternal`, que
 // conecta lib/agent-budget-server.ts.

@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0391: el agente de IA cambia el presupuesto de Meta (MOM §42.15). El
+-- 0391: el agente de IA cambia el presupuesto de Meta (MOM §42.16). El
 -- interruptor nace en Simulación con 10 cambios al día y solo acepta sus tres
 -- posiciones y un tope de 1 a 50; la acción `presupuesto` va con su campaña o
 -- conjunto y sin pedido, y las demás siguen exigiendo su pedido; los permisos

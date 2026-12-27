@@ -1,4 +1,4 @@
-// El presupuesto diario de una campaña o de un conjunto de Meta (MOM §42.15):
+// El presupuesto diario de una campaña o de un conjunto de Meta (MOM §42.16):
 // leerlo y cambiarlo. Solo servidor: el token de la tienda no sale de aquí.
 //
 // El presupuesto vive en un solo sitio: en la campaña (CBO) o en cada conjunto.

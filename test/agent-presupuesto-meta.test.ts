@@ -1,4 +1,4 @@
-// El agente de IA sube y baja el presupuesto de Meta (MOM §42.15, owner
+// El agente de IA sube y baja el presupuesto de Meta (MOM §42.16, owner
 // 27-12-2026; 0391): las reglas, el cliente de Meta, los dos pasos con sus
 // frenos, las herramientas y lo que dicen el MOM y la base.
 
@@ -487,7 +487,7 @@ describe("la pantalla, la base y el MOM", () => {
 
   it("el MOM cita al owner y dice la regla", () => {
     const mom = flat(read("docs/mom/master-pedidos-v1.md"));
-    expect(mom).toContain("### 42.15 El agente sube y baja el presupuesto de Meta (27-12-2026; 0391)");
+    expect(mom).toContain("### 42.16 El agente sube y baja el presupuesto de Meta (27-12-2026; 0391)");
     expect(mom).toContain("«lo que vamos a hacer es construirle la posibilidad de que un agente de Grok pueda subirlo y bajarlo»");
     expect(mom).toContain(`**Hasta ${AGENT_BUDGET_MAX_PCT} % por vez**`);
     expect(AGENT_BUDGET_GAP_MS).toBe(20 * 3600_000);

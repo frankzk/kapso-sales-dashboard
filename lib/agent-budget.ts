@@ -1,4 +1,4 @@
-// El presupuesto de Meta que cambia el agente de IA (MOM §42.15; owner,
+// El presupuesto de Meta que cambia el agente de IA (MOM §42.16; owner,
 // 27-12-2026: «construirle la posibilidad de que un agente de Grok pueda subirlo
 // y bajarlo»). Reglas PURAS: cuánto se puede mover, cada cuánto y qué puede hacer
 // por su cuenta. El flujo vive en lib/agent-budget-flow.ts.

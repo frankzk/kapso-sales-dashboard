@@ -40,7 +40,7 @@ export const AGENT_SCOPES = {
   "aliclik.crear_guia": { label: "Crear guías de Aliclik", write: true },
   // `guardar_ubicacion` (0378, MOM §42.14): solo cuando se lo piden en el chat.
   "pedidos.ubicacion": { label: "Corregir la ubicación del pedido (GPS)", write: true },
-  // El presupuesto de Meta (0391, MOM §42.15): `ver_presupuestos` y `cambiar_presupuesto`.
+  // El presupuesto de Meta (0391, MOM §42.16): `ver_presupuestos` y `cambiar_presupuesto`.
   "anuncios.leer": { label: "Ver los presupuestos de Meta y el CPA por producto", write: false },
   "anuncios.presupuesto": { label: "Subir y bajar el presupuesto de Meta", write: true },
 } as const;

@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
     chatby: (phone) => fetchChatbyConversation({ phone, apiKey: env.chatbyApiKey() }),
     // Las de escritura (MOM §42.9): solo las usa un token con esos permisos.
     actions: agentActionsFor(admin),
-    // El presupuesto de Meta (MOM §42.15).
+    // El presupuesto de Meta (MOM §42.16).
     budget: agentBudgetFor(admin),
     rateLimited: () => agentRateLimited(admin, ctx.tokenId),
     record: (call) => recordAgentCall(admin, { tokenId: ctx.tokenId, ...call }),

@@ -85,7 +85,7 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
-### 27-12-2026 · Conector de IA: el agente sube y baja el presupuesto de Meta (0391, MOM §42.15)
+### 27-12-2026 · Conector de IA: el agente sube y baja el presupuesto de Meta (0391, MOM §42.16)
 
 **Migración `0391_agent_presupuesto_meta.sql`**, a mano, ANTES del código. Suma los permisos `anuncios.leer` y
 `anuncios.presupuesto` a los tokens y a OAuth, la acción `presupuesto` en `agent_actions` (sin pedido, con la campaña o el
@@ -108,6 +108,32 @@ Verificar:
    «sí» → Meta muestra el monto nuevo y «Lo que hizo el agente», el cambio.
 
 **Marcha atrás.** Poner «Presupuesto de Meta» en Apagado basta para frenarlo. El código anterior funciona con la 0391 puesta.
+
+### 27-12-2026 · Conector de IA: la guía por su cuenta, con el mensaje de la clienta comprobado (sin migración, MOM §42.15)
+
+**Sin migración.** Sin variables ni crones nuevos. El agente de IA ya podía crear guías de Aliclik; ahora, cuando lo hace
+por su cuenta (origen «rutina»), tiene que indicar en `confirmacion` el mensaje con el que la clienta confirmó y Kapta lo
+comprueba en Chatby y Kapso, en la vista previa y otra vez al crear. Solo Provincia contraentrega en Por confirmar. Si al
+pedido le falta la ubicación, usa la que ella mandó por WhatsApp. Con la guía creada, registra la confirmación del pedido.
+
+- Herramienta nueva: `pedidos_para_guia` (permiso `pedidos.leer`), la lista de pedidos a revisar.
+- **Desplegar no crea ninguna guía.** Guías sigue en Simulación (Automatizaciones › Conector de IA) hasta que el owner la
+  pase a Activo, y nadie llama a la herramienta hasta que se arme la rutina en Grok.
+- Una rutina que ya pida guías sin `confirmacion` recibe `falta_confirmacion`: a propósito.
+
+Para usarla: un token nuevo solo para esto (el tope es de 60 llamadas por minuto por token) con «Buscar y ver pedidos»,
+«Leer la conversación de WhatsApp» y «Crear guías de Aliclik», y la rutina en Grok.
+
+Verificar:
+1. Con ese token, `tools/list` trae `pedidos_para_guia` y `crear_guia_aliclik` acepta `confirmacion`.
+2. Tras la primera pasada en Simulación, «Lo que hizo el agente» lista guías «Simulada» con lo que dijo la clienta, y no
+   hay guías nuevas en Aliclik ni pedidos confirmados por el agente:
+   `select count(*) from order_events where source = 'agente_ia' and kind = 'confirmed';` → 0.
+3. `select error_code, count(*) from agent_tool_calls where tool = 'crear_guia_aliclik' and not ok group by 1;` dice por qué
+   Kapta dijo que no.
+
+**Marcha atrás.** Guías en Apagado, o revocar el token: efecto inmediato. O volver al código anterior: no hay datos que
+deshacer.
 
 ### 27-12-2026 · Se revierte la lectura de Meta de las 08:15, y «CPA por producto» dice hasta qué día cuenta (sin migración, MOM §17.7 y §17.8)
 

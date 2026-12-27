@@ -1,6 +1,6 @@
 import "server-only";
 
-// Lo de afuera del presupuesto que cambia el agente de IA (MOM §42.15): el token
+// Lo de afuera del presupuesto que cambia el agente de IA (MOM §42.16): el token
 // de Meta de la tienda, la API de Meta y el «CPA por producto» del panel.
 
 import type { SupabaseClient } from "@supabase/supabase-js";

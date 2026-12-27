@@ -1,4 +1,4 @@
-// Lo que comparten todas las acciones del agente de IA (MOM §42.9 y §42.15): el
+// Lo que comparten todas las acciones del agente de IA (MOM §42.9 y §42.16): el
 // permiso de quien lo conectó, los interruptores, el tope del día, la fila de
 // `agent_actions` y la toma del código de un solo uso. Lo usan las del pedido
 // (lib/agent-actions-flow.ts) y el presupuesto de Meta (lib/agent-budget-flow.ts).
