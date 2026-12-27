@@ -34,7 +34,7 @@ Va con el **mismo secreto de los webhooks de pedidos de WooCommerce** que ya apu
   "id": 812,
   "creado": "2026-10-26T15:02:11-05:00",
   "actualizado": "2026-10-26T15:32:11-05:00",
-  "cliente": { "nombre": "Karina Flores", "celular": "964668948", "email": null },
+  "cliente": { "nombre": "Karina Flores", "celular": "964668948", "email": null, "suscripcion": true },
   "lugar": {
     "distrito": "Los Olivos",
     "provincia": "Lima",
@@ -48,13 +48,16 @@ Va con el **mismo secreto de los webhooks de pedidos de WooCommerce** que ya apu
   "total": 79.0,
   "moneda": "PEN",
   "pedido_id": null,
-  "enlace": "https://kenku.pe/wp-admin/admin.php?page=…"
+  "enlace": "https://kenku.pe/wp-admin/admin.php?page=…",
+  "recuperacion": "https://kenku.pe/products/zapatilla-urban/#cod-recuperar=…"
 }
 ```
 
 - `evento`: `"abandonado"` cuando entra a «Formularios abandonados». `"recuperado"` cuando pasa a «Recuperados», con `pedido_id`, el id del pedido de WooCommerce que lo recuperó.
 - `id`: el id del formulario en COD Core (entero, único en el sitio). **Obligatorio.** Es la llave: mandar el mismo `id` otra vez actualiza el mismo carrito, no crea otro.
 - `cliente.celular`: obligatorio. Vale con o sin `+51` y con espacios.
+- `cliente.suscripcion` (COD Core 0.10.97): `true` si dejó marcada la casilla «Recibir novedades y ofertas», `false` si no. Sin este campo, Kapta no le manda correos automáticos (MOM §46.8).
+- `recuperacion`: el enlace que abre el formulario ya lleno (`…#cod-recuperar=<clave>`). Los correos lo usan en su botón; con descuento le agregan `~<porcentaje>-<vence>-<firma>`.
 - `creado`: cuándo escribió el celular, no cuándo pasó a abandonado. ISO 8601 con zona, o unix en segundos. Sin zona se toma como hora de Lima.
 - `lugar`: lo que escribió. Lo que no haya, `null`.
 - `productos`: lo que dejó en el formulario. El `sku` es lo más importante: con él «Generar pedido» crea la línea en WooCommerce. `precio` es el unitario, después de la oferta que vio.

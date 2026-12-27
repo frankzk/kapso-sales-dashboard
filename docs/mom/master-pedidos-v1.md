@@ -33672,9 +33672,9 @@ envío, y Kapta ya tiene esos clientes en el Historial de Shopify (§37).
 
 ### 46.1 Qué hace y qué no
 
-- **Kapta sube contactos; Resend envía.** Las campañas se escriben, se programan
-  y se miden en Resend (Broadcasts). Kapta no envía correos, no guarda
-  aperturas ni clics y no lee las bajas que pasan en Resend.
+- **Kapta sube contactos; Resend envía las campañas.** Se escriben, se programan
+  y se miden en Resend (Broadcasts). Kapta solo manda los correos automáticos
+  de §46.8. No guarda aperturas ni clics y no lee las bajas que pasan en Resend.
 - **De dónde salen.** Del Historial de Shopify (`shopify_history_customers`):
   solo los que tienen `accepts_marketing = 'subscribed'`. No salen los
   `unsubscribed` de esa tienda (aunque el mismo correo esté «suscrito» en otra
@@ -33804,3 +33804,89 @@ Código: `lib/resend-marketing.ts` (puro), `lib/resend-client.ts` (la API, con
 Pruebas: `test/resend-marketing.test.ts`,
 `test/resend-marketing-server.test.ts` y `test/resend-panel-render.test.ts`.
 Migraciones: 0355 y 0357 (tramo de 9 meses).
+
+### 46.8 Correos automáticos: «Sin pedido» y «Con pedido» (0392, 27-12-2026)
+
+Pedido del owner (27-12-2026): «Podemos implementar flujos de bienvenida… puede
+ser separando si es que ha hecho pedido o no ha hecho pedido», cuidando de «no
+mandarle descuento a alguien que ya hizo un pedido». Y: «Armar con 10%».
+
+**Nacen apagados.** Se encienden por tienda y por flujo en «Correo · Resend».
+Encender cuenta desde ese momento: a nadie de antes le llega nada. Apagar
+detiene a quienes van a la mitad. Hoy solo **Kenku** (`lib/email-flow-brands.ts`).
+
+| Flujo | Correo | Cuándo | Qué dice |
+|---|---|---|---|
+| Sin pedido | 1 | 1 hora después de dejar el formulario | Tu pedido quedó a medias; el botón lo abre ya lleno. Sin descuento |
+| Sin pedido | 2 | 24 horas | 10 % de descuento por 48 horas, también contra entrega |
+| Sin pedido | 3 | Día 4 | Cómo llega y cómo se paga |
+| Sin pedido | 4 | Día 8 | Los más pedidos, paga 2 y lleva 3 |
+| Con pedido | 1 | 1 hora después de pedir | Gracias, qué sigue y cuánto tener listo |
+| Con pedido | 2 | 2 días después de la entrega | Cómo empezar a usarlo |
+| Con pedido | 3 | 10 días después de la entrega | Hasta dos productos relacionados |
+| Con pedido | 4 | 25 días después de la entrega | Reponer. Si llevó más unidades, 5 días antes de que se acaben (30 días por unidad), hasta el día 85 |
+
+**Quién entra.**
+
+- «Sin pedido»: formulario a medias de COD Core con correo, con la casilla de
+  ofertas marcada (`cliente.suscripcion = true`) y con enlace de recuperación.
+  Sin pedido del mismo celular desde el día anterior. Una vez cada 30 días por
+  correo y por celular.
+- Quien **ya había comprado** (en Kapta o en el Historial de Shopify) recibe
+  solo el correo 1: el descuento es para quien nunca pidió.
+- «Con pedido»: pedido web con correo y `_cod_suscripcion = yes`, no cancelado.
+  Una vez cada 45 días por correo.
+- Un correo mal escrito (los dominios de §46.3) no entra.
+
+**Cuándo se detiene.** Kapta lo revisa antes de **cada** correo:
+
+- «Sin pedido»: si hay un pedido del mismo celular o correo por cualquier canal
+  (web, WhatsApp o vendedora), o si el formulario ya no está abierto.
+- «Con pedido»: si el pedido se anula o se devuelve, o si en 45 días no se
+  entregó. El correo 4 no sale si ya volvió a pedir, ni para lo que no se gasta
+  (una pulsera).
+- En los dos: si se dio de baja (del correo o de WhatsApp) o si está en la Lista
+  negra (§41).
+- Si una de esas lecturas falla, no se manda nada en esa pasada.
+
+**Reglas del envío.**
+
+- De 8 a. m. a 10 p. m. de Lima, cada 10 minutos, con 12 horas como mínimo entre
+  dos correos a la misma persona. Un correo muy atrasado se salta.
+- Un solo envío por persona y paso: se reserva en la base antes de mandarlo y
+  sale con `Idempotency-Key`. Si no se sabe si salió, se reintenta con la misma
+  llave; pasadas 20 horas ya no se reintenta.
+- Tope de correos cada 24 horas por organización (`flow_daily_cap`, 90 de
+  fábrica: el plan gratis de Resend permite 100). «Sin pedido» sale primero.
+- El **asunto nunca nombra el producto**. Los productos de `cuidado-intimo` no se
+  recomiendan. Ningún correo promete un resultado de salud; los de suplementos
+  llevan la nota de consultar a un profesional.
+- Precio, foto y stock se leen de la tienda al enviar. Un producto agotado no se
+  manda, y «paga 2 y lleva 3» solo sale si su ficha usa la oferta general.
+- «Cuánto tener listo» sale del Master: pagado, con adelanto (el resto), contra
+  entrega (el total) o por coordinar (agencia o pago online sin terminar).
+
+**El descuento.** El botón del correo 2 lleva el enlace del formulario con
+`~10-<vence>-<firma>`; la firma es un HMAC con el secreto de los webhooks de la
+tienda. COD Core (0.10.97) lo aplica solo a ese formulario, a un pedido y hasta
+la fecha. No se suma al descuento por pagar online: vale el mayor.
+
+**La baja.** Cada correo lleva su enlace a `/correo/baja/<código>`, que pide
+confirmar, y la baja de un clic de Gmail y Outlook. Se guarda en
+`email_opt_outs`, detiene los dos flujos, saca a la persona del tema de la tienda
+en Resend y ese correo no se vuelve a subir en un tramo (§46.5).
+
+**«Sin pedido» no se puede encender** hasta que la tienda diga quién aceptó
+ofertas (COD Core 0.10.97 publicado y al menos un formulario con ese dato).
+
+**Datos (0392), solo servidor:** `email_flow_settings`,
+`email_flow_enrollments`, `email_flow_sends`, `email_opt_outs` y la función
+`email_flow_tick`. No crean eventos ni estados del Master. Las ventas que llegan
+por estos correos cuentan como «Email marketing» (`utm_source=resend`).
+
+Código: `lib/email-flows.ts` (reglas), `lib/email-flow-templates.ts` (los 8
+correos), `lib/email-flow-products.ts`, `lib/email-flows-server.ts`,
+`app/api/cron/email-flows` y `components/email-flows-panel.tsx`. Pruebas:
+`test/email-flows.test.ts`, `test/email-flow-templates.test.ts`,
+`test/email-flows-server.test.ts`, `test/email-flows-panel-render.test.ts` y
+`scripts/sql/email_flows_smoke.sql`.

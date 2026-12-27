@@ -24,7 +24,7 @@ function wait(ms: number) {
 export async function resendRequest<T>(
   key: string,
   path: string,
-  init: { method?: "GET" | "POST"; json?: unknown; form?: FormData; idempotencyKey?: string } = {},
+  init: { method?: "GET" | "POST" | "PATCH"; json?: unknown; form?: FormData; idempotencyKey?: string } = {},
   fetchImpl: ResendFetch = fetch,
 ): Promise<ResendResult<T>> {
   const headers: Record<string, string> = { Authorization: `Bearer ${key}`, "User-Agent": "kapta-dashboard" };
@@ -165,4 +165,20 @@ export interface ResendContactImport {
 
 export function getResendContactImport(key: string, id: string, fetchImpl: ResendFetch = fetch) {
   return resendRequest<ResendContactImport>(key, `/contacts/imports/${encodeURIComponent(id)}`, {}, fetchImpl);
+}
+
+/** Da de baja (o de alta) a un contacto de un tema. Contesta 404 si el correo no está en Resend. */
+export function setResendContactTopic(
+  key: string,
+  email: string,
+  topicId: string,
+  subscription: "opt_in" | "opt_out",
+  fetchImpl: ResendFetch = fetch,
+) {
+  return resendRequest<{ id?: string }>(
+    key,
+    `/contacts/${encodeURIComponent(email)}/topics`,
+    { method: "PATCH", json: [{ id: topicId, subscription }] },
+    fetchImpl,
+  );
 }
