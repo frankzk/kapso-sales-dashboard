@@ -100,6 +100,11 @@ Verificar: `crear_guia_aliclik` de un pedido como #KP216721 ya no responde `mens
 
 **Marcha atrás.** Volver al código anterior; o Guías en Simulación o Apagado, con efecto inmediato.
 
+### 27-12-2026 · Correos automáticos: el formulario que llega tarde también entra (0393, MOM §46.8)
+
+Aplicar la migración **0393**: solo cambia la función `email_flow_tick`, que ahora mira 14 horas de actividad y no 3. Desde el
+26-12 la tienda de Kenku avisa de los formularios a medias con hasta 5 horas de atraso. Los flujos siguen apagados.
+
 ### 27-12-2026 · Correos automáticos de Kenku: «Sin pedido» y «Con pedido», apagados (0392, MOM §46.8)
 
 1. Aplicar la migración **0392** antes de publicar el código. Es aditiva y no manda ningún correo. Sin ella, la página dice

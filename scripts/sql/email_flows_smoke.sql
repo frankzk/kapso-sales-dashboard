@@ -7,6 +7,8 @@
 --     el día anterior; quien ya compró antes queda marcado;
 --   · un pedido, por celular o por correo, lo saca;
 --   · «con pedido» toma los pedidos web con correo y casilla, no los cancelados;
+--   · un formulario que la tienda avisa con horas de atraso también entra (0393),
+--     y si en el medio pidió, sale en la misma pasada;
 --   · dos veces es una, y ninguna tabla ni función se ve desde el navegador.
 begin;
 insert into organizations(id,name) values ('39100000-0000-0000-0000-000000000001','Flujos smoke');
@@ -85,6 +87,16 @@ begin
   exception when unique_violation then null;
   end;
   if (select sum(ordered) from email_flow_stats(org) where flow = 'sin_pedido') <> 1 then raise exception 'cuenta quien pidió después de un correo'; end if;
+
+  -- 0393: la tienda avisa tarde. El cron pasó hace 10 minutos y recién llegan formularios de hace horas.
+  update email_flow_settings set enabled_at = now() - interval '2 days', last_run_at = now() - interval '10 minutes' where store_id = st;
+  perform pg_temp.formulario(31,'51910000031','tarde@gmail.com','true','5 hours 40 minutes');
+  perform pg_temp.formulario(32,'51910000032','tardepidio@gmail.com','true','5 hours 40 minutes');
+  perform pg_temp.pedido(32,'51910000098','tardepidio@gmail.com','no','5 hours');
+  perform pg_temp.formulario(33,'51910000033','muytarde@gmail.com','true','15 hours');
+  r := email_flow_tick(st, array['gmial.com']);
+  select string_agg(split_part(email,'@',1)||':'||status, ' ' order by email) into got from email_flow_enrollments where store_id = st and email like '%tarde%';
+  if got is distinct from 'tarde:activo tardepidio:detenido' then raise exception 'formularios atrasados: % (%)', got, r; end if;
 
   if has_table_privilege('authenticated','public.email_flow_enrollments','select') or has_table_privilege('authenticated','public.email_flow_sends','select')
      or has_table_privilege('authenticated','public.email_flow_settings','select') or has_table_privilege('authenticated','public.email_opt_outs','select')

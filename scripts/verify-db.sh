@@ -433,7 +433,7 @@ echo "  ✅ filas sin moneda = USD, soles en amount_pen con amount_usd nulo, exa
 echo "▶ Compras: compras locales, cortesía y entregas parciales (0343, MOM §45.12–§45.15): serie IMP-/LOC- por tipo, «Recibido parcial», código de la proforma, costo en soles con CHECK, IGV neto/con IGV/inafecto, totales = Σ entregas por trigger, fotos de la entrega, backfill de la recepción de antes, solo el servidor y dos veces es una"
 $PSQL -f "$ROOT/scripts/sql/compras_locales_smoke.sql"
 echo "  ✅ lo de antes es importación IMP- en USD, LOC- solo en compra local, recibido_parcial admitido, un costo por moneda, cortesía ≥ 0, totales del producto = suma de sus entregas al agregar/corregir/quitar, producto con entregas no se borra, la foto se queda al quitar la entrega, la recepción de antes pasa a una entrega legacy sin cambiar sus números, «Incluye IGV» del código anterior = con_igv, sin privilegios para anon/authenticated"
-echo "▶ Flujos de correo (0392, MOM §46.8): nacen apagados, casilla y correo usable, el pedido los saca por celular o por correo, un correo por paso"
+echo "▶ Flujos de correo (0392 y 0393, MOM §46.8): nacen apagados, casilla y correo usable, el pedido los saca por celular o por correo, un correo por paso"
 $PSQL -f "$ROOT/scripts/sql/email_flows_smoke.sql"
 echo "  ✅ apagado no inscribe; sin casilla, dominio mal escrito, baja, pedido de hoy o cancelado no entran; dos veces es una; solo el servidor"
 echo "✅ DB verification passed."

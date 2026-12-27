@@ -785,4 +785,6 @@
 \ir migrations/0391_agent_presupuesto_meta.sql
 \echo 'Applying 0392_email_flows.sql'
 \ir migrations/0392_email_flows.sql
+\echo 'Applying 0393_email_flows_late.sql'
+\ir migrations/0393_email_flows_late.sql
 \echo 'Done.'
