@@ -5,7 +5,7 @@
 // Resend» y «Descargar CSV», y las importaciones pedidas con su estado. Las
 // campañas se arman y se envían en Resend.
 
-import { useActionState } from "react";
+import { useActionState, type ReactNode } from "react";
 import Link from "next/link";
 import { cn } from "@/components/ui";
 import { Badge, Banner, FIELD, OpsButton, opsButtonClass, type BadgeTone } from "@/components/ops-ui";
@@ -277,7 +277,7 @@ function HowToSend() {
   );
 }
 
-export function ResendPanel({ orgs, writable }: { orgs: ResendOrgView[]; writable: boolean }) {
+export function ResendPanel({ orgs, writable, children }: { orgs: ResendOrgView[]; writable: boolean; /** Los correos automáticos (§46.8). */ children?: ReactNode }) {
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
       <header className="space-y-1">
@@ -289,8 +289,8 @@ export function ResendPanel({ orgs, writable }: { orgs: ResendOrgView[]; writabl
         </p>
         <h1 className="text-xl font-semibold text-ink-900">Correo · Resend</h1>
         <p className={HELP}>
-          Sube a Resend los clientes que aceptaron publicidad en Shopify, por tienda y por su último pedido, para enviarles campañas de
-          correo. Los datos salen del Historial de Shopify: para sumar clientes nuevos, vuelve a cargar ahí el CSV de clientes de Shopify.
+          Enciende los correos automáticos y sube a Resend los clientes que aceptaron publicidad en Shopify, por tienda y por su último
+          pedido, para enviarles campañas. Los datos salen del Historial de Shopify: para sumar clientes nuevos, vuelve a cargar ahí el CSV de clientes de Shopify.
         </p>
       </header>
       {!writable && (
@@ -299,6 +299,7 @@ export function ResendPanel({ orgs, writable }: { orgs: ResendOrgView[]; writabl
         </Banner>
       )}
       {!orgs.length && <p className={HELP}>No tienes ninguna organización donde conectar Resend.</p>}
+      {children}
       {orgs.map((org) => (
         <section key={org.id} className="space-y-4">
           {orgs.length > 1 && <h2 className="text-base font-semibold text-ink-900">{org.name}</h2>}

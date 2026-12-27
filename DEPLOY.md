@@ -85,6 +85,22 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 27-12-2026 · Correos automáticos de Kenku: «Sin pedido» y «Con pedido», apagados (0392, MOM §46.8)
+
+1. Aplicar la migración **0392** antes de publicar el código. Es aditiva y no manda ningún correo. Sin ella, la página dice
+   «Falta la migración 0392» y el cron no hace nada.
+2. Cron nuevo: `/api/cron/email-flows`, cada 10 minutos de 8 a. m. a 10 p. m. de Lima. Con todo apagado hace una sola lectura.
+3. Sin variables ni permisos nuevos (`automations.manage`).
+
+Antes de encender (Automatizaciones › Correo · Resend):
+
+- Publicar **COD Core 0.10.97** en kenku.pe. Sin él, «Sin pedido» no se puede encender y el descuento no se aplica.
+- Revisar que el correo de carrito abandonado de Brevo esté apagado, para no mandar dos.
+- Subir el plan de Resend y el «Máximo de correos al día». El plan gratis permite 100 al día y 3.000 al mes.
+
+Verificar: en la página, los dos flujos dicen «Apagado»; «Ver correo» abre cada uno con productos reales; «Enviarme una prueba»
+llega a tu correo. Para volver atrás: apagar los dos flujos.
+
 ### 27-12-2026 · Conector de IA: el agente sube y baja el presupuesto de Meta (0391, MOM §42.16)
 
 **Migración `0391_agent_presupuesto_meta.sql`**, a mano, ANTES del código. Suma los permisos `anuncios.leer` y

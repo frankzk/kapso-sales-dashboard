@@ -783,4 +783,6 @@
 \ir migrations/0390_swayp_unknown_city.sql
 \echo 'Applying 0391_agent_presupuesto_meta.sql'
 \ir migrations/0391_agent_presupuesto_meta.sql
+\echo 'Applying 0392_email_flows.sql'
+\ir migrations/0392_email_flows.sql
 \echo 'Done.'

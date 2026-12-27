@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   imports: [] as Record<string, unknown>[],
   exportRows: [] as unknown[],
   rpcCalls: [] as { fn: string; args: Record<string, unknown> }[],
+  optOuts: [] as { email: string }[],
 }));
 
 vi.mock("server-only", () => ({}));
@@ -22,6 +23,8 @@ function fakeAdmin() {
         select() {
           const chain = {
             eq: () => chain,
+            order: () => chain,
+            range: async (from: number, to: number) => ({ data: table === "email_opt_outs" ? h.optOuts.slice(from, to + 1) : [], error: null }),
             maybeSingle: async () => ({ data: table === "resend_settings" ? h.settings : null, error: null }),
           };
           return chain;
@@ -91,6 +94,7 @@ beforeEach(() => {
   h.imports = [];
   h.exportRows = [];
   h.rpcCalls = [];
+  h.optOuts = [];
 });
 
 describe("ensureResendSetup", () => {
@@ -189,6 +193,19 @@ describe("importResendBucket", () => {
     expect(h.imports).toEqual([
       expect.objectContaining({ store_id: "store-kenku", bucket: "6m", resend_import_id: "imp_1", rows: 1, excluded: 1, status: "procesando" }),
     ]);
+  });
+
+  it("quien se dio de baja desde un correo automático no se vuelve a subir (§46.8), también pasada la primera página", async () => {
+    h.exportRows = [
+      { email: "Ana@gmail.com", first_name: "Ana", last_name: null, last_order_at: "2026-10-01T00:00:00Z", orders: 2 },
+      { email: "beto@gmail.com", first_name: "Beto", last_name: null, last_order_at: "2026-10-02T00:00:00Z", orders: 1 },
+    ];
+    h.optOuts = [...Array.from({ length: 1000 }, (_, i) => ({ email: `a${i}@x.pe` })), { email: "ana@gmail.com" }];
+    const r = fakeResend({ topics: [], segments: [] });
+    const res = await importResendBucket({ orgId: "org1", store: KENKU, bucket: "6m", userId: "u1", day: "2026-11-25" }, r.impl);
+    expect(res).toMatchObject({ ok: true, value: { rows: 1 } });
+    const form = r.calls.find((c) => c.url.endsWith("/contacts/imports"))!.body as FormData;
+    expect(await (form.get("file") as File).text()).not.toMatch(/ana@/i);
   });
 
   it("sin clave guardada no llama a Resend", async () => {

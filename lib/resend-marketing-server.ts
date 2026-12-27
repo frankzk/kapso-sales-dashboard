@@ -353,7 +353,17 @@ export async function exportResendContacts(
     return { ok: false, error: isResendMigrationMissing(error) ? "Falta la migración 0355." : `No pudimos leer los contactos: ${error.message}` };
   }
   const rows = (Array.isArray(data) ? data : []) as ResendContactRow[];
-  return { ok: true, value: filterResendContacts(rows) };
+  // Quien se dio de baja desde un correo de los flujos (§46.8) tampoco se vuelve a subir. Sin la 0392 no hay bajas que leer.
+  const off = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const res = await admin.from("email_opt_outs").select("email").eq("store_id", storeId).order("email").range(from, from + 999);
+    if (res.error && ["42P01", "PGRST205"].includes(res.error.code)) break;
+    if (res.error) return { ok: false, error: `No pudimos leer las bajas: ${res.error.message}` };
+    const page = (res.data ?? []) as { email: string }[];
+    for (const r of page) off.add(r.email);
+    if (page.length < 1000) break;
+  }
+  return { ok: true, value: filterResendContacts(off.size ? rows.filter((r) => !off.has(r.email.trim().toLowerCase())) : rows) };
 }
 
 /**
