@@ -85,6 +85,30 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 27-12-2026 · Conector de IA: el agente sube y baja el presupuesto de Meta (0391, MOM §42.16)
+
+**Migración `0391_agent_presupuesto_meta.sql`**, a mano, ANTES del código. Suma los permisos `anuncios.leer` y
+`anuncios.presupuesto` a los tokens y a OAuth, la acción `presupuesto` en `agent_actions` (sin pedido, con la campaña o el
+conjunto en `target_id`; las demás siguen exigiendo su pedido) y el interruptor y el tope en `agent_action_settings`
+(Simulación y 10). No cambia filas y se puede correr otra vez. **Sin ella**, dar los permisos nuevos falla, la vista previa
+contesta que falta la migración y la pantalla guarda lo demás igual. Sin crons ni variables nuevas.
+
+- `ver_presupuestos` lista los presupuestos diarios activos de Meta con la decisión de «CPA por producto»;
+  `cambiar_presupuesto` los sube o baja en dos pasos: hasta 20 % por vez, uno por día en cada presupuesto y 10 al día.
+- Nace en Simulación: por su cuenta solo registra; lo que se aprueba en el chat **sí cambia Meta**.
+- Para usarlo: en el token de Grok, «Cambiar herramientas» y marcar «Ver los presupuestos de Meta y el CPA por producto» y
+  «Subir y bajar el presupuesto de Meta». Quien creó ese token necesita «Administrar tiendas», y el token de Meta de la
+  tienda, `ads_management`.
+
+Verificar:
+1. `select pg_get_constraintdef(oid) from pg_constraint where conname in ('agent_tokens_scopes_check', 'agent_actions_action_check', 'agent_actions_target_check');`
+   incluye `anuncios.presupuesto`, `presupuesto` y `target_id`.
+2. Automatizaciones › Conector de IA muestra «Presupuesto de Meta» en Simulación con 10 cambios.
+3. En el chat: «¿qué presupuestos de Kenku Perú conviene mover?» → la lista con su decisión. «Sube … a S/ …» → vista previa →
+   «sí» → Meta muestra el monto nuevo y «Lo que hizo el agente», el cambio.
+
+**Marcha atrás.** Poner «Presupuesto de Meta» en Apagado basta para frenarlo. El código anterior funciona con la 0391 puesta.
+
 ### 27-12-2026 · Conector de IA: la guía por su cuenta, con el mensaje de la clienta comprobado (sin migración, MOM §42.15)
 
 **Sin migración.** Sin variables ni crones nuevos. El agente de IA ya podía crear guías de Aliclik; ahora, cuando lo hace

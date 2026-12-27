@@ -299,12 +299,14 @@ describe("reglas puras", () => {
   });
 
   it("la configuración: sin fila o con algo raro, Simulación con 20 y 10", () => {
-    expect(parseAgentSettings(null)).toEqual({ whatsappMode: "simulacion", guideMode: "simulacion", whatsappDailyCap: 20, guideDailyCap: 10 });
+    expect(parseAgentSettings(null)).toEqual({ whatsappMode: "simulacion", guideMode: "simulacion", whatsappDailyCap: 20, guideDailyCap: 10, budgetMode: "simulacion", budgetDailyCap: 10 });
     expect(parseAgentSettings({ whatsapp_mode: "encendido", guide_mode: "activo", whatsapp_daily_cap: 500, guide_daily_cap: 3 })).toEqual({
       whatsappMode: "simulacion",
       guideMode: "activo",
       whatsappDailyCap: 20,
       guideDailyCap: 3,
+      budgetMode: "simulacion",
+      budgetDailyCap: 10,
     });
   });
 

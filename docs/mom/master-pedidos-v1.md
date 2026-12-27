@@ -18310,6 +18310,8 @@ enteras, la celda dice que no se pudo calcular; nunca una tabla vacía.
   atribuido más alto («Baja primero…»); sin anuncios, la campaña más cara.
   «Mantener» o sin decisión: ninguna. La acción va bajo el producto y su línea
   lleva «Subir» o «Bajar primero» en el desglose.
+  Desde el 27-12-2026 el agente de IA puede hacer ese cambio de presupuesto en
+  Meta, con sus frenos (§42.16).
 - **Fatiga de un anuncio** (`lib/ad-fatigue.ts`). La propuesta era «frecuencia
   sobre 3 con el CPA que sube o el CTR que baja», pero Meta nos da la frecuencia
   por día (mediana 1.15 en Kenku) y la de 7 días no se puede sumar. Regla: en los
@@ -18627,7 +18629,8 @@ Por eso conviene que la primera tanda de un producto sea de pocos videos y
 esperar la revisión de Meta antes de subir el resto.
 
 **Qué no hace.** No activa, no pausa ni edita anuncios o conjuntos que ya
-existían; no cambia presupuestos de campaña; no borra nada en Meta (una tanda
+existían; no cambia presupuestos de campaña (eso lo hace solo el agente de IA,
+§42.16); no borra nada en Meta (una tanda
 abandonada deja su conjunto en pausa y se borra en Ads Manager); no pide
 revisiones ni apela rechazos; no asigna el
 producto de la campaña (§17.8 sigue igual: el conjunto nuevo hereda el de su
@@ -31869,6 +31872,9 @@ los tres cambios permitidos —nota, WhatsApp a la clienta y guía de Aliclik—
 con un interruptor Apagado / Simulación / Activo y frenos que pone Kapta
 (§42.9).
 
+Desde el 27-12-2026 el agente también puede **subir y bajar el presupuesto de
+Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391).
+
 ### 42.1 El servidor
 
 - **`POST /api/mcp`** (`app/api/mcp/route.ts`; el protocolo en
@@ -31918,6 +31924,7 @@ con un interruptor Apagado / Simulación / Activo y frenos que pone Kapta
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
 | `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
 | `pedidos_para_guia` | `pedidos.leer` | La lista de trabajo de la guía por su cuenta (§42.15): los pedidos de Provincia contraentrega en Por confirmar («Sin llamar» o «Por confirmar») en los que el agente puede hacer algo, hasta 30 por página (15 si no se dice), con tienda, destino, total, lo que dijo la clienta en Chatby (§42.10), si el pedido trae ubicación y qué le falta. Sin nombre, celular ni dirección. |
+| `ver_presupuestos` | `anuncios.leer` | Los presupuestos diarios activos de Meta de una tienda (el de la campaña o el de cada conjunto) con lo que dice «CPA por producto»: CPA ÷ ticket, decisión y qué puede hacer el agente por su cuenta (§42.16, 27-12-2026). Quien lo conectó necesita «Administrar tiendas». |
 
 Lo que vale para todas (`lib/agent-tools.ts`):
 
@@ -32008,6 +32015,8 @@ sistema.
 - **El origen lo declara el agente.** Kapta no puede verificar que una persona
   aprobó en el chat de Grok; lo mitigan la vista previa con código, los topes,
   el registro de cada acción y la revocación en un clic (§42.9).
+- **El presupuesto de Meta también nace en Simulación** (§42.16): el owner decide
+  cuándo pasarlo a Activo.
 
 ### 42.8 Conectar con OAuth, sin copiar tokens (08-11-2026; 0319)
 
@@ -32034,7 +32043,8 @@ aprobarás el acceso sin copiar tokens». Kapta implementa la autorización de M
    sesión, el login la devuelve a esta página) y ve quién pide y a qué dominio
    vuelve. Elige las tiendas (las que ve, de una sola organización) y las
    herramientas (todas, con las de escritura marcadas «Hace cambios»; vienen
-   marcadas las que pidió el agente, o solo las de lectura si no pidió), y pulsa
+   marcadas las que pidió el agente, o solo las de lectura si no pidió —sin
+   `anuncios.leer`, que se marca a mano (§42.16)—), y pulsa
    «Permitir» o «Cancelar». Hace falta `automations.manage`, como para crear
    un token a mano. Un cliente desconocido o una `redirect_uri` que no es la
    registrada **no redirigen nunca**: la página muestra el error. «Permitir»
@@ -32092,6 +32102,7 @@ Pruebas: `test/agent-connector.test.ts`, `test/store-policies.test.ts`,
 | `guardar_ubicacion` | `pedidos.ubicacion` | `master.edit` | Guarda en el pedido la coordenada de entrega, como «Corregir ubicación» (§42.14, 09-12-2026, 0378): **solo desde el chat** y en dos pasos (vista previa con código, confirmación). Queda en la Actividad como «Agente de IA». |
 | `enviar_whatsapp` | `whatsapp.enviar` | `master.edit` | Le escribe a la clienta del pedido por Kapso (`sendWhatsappText`, el envío de Leads), desde el número de su conversación más reciente. Hasta 1000 caracteres. Queda en la Actividad como «WhatsApp del agente de IA» (`kind = agent_whatsapp`). |
 | `crear_guia_aliclik` | `aliclik.crear_guia` | `aliclik.create_guide` | Crea la guía contra entrega por **el mismo camino que el botón y el envío programado** (`previewAliclikGuideFor`, `aliclikCreateGates`, `createAliclikGuideFor`), con el courier más barato que se puede agendar (`autoTransport`), sin persona y con origen `agente_ia`: «Guía de Aliclik creada por el agente de IA». Si al pedido le falta la ubicación, usa la que la clienta mandó por WhatsApp. Con origen «rutina», además exige y comprueba el mensaje con el que ella confirmó (§42.15, 27-12-2026). |
+| `cambiar_presupuesto` | `anuncios.presupuesto` | `stores.manage` | Sube o baja el presupuesto diario de una campaña o un conjunto activo de Meta, en dos pasos y con sus propios frenos (§42.16, 27-12-2026, 0391). No es de un pedido: no deja nada en ninguna Actividad. |
 
 **Dos pasos para WhatsApp y guía.**
 
@@ -32546,6 +32557,79 @@ Sin migración. Código: `lib/agent-guide-confirmation.ts` (reglas puras),
 `lib/agent-actions-server.ts` y `lib/agent-tools.ts`. Pruebas:
 `test/agent-guide-confirmation.test.ts`, `test/agent-guide-server.test.ts` y
 `test/agent-actions.test.ts`.
+
+### 42.16 El agente sube y baja el presupuesto de Meta (27-12-2026; 0391)
+
+**Por qué.** «CPA por producto» (§17.8) ya dice qué escalar y qué reducir, pero
+el cambio se hacía a mano en Meta. A la propuesta de una pantalla para cambiarlo
+desde Kapta, el owner contestó (27-12-2026): «lo que vamos a hacer es
+construirle la posibilidad de que un agente de Grok pueda subirlo y bajarlo».
+No hay pantalla para que lo cambie una persona: las personas siguen en Meta.
+
+**`ver_presupuestos`** (permiso `anuncios.leer`). Los presupuestos diarios
+**activos** de las cuentas de Meta guardadas en la tienda: el de la campaña o,
+si lo lleva cada conjunto, el de cada uno. Cada uno con su moneda, hasta dónde
+puede quedar hoy, el último cambio del agente y lo que dice «CPA por producto»
+de los últimos 4 días (hoy y los 3 anteriores, como el resumen diario; cuentan
+los completos): los productos de la campaña, su CPA ÷ ticket y la decisión. Si
+sus productos no coinciden en la decisión, no hay decisión. Una cuenta que no se
+pudo leer se dice; no se calla.
+
+**`cambiar_presupuesto`** (permiso `anuncios.presupuesto`). En dos pasos, como
+el WhatsApp y la guía (§42.9). 1) Con el id, el nivel, el **monto que debe
+quedar** y el origen: vista previa con el monto de hoy, el nuevo, el porcentaje
+y la decisión, y un código de 10 minutos. 2) Con el código: lo cambia en Meta y
+**lo vuelve a leer** para comprobarlo.
+
+**Los frenos** (`lib/agent-budget.ts`, `lib/agent-budget-flow.ts`), al pedir la
+vista previa y otra vez al confirmar:
+
+- **Permiso de quien lo conectó:** «Administrar tiendas» (`stores.manage`), el
+  mismo de «Publicar videos». Y el token de Meta de la tienda necesita
+  `ads_management`; sin él, el agente lo dice.
+- **Interruptor propio** Apagado / Simulación / Activo, por organización, con la
+  tabla del origen de §42.9. Nace en **Simulación**: lo que el agente decide por
+  su cuenta solo se registra; lo que una persona aprueba en el chat se hace.
+- **Hasta 20 % por vez**, para arriba o para abajo (§17.8: no reiniciar el
+  aprendizaje de Meta).
+- **Un cambio por día en cada presupuesto** (20 horas, para que una rutina
+  diaria que corre unos minutos antes no se trabe).
+- **10 cambios al día** de fábrica (hasta 50), por organización y día de Lima.
+- **Por su cuenta solo hace lo que recomienda «CPA por producto»**: sube la
+  campaña que el panel dice que suba cuando el producto está en «Escalar», y baja
+  las del producto en «Reducir». En «Mantener», sin producto confirmado, sin una
+  sola decisión o sin poder leer el CPA, no cambia nada.
+- **Pedido en el chat manda la persona:** la vista previa avisa si el cambio va
+  en contra de la decisión, y no lo impide.
+- **Deshacer.** Si una persona lo pide en el chat y Meta sigue como lo dejó el
+  agente, puede volver al monto de antes aunque pase del 20 % (de S/ 80 a S/ 100
+  es +25 %) y sin esperar al día siguiente. Cuenta para el tope del día.
+- **Solo presupuestos diarios y activos**, de una cuenta guardada en la tienda,
+  en soles o dólares. Un presupuesto total o algo en pausa no se toca.
+- **Si alguien lo cambió en Meta** entre la vista previa y la confirmación, no se
+  toca: hay que pedir otra vista previa.
+- **Si Meta no contesta**, Kapta relee el presupuesto: si quedó cambiado, es
+  «hecha»; si no se sabe, «incierta», no se reintenta y lo revisa una persona.
+
+El agente no prende, pausa, crea ni borra campañas, conjuntos ni anuncios.
+
+**Qué queda.** Cada cambio en `agent_actions` (`action = presupuesto`), sin
+pedido y con la campaña o el conjunto en `target_id`: monto de antes y de
+después, decisión, productos, origen y resultado. Se ve en «Lo que hizo el
+agente» (Automatizaciones › Conector de IA), y los cambios del interruptor y del
+tope, en «Últimos cambios».
+
+**Límite conocido.** Como en §42.9, el origen lo declara el agente. Si mintiera
+diciendo «chat», los frenos que no dependen de eso siguen: 20 % por vez, uno por
+día en cada presupuesto y el tope del día.
+
+`anuncios.leer` no viene marcado al crear un token ni al conectar por OAuth:
+enseña el gasto y el CPA, que un agente que atiende pedidos no necesita. Lo marca
+la persona, también en un token que ya existe con «Cambiar herramientas».
+
+Pruebas: `test/agent-presupuesto-meta.test.ts` y
+`scripts/sql/agent_presupuesto_smoke.sql`.
+
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 
