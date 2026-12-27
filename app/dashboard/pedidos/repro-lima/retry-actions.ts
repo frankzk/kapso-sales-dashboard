@@ -21,7 +21,7 @@ import { retryApproveNoLocation } from "@/lib/lima-retry-auto";
 import { locateRetryOrder, retryAgentReadForStore, retryGeocodeKeyForStore, retryKapsoReader, type RetryCoordinate } from "@/lib/lima-retry-location";
 import { env } from "@/lib/env";
 import { loadReproFacts, retryChainOf } from "@/lib/repro-lima-access";
-import { CHAIN_EVENT_KINDS, GF_INCIDENT_CUTOFF_LABEL, chainNextIsAliclik, type ChainNext } from "@/lib/lima-retry-chain";
+import { CHAIN_EVENT_KINDS, GF_INCIDENT_CUTOFF_LABEL, chainNextIsAliclik, isChainAlternative, pickRetryOption, type ChainNext } from "@/lib/lima-retry-chain";
 import { limaTodayKey } from "@/lib/shipments";
 import { AGENT_LOCATION_CLASS_INLINE } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
@@ -99,16 +99,22 @@ async function readChain(orderId: string) {
  * AUTOECOM → GF Courier (08-12-2026): si AUTOECOM abrió la cadena, crea la guía
  * de GF Courier por el camino del botón de la Mesa de ruta (`createGfGuideFor`),
  * con el permiso de GF y sin buscar la coordenada.
+ *
+ * DOS OPCIONES (owner, 26-12-2026): en esa misma fila la persona puede elegir
+ * ALIDRIVER. `choice` es el courier del botón que pulsó; si la fila ya no lo
+ * ofrece, no se crea nada con otro.
  */
-export async function approveAliclikRetry(orderId: string): Promise<RetryActionState> {
+export async function approveAliclikRetry(orderId: string, choice?: ChainNext): Promise<RetryActionState> {
   const allowed = await gate(null);
   if ("error" in allowed) return { error: allowed.error };
   const read = await readChain(orderId);
   if ("error" in read) return { error: read.error };
-  const { row, admin, facts, chain } = read;
-  if (!chain || facts.retryChain.state !== "siguiente") {
+  const { row, admin, facts, chain: offered } = read;
+  if (!offered || facts.retryChain.state !== "siguiente") {
     return { error: "Este pedido ya no está en la cadena (se entregó, se acordó otra cosa en Repro Lima o venció). Recarga la lista.", done: true };
   }
+  const chain = pickRetryOption(offered, choice);
+  if (!chain) return { error: "Este pedido ya no ofrece ese courier: su reintento cambió. Recarga la lista.", done: true };
   // El permiso de crear es el del courier que toca: Aliclik o GF Courier.
   const who = await gate(chain.next);
   if ("error" in who) return { error: who.error };
@@ -140,11 +146,13 @@ export async function approveAliclikRetry(orderId: string): Promise<RetryActionS
     coordinate = where.located.coordinate;
   }
   const result = await approveLimaRetry({
-    admin, row, chain, raw: facts.retryChain, actor: { userId: who.userId }, ...(coordinate ? { coordinate } : {}),
+    admin, row, chain, raw: { ...facts.retryChain, next: chain.next }, actor: { userId: who.userId }, ...(coordinate ? { coordinate } : {}),
   });
   const { transport } = result;
   switch (result.outcome) {
     case "sin_transporte":
+      // La otra opción de la fila no la saca de la bandeja: le queda GF Courier (26-12-2026).
+      if (isChainAlternative(chain)) return { error: `Aliclik no ofrece ${transport} para esta dirección. Puedes aprobarlo con GF Courier.` };
       // Decisión del owner (03-11-2026): el núcleo ya dejó el hecho; el pedido pasa a Repro Lima.
       for (const path of PATHS) revalidatePath(path);
       return {
@@ -245,7 +253,7 @@ export async function findRetryLocation(orderId: string): Promise<RetryLocateRes
   if ("error" in read) return { error: read.error };
   const { row, admin, chain } = read;
   if (!chain) return { error: "Este pedido ya no está en la cadena. Recarga la lista.", done: true };
-  if (!chainNextIsAliclik(chain.next)) return { notice: "GF Courier no pide el GPS: se aprueba sin él." };
+  if (!chainNextIsAliclik(chain.next) && !chain.alternative) return { notice: "GF Courier no pide el GPS: se aprueba sin él." };
   const chatbyApiKey = env.chatbyApiKey();
   const where = await locateRetryOrder(admin, row, await retryGeocodeKeyForStore(admin, row.store_id), {
     chatby: chatbyApiKey ? { apiKey: chatbyApiKey } : null,

@@ -47,6 +47,15 @@ export function clearReproLimaQueue(owner: ReproLimaQueue): void {
   emit();
 }
 
+/**
+ * ¿Hay un tablero de Repro Lima abierto en esta pestaña? La guía desde Operar
+ * (0388) cuenta como gestión aunque el pedido sea el último de la lista, donde
+ * `reproLimaNext` ya no da un siguiente.
+ */
+export function reproLimaBoardOpen(): boolean {
+  return queue !== null;
+}
+
 /** El siguiente de la lista del tablero, o null sin tablero. */
 export function reproLimaNext(orderId: string): string | null {
   return queue?.next(orderId) ?? null;

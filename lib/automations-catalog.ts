@@ -410,7 +410,7 @@ export const AUTOMATIONS: readonly AutomationEntry[] = [
     key: "shalom_pickup_key",
     group: "whatsapp",
     name: "Shalom: clave de recojo al validar el pago",
-    what: "Cuando el pago del pedido queda validado, manda sola la clave de recojo por WhatsApp.",
+    what: "Cuando el pago del pedido queda validado (por una persona, por Yape o por Flow), manda sola la clave de recojo por WhatsApp.",
     effect: "Envía WhatsApp",
     scope: "store",
     control: { kind: "store_column", column: "shalom_pickup_key_autosend_enabled" },
@@ -566,6 +566,16 @@ export const AUTOMATIONS: readonly AutomationEntry[] = [
     effect: "Valida pagos",
     scope: "none",
     control: { kind: "readonly", how: "Se pausa en el escenario de Make que reenvía el reporte. No tiene interruptor en Kapta." },
+  },
+  {
+    key: "flow_reconcile",
+    group: "sin_interruptor",
+    name: "Pagos con link de Flow",
+    what:
+      "Diez veces por hora le pregunta a Flow por los links de cobro sin confirmar, registra y valida los pagados y, si eso completa un pedido de agencia, manda la clave de recojo.",
+    effect: "Valida pagos",
+    scope: "none",
+    control: { kind: "readonly", how: "Funciona en toda tienda con su cuenta de Flow en los ajustes. No tiene interruptor en Kapta." },
   },
   {
     key: "inbox_watch",

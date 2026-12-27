@@ -10,7 +10,7 @@
 // por Aliclik, hasta tres intentos:
 //
 //   Alexis (Grupo GF), Urpi o GF Courier → AUTOECOM → ALIDRIVER
-//   AUTOECOM → GF Courier
+//   AUTOECOM → GF Courier (o ALIDRIVER, si una persona lo elige en la bandeja: 26-12-2026)
 //
 // AUTOECOM como primer intento sigue por GF Courier desde el 08-12-2026 (owner:
 // «Tampoco veo automatizacion autoecom - grupo gf. O chocaria con la de
@@ -163,6 +163,22 @@ export const CHAIN_NEXT_LABEL: Record<ChainNext, string> = {
   alidriver: "ALIDRIVER",
   gf_courier: "GF Courier",
 };
+
+/**
+ * La otra opción que elige una PERSONA en la bandeja (owner, 26-12-2026:
+ * «¿puedes poner ambas opciones?»). Donde la regla propone GF Courier —AUTOECOM
+ * abrió la cadena y falló— también se puede aprobar con ALIDRIVER. Sigue siendo
+ * el segundo y último intento: si ALIDRIVER falla, la cadena se agota. La pasada
+ * automática no la usa: sigue por GF Courier. Pura.
+ */
+export function chainAlternative(chain: { next: ChainNext; of: number }): ChainNext | null {
+  return chain.next === "gf_courier" && chain.of === 2 ? "alidriver" : null;
+}
+
+/** ¿Esta cadena es la otra opción (ALIDRIVER en una de dos)? La regla nunca la propone. Pura. */
+export function isChainAlternative(chain: { next: ChainNext; of: number }): boolean {
+  return chain.next === "alidriver" && chain.of === 2;
+}
 
 /** ¿El siguiente intento es otra guía de Aliclik? GF Courier no lo es. */
 export function chainNextIsAliclik(next: ChainNext): boolean {
@@ -378,6 +394,46 @@ export function aliclikAttemptStillOpen(
 export function chainChipText(chain: Pick<Extract<LimaRetryChain, { state: "siguiente" }>, "attempt" | "of" | "next">): string {
   const who = chainNextIsAliclik(chain.next) ? "Reintento Aliclik" : "Reintento";
   return `${who} ${chain.attempt} de ${chain.of} · ${CHAIN_NEXT_LABEL[chain.next]}`;
+}
+
+/** La chapa de la fila con sus dos opciones: «Reintento 2 de 2 · GF Courier o ALIDRIVER». El hecho y el motivo dicen solo la elegida (`chainChipText`). Pura. */
+export function chainOptionsText(
+  chain: Pick<Extract<LimaRetryChain, { state: "siguiente" }>, "attempt" | "of" | "next"> & { alternative?: { next: ChainNext } | null },
+): string {
+  return `${chainChipText(chain)}${chain.alternative ? ` o ${CHAIN_NEXT_LABEL[chain.alternative.next]}` : ""}`;
+}
+
+/**
+ * La cadena con el courier que eligió la persona: el que propone la regla
+ * (`choice` vacío o el mismo) o la otra opción. Null si lo que eligió ya no se
+ * ofrece: la fila cambió desde que se cargó la pantalla, y no se crea la guía
+ * con otro courier que el del botón. Pura.
+ */
+export function pickRetryOption<T extends {
+  next: ChainNext; ready: boolean; aliclikOpen: boolean;
+  alternative?: { next: ChainNext; ready: boolean; aliclikOpen: boolean } | null;
+}>(chain: T, choice?: ChainNext | null): T | null {
+  if (!choice || choice === chain.next) return chain;
+  const alt = chain.alternative;
+  if (!alt || alt.next !== choice) return null;
+  return { ...chain, next: alt.next, ready: alt.ready, aliclikOpen: alt.aliclikOpen, alternative: null };
+}
+
+/** Con qué courier sale una fila al aprobar varias: el elegido si lo ofrece; si no, el suyo. Pura. */
+export function bulkRetryNext(chain: { next: ChainNext; alternative?: { next: ChainNext } | null }, choice: ChainNext | null): ChainNext {
+  return choice && chain.alternative?.next === choice ? choice : chain.next;
+}
+
+/** «Se crearán 5 guías: 3 con GF Courier y 2 con ALIDRIVER. ¿Seguir?» Pura. */
+export function bulkRetryConfirmText(nexts: readonly ChainNext[], picked: boolean): string {
+  const counts = new Map<ChainNext, number>();
+  for (const next of nexts) counts.set(next, (counts.get(next) ?? 0) + 1);
+  const parts = [...counts].sort((a, b) => b[1] - a[1]).map(([next, n]) => ({ n, label: CHAIN_NEXT_LABEL[next] }));
+  const head = `Se ${nexts.length === 1 ? "creará 1 guía" : `crearán ${nexts.length} guías`}`;
+  const who = parts.length === 1
+    ? ` con ${parts[0]!.label}`
+    : `: ${parts.slice(0, -1).map((p) => `${p.n} con ${p.label}`).join(", ")} y ${parts.at(-1)!.n} con ${parts.at(-1)!.label}`;
+  return `${head}${who}${picked ? " (las elegidas)" : ""}. ¿Seguir?`;
 }
 
 /** «Falló con Alexis (Grupo GF) el 02/11: no contestó». Pura. */

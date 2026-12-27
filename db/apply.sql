@@ -775,4 +775,10 @@
 \ir migrations/0386_lead_queue_alive_inline.sql
 \echo 'Applying 0387_lead_queue_cart_alive_private.sql'
 \ir migrations/0387_lead_queue_cart_alive_private.sql
+\echo 'Applying 0388_lima_repro_record_operar.sql'
+\ir migrations/0388_lima_repro_record_operar.sql
+\echo 'Applying 0389_lista_negra_todo_rechazo.sql'
+\ir migrations/0389_lista_negra_todo_rechazo.sql
+\echo 'Applying 0390_swayp_unknown_city.sql'
+\ir migrations/0390_swayp_unknown_city.sql
 \echo 'Done.'

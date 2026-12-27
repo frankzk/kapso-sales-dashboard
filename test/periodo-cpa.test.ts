@@ -80,22 +80,23 @@ describe("cpaWindow", () => {
 });
 
 describe("periodCpa", () => {
-  it("suma las cuentas (US$ a soles a 3.75) y divide entre TODOS los pedidos de esos días", () => {
+  it("suma las cuentas (US$ a soles a 3.50) y divide entre TODOS los pedidos de esos días", () => {
     const res = periodCpa(
       [input({ spend: [{ currency: "USD", spend: 100 }, { currency: "PEN", spend: 50 }, { currency: "usd", spend: 20 }] })],
       kenkuRows,
     );
     const [k] = res.stores;
     expect(k!.state).toBe("ok");
-    expect(k!.spend).toBe(120 * USD_TO_PEN + 50); // 500
+    expect(k!.spend).toBe(120 * USD_TO_PEN + 50); // 470
     expect(k!.orders).toBe(50); // del 1 al 5: el 6 todavía no tiene su gasto
-    expect(k!.cpa).toBe(10);
+    expect(k!.cpa).toBeCloseTo(9.4);
     expect(k!.cut).toBe(true);
     expect(k!.byCurrency).toEqual([
       { currency: "USD", spend: 120 },
       { currency: "PEN", spend: 50 },
     ]);
-    expect(res).toMatchObject({ currency: "PEN", spend: 500, orders: 50, cpa: 10, through: "2026-12-05", cut: true, converted: true });
+    expect(res).toMatchObject({ currency: "PEN", spend: 470, orders: 50, through: "2026-12-05", cut: true, converted: true });
+    expect(res.cpa).toBeCloseTo(9.4);
   });
 
   it("cuenta los pedidos de asesora también, no solo los del bot", () => {

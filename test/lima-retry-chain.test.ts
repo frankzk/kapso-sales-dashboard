@@ -293,6 +293,7 @@ describe("entrega 2: la bandeja «Aprobar» / «A Repro Lima»", () => {
     expect(board).toContain("caseById.get(row.orderId)?.retryChain?.ready");
     expect(actions).not.toContain("chain.inOffice");
     // Con confirmación; desde el 06-11-2026 también para «Aprobar elegidos».
-    expect(board).toContain('window.confirm(`Se crearán ${rows.length} ${rows.length === 1 ? "guía" : "guías"} de Aliclik${targets.picked ? " (las elegidas)" : ""}. ¿Seguir?`)');
+    // Desde el 26-12-2026 la confirmación dice cuántas salen con cada courier.
+    expect(board).toContain("window.confirm(bulkRetryConfirmText(rows.map((o) => o.next), targets.picked))");
   });
 });

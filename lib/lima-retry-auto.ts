@@ -24,6 +24,7 @@ import {
   CHAIN_NEXT_LABEL,
   chainLimaDay,
   chainNextIsAliclik,
+  isChainAlternative,
   type ChainCarrier,
   type ChainReason,
   type LimaRetryChain,
@@ -66,7 +67,8 @@ export const RETRY_STEPS = [
   {
     // Era «AUTOECOM → ALIDRIVER (cadena de dos)» hasta el 08-12-2026 (owner): en
     // Lima, ALIDRIVER entregó 8 de 102 guías desde noviembre. Sus renglones
-    // viejos (`autoecom_alidriver_2:*`) quedan en la base y ya no se leen.
+    // viejos (`autoecom_alidriver_2:*`) quedan en la base y la pasada ya no los
+    // lee; ALIDRIVER sigue como opción de una persona (`RETRY_CHOICE_STEP`).
     key: "autoecom_gfcourier",
     label: "AUTOECOM → GF Courier (cadena de dos)",
     hint: "AUTOECOM fue el primer intento y falló: el segundo y último sale por GF Courier, que no pide la coordenada.",
@@ -300,6 +302,32 @@ export function retryVariantOf(chain: LimaRetryChain): RetryVariant | null {
   // Solo las variantes que existen: «se cayó el pedido» solo en el paso de GF Courier.
   const variant = `${step}:${reason as ChainReason}`;
   return isRetryVariant(variant) ? variant : null;
+}
+
+/**
+ * El paso que solo elige una persona en la bandeja (26-12-2026): AUTOECOM abrió
+ * la cadena y se aprueba con ALIDRIVER en vez de GF Courier. No es una variante
+ * del panel —ningún automático la corre—, pero su historial se cuenta aparte
+ * para compararlo con el de GF Courier.
+ */
+export const RETRY_CHOICE_STEP = "autoecom_alidriver_2";
+/** Las variantes con historial: las del panel y las que solo elige una persona. */
+export type RetryHistoryVariant = RetryVariant | `${typeof RETRY_CHOICE_STEP}:${ChainReason}`;
+
+export function isRetryHistoryVariant(value: unknown): value is RetryHistoryVariant {
+  if (isRetryVariant(value)) return true;
+  if (typeof value !== "string") return false;
+  const [step, reason, ...rest] = value.split(":");
+  return step === RETRY_CHOICE_STEP && !rest.length && (BASE_REASONS as readonly string[]).includes(reason ?? "");
+}
+
+/** La variante con que se cuenta el historial de una cadena: la del panel o la que eligió una persona. Pura. */
+export function retryHistoryVariantOf(chain: LimaRetryChain): RetryHistoryVariant | null {
+  const variant = retryVariantOf(chain);
+  if (variant || chain.state !== "siguiente") return variant;
+  if (!isChainAlternative(chain) || chain.failed.carrier !== "autoecom") return null;
+  const choice = `${RETRY_CHOICE_STEP}:${chain.failed.reason ?? ""}`;
+  return isRetryHistoryVariant(choice) ? choice : null;
 }
 
 /** La posición de cada variante; lo que no está guardado está apagado. Pura. */

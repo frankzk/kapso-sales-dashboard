@@ -2250,6 +2250,9 @@ Ejemplos:
 | Entregado (no Agencia) sin ninguna salida ni motorizado, pagado completo a la tienda (v1.25, §6.5) | Finalizado | Entregado y cerrado |
 | Entregado (no Agencia) sin ninguna salida, sin pago completo validado | Por cerrar | Pendiente de liquidación |
 | Shopify anulado, paquete aún con courier | Por cerrar | Devolución física pendiente |
+| Entregado por otro courier y guía de GF Courier que salió, anulada y cerrada por GF (`CANCELLED`, 26-12-2026, §29.17) | Por cerrar | Pendiente de liquidación |
+| Anulado o devuelto, con esa misma guía de GF Courier cerrada y sin recibir en Kapta (26-12-2026, §29.17) | Por cerrar | Devolución pendiente de inventario |
+| Guía de GF Courier con la anulación solo pedida (`CANCEL_REQUESTED`): la caja sigue con el motorizado | Por cerrar | Devolución física pendiente |
 | Venta anulada en Kapta (`legacy_shopify_sale_cancelled`) con su caja todavía afuera, con el courier o el motorizado (13-11-2026, owner, #KP141229) | Por cerrar | Devolución física pendiente |
 | Venta anulada en Kapta con una caja preparada que sigue en la empresa | Por cerrar | Salida adicional activa |
 | Shopify anulado, nunca se despachó | Finalizado | Anulado cerrado |
@@ -3716,7 +3719,9 @@ Kapta (su principal es la `<anexo>-websocket`). Migración 0313.
 #### Aliclik en Lima, solo con AUTOECOM, y Tanders sin guías nuevas (26-10-2026)
 
 **Decisión del owner (26-10-2026).** Aliclik entra a Lima y Tanders deja de
-crear guías. En Lima, Aliclik se usa **solo con su transporte AUTOECOM**.
+crear guías. En Lima, Aliclik salía **solo con su transporte AUTOECOM**; desde
+el 23-12-2026 AUTOECOM viene propuesto y **ALIDRIVER se puede elegir a mano en
+cualquier pedido** (abajo, «ALIDRIVER, a mano y siempre»).
 
 - **El plan de rutas de Lima** (`buildOrderRoutePlan`, `lib/order-route-plan.ts`)
   ofrece Grupo GF, **Aliclik** (en el lugar de Tanders), Swayp y, plegados,
@@ -3725,23 +3730,36 @@ crear guías. En Lima, Aliclik se usa **solo con su transporte AUTOECOM**.
   de Aliclik (§11) igual que en Provincia COD. El envío programado automático
   de Aliclik sigue sin tocar Lima.
 - **AUTOECOM** (`limaTransportPolicy`, `lib/aliclik-lima.ts`): en un pedido de
-  Lima, si la cotización de Aliclik trae AUTOECOM, **solo AUTOECOM se puede
-  elegir** («En Lima se envía solo con AUTOECOM.»). Si no lo trae, se puede
-  elegir el transporte que Aliclik ofrezca (mejor salir con otro que no salir)
-  y la cotización lo avisa. El nombre se compara sin espacios, guiones ni
+  Lima, si la cotización de Aliclik trae AUTOECOM, **AUTOECOM viene elegido**,
+  aunque ALIDRIVER cueste menos. También se puede elegir ALIDRIVER; los demás,
+  no («En Lima se envía con AUTOECOM o ALIDRIVER.»). Si no trae AUTOECOM, se
+  puede elegir el transporte que Aliclik ofrezca (mejor salir con otro que no
+  salir) y la cotización lo avisa. El nombre se compara sin espacios, guiones ni
   mayúsculas: Kapta nunca había cotizado una dirección de Lima (sus 7.476
   guías de Aliclik eran ALIDRIVER), así que la primera cotización de Lima
   confirma cómo lo llama Aliclik. **Confirmado el 26-10-2026: Aliclik lo llama
   «AutoEcom Logistic»**, que la comparación reconoce. La creación vuelve a cotizar y exige que el
   transporte se pueda elegir: la regla vale también en el servidor.
-- **Después de AUTOECOM, ALIDRIVER (02-11-2026, decisión del owner).** Si el
-  pedido **ya salió con AUTOECOM** —una guía Aliclik suya con ese transporte y
-  despachada, aunque hoy esté anulada o devuelta (`alreadyLeftWithAutoecom`)—
-  y se vuelve a enviar por Aliclik, **recién entonces se puede elegir
-  ALIDRIVER**; AUTOECOM sigue disponible y los demás no («En Lima, después de
-  AUTOECOM, se envía con AUTOECOM o ALIDRIVER.»). La cotización lo avisa. Una
-  guía AUTOECOM anulada antes de salir no cuenta. Caso: #KP143987, guía
-  AUR5X246218871979 (AutoEcom, despachada el 29-10, anulada).
+- **ALIDRIVER, a mano y siempre (owner, 23-12-2026).** «Quiero liberar la
+  opción de mandar con Ali Driver. Lo teníamos medio bloqueado solo para cuando
+  ya se intentó con AutoEcom, pero quiero que, sí preseleccionado esté AutoEcom
+  siempre, pero permíteme elegir manualmente Ali Driver siempre».
+  - **Dónde:** en la ficha («Crear guía en Aliclik») y en «Guía Aliclik» de
+    Repro Lima, en el primer envío y en los siguientes, sin motivo ni aviso.
+    AUTOECOM viene marcado siempre, también si el pedido ya salió con él. La
+    chapa «Más barata» sigue diciendo cuál cuesta menos, aunque no sea la
+    elegida. Al cambiar de transporte, «Recojo» muestra la fecha de ese
+    (`transportPickup`).
+  - **Los automáticos no eligen ALIDRIVER.** Chatby, el agente y la guía del día
+    programado usan el transporte propuesto (`suggestedTransport`): en Lima,
+    AUTOECOM. Antes tomaban el más barato de los elegibles, y con ALIDRIVER
+    abierto se habrían ido por él sin que nadie lo decidiera. Provincia COD no
+    cambia: el más barato. La cadena de reintentos (§9.5) sigue mandando por
+    ALIDRIVER cuando le toca, y un ALIDRIVER como primer intento no abre cadena.
+  - **Antes:** del 26-10 al 02-11-2026 ALIDRIVER estaba cerrado en Lima, y
+    después solo se abría si el pedido ya había salido con AUTOECOM (#KP143987,
+    guía AUR5X246218871979).
+  - Pruebas: `test/aliclik-lima.test.ts`.
 - **El detalle del Excel de Aliclik (03-11-2026, owner, `0304`).** La API de
   Aliclik solo da tres estados (entrega, despacho, llamada): «CANCEL ·
   TO_RETURN · CONFIRMED» no dice por qué. El Excel del portal sí: «SUB ESTADO»
@@ -4830,7 +4848,7 @@ en el caso con quién decidió y cuándo. Almacén la lee en «Reintentos por sa
 | Orden | Qué pasó | Acción | Salida, QR y rótulo | Lista para |
 | --- | --- | --- | --- | --- |
 | 1 | El cliente ya no lo quiere, o quien decide cierra el caso sin llamada (plazo sugerido o cinco salidas usadas, §9.5) | **Desarmar y cerrar**: Almacén la desarma cuando está en oficina (cuaderno «DESARMAR»). No anula la venta | La salida no vuelve a salir | El día en que la caja está en oficina |
-| 2 | La caja sigue con el motorizado o vuelve con Tanders o Swayp, y el cliente la quiere ya («No esperar la caja»). Con la caja que no consta, solo en un caso reabierto después de «Desarmar y cerrar» (§9.5) | **Caja nueva desde stock**: con Grupo GF, «Sacar con salida nueva» en Despacho del día (§29.13); con otro courier, su salida desde la Mesa de ruta. La anterior se desarma al recibirla, o si aparece | Nuevos; cuenta para las cinco. En el caso reabierto con la salida propia de Grupo GF que estaba en oficina, **la misma salida**: se reimprime su rótulo (mismo QR) y Grupo GF la toma en Despacho del día; no nace salida ni cuenta para las cinco | Grupo GF: hoy si se confirma hasta el corte, en el anaquel antes de las 12:30. Tanders o Axel: hoy, antes del recojo. Swayp: desde mañana |
+| 2 | La caja sigue con el motorizado o vuelve con Tanders o Swayp, y el cliente la quiere ya («No esperar la caja»). Con la caja que no consta, solo en un caso reabierto después de «Desarmar y cerrar» (§9.5) | **Caja nueva desde stock**: con Grupo GF, «Sacar con salida nueva» en Despacho del día (§29.13); con GF Courier por API, «Sacar con otra caja» en la Mesa de ruta (§29.17, 26-12-2026); con otro courier, su salida desde la Mesa de ruta. La anterior se desarma al recibirla, o si aparece | Nuevos; cuenta para las cinco. En el caso reabierto con la salida propia de Grupo GF que estaba en oficina, **la misma salida**: se reimprime su rótulo (mismo QR) y Grupo GF la toma en Despacho del día; no nace salida ni cuenta para las cinco | Grupo GF: hoy si se confirma hasta el corte, en el anaquel antes de las 12:30. Tanders o Axel: hoy, antes del recojo. Swayp: desde mañana |
 | 3 | Cambia el producto, la talla, el color o la cantidad, o la caja está abierta o dañada | **Desarmar y rearmar** | Nuevos; cuenta para las cinco | Desde mañana: se prepara la noche anterior |
 | 4 | Cambia el courier, o el pedido no tiene una salida propia viva | **Salida nueva y rearmado**. De otro courier a Grupo GF, el rótulo nuevo va encima del anterior, tapando su QR (09-10-2026, arriba). De Grupo GF a otro courier, se rearma y se retira la etiqueta vieja | Nuevos; cuenta para las cinco | Desde mañana: se prepara la noche anterior |
 | 5 | Cambia la dirección o la referencia —corregida antes en el editor de destino de la salida— o el monto, y sigue con el mismo courier | **Reimprimir el rótulo de la misma salida**: se retira el rótulo viejo (o se tacha el monto), se marca «REIMPRESO dd-mm» y el despachador compara el monto | Misma salida y QR; rótulo reimpreso | Desde mañana: se prepara la noche anterior |
@@ -5963,8 +5981,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   permiso nuevo `repro_lima.retries` y ve solo esa tarjeta, sin «Atender»:
   llamar y acordar siguen siendo de la tienda.
 - **Entrega 1:** la guía la crea una persona desde la ficha, con el transporte
-  que indica la chapa (AUTOECOM; ALIDRIVER ya se habilita después de AUTOECOM,
-  §11 «Aliclik en Lima»).
+  que indica la chapa (AUTOECOM viene elegido; ALIDRIVER se elige a mano, §9
+  «Aliclik en Lima»).
 - **Entrega 2, la bandeja (03-11-2026).** En cada fila de «Reintentos Aliclik»:
   - **«Aprobar · AUTOECOM/ALIDRIVER»** crea ya la guía de Aliclik con ese
     transporte (`approveAliclikRetry`). Antes recalcula la cadena con los
@@ -6505,7 +6523,9 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     que propone el agente no aparece. **No espera** a que Aliclik cierre la guía
     que falló (no es otra guía de Aliclik y la que falló ya no es una salida
     activa) ni mira la salud de Aliclik. Su llave es
-    `GF_COURIER_WRITE_ENABLED`.
+    `GF_COURIER_WRITE_ENABLED`. **Nace sin confirmar** (owner, 22-12-2026,
+    §29.17): GF la llama antes de salir, salvo que la clienta haya acordado una
+    fecha después del fallo.
   - **Simulación** (`previewGfGuideFor`): las mismas lecturas y compuertas de
     Kapta y el mismo cuerpo a la validación de GF, sin crear. «Habría creado la
     guía» dice el monto a cobrar y el distrito; un SKU que GF no tiene lo sube
@@ -6521,11 +6541,42 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     nacen apagadas. «Otro» (Aliclik lo reporta cancelado) se deja Apagado: la
     clienta ya dijo que no. Las de «AUTOECOM → ALIDRIVER (cadena de dos)» ya no
     existen; sus renglones (`autoecom_alidriver_2:*`) quedan en la base sin
-    leerse. Migración 0375.
+    leerse. Migración 0375. Desde el 26-12-2026 una persona puede elegir
+    ALIDRIVER en la bandeja («Dos opciones», abajo); el automático, no.
   - **El historial** de cada variante («Suele entregarse · 3 de 8») cuenta
     también las guías de GF Courier; una con incidencia cuenta como no
     entregada, porque GF no la cierra.
   - Pruebas: `test/lima-retry-autoecom-gf.test.ts`.
+- **Dos opciones: GF Courier o ALIDRIVER (owner, 26-12-2026).** El owner,
+  viendo que «Reintentos Aliclik» solo le daba «Aprobar · GF Courier»:
+  «¿puedes poner ambas opciones?».
+  - **Dónde.** Solo en la cadena que abrió AUTOECOM (de dos), donde la regla
+    propone GF Courier: la fila dice «Reintento 2 de 2 · GF Courier o
+    ALIDRIVER» y lleva los dos botones (`chainAlternative`). Las cadenas de tres
+    siguen con su único paso.
+  - **La regla y el automático no cambian.** GF Courier sigue siendo el paso que
+    propone la regla y el único que corre la pasada automática. ALIDRIVER solo
+    lo elige una persona. Es el mismo segundo y último intento: si falla, la
+    cadena se agota y sigue Repro Lima.
+  - **ALIDRIVER es otra guía de Aliclik** y pide lo de siempre: el permiso
+    `aliclik.create_guide`, el GPS (la chapa y «Pedir GPS» salen en estas filas)
+    y que Aliclik ya haya cerrado la guía que falló. Si no la cerró, ese botón
+    espera y lo dice; el de GF Courier no.
+  - **Si Aliclik no ofrece ALIDRIVER para la dirección**, el pedido se queda en
+    la bandeja y lo dice: le queda GF Courier. Si GF Courier no cubre la
+    dirección, pasa a Repro Lima, como antes.
+  - **Al aprobar varios**, «Aprobar con» elige GF Courier (preseleccionado) o
+    ALIDRIVER. Cambia solo los que tienen dos opciones; los demás salen con el
+    suyo. La confirmación dice cuántas guías salen con cada courier, y los que
+    esperan a que Aliclik cierre su guía no salen ni cambian de courier.
+  - **El botón manda su courier.** El servidor vuelve a leer la cadena y, si la
+    fila ya no ofrece ese courier, no crea la guía con otro.
+  - **El historial** se cuenta aparte para comparar: cada fila lleva la chapa de
+    GF Courier y la de ALIDRIVER (`autoecom_alidriver_2:*`, que vuelve a leerse
+    solo para esto; no es una variante del panel de Automatizaciones). El filtro
+    «Historial de entrega» sigue la opción de la regla.
+  - Pruebas: `test/lima-retry-dos-opciones.test.ts`,
+    `test/lima-retry-approve.test.ts`.
 - **Cada motivo por separado (owner, 08-12-2026).** El owner: «y no hay más
   motivos? como para desglosar y medir cada motivo independiende para activar
   la automatizacion sobre los motivos que realmente funcionan». A las dos
@@ -7223,6 +7274,37 @@ pulsar si la lista ya no da uno, al pasar no se recarga la página entera
 (guardar ya la refrescó) y, si la URL vuelve al pedido guardado, se reabre el
 siguiente una vez. Los logs lo cuentan: `repro:next`, `repro:next-missing`,
 `repro:next-reverted`.
+
+**La guía generada desde «Operar» cuenta como gestión (20-12-2026, decisión del
+owner: «que cuente la gestión y pase a siguiente pedido si genero la guía desde
+operar»; 0388).** Hasta entonces, un pedido del tablero que se resolvía creando
+su salida en la Mesa de ruta de la ficha no dejaba gestión (no sumaba en
+«Gestión del equipo», «Atendidos hoy» ni «+N resueltos hoy») y la ficha se
+quedaba en ese pedido. Ahora, solo en un pedido abierto desde el tablero de
+Repro Lima (su fila de Repro Lima, el paso que le dio el tablero y la lista del
+tablero abierta), al crear su salida desde Operar:
+
+- Se anota una gestión «Confirma» por el canal `operar`, a nombre de quien creó
+  la salida, con el courier del acuerdo que le corresponde (Swayp = `fenix`,
+  Grupo GF = `propio`, GF Courier, Aliclik, Tanders, Urpi, Axel), la fecha del
+  día en Lima, la caja del caso (o «mantener») y el paso del tablero. El
+  historial la muestra como «Confirma (guía desde Operar)». Solo se anota: no
+  toca el caso ni la salida (la gestión normal programaría, movería o anularía
+  guías). Usa el caso del episodio vigente, abierto o recién cerrado al crear
+  la salida, y suelta el candado propio.
+- No se cuenta dos veces: si el caso ya tiene un «Confirma» de hoy (se confirmó
+  en la pestaña Repro Lima y la salida se creó después, desde «Abrir la Mesa de
+  ruta del pedido»), no se anota otra; un doble clic tampoco. Shalom y Olva no
+  son couriers de Repro Lima: su salida pasa al siguiente sin anotar gestión.
+- La ficha pasa al siguiente pedido de la lista del tablero, en su pestaña
+  «Repro Lima», con el aviso arriba («Salida creada desde Operar · gestión
+  registrada.»). GF Courier, Aliclik y el rótulo de Grupo GF pasan en el acto;
+  Tanders, Shalom, Swayp, Axel, Urpi y Olva, al cerrar su ventana, que enseña
+  el código y el rótulo.
+- Abierta fuera del tablero (Master de Pedidos), crear una salida no cambia
+  nada. `lima_repro_record_operar` (service_role) inserta; `lima_repro_calls`
+  sigue append-only. Pruebas: `test/repro-lima-operar.test.ts` y
+  `scripts/sql/lima_repro_record_operar_smoke.sql`.
 
 **Fechas.**
 
@@ -9568,8 +9650,7 @@ candado.
 crear **la misma** guía dos veces, no de que el pedido vuelva a salir por
 Aliclik. Hasta hoy una intención completada (`sent`) quedaba viva para siempre,
 aunque su guía terminara anulada, y el pedido ya no podía salir otra vez por
-Aliclik: lo que piden la cadena de reintentos (§9.5) y «después de AUTOECOM,
-ALIDRIVER» (§9). Caso: #KP200108, guía AUTOECOM AUR5X510805505383 anulada el
+Aliclik: lo que pide la cadena de reintentos (§9.5). Caso: #KP200108, guía AUTOECOM AUR5X510805505383 anulada el
 02-11; «Aprobar · ALIDRIVER» respondía «Este pedido ya tiene una guía en
 Aliclik».
 
@@ -11564,8 +11645,19 @@ Sapallanga, Tres de Diciembre y Viques (`SWAYP_HUANCAYO_DISTRICTS`,
   (`120905`) y Tres de Diciembre (`120908`).
 - Cambia Jauja, que la operación había descartado el 15-08-2026: ahora está
   en la lista de Swayp. Lo que no está en la lista sigue como estaba: Sicaya,
-  San Jerónimo de Tunán o San Agustín de Cajas no tienen cobertura, y Chupaca
-  (que no aparece en el panel) sigue como satélite de Huancayo, como estaba.
+  San Jerónimo de Tunán o San Agustín de Cajas no tienen cobertura.
+- **Chupaca, por confirmar con Swayp (owner, 26-12-2026, #KP210314).** «Swayp sí
+  tiene chupaca». No aparecía en la lista del panel del 07-11 y es satélite de
+  Huancayo: la ficha decía «Swayp ok» y al crear la guía Kapta buscaba una bodega
+  llamada «chupaca». Ahora una satélite sin bodega propia sale de la que la
+  atiende (`buildSwaypGuideInput`), con su código INEI (`120901`). **La API de
+  Swayp contestó «No se encontraron datos para la ciudad 120901»**: hasta que
+  Swayp la active, la guía la puede intentar una persona, y el agente de voz y
+  los automáticos no la ofrecen (no tiene bodega propia: `esCiudadPorApiSwayp`).
+  Cuando salga una, se agrega a `SWAYP_HUANCAYO_DISTRICTS`. El mismo día estuvo
+  unos minutos en esa lista y el agente de voz alcanzó a llamar a un cliente de
+  Chupaca. Los otros distritos de la provincia fuera de la lista (Chongos Bajo,
+  Yanacancha…) no se adivinan: «No se pudo identificar el distrito…».
 
 Pruebas en `test/swayp-junin.test.ts`.
 
@@ -13527,7 +13619,13 @@ antes de emitir otra guía», sin decir por qué. Ahora:
   productos: AURE026».») y qué hacer: si es un producto no autorizado, que
   Swayp lo habilite para la cuenta de Kapta o revisar su código en «Catálogo
   de productos»; después se puede volver a intentar (`lib/swayp-emission.ts`).
-- Lo **incierto no cambia**: un timeout, un 5xx o una respuesta sin número de
+- **Un destino que Swayp no conoce también es un rechazo (26-12-2026, 0390).** Lo
+  contesta con HTTP 500, «No se encontraron datos para la ciudad 120901!», pero
+  sin ciudad no hay guía que crear. La emisión pasa a `rejected`, el pedido no
+  queda trabado y el aviso dice qué hacer: pedirle a Swayp que active el destino
+  o, si su panel lo ofrece, crear la guía ahí y escribir su número en «Guía Swayp
+  directa» (`swaypUnknownCity`). La 0390 libera las que ya estaban así.
+- Lo **incierto no cambia**: un timeout, otro 5xx o una respuesta sin número de
   guía siguen en revisión y frenan, porque Swayp pudo haber creado el paquete.
   Cuando la reserva choca con una de esas, el aviso dice cuál intento, a qué
   hora y qué respondió Swayp, y pide revisar en su panel antes de emitir otra.
@@ -14270,6 +14368,44 @@ sugerencia de las opciones. Pruebas en `test/swayp-primero.test.ts`.
       - **Pago que ya entró por un link de Kapta.** No se registra dos veces:
         los pagos por link guardan ahora la orden de Flow como nº de operación,
         y el registro busca la orden en los links.
+      - **También suelta la clave (22-12-2026).** Si ese pago completa el
+        pedido, la clave sale sola, como con el link.
+    - **Kapta le pregunta a Flow, no solo espera su aviso (22-12-2026).**
+      - **El caso.** #KP214336 pagó su saldo de S/ 348 con el link y Kapta no se
+        enteró: el aviso de Flow no llegó a registrarse. De 67 links creados
+        desde septiembre, ninguno se confirmó solo; cuatro pagados se cargaron a
+        mano.
+      - **El repaso.** Diez veces por hora (`/api/cron/flow-reconcile`, minutos 3,
+        8, 13, 18, 28, 33, 38, 43, 53 y 58) Kapta le pregunta a Flow por cada link **sin comprobante** de los
+        últimos 120 días: los vigentes, y los vencidos hasta que Flow los dé por
+        rechazados o anulados (tarda unos días, y mientras tanto siguen
+        pendientes). También los que dejó de ofrecer: si
+        se pagaron igual, el dinero entró. Preguntar no vuelve a ofrecer un link
+        `anulado`.
+      - **Un solo camino.** El aviso y el repaso usan la misma función
+        (`confirmFlowPayment`): el comprobante entra con la orden de Flow como nº
+        de operación, el monto que entró y la hora de Lima que da Flow, y se
+        valida con la **misma función que cualquier pago** —cierra alertas,
+        confirma la agencia y recalcula el Master—. Si los dos llegan a la vez,
+        queda un solo comprobante.
+      - **Constancia ya cargada a mano con esa orden:** no se duplica. Validada,
+        el link queda atado a ella. Pendiente, la valida la pasarela, salvo que
+        diga más de lo que entró. Observada, decide la persona.
+      - **No se registra solo, y se dice**, si el pedido **ya estaba pagado
+        completo** (pudo pagar dos veces, o es el mismo pago con otro número),
+        si la orden figura en otro pedido, si ya hay otro adelanto o pago total
+        vivo que choca, o si Flow no informa monto u orden. El link guarda el
+        motivo (`register_error`) y el pedido recibe **«Pago de Flow por
+        revisar»** (`flow_payment_held`) en su línea de tiempo, una sola vez.
+      - **La clave de recojo sale al confirmar Flow**, con las mismas rejas que
+        el estado de cuenta de Yape (§16.2): solo si **este** pago completa lo
+        validado, con el envío automático de la tienda encendido, dentro de la
+        ventana de 24 h y si no consta ya una entrega. Si le tocaba salir y no
+        salió, el pedido dice **«Clave de recojo sin enviar»** (`key_not_sent`)
+        con el motivo: la entrega una persona. No se reintenta sola.
+      - **Un aviso rechazado deja su motivo en el registro** del servidor
+        (secreto ausente o distinto, sin token, tienda sin credenciales), nunca
+        el secreto ni el token.
     - **Nunca dos cobros vivos por el mismo saldo.** Si ya hay un link vivo por
       el mismo importe se reenvía ese; solo un importe distinto justifica otro,
       y el anterior se deja de ofrecer. Pulsar el botón dos veces no puede
@@ -14514,6 +14650,14 @@ sugerencia de las opciones. Pruebas en `test/swayp-primero.test.ts`.
           dentro. Sin constancia de que la clienta escribiera, la ventana se da
           por cerrada: dar por entregada una clave que nunca salió es peor que
           no enviarla.
+          - **La constancia se busca en el chat (22-12-2026).** Kapta miraba solo
+            sus rastros —la respuesta automática y el comprobante—, y una clienta
+            que le escribe a una persona no deja ninguno: la clave de #KP214336
+            se daba por fuera de ventana con el chat abierto. Si esos rastros
+            dicen «cerrada», se le pregunta a Kapso cuándo escribió ella **al
+            número desde el que sale la clave**; la ventana es por número. Vale
+            para todas las puertas y para lo que anuncia la pantalla. Si Kapso no
+            contesta, queda cerrada.
         - **Interruptor por tienda, apagado de nacimiento.** Manda la llave del
           paquete sin que nadie vuelva a mirar después del clic.
       - **No hay «es mía» ni «no es mía».** Se copiaron del pop-up de asesoras,
@@ -15843,7 +15987,8 @@ vincula nada: se hace al confirmar «Vincular guía externa», por el mismo cami
   manualmente un adelanto con operación pero sin importe: ni la foto ni su lectura
   aportaban monto, y el Master sumaba S/ 0.00. Una validación exige un importe
   finito mayor que cero; operación y cuenta receptora no sustituyen ese dato.
-  La misma guarda rige en validatePayment, su núcleo compartido con Flow/estado
+  La misma guarda rige en validatePayment, su núcleo compartido con Flow (la
+  constancia, el link y su repaso)/estado
   de cuenta y los botones del Master y Validar pagos. El UPDATE condiciona el
   monto leído para no firmar un pago cuyo importe cambió entretanto. Completar
   una operación no saca de información incompleta si todavía falta el monto.
@@ -17249,8 +17394,10 @@ ratio en `lib/ltv.ts`):
   entregado: en contraentrega, lo que no se entrega no se cobra. No resta el
   costo de producto, porque no está cargado en Costos.
 - **Costo (CPA):** el gasto de Meta del mes ÷ las clientas nuevas con entrega
-  ese mes. Las cuentas de Meta en dólares se convierten a S/ 3.75, el cambio
-  que fijó el dueño. Otros canales pagados no entran; una moneda que no se
+  ese mes. Las cuentas de Meta en dólares se convierten a S/ 3.50, el cambio
+  que fijó el dueño (3.75 desde el 13-10-2026; 3.50 desde el 19-12-2026: «el
+  tipo de cambio anda como en 3.50 soles el dólar»). El cambio es uno solo y
+  vale para todos los meses, también los pasados. Otros canales pagados no entran; una moneda que no se
   sabe convertir no se suma y se avisa.
 - **Ratio:** valor ÷ gasto del mes, que es lo mismo que LTV por clienta ÷ CPA.
 - **Cuándo se lee.** Un horizonte se lee cuando la última clienta nueva del mes
@@ -18014,7 +18161,7 @@ total y, en «Por tienda», las columnas «Gasto Meta» y «CPA» de cada una.
 
 - **Gasto:** el de TODAS las cuentas de Meta guardadas de la tienda
   (`meta_ad_insights_daily` por `meta_ad_performance`), estén activas o no. Las
-  cuentas en dólares pasan a soles a 3.75, el cambio de §17.2; otra moneda no
+  cuentas en dólares pasan a soles a 3.50, el cambio de §17.2; otra moneda no
   se suma y se avisa.
 - **Pedidos:** TODOS los de la tienda, los mismos de la cabecera (§17.4: todos
   los canales, sin cancelados, por el día local de la tienda y desde el día en
@@ -18082,7 +18229,7 @@ se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
 
 - **Días, moneda y tiendas:** los mismos del CPA del periodo (§17.7): solo los
   días con el gasto completo, el día local de la tienda, los dólares a soles a
-  3.75, y solo las tiendas cuyo CPA del periodo se muestra.
+  3.50, y solo las tiendas cuyo CPA del periodo se muestra.
 - **Pedidos del producto:** TODOS los de la tienda en esos días que lo llevan,
   sin cancelados (la misma base que el CPA del periodo). Un producto son las
   líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1).
@@ -23742,6 +23889,33 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
   sigue con los demás pedidos. Vale para «Anular en GF Courier», para la guía de Aliclik o Swayp que la reemplaza y para
   el acuerdo de Repro Lima con otro courier. Hasta el 24-11 (regla del 17-11: «con motorizado no se anula desde Kapta»)
   había que pedirle a GF que la retirara de la carga, y esa espera podía durar toda la mañana.
+- **«Sacar con otra caja»: la visita falló y la caja sigue con el motorizado (owner, 26-12-2026, #AUR903818: «esta vez
+  lo quiero sacar con otro motorizado interno», «Alexis me lo va a retornar en unos días todavía»).** Es la única
+  excepción a la regla anterior. La guía estaba en «No contestó», Alexis tardaba días en devolver la caja y el pedido no
+  podía salir con otro motorizado de GF: Kapta no anulaba la guía ni creaba otra encima. La tarjeta «GF Courier» de la
+  Mesa de ruta ofrece «Sacar con otra caja» (`sendGfCourierAnotherBox` → `sendGfWithAnotherBoxFor`), que en un paso:
+  1. comprueba la guía nueva en GF sin crearla (`/v1/orders/validate`, con las mismas compuertas de Kapta). Si no
+     pasaría (cobertura, dirección, SKU agotado, otra salida activa), **no anula nada** y dice por qué;
+  2. relee la guía anterior en GF y la anula con la caja en la calle. GF deja esa caja como devolución esperada del
+     motorizado y la guía queda `CANCEL_REQUESTED`, que para Kapta ya es anulada;
+  3. crea la guía siguiente (`-S2`, `-S3`…), que Almacén arma con producto nuevo. El motorizado se elige en GF.
+  - **Cuándo** (`gfAnotherBoxBlocked`): GF informa `INCIDENT` y la caja no está en su almacén. No con la visita todavía
+    en curso (`OUT_FOR_DELIVERY`); ni rechazada (`REFUSED`, `RETURNING`: GF no anula esa guía); ni reprogramada con el
+    mismo motorizado (`INCIDENT:RESCHEDULE_REQUESTED`), que vuelve a salir con él; ni con la caja de vuelta en GF
+    (`BACK_IN_WAREHOUSE` o asignada a otra carga), donde basta «Anular guía» y crear la nueva. El botón se ofrece por el
+    estado guardado (`gfAnotherBoxOffered`); dónde está la caja lo decide siempre la relectura en GF, y si GF no
+    responde no se anula.
+  - **Son dos salidas físicas.** La primera conserva su guía y su historia: queda anulada, con el hecho `courier_status`
+    («…con la caja todavía con el motorizado, que debe devolverla a GF», `box_to_return`) y, en «Salidas y guías», «Esta
+    caja ya no se entrega: el motorizado la devuelve y GF la cierra» hasta que GF la pase a `CANCELLED`. GF la recibe
+    del motorizado como cualquier devolución. La persona que la usa le avisa al motorizado que ya no la entregue.
+  - **Llamada.** Es una guía a mano después de una visita fallida: va a «Por llamar», salvo que se escriba el «Día que
+    acordó la clienta», que viaja como fecha acordada y la deja confirmada.
+  - **Permisos:** anular y crear guías de GF Courier, los dos. Pide el motivo. No aplica el tope de cinco salidas, igual
+    que al crear cualquier guía de GF Courier. «Anular guía», la guía de Aliclik o Swayp y Repro Lima siguen sin anular
+    una caja que está en la calle.
+  - Si GF anula y no crea la nueva, el aviso lo dice y queda «Crear guía en GF Courier», que la reintenta con la misma
+    clave. Pruebas en `test/gf-another-box.test.ts`.
 - **Anulada en el acto también si ya había salido una vez (GF 087, 25-11-2026).** #AUR901417, #AUR901330, #AUR901448 y
   #AUR901420 salieron, no contestaron, volvieron, se desarmaron y se armaron de nuevo; al pasarlos a Aliclik quedaron en
   «Anulación en curso» en GF hasta «Confirmar desarmado», porque GF no completaba sola la anulación de ningún pedido que
@@ -23766,9 +23940,37 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
   de la guía GF, en preparación, en ruta o entregada), Kapta anula sola la guía GF: GF desarma la caja y el producto
   vuelve al estante; la Actividad dice «anulada sola por Kapta… ya salió con <courier> (guía …)». Lo hace al llegar
   el aviso de GF y en la pasada de gf-reconcile (por si el aviso se perdió o la caja volvió antes de esta regla). Es
-  la única excepción a «el automático no anula guías de nadie»: la decisión ya la tomó la persona que creó la otra
-  guía. Si la guía GF es la más nueva, la decisión vigente es GF y no se toca. Regla pura en `lib/gf-ghost-guide.ts`
+  la única excepción a «el automático no anula guías de nadie» mientras el pedido no está entregado: la decisión ya la
+  tomó la persona que creó la otra guía. Si la guía GF es la más nueva, la decisión vigente es GF y no se toca. Regla pura en `lib/gf-ghost-guide.ts`
   (`gfGhostReplacedBy`), servidor `closeGhostGfGuide`; pruebas en `test/gf-ghost-guide.test.ts`.
+- **Si otro courier ya entregó, la guía GF se anula sola (owner, 26-12-2026, #KP215780, #AUR903653, #KP214812 y
+  #KP214235: «claro, sería lo ideal»).** La regla de arriba pide que la otra guía la haya creado una persona, y los
+  reintentos automáticos de Lima (GF Courier → AutoEcom) la crean sin persona: Aliclik entregaba, la guía GF seguía
+  abierta y GF la volvía a sacar. El 26-12-2026 había 68 pedidos así, y en 20 GF volvió a salir después de la entrega.
+  Con la guía del otro courier (Aliclik, Swayp…) **entregada** y no devuelta, Kapta anula la guía GF sin importar quién
+  creó la otra ni cuál es más nueva. Dos límites: (1) la caja no está en la calle —guardada en el almacén de GF,
+  asignada a un motorizado que todavía no sale, o sin salir nunca—; en reparto, o con el motorizado después de una
+  visita fallida, espera a que vuelva; (2) la guía GF se creó **antes** de que Kapta supiera de la entrega (el primer
+  aviso «entregado» de esa guía): la creada después la pidió alguien sabiendo que el pedido estaba entregado y no se
+  toca. Mientras el otro courier no entrega, sigue la regla de arriba. Se aplica al llegar cada aviso de GF y en la
+  pasada de `gf-reconcile` (cada 20 minutos), que empieza por estas y deja de empezar anulaciones a los 255 s. La
+  Actividad dice «anulada sola por Kapta: Aliclik ya entregó el pedido (guía …)». Esa pasada lee **todas** las guías GF
+  vivas por páginas: hasta ese día pedía 2.000, la base devolvía 1.000 sin avisar y con 1.411 vivas el resto no se
+  revisaba. Regla pura `gfDeliveredByOther` y `gfGhostCandidates`; pruebas en `test/gf-delivered-by-other.test.ts`.
+- **Si GF ya cerró la guía, la caja no espera devolución (owner, 26-12-2026).** Al anular la guía GF de un pedido que
+  ya había entregado otro courier, el pedido se quedaba en «Por cerrar · Devolución física pendiente»: Kapta esperaba
+  que alguien registrara la recepción de una caja que GF ya tenía en su almacén. El 26-12-2026 había 285 pedidos así.
+  Una guía que salió con un motorizado solo llega a `CANCELLED` cuando la caja volvió a GF (las 431 que había tenían
+  su aviso de vuelta, `order.returned_to_warehouse`). Con `CANCELLED` la caja deja de contar como «afuera»:
+  - pedido **entregado**: sigue a «Pendiente de liquidación»;
+  - pedido **anulado o devuelto**: pasa a «Devolución pendiente de inventario», como cualquier caja que volvió.
+  - **No prueba el stock (§38.18).** Kapta no sella la recepción ni repone nada sola: «Recibir devolución» sigue en la
+    Mesa de cierre y va antes de «Reingresar a inventario» o «Cerrar como merma», igual que antes.
+  - **Sigue esperando** la guía con `CANCEL_REQUESTED` («Sacar con otra caja»), la que Kapta marcó anulada sin que GF
+    lo diga, el retorno que una persona solicitó en Kapta y cualquier otra caja del pedido que siga afuera.
+  Regla pura `gfBoxClosed` (`lib/gf-courier-status.ts`), aplicada en `closingReasons`; pruebas en
+  `test/gf-caja-cerrada-devolucion.test.ts`. No sube la versión del MOM: solo se recalculan los pedidos afectados
+  (DEPLOY.md).
 - **«Kapta tiene mejoras nuevas» (owner, 24-11-2026: «un aviso muy amigable»).** Vercel deja cada pestaña en la
   versión con la que se abrió: el 23-11 una pestaña de antes de estos arreglos siguió diciendo «La guía ya salió con
   un motorizado». Cada 5 minutos, y al volver a la pestaña, el panel y Reparto preguntan la versión publicada
@@ -23803,7 +24005,8 @@ tiene guía GF viva, **Kapta anula sola la de GF** al crear la de Aliclik (`alic
 - Con la GF por anular, la de Aliclik no pide motivo de salida adicional. La tarjeta y la cotización de Aliclik
   avisan «Al crearla, Kapta anula la guía de GF Courier…».
 - **El automático no anula guías de nadie.** Una guía GF viva frena las guías automáticas de Aliclik (reintento de
-  Lima incluido): lo decide una persona.
+  Lima incluido): lo decide una persona. Excepciones: la guía GF que quedó de más y la de un pedido que otro courier
+  ya entregó (arriba).
 - **El acuerdo de Repro Lima con otro courier lo decide una persona** (owner, 24-11-2026, #KP207918 y #KP200821:
   «cuando generamos la reprogramación para dentro de unos días, no anula la guía de GF Courier ni tampoco lo pasó al
   flujo del día: programados»). Al guardar «Confirma fecha» con Aliclik, Swayp u otro courier que no es GF Courier,
@@ -24097,11 +24300,39 @@ fecha se movió («Cambiar fecha»), la fecha la pidió la clienta, o venía pro
 Kapta pone su parte:
 
 - **Al crear la guía** (`createGfGuideFor`), manda `confirmed: true` si la guía nace coordinada (`gfGuideConfirmed`):
-  - la creó una persona: Mesa de ruta o Repro Lima;
+  - la creó una persona: Mesa de ruta o Repro Lima (salvo después de una visita fallida, ver abajo);
   - o el pedido lleva un día acordado: «Programar envío» (`dispatch_scheduled_on`) o el día del acuerdo de Repro Lima;
   - o la venta la cerró una vendedora en Leads (ver abajo).
   La guía automática sin día de un pedido que nadie cerró en Leads (formulario web, chatbot) no lo lleva: es la que GF
-  llama.
+  llama. Tampoco la que sale después de una visita fallida (ver abajo).
+- **Después de una visita fallida se vuelve a llamar (owner, 22-12-2026).** El owner preguntó qué pedidos llegan
+  «confirmados» desde Kapta «y no pasan el filtro de llamada nuevamente», pidió separarlos por grupo y decidió: el
+  reintento tras fallar AUTOECOM va a «Por llamar», «salvo que tengan una fecha acordada con la clienta», también si es
+  venta de Leads; la guía hecha a mano «tras visita fallida o "No contesta"», «manda este a por llamar»; y las demás
+  hechas a mano, «estos si a confirmados». El botón no pregunta nada.
+
+  | Guía GF nueva | Nace |
+  | --- | --- |
+  | Reintento de Lima tras fallar AUTOECOM (`approveGfRetry`), lo apruebe una persona o el sistema, con venta de Leads o sin ella | Por llamar |
+  | A mano, después de una visita fallida o de que GF llamara y no contestara, con venta de Leads o sin ella; también con «Sacar con otra caja» (26-12-2026) | Por llamar |
+  | Cualquiera de las dos, con una fecha acordada con la clienta después del fallo y que no pasó | Confirmada |
+  | A mano sin fallo previo: pedido nuevo del formulario o del chatbot, venta de Leads, con fecha acordada, con una gestión registrada, o rehecha sin que la anterior saliera | Confirmada |
+
+  - **Visita fallida** (`lastFailedVisitAt`): la caja salió y su courier reportó que no la entregó
+    (`courierReportoNoEntrega`: Aliclik `NOT_RESPOND`, `REFUSED`, `CANCEL`, `ANNULLED`; la devolución de Swayp o Tanders);
+    la parada de Grupo GF quedó «No entregado»; GF reportó novedad o rechazo (`intento_de_entrega`, que sigue contando
+    aunque la guía se anule después); GF llamó antes de salir y no contestó; o Kapta ya aprobó un reintento.
+  - **No lo es:** la guía que nunca salió, la visita en la que la clienta pidió otra fecha (`reprogramado`) ni la caja que
+    llegó a la oficina sin reporte: nadie fue a la puerta.
+  - **La fecha acordada** es la de siempre («Programar envío» o el acuerdo abierto de Repro Lima con GF) o el último acuerdo
+    de Repro Lima con cualquier courier, si es posterior al fallo y su día no pasó. Una fecha anterior a la visita ya se
+    usó: no confirma.
+  - **La venta de Leads es anterior a la visita**, así que tampoco confirma; `confirmLeadsSalesInGf` salta estas guías.
+  - Si no se pueden leer las salidas o los hechos, la guía sale igual, sin confirmar: una llamada de más.
+  - Medido en los 14 días al 22-12-2026: 55 reintentos (unos 4 al día) y 9 guías a mano pasan de confirmadas a «Por
+    llamar». De los 55, ninguno tenía una fecha acordada después del fallo.
+  - Qué hace GF con una guía sin confirmar no cambia: solo la retiene en «Por llamar» en la zona de un motorizado que sale
+    con confirmados (Alexis).
 - **Venta cerrada en Leads (owner, 10-12-2026).** «Los pedidos que se confirman en Leads o que se crean en Leads deberían
   entrar directamente como confirmados a GF Courier… algo que cierre en Leads Tania Millones o Rosario Millones Albornoz o
   cualquiera de ellas». Si el pedido tiene su venta registrada (`order_sales`: «Generar pedido» o un carrito que la
@@ -24124,9 +24355,10 @@ Kapta pone su parte:
 - **Repro Lima** ya cambia el día de la guía GF (`changeGfGuideDateFor`): GF lo cuenta como confirmado.
 
 Código: `lib/gf-courier-order.ts` (`gfGuideConfirmed`, `confirmed` en el cuerpo), `lib/gf-courier.ts` (`confirmOrder`),
-`lib/gf-courier-guide.ts` (`confirmGfGuideFor`; la venta en Leads se lee en `prepareGfGuide`) y
+`lib/gf-courier-guide.ts` (`confirmGfGuideFor`; la venta en Leads se lee en `prepareGfGuide`), `lib/gf-failed-visit.ts`
+(`gfMustCallAgain`; la lectura, en `lib/gf-failed-visit-server.ts`) y
 `registerConfirmationAttempt` en `app/dashboard/pedidos/actions.ts`.
-Pruebas: `test/gf-courier-order.test.ts` y `test/gf-leads-confirmed.test.ts`.
+Pruebas: `test/gf-courier-order.test.ts`, `test/gf-leads-confirmed.test.ts` y `test/gf-failed-visit.test.ts`.
 Pruebas: `test/gf-auto-guide.test.ts`.
 
 #### La nota del pedido en el rótulo de GF (owner, 20-11-2026)
@@ -29153,6 +29385,31 @@ SKU no hay nada que asociar. La fila suelta (en «Sin asociar Aliclik» y
 Implementación: `lib/catalog-missing-sku.ts` y `components/aliclik-catalog.tsx`.
 Pruebas: `test/catalog-missing-sku.test.ts`.
 
+**Un producto que Aliclik retiró (owner, 26-12-2026).** #KP216235 (Kenku): el
+«Shampoo de Cebolla REBROTA» estaba asociado al EAN 1400039731262, que Aliclik
+dejó de traer el 12-11; el vigente era 1400009770031. La sincronización no borra
+filas, así que la pantalla lo mostraba con ✓ y «stock 965», y Aliclik rechazó la
+guía siete veces («No se encontraron los siguientes SKUs/EANs o son privados»).
+
+- **Retirado** es el producto que no vino en las sincronizaciones de más de
+  **3 horas** hasta la última (`goneFromAliclik`, `ALICLIK_GONE_AFTER_HOURS`; se
+  sincroniza cada hora). Se compara con la última sincronización de la tienda,
+  no con la hora de ahora: si la sincronización está caída, ninguno se da por
+  retirado.
+- **En «Catálogo de productos»**, en lugar del ✓ y el stock, la fila dice «Ya no
+  está en Aliclik desde el dd/mm/aaaa. Puede estar agotado o tener otro EAN: si
+  es otro, búscalo y asócialo.», con el buscador ahí mismo. Arriba, un aviso con
+  cuántos son y la pestaña «Ya no están en Aliclik (N)» (solo si hay). «SKUs en
+  el catálogo de Aliclik» cuenta los vigentes.
+- **Al cotizar la guía** sale el aviso con el EAN y la fecha. **No bloquea**: un
+  producto también sale del catálogo mientras está agotado, y decide Aliclik. Si
+  la rechaza por eso, el error dice que se corrija la asociación y que repetir no
+  lo arregla.
+- **No se puede elegir uno retirado**: ni en el buscador, ni como candidato por
+  nombre, ni al pulsar «Asociar». La asociación existente no se borra: si el
+  producto vuelve al catálogo, vuelve a valer sola.
+- Pruebas: `test/aliclik-producto-retirado.test.ts`.
+
 **El SKU que el pedido no guardó (17-11-2026).** Un pedido guarda sus productos
 como estaban al venderse. #AUR900965 (Aurela) se vendió el 16-11, cuando la
 variación «FourLines» de las calcetines no tenía SKU propio: su línea quedó con
@@ -31339,6 +31596,30 @@ reemplaza entera en cada envío.
     > rechazaron —121 sin haber recibido nunca nada— y solo 1 estaba en la
     > lista. El owner: «Sí, desde 1 rechazo». Con la 0334 entran 141 clientes
     > por esta regla (la lista pasa de ~3.243 a ~3.384).
+  - **Todo rechazo cuenta, aunque el pedido se anule después (25-12-2026, 0389).**
+    #KP214275 (Kenku, Lima): Aliclik avisó `REFUSED` el 23-12 a las 17:10, el
+    pedido se anuló y el cliente nunca entró. El owner: «Todo rechazo en la
+    puerta entra a lista negra». Los rechazos se perdían de tres formas:
+    1. **El pedido anulado.** Los hechos de la migración de arriba
+       (`cancelled_woocommerce`, `legacy_shopify_sale_cancelled`,
+       `woo_sale_ended_pending_return`) los deja, desde noviembre, casi toda
+       anulación normal. Un pedido **rechazado en la puerta** cuenta aunque
+       tenga uno de esos hechos; sin rechazo, sigue sin contar.
+    2. **La guía que siguió su camino.** Se miraba solo lo que la guía dice hoy,
+       y GF Courier pasa de «Rechazada en puerta» a «Devuelta». Ahora también
+       se lee la línea de tiempo (`courier_status`): si la guía dijo rechazo
+       alguna vez, cuenta.
+    3. **Swayp.** Sus novedades 15 («no ha comprado ningún producto») y 16 («ya
+       no desea el producto») son rechazos en la puerta
+       (`swaypLabelSaysRejection`) y no se miraban.
+    Lo demás no cambia: quien recibió algún pedido queda fuera, la agencia no
+    cuenta, la excepción de Kapta manda y en Lima la automática no frena los
+    pedidos de Kapta (§41.12). Medido el 26-12-2026: la lista pasa de 4.490 a
+    4.844 (entran 354 —329 de Lima y 25 de provincia— y no sale nadie). Un
+    rechazo por culpa de la tienda (llegó otro modelo) también entra: se saca
+    con «Exceptuar de la Lista negra». Pruebas:
+    `test/lista-negra-rechazo.test.ts` y
+    `scripts/sql/lista_negra_todo_rechazo_smoke.sql`.
 - **Prioridad del motivo** cuando cumple varias: devuelto, rechazo, anulador.
 - **Un anulado después de salir, solo, ya no basta** (cambio del owner del
   09-11-2026 sobre la consulta de referencia del pedido de las tiendas, que

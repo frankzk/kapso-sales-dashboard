@@ -13,7 +13,7 @@ import { retryLocationBadge, retryLocationReady, type RetryLocationStatus } from
 import { AGENT_LOCATION_CLASS_INLINE, agentLocationMapsUrl, type AgentLocationSuggestion } from "@/lib/agent-location";
 import { Badge, CHECKBOX, ChoiceChip, OpsButton, choiceChipClass, type BadgeTone } from "@/components/ops-ui";
 import { RETRY_HISTORY_TIER_LABEL, retryHistoryFraction, retryHistoryHint, retryHistoryTier, type RetryHistory, type RetryHistoryCount, type RetryHistoryTier } from "@/lib/lima-retry-history";
-import { CHAIN_NEXT_LABEL, GF_INCIDENT_CUTOFF_LABEL, chainChipText } from "@/lib/lima-retry-chain";
+import { CHAIN_NEXT_LABEL, GF_INCIDENT_CUTOFF_LABEL, chainNextIsAliclik, chainOptionsText, type ChainNext } from "@/lib/lima-retry-chain";
 import { OrderLink } from "@/components/order-link";
 import { CallButton, ClaimBadge, FailureLine, ReproRowChips, phoneLabel } from "@/components/repro-lima-panel";
 import { STUCK_OWNER_TONE } from "@/components/lima-stuck-tray";
@@ -208,13 +208,13 @@ const HISTORY_TONE: Record<RetryHistoryTier, BadgeTone> = { buena: "ok", media: 
  * 06-12-2026): la clase de su variante y cuántos se entregaron de los que ya
  * tienen resultado. La cuenta completa, al pasar el mouse y para el lector.
  */
-function RetryHistoryBadge({ count }: { count: RetryHistoryCount | undefined }) {
+function RetryHistoryBadge({ count, courier }: { count: RetryHistoryCount | undefined; /** Con dos opciones, de cuál es (26-12-2026). */ courier?: string }) {
   const tier = retryHistoryTier(count);
   const fraction = retryHistoryFraction(count);
   const hint = retryHistoryHint(count);
   return (
     <Badge tone={HISTORY_TONE[tier]} title={hint} wrap>
-      <span className="tabular-nums">{fraction ? `${RETRY_HISTORY_TIER_LABEL[tier]} · ${fraction}` : RETRY_HISTORY_TIER_LABEL[tier]}</span>
+      <span className="tabular-nums">{[courier, RETRY_HISTORY_TIER_LABEL[tier], fraction].filter(Boolean).join(" · ")}</span>
       <span className="sr-only">. {hint}</span>
     </Badge>
   );
@@ -230,17 +230,20 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
   location?: RetryLocationStatus;
 }) {
   const transport = CHAIN_NEXT_LABEL[chain.next];
+  // La otra opción de la fila (owner, 26-12-2026): ALIDRIVER donde la regla propone GF Courier.
+  const other = chain.alternative ?? null;
   const router = useRouter();
   const [pending, start] = useTransition();
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dismissing, setDismissing] = useState(false);
   const [reason, setReason] = useState("");
   // Qué botón está trabajando: comparten la espera.
-  const [working, setWorking] = useState<"aprobar" | "ubicacion" | "gps" | null>(null);
+  const [working, setWorking] = useState<ChainNext | "ubicacion" | "gps" | null>(null);
   // La chapa del GPS (owner, 09-12-2026): la de la carga, y la de «Pedir GPS» cuando contesta.
   const [gps, setGps] = useState<{ status: RetryLocationStatus; mapsUrl?: string } | null>(location ? { status: location } : null);
   useEffect(() => setGps(location ? { status: location } : null), [location]);
-  const needsGps = chain.next !== "gf_courier";
+  // Solo Aliclik lo pide: aquí o en la otra opción.
+  const needsGps = chainNextIsAliclik(chain.next) || (other !== null && chainNextIsAliclik(other.next));
   const askGps = () => {
     setWorking("gps");
     setMessage(null);
@@ -252,7 +255,7 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
     });
   };
   const badge = needsGps && gps ? retryLocationBadge(gps.status) : null;
-  const run = (action: () => Promise<{ error?: string; notice?: string; done?: boolean }>, what: "aprobar" | "ubicacion" | null = null) => {
+  const run = (action: () => Promise<{ error?: string; notice?: string; done?: boolean }>, what: ChainNext | "ubicacion" | null = null) => {
     setWorking(what);
     setMessage(null);
     start(async () => {
@@ -267,8 +270,9 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-1">
-        <Badge tone="brand" wrap>{chainChipText(chain)}</Badge>
-        {history && chain.variant && <RetryHistoryBadge count={history[chain.variant]} />}
+        <Badge tone="brand" wrap>{chainOptionsText(chain)}</Badge>
+        {history && chain.variant && <RetryHistoryBadge count={history[chain.variant]} courier={other ? transport : undefined} />}
+        {history && other?.variant && <RetryHistoryBadge count={history[other.variant]} courier={CHAIN_NEXT_LABEL[other.next]} />}
       </div>
       <p className="text-xs text-ink-500">{chain.failedText}</p>
       <p className={chain.ready ? "text-xs text-ink-500" : "text-xs text-warn-fg"}>
@@ -277,9 +281,10 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
           : !chain.ready
             ? chain.carrier === "gf_courier" ? `GF Courier lo reportó hoy: se aprueba desde las ${GF_INCIDENT_CUTOFF_LABEL}.` : "Falló hoy: el reintento se aprueba desde mañana."
             : chain.carrier === "gf_courier" ? "El paquete sigue con GF Courier: al crear la guía, Kapta intenta anular la de GF." : chain.inOffice ? "Paquete en oficina." : "El paquete aún no vuelve a oficina."}
+        {chain.ready && other?.aliclikOpen && ` Con ${CHAIN_NEXT_LABEL[other.next]}, cuando Aliclik cierre la guía que falló.`}
       </p>
       {/* GF Courier no exige la coordenada (08-12-2026): la sugerencia solo sirve a Aliclik. */}
-      {suggestion && chain.next !== "gf_courier" && (
+      {suggestion && needsGps && (
         // Aliclik exige la coordenada. El agente la investigó: una persona la mira en el mapa y la acepta.
         <div role="note" className="space-y-1.5 rounded-md bg-brand-50 px-2.5 py-2 ring-1 ring-inset ring-brand-100">
           <p className="text-xs leading-5 text-ink-700">
@@ -303,11 +308,22 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
           size="sm"
           variant="primary"
           disabled={pending || !chain.ready}
-          onClick={() => run(() => approveAliclikRetry(orderId), "aprobar")}
+          onClick={() => run(() => approveAliclikRetry(orderId, chain.next), chain.next)}
           className="pointer-coarse:h-11"
         >
-          {pending && working === "aprobar" ? "Creando guía…" : `Aprobar · ${transport}`}
+          {pending && working === chain.next ? "Creando guía…" : `Aprobar · ${transport}`}
         </OpsButton>
+        {other && (
+          <OpsButton
+            size="sm"
+            disabled={pending || !other.ready}
+            title={other.aliclikOpen ? "Aliclik todavía no cierra la guía que falló y no deja crear otra encima." : undefined}
+            onClick={() => run(() => approveAliclikRetry(orderId, other.next), other.next)}
+            className="pointer-coarse:h-11"
+          >
+            {pending && working === other.next ? "Creando guía…" : `Aprobar · ${CHAIN_NEXT_LABEL[other.next]}`}
+          </OpsButton>
+        )}
         {badge && (
           // Si tiene GPS, para no aprobar por las puras (owner, 09-12-2026).
           <Badge tone={badge.tone} title={badge.hint} wrap>

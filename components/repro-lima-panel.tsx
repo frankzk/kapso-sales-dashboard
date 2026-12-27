@@ -30,6 +30,7 @@
 import { reproStepHint } from "@/lib/repro-lima-step-hint";
 import { useCallback, useEffect, useRef, useState, useTransition, type MutableRefObject, type ReactNode } from "react";
 import { cn } from "@/components/ui";
+import { REPRO_OPERAR_CHANNEL } from "@/lib/repro-lima-operar";
 import { Badge, Banner, CHECKBOX, choiceChipClass, FIELD, OpsButton, OptionTile, Skeleton, opsButtonClass, type BadgeTone } from "@/components/ops-ui";
 import { IconPhone, IconWhatsApp } from "@/components/icons";
 import { SwaypDispatchDateSelect } from "@/components/swayp-dispatch-date-select";
@@ -421,7 +422,9 @@ function callLine(call: ReproCallView, today: string, now: Date): { head: string
   const when = limaStamp(call.at, today) ?? "—";
   const what = call.channel === "sin_contacto"
     ? "Desarmar y cerrar sin llamada"
-    : `${isReproOutcome(call.outcome) ? REPRO_OUTCOME_LABEL[call.outcome] : call.outcome}${call.channel === "whatsapp" ? " (WhatsApp)" : ""}`;
+    : `${isReproOutcome(call.outcome) ? REPRO_OUTCOME_LABEL[call.outcome] : call.outcome}${
+        call.channel === "whatsapp" ? " (WhatsApp)" : call.channel === REPRO_OPERAR_CHANNEL ? " (guía desde Operar)" : ""
+      }`;
   const parts: string[] = [];
   if (call.outcome === "confirma" && call.agreedOn) {
     parts.push(`${programDayLabel(call.agreedOn.slice(0, 10))} con ${call.courierName ?? "su courier"}`);

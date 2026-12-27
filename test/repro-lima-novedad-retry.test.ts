@@ -312,7 +312,8 @@ describe("si tiene GPS, junto a «Aprobar», y «Pedir GPS» (owner, 09-12-2026)
 
   it("la fila: la chapa junto a «Aprobar», «Ver en Maps» y «Pedir GPS» solo si falta; GF Courier no la lleva", () => {
     const pending = flat(read("components/repro-lima-pending.tsx"));
-    expect(pending).toContain("const needsGps = chain.next !== \"gf_courier\";");
+    // Desde el 26-12-2026 también en la fila de GF Courier que ofrece ALIDRIVER.
+    expect(pending).toContain("const needsGps = chainNextIsAliclik(chain.next) || (other !== null && chainNextIsAliclik(other.next));");
     expect(pending).toContain("<b className=\"font-semibold text-ink-900\">La clienta mandó su GPS por WhatsApp</b> (lo encontró el agente en el chat).");
     expect(pending).toContain("const badge = needsGps && gps ? retryLocationBadge(gps.status) : null;");
     expect(pending).toContain("{needsGps && gps && !retryLocationReady(gps.status) && (");

@@ -10,8 +10,12 @@
 // Como LTV/CPA = (valor ÷ clientas) ÷ (gasto ÷ clientas), el ratio de un mes es
 // simplemente su valor entre su gasto.
 
-/** Dólares a soles. El dueño fijó 3.75 el 13-10-2026. */
-export const USD_TO_PEN = 3.75;
+/** Dólares a soles. El dueño fijó 3.75 el 13-10-2026 y 3.50 el 19-12-2026
+ *  («el tipo de cambio anda como en 3.50 soles el dólar»): con 3.75, el gasto
+ *  de las cuentas en dólares y el CPA salían ~7 % más altos de lo real. */
+export const USD_TO_PEN = 3.5;
+/** El cambio como se lee en pantalla: «3.50», no «3.5». */
+export const USD_TO_PEN_LABEL = USD_TO_PEN.toFixed(2);
 
 /** Desde cuándo hay historial completo de pedidos en Kapta (ORDERS_SYNC_FROM). */
 export const LTV_SINCE = "2026-06-01";

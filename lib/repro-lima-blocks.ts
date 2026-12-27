@@ -241,7 +241,7 @@ export const LIMA_SUB_FILTERS: Record<LimaSubFilter, LimaCard<LimaSubFilter> & {
     key: "reintentos_aliclik",
     parent: "no_entregados",
     label: "Reintentos Aliclik",
-    hint: "No entregados de Alexis, Urpi o AUTOECOM por «no contesta», «no estaba» u «otro»: vuelven a salir por Aliclik (AUTOECOM, luego ALIDRIVER), sin llamar. Apruébalos aquí o crea la guía desde la ficha con el transporte indicado.",
+    hint: "No entregados de Alexis, Urpi o AUTOECOM por «no contesta», «no estaba» u «otro»: vuelven a salir por Aliclik (AUTOECOM, luego ALIDRIVER) o, si AUTOECOM fue el primero, por GF Courier o ALIDRIVER, sin llamar. Apruébalos aquí o crea la guía desde la ficha con el transporte indicado.",
     empty: "No hay reintentos por Aliclik con estos filtros.",
   },
   sin_reporte: {

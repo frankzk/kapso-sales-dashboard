@@ -27,7 +27,9 @@ import { decryptOrNull } from "@/lib/crypto";
 import { env } from "@/lib/env";
 import { FlowClient } from "./client";
 import { FlowApiError, isFlowPaid, type FlowPaymentStatus } from "./types";
-import { paidAmountOf } from "./confirm";
+import { flowDateToIso, paidAmountOf } from "./confirm";
+
+export { flowDateToIso };
 
 export type FlowReceiptCheck =
   | {
@@ -46,18 +48,6 @@ export type FlowReceiptCheck =
   /** La tienda no tiene credenciales de Flow: no hay a quién preguntar. */
   | { state: "sin_flow"; flowOrder: string }
   | { state: "error"; flowOrder: string; message: string };
-
-/**
- * Flow devuelve las fechas como «2026-10-14 14:18:43», sin zona. La cuenta es
- * peruana y la constancia muestra esa misma hora como local, así que se lee en
- * hora de Lima (UTC−5, sin horario de verano). Pura.
- */
-export function flowDateToIso(date: string | null | undefined): string | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(date ?? "").trim());
-  if (!m) return null;
-  const stamp = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] ?? "00"}-05:00`);
-  return Number.isFinite(stamp) ? new Date(stamp).toISOString() : null;
-}
 
 /** Traduce la respuesta de Flow. Pura. */
 export function flowReceiptFromStatus(flowOrder: string, status: FlowPaymentStatus): FlowReceiptCheck {

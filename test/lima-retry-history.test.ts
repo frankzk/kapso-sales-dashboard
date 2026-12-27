@@ -63,8 +63,11 @@ describe("la variante de cada «Aprobar»", () => {
     expect(retryEventVariant({ attempt: 2, of: 3, transport: "AUTOECOM", failed: failed("alexis", "no_contesta") })).toBe("alexis_autoecom:no_contesta");
     expect(retryEventVariant({ attempt: 2, of: 3, transport: "AUTOECOM", failed: failed("urpi", "otro") })).toBe("urpi_autoecom:otro");
     expect(retryEventVariant({ attempt: 3, of: 3, transport: "ALIDRIVER", failed: failed("autoecom", "no_estaba") })).toBe("autoecom_alidriver_3:no_estaba");
-    // La cadena de dos por ALIDRIVER ya no es un paso (08-12-2026: sale por GF Courier).
-    expect(retryEventVariant({ attempt: 2, of: 2, transport: "ALIDRIVER", failed: failed("autoecom", "otro") })).toBeNull();
+    // La cadena de dos por ALIDRIVER no es un paso del panel (08-12-2026), pero una persona la
+    // puede elegir (26-12-2026): se cuenta aparte, con los hechos de antes y los de ahora.
+    expect(retryEventVariant({ attempt: 2, of: 2, transport: "ALIDRIVER", failed: failed("autoecom", "otro") })).toBe("autoecom_alidriver_2:otro");
+    expect(retryEventVariant({ variant: "autoecom_alidriver_2:no_contesta" })).toBe("autoecom_alidriver_2:no_contesta");
+    expect(RETRY_VARIANTS.some((variant) => variant.startsWith("autoecom_alidriver_2"))).toBe(false);
     // Toda variante que salga es una de las dieciséis del panel.
     for (const variant of RETRY_VARIANTS) expect(retryEventVariant({ variant })).toBe(variant);
   });
@@ -73,6 +76,7 @@ describe("la variante de cada «Aprobar»", () => {
     expect(retryEventVariant(null)).toBeNull();
     expect(retryEventVariant({})).toBeNull();
     expect(retryEventVariant({ variant: "inventada:otro" })).toBeNull();
+    expect(retryEventVariant({ variant: "autoecom_alidriver_2:inventado" })).toBeNull();
     // AUTOECOM después de AUTOECOM, o ALIDRIVER después de Alexis, no son pasos de la cadena.
     expect(retryEventVariant({ of: 3, transport: "AUTOECOM", failed: failed("autoecom", "otro") })).toBeNull();
     expect(retryEventVariant({ of: 3, transport: "ALIDRIVER", failed: failed("alexis", "otro") })).toBeNull();
@@ -248,7 +252,7 @@ describe("la bandeja y la pasada lo usan", () => {
 
   it("«Aprobar» a mano guarda la variante; el automático ya la guardaba", () => {
     const approve = read("lib/lima-retry-approve.ts");
-    expect(approve).toContain("const manualVariant = system ? null : retryVariantOf(input.raw);");
+    expect(approve).toContain("const manualVariant = system ? null : retryHistoryVariantOf(input.raw);");
     expect(approve).toContain("...(manualVariant ? { variant: manualVariant } : {}),");
     expect(approve).toContain("payload: system ? { ...payload, auto: true, variant: actor.variant } : payload,");
   });
@@ -256,7 +260,8 @@ describe("la bandeja y la pasada lo usan", () => {
   it("la fila enseña la chapa con su tono y la cuenta completa para el lector", () => {
     const row = read("components/repro-lima-pending.tsx");
     expect(row).toContain('const HISTORY_TONE: Record<RetryHistoryTier, BadgeTone> = { buena: "ok", media: "info", baja: "warn", sin_datos: "neutral" };');
-    expect(row).toContain("{history && chain.variant && <RetryHistoryBadge count={history[chain.variant]} />}");
+    expect(row).toContain("{history && chain.variant && <RetryHistoryBadge count={history[chain.variant]} courier={other ? transport : undefined} />}");
+    expect(row).toContain("{history && other?.variant && <RetryHistoryBadge count={history[other.variant]} courier={CHAIN_NEXT_LABEL[other.next]} />}");
     expect(row).toContain('<span className="sr-only">. {hint}</span>');
   });
 

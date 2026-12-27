@@ -30,9 +30,10 @@ const PAGADA: FlowPaymentStatus = {
   status: 2,
   subject: "Pedido",
   currency: "PEN",
-  amount: 116,
+  // Como texto, que es como los manda Flow en producción.
+  amount: "116",
   payer: "cliente@correo.pe",
-  paymentData: { date: "2026-10-14 14:18:43", media: "TC", amount: 116 },
+  paymentData: { date: "2026-10-14 14:18:43", media: "TC", amount: "116.00" },
 };
 
 describe("Flow por nº de orden", () => {
@@ -253,10 +254,11 @@ describe("el registro", () => {
     expect(src).toContain('.from("flowcl_payment_links")');
     expect(src).toContain("ya entró por el link de cobro");
     // Y los pagos por link guardan la orden como nº de operación: el índice
-    // único bloquea la misma constancia subida a mano.
-    expect(readFileSync(resolve(process.cwd(), "lib/flow/confirm.ts"), "utf8")).toContain(
-      "operation_number: status.flowOrder ? String(status.flowOrder) : null",
-    );
+    // único bloquea la misma constancia subida a mano (test/flow-confirm.test.ts
+    // lo comprueba con datos).
+    const confirm = readFileSync(resolve(process.cwd(), "lib/flow/confirm.ts"), "utf8");
+    expect(confirm).toContain("const flowOrder = status.flowOrder || row.flow_order;");
+    expect(confirm).toContain("operation_number: operation,");
   });
 });
 

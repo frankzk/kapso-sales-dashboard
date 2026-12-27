@@ -195,6 +195,8 @@ const POR_KIND: Record<string, TimelineFact> = {
   key_registered: consulta("clave"),
   key_view: consulta("clave"),
   key_shared: consulta("clave"),
+  key_not_sent: consulta("clave"),
+  flow_payment_held: consulta("pago"),
   whatsapp_template: consulta("mensaje"),
   coverage_changed: consulta("ubicacion"),
   aliclik_duplicate_resolution: consulta("estado"),
@@ -226,6 +228,8 @@ export function timelineOriginLabel(t: Pick<TimelineEntry, "origin" | "source">)
   if (t.source === "chatby") return "Chatby";
   // «Llamar con Anura» (MOM §8.7): el hecho lo escribe el aviso de Anura.
   if (t.source === "anura") return "Anura";
+  // Lo que confirmó la pasarela, sin persona (MOM §12).
+  if (t.source === "flow") return "Flow";
   // Lo que hizo el agente de IA por el conector (MOM §42.9): notas y WhatsApp.
   if (t.source === "agente_ia") return "Agente de IA";
   return t.source;

@@ -8,12 +8,16 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { getMasterPermissions } from "@/lib/permissions-access";
-import { cancelGfGuideFor, createGfGuideFor } from "@/lib/gf-courier-guide";
+import { cancelGfGuideFor, createGfGuideFor, sendGfWithAnotherBoxFor } from "@/lib/gf-courier-guide";
 import { GF_COURIER } from "@/lib/gf-courier-track";
 import { gfCancelRequested, gfCancelRequestedText } from "@/lib/gf-courier-status";
 
 const MASTER_PATH = "/dashboard/pedidos";
-export interface GfActionResult { notice?: string; error?: string; allowed?: unknown[]; pending?: boolean }
+export interface GfActionResult {
+  notice?: string; error?: string; allowed?: unknown[]; pending?: boolean;
+  /** Hubo un error, pero algo ya cambió (la guía anterior quedó anulada): la ficha se relee. */
+  changed?: boolean;
+}
 
 async function access(orderId: string) {
   const sb = await createServerSupabase();
@@ -57,4 +61,28 @@ export async function cancelGfCourierGuide(orderId: string, reason: string, ship
   const cost = res.cancelCost > 0 ? ` Costo de anular: S/ ${res.cancelCost.toFixed(2)}.` : "";
   if (res.requested) return { notice: `${gfCancelRequestedText(res.trackingId)}${cost}`, pending: true };
   return { notice: `Guía ${res.trackingId} anulada en GF Courier${res.cancelCost > 0 ? ` (costo de anular S/ ${res.cancelCost.toFixed(2)})` : ", sin costo"}.` };
+}
+
+/**
+ * «Sacar con otra caja» (owner, 26-12-2026, #AUR903818): la visita falló y la caja sigue con el motorizado. Anula esa
+ * guía en GF y crea la siguiente. `day` (opcional): el día que acordó la clienta después de la visita; sin él, GF la
+ * llama antes de salir. Pide los dos permisos: anular y crear.
+ */
+export async function sendGfCourierAnotherBox(orderId: string, input: { reason: string; day?: string | null; shipmentId: string }): Promise<GfActionResult> {
+  const perms = await getMasterPermissions();
+  if (!perms.can("gf_courier.cancel_guide") || !perms.can("gf_courier.create_guide")) return { error: "Tu rol no permite anular y crear guías de GF Courier." };
+  const ctx = await access(orderId);
+  if (!ctx) return { error: "Sin acceso a este pedido." };
+  const why = input.reason.trim();
+  if (why.length < 5) return { error: "Escribe por qué sale con otra caja." };
+  const admin = createAdminSupabase();
+  const { data } = await admin.from("shipments").select("id,guide_code").eq("order_id", orderId).eq("courier", GF_COURIER)
+    .in("delivery_status", ["pendiente", "en_ruta"]).eq("id", input.shipmentId).limit(1);
+  const live = data?.[0] as { id: string; guide_code: string | null } | undefined;
+  if (!live?.guide_code) return { error: "Esa guía de GF Courier ya no está viva. Recarga el pedido." };
+  const res = await sendGfWithAnotherBoxFor(orderId, { shipmentId: live.id, trackingId: live.guide_code }, { userId: ctx.userId, reason: why, scheduledFor: input.day?.trim() || null }, admin);
+  revalidatePath(MASTER_PATH);
+  if (!res.ok) return { error: res.error, ...(res.allowed ? { allowed: res.allowed } : {}), ...(res.pending ? { pending: true } : {}), ...(res.cancelled ? { changed: true } : {}) };
+  const cost = res.cancelCost > 0 ? ` (costo de anular S/ ${res.cancelCost.toFixed(2)})` : "";
+  return { notice: `Guía nueva ${res.guide.trackingId} en GF Courier · envío S/ ${res.guide.shippingCost.toFixed(2)} · entrega estimada ${res.guide.estimatedDeliveryDate}.${res.guide.nextDayNote ? ` ${res.guide.nextDayNote}` : ""} La guía ${res.cancelled} quedó anulada${cost}: avisa al motorizado que tiene esa caja que no la entregue y que la devuelva a GF.` };
 }

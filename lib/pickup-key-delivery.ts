@@ -10,11 +10,12 @@
 // Medido ese día: 59 pedidos de agencia con un pago validado así; 38 quedaron
 // con el pago completo y 23 de ellos sin ningún envío de la clave registrado.
 //
-// LA REGLA. Una sola función manda la clave para las tres puertas: el botón
-// «Validar», el estado de cuenta de Yape y «Enviar clave por WhatsApp» en la
-// ficha. Siempre vuelve a comprobar `canRevealPickupKey` con los datos frescos
-// y respeta la ventana de 24 h de WhatsApp. Las dos puertas sin persona
-// después (validar y el estado de cuenta) además exigen que ESTE pago sea el
+// LA REGLA. Una sola función manda la clave para las cuatro puertas: el botón
+// «Validar», el estado de cuenta de Yape, el pago que confirma Flow (22-12-2026)
+// y «Enviar clave por WhatsApp» en la ficha. Siempre vuelve a comprobar
+// `canRevealPickupKey` con los datos frescos y respeta la ventana de 24 h de
+// WhatsApp. Las puertas sin persona después (validar, el estado de cuenta y
+// Flow) además exigen que ESTE pago sea el
 // que hace que lo VALIDADO cubra el pedido, que no conste ya una entrega y
 // que el interruptor de envío automático de la tienda esté encendido. La
 // ficha no: ahí decide una persona, como cuando registra una entrega a mano.
@@ -27,7 +28,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptOrNull } from "@/lib/crypto";
 import { getStoreCreds } from "@/lib/ingest";
-import { sendWhatsappText } from "@/lib/kapso";
+import { fetchLastInboundAt, listConversationsByPhone, sendWhatsappText } from "@/lib/kapso";
 import {
   canRevealPickupKey,
   describeBlockers,
@@ -41,9 +42,11 @@ import type { PaymentGateway } from "@/lib/payment-gateway";
 
 /** Lo que se espera a WhatsApp antes de darlo por no confirmado. */
 const SEND_TIMEOUT_MS = 15_000;
+/** Lo que se espera a Kapso al preguntarle cuándo escribió ella. */
+const WINDOW_TIMEOUT_MS = 6_000;
 
 /** Quién soltó la clave. Decide el texto del registro y si rige el interruptor. */
-export type PickupKeyTrigger = "validar" | "estado_yape" | "ficha";
+export type PickupKeyTrigger = "validar" | "estado_yape" | "flow" | "ficha";
 
 const TRIGGER_TEXT: Record<PickupKeyTrigger, { view: string; share: string; event: string; source: string }> = {
   validar: {
@@ -58,6 +61,12 @@ const TRIGGER_TEXT: Record<PickupKeyTrigger, { view: string; share: string; even
     event: "al validar el pago con el estado de cuenta de Yape",
     source: "estado_yape",
   },
+  flow: {
+    view: "Enviada al cliente por WhatsApp al confirmar Flow el pago.",
+    share: "Enviada al confirmar Flow el pago.",
+    event: "al confirmar Flow el pago",
+    source: "flow",
+  },
   ficha: {
     view: "Enviada al cliente por WhatsApp desde la ficha del pedido.",
     share: "Enviada desde la ficha del pedido.",
@@ -69,12 +78,12 @@ const TRIGGER_TEXT: Record<PickupKeyTrigger, { view: string; share: string; even
 export interface PickupKeyDeliveryInput {
   storeId: string;
   orderId: string;
-  /** Quien lo causó; null cuando lo causa el estado de cuenta de Yape. */
+  /** Quien lo causó; null cuando lo causa el estado de cuenta de Yape o Flow. */
   actor: string | null;
   trigger: PickupKeyTrigger;
   /**
    * El pago cuya validación la suelta. Obligatorio en las puertas automáticas
-   * («validar» y «estado_yape»): sale solo si ESTE pago es el que hace que lo
+   * («validar», «estado_yape» y «flow»): sale solo si ESTE pago es el que hace que lo
    * VALIDADO cubra el pedido (`validationReleasesPickupKey`). Así no sale con
    * un comprobante cargado que nadie validó, ni dos veces.
    */
@@ -90,6 +99,11 @@ export interface PickupKeyDeliveryResult {
   note: string;
   /** El pedido no tiene clave de recojo: no es de agencia o aún no se registró. */
   noKey?: boolean;
+  /**
+   * Le tocaba salir (el pago quedó completo) y no salió: alguien tiene que
+   * entregarla. Falso cuando no salió porque no correspondía.
+   */
+  pending?: boolean;
 }
 
 export interface KeyDeliveryContext {
@@ -172,11 +186,6 @@ export async function keyDeliveryContext(
           .maybeSingle(),
       ])
     : [{ data: null }, { data: null }];
-  const marcas = [
-    (replies.data as { created_at: string } | null)?.created_at ?? null,
-    (alerts.data as { created_at: string } | null)?.created_at ?? null,
-  ].filter((t): t is string => Boolean(t));
-
   return {
     facts: {
       customerName: m?.customer_name ?? null,
@@ -190,10 +199,48 @@ export async function keyDeliveryContext(
       atAgency: packageAtAgency(pickupState),
     },
     phone,
-    lastInboundAt: marcas.length
-      ? marcas.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b))
-      : null,
+    lastInboundAt: latestIso(
+      (replies.data as { created_at: string } | null)?.created_at,
+      (alerts.data as { created_at: string } | null)?.created_at,
+    ),
   };
+}
+
+/**
+ * Cuándo escribió ella AL NÚMERO DESDE EL QUE SALE LA CLAVE, preguntándoselo a
+ * Kapso. La ventana de 24 h es por número de la tienda.
+ *
+ * POR QUÉ. Los dos rastros de `keyDeliveryContext` solo existen si contestó el
+ * bot o si llegó un Yape. Una clienta que le escribe a una persona —«ya pagué»—
+ * no deja ninguno, y la clave se daba por fuera de ventana con el chat abierto
+ * (#KP214336, 22-12-2026: escribió a las 10:59 y el último rastro era del día
+ * anterior). Nunca lanza: sin respuesta, manda lo que ya se sabía.
+ */
+export async function liveLastInboundAt(
+  apiKey: string,
+  phone: string,
+  phoneNumberId: string,
+): Promise<string | null> {
+  try {
+    const opts = {
+      apiKey,
+      fetchImpl: ((url, init) =>
+        fetch(url, { ...init, signal: AbortSignal.timeout(WINDOW_TIMEOUT_MS) })) as typeof fetch,
+    };
+    const [conversation] = await listConversationsByPhone(opts, phone, phoneNumberId);
+    // Si Kapso devolviera la de otro número, esa ventana no sirve para este.
+    if (!conversation?.id || (conversation.phone_number_id && conversation.phone_number_id !== phoneNumberId)) return null;
+    const ms = await fetchLastInboundAt(opts, String(conversation.id));
+    return ms === null ? null : new Date(ms).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/** La más reciente de varias fechas, o null. Pura. */
+export function latestIso(...dates: (string | null | undefined)[]): string | null {
+  const known = dates.filter((t): t is string => Boolean(t));
+  return known.length ? known.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)) : null;
 }
 
 /**
@@ -205,6 +252,8 @@ export async function deliverPickupKey(
   input: PickupKeyDeliveryInput,
 ): Promise<PickupKeyDeliveryResult> {
   const text = TRIGGER_TEXT[input.trigger];
+  // Verdadero desde que se comprobó que la clave le toca salir.
+  let due = false;
   try {
     // Sin clave no hay nada que mandar, y esto es lo que distingue a casi todos
     // los pedidos que valida el estado de cuenta (no son de agencia): se mira
@@ -296,18 +345,22 @@ export async function deliverPickupKey(
       if (shared) return { sent: false, note: "La clave no se envió: ya consta su entrega al cliente." };
     }
 
+    due = true;
     const delivery = await keyDeliveryContext(admin, input.storeId, input.orderId, row.pickup_state);
     if (!delivery.phone) {
-      return { sent: false, note: "La clave no se envió: el pedido no tiene celular." };
+      return { sent: false, pending: true, note: "La clave no se envió: el pedido no tiene celular." };
     }
     const nowIso = new Date().toISOString();
-    const ultimo =
-      [delivery.lastInboundAt, input.extraInboundAt ?? null]
-        .filter((t): t is string => Boolean(t))
-        .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+    // Primero lo que ya se sabe; solo si eso dice «cerrada» se le pregunta a
+    // Kapso, que es quien tiene el chat.
+    let ultimo = latestIso(delivery.lastInboundAt, input.extraInboundAt);
+    if (!keySendWindowOpen(ultimo, nowIso)) {
+      ultimo = latestIso(ultimo, await liveLastInboundAt(creds.kapso_api_key, delivery.phone, phoneNumberId));
+    }
     if (!keySendWindowOpen(ultimo, nowIso)) {
       return {
         sent: false,
+        pending: true,
         note:
           "La clave NO se envió: la clienta no escribe hace más de 24 h y WhatsApp no deja " +
           "mandarle texto libre fuera de esa ventana. Entrégasela tú y regístralo.",
@@ -315,7 +368,7 @@ export async function deliverPickupKey(
     }
 
     const key = decryptOrNull((keyRow as { key_enc: string } | null)?.key_enc ?? null);
-    if (!key) return { sent: false, note: "La clave no se pudo descifrar. Vuelve a registrarla." };
+    if (!key) return { sent: false, pending: true, note: "La clave no se pudo descifrar. Vuelve a registrarla." };
 
     // Con tope: el estado de cuenta corre con presupuesto de tiempo y un
     // WhatsApp colgado no puede comérselo. Un corte por tiempo es ambiguo
@@ -330,6 +383,7 @@ export async function deliverPickupKey(
     if (!res.ok) {
       return {
         sent: false,
+        pending: true,
         note: res.ambiguous
           ? "No se pudo confirmar el envío de la clave (WhatsApp no respondió a tiempo): revisa el chat antes de mandarla otra vez."
           : `La clave NO se envió (${res.error ?? "WhatsApp la rechazó"}).`,
@@ -381,6 +435,7 @@ export async function deliverPickupKey(
   } catch (e) {
     return {
       sent: false,
+      pending: due,
       note: `La clave NO se envió (${e instanceof Error ? e.message : "fallo inesperado"}).`,
     };
   }

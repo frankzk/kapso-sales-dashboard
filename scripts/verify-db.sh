@@ -378,6 +378,8 @@ echo "  ✅ las filas de la 0316 nacen sin lo de Google y siguen valiendo; la co
 echo "▶ Pago solo online (0326): la regla por los últimos 9 dígitos y las tiendas juntas (devuelto o anulador, sin la migración), correos de un solo celular, excepción de Kapta, Activo guarda y Simulación no, freno solo con la corrida vigente, Por confirmar y RLS"
 $PSQL -f "$ROOT/scripts/sql/pago_solo_online_smoke.sql"
 echo "  ✅ 0 recibidas y 1+ devuelto o 5+ pedidos con el 75 % anulados, solo contra entrega y sin los pedidos de la migración; un anulado después de salir solo no basta; el correo compartido no va; la excepción manda sobre la corrida; nace apagada y en adelanto; un intento por corrida, tienda y número; el navegador lee cuentas y nunca los celulares ni las funciones"
+echo "▶ Lista negra: todo rechazo en la puerta (0389), aunque el pedido se anule o la guía ya diga devuelta"
+$PSQL -f "$ROOT/scripts/sql/lista_negra_todo_rechazo_smoke.sql"
 echo "▶ Provincias de Lima fuera de la capital (0327): agencia en la cobertura guardada del Master, salvo el Callao"
 $PSQL -f "$ROOT/scripts/sql/order_master_lima_provinces_smoke.sql"
 echo "  ✅ Huaral, Barranca, Huarochirí, Cañete y Oyón van por agencia; Curva canta Callao, Miraflores y Arequipa no; el trigger usa la regla"
@@ -402,6 +404,8 @@ echo "  ✅ lead por lead y en los conteos dice lo mismo que la 0369; el plan ya
 echo "▶ El carrito del corte sin recalcular la RLS por lead (0387): la misma regla, también con la sesión de una usuaria"
 $PSQL -f "$ROOT/scripts/sql/lead_queue_cart_alive_private_smoke.sql"
 echo "  ✅ lead por lead y en los conteos dice lo mismo que la 0369, sin sesión y con la de una usuaria; quien no ve la tienda no ve sus leads; el carrito va por private, SECURITY DEFINER con search_path fijo, sin anon; dos veces es una"
+echo "▶ La guía desde Operar cuenta como gestión de Repro Lima (0388)"
+$PSQL -f "$ROOT/scripts/sql/lima_repro_record_operar_smoke.sql"
 echo "▶ Productividad por sección (0333): autor, fecha, alcance, resultados, sin duplicados técnicos ni atribución por etapa actual"
 $PSQL -f "$ROOT/scripts/sql/operations_productivity_smoke.sql"
 

@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
   admin: null as unknown,
   gf: new Map<string, { code: string; sub: string | null }>(),
   failReadAhead: false,
+  ghosts: [] as string[],
 }));
 
 vi.mock("server-only", () => ({}));
@@ -38,7 +39,7 @@ vi.mock("@/lib/env", async (orig) => {
 });
 vi.mock("@/lib/gf-courier-guide", () => ({
   loadGfStore: async () => ({ enabled: true, token: "tok" }),
-  closeGhostGfGuide: async () => ({ closed: false }),
+  closeGhostGfGuide: async (_admin: unknown, orderId: string) => { h.ghosts.push(orderId); return { closed: false }; },
   confirmLeadsSalesInGf: async () => ({ candidates: 0, confirmed: 0, errors: [] }),
   createGfGuideFor: async () => ({ ok: true }),
   syncGfNoteFor: async () => "same",
@@ -84,6 +85,7 @@ interface Call {
   filters: [string, string, unknown][];
   patch?: Record<string, unknown>;
   order?: [string, unknown];
+  range?: [number, number];
 }
 
 /** Lo que el disparador de `shipments` no cuenta como cambio de la guía (0204). */
@@ -116,7 +118,7 @@ function fakeDb(initial: Row[]) {
         }
         return { data: hit.map((r) => ({ ...r })), error: null };
       }
-      if (q.op === "select") return { data: hit.map((r) => ({ ...r })), error: null };
+      if (q.op === "select") return { data: (q.range ? hit.slice(q.range[0], q.range[1] + 1) : hit).map((r) => ({ ...r })), error: null };
     }
     if (q.table === "order_events" && q.op === "insert") events.push(q.patch ?? {});
     return { data: [], error: null };
@@ -127,6 +129,7 @@ function fakeDb(initial: Row[]) {
       const b: Record<string, unknown> = {};
       const same = () => b;
       for (const m of ["select", "limit", "not", "or", "lt", "match"]) b[m] = same;
+      b.range = (from: number, to: number) => { q.range = [from, to]; return b; };
       b.order = (col: string, o: unknown) => { q.order = [col, o]; return b; };
       b.update = (patch: Record<string, unknown>) => { q.op = "update"; q.patch = patch; return b; };
       b.insert = (payload: Record<string, unknown>) => { q.op = "insert"; q.patch = payload; return b; };
@@ -175,6 +178,7 @@ beforeEach(() => {
   h.recompute.mockClear();
   h.failReadAhead = false;
   h.gf = new Map();
+  h.ghosts = [];
   // GF no da la hora del cambio: el aplicador sella con «ahora». Reloj fijo para comparar dos corridas.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-15T13:00:00.000Z"));
@@ -355,6 +359,18 @@ describe("la pasada de gf-reconcile", () => {
     for (const c of db.on("shipments", "update")) expect(Object.keys(c.patch!)).toEqual(["api_report_at"]);
     expect(releidas(db.rows)).toHaveLength(4);
     expect(movidas(db.rows)).toEqual([]);
+  });
+
+  // 26-12-2026: con 1.411 guías GF vivas, la base devolvía 1000 y el resto nunca se revisaba.
+  it("busca las guías GF de más en TODAS las vivas, y empieza por las que otro courier ya entregó", async () => {
+    const filas = Array.from({ length: 1_050 }, (_, i) => guia(i + 1, { created_at: "2026-12-10T00:00:00+00:00" }));
+    const otra = (n: number, delivery_status: string): Row => ({ ...guia(n), id: `otra-${n}`, courier: "aliclik", guide_code: `ALI${n}`,
+      external_order_number: `ALI${n}`, delivery_status, created_at: "2026-12-12T00:00:00+00:00" });
+    h.gf = new Map(filas.map((f) => [String(f.guide_code), { code: "OUT_FOR_DELIVERY", sub: null }]));
+    const db = fakeDb([...filas, otra(5, "en_ruta"), otra(1_040, "entregado")]);
+    const report = await run(db);
+    expect(h.ghosts).toEqual(["order-1040", "order-5"]);
+    expect(report).toMatchObject({ ghosts: 2, ghostsClosed: 0, ghostsSkipped: 0 });
   });
 
   it("la ruta conserva su cola y sus topes, y sella antes de seguir", () => {

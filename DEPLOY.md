@@ -85,6 +85,200 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 26-12-2026 · Reintentos Aliclik: GF Courier o ALIDRIVER en la misma fila (sin migración, MOM §9.5)
+
+Sin migración, variables ni permisos nuevos.
+
+- Si AUTOECOM fue el primer intento, la fila lleva dos botones: «Aprobar · GF Courier» y «Aprobar · ALIDRIVER». ALIDRIVER
+  pide GPS y que Aliclik haya cerrado la guía que falló.
+- Al aprobar varios, «Aprobar con» elige el courier; por defecto, GF Courier. La confirmación dice cuántas van con cada uno.
+- La pasada automática no cambia: sigue por GF Courier.
+
+Verificar: en Repro Lima › Reintentos Aliclik, una fila «Reintento 2 de 2 · GF Courier o ALIDRIVER» muestra los dos botones
+y la chapa de historial de cada courier.
+
+### 26-12-2026 · Swayp: Chupaca por confirmar, y un destino desconocido ya no traba el pedido (0390, MOM §11)
+
+Migración **0390**: pasa a `rejected` las emisiones que quedaron en revisión por «No se encontraron datos para la ciudad
+…» (tres al escribirla). Sin variables ni permisos nuevos.
+
+- La guía a Chupaca (Junín) se le pide a Swayp desde la bodega de Huancayo, con destino `120901`. Swayp contestó que no
+  conoce ese código: hay que pedirle que lo active. Mientras tanto solo la intenta una persona; el agente de voz y los
+  automáticos no la ofrecen.
+- Esa respuesta de Swayp (HTTP 500) cuenta como rechazo: no crea guía, no traba el pedido y el aviso dice qué hacer.
+
+Cuando Swayp la active: crear la guía de un pedido de Chupaca y, si sale, agregar `chupaca` a `SWAYP_HUANCAYO_DISTRICTS`.
+
+### 26-12-2026 · Catálogo de productos: avisa cuando Aliclik retiró un producto (sin migración, MOM §38.12)
+
+Sin migración, variables ni permisos nuevos.
+
+- Un producto asociado que no viene en el catálogo de Aliclik desde hace más de 3 horas ya no sale con ✓ y stock: dice
+  desde cuándo falta y deja asociarlo a otro ahí mismo. Aviso arriba y pestaña «Ya no están en Aliclik (N)».
+- La cotización de la guía lo avisa, sin bloquear. El rechazo de Aliclik por EAN desconocido dice qué corregir.
+- El buscador, el candidato por nombre y «Asociar» solo aceptan productos vigentes.
+- «SKUs en el catálogo de Aliclik» baja (en Kenku, de unos 5.300 a unos 4.200): antes contaba también los retirados.
+
+Verificar: en Aurela, «Catálogo de productos» muestra BeeWax (SKU 855652366, EAN 1480110112016) en «Ya no están en
+Aliclik», desde el 11/12/2026.
+
+### 26-12-2026 · La caja que GF Courier ya cerró no espera devolución (sin migración, MOM §29.17)
+
+Sin migración, variables, permisos ni crons nuevos.
+
+- Con la guía GF en `CANCELLED`, el pedido sale de «Devolución física pendiente»: entregado, a «Pendiente de
+  liquidación»; anulado o devuelto, a «Devolución pendiente de inventario».
+- «Recibir devolución» sigue en la Mesa de cierre para esas cajas: el reingreso a stock la pide antes.
+- Con la anulación solo pedida (`CANCEL_REQUESTED`), u otra caja afuera, no cambia nada.
+
+No sube la versión del MOM (recalcularía todo el histórico). Después del despliegue, marcar como desfasadas las filas
+afectadas para que el barrido las recalcule (unas 340 el 26-12-2026, y subiendo
+mientras `gf-reconcile` anula las guías que quedaron de más):
+
+```sql
+update order_master om set macro_version = 'mom-v1.41-recalc'
+ where om.macro_stage = 'por_cerrar' and 'devolucion_fisica_pendiente' = any(om.macro_reasons)
+   and exists (select 1 from shipments s where s.order_id = om.order_id and s.courier = 'gf_courier'
+     and s.delivery_status = 'anulado' and s.reported_status = 'CANCELLED'
+     and s.returned_at is null and s.custody_state = 'courier');
+```
+
+Verificar: esa misma condición con `select count(*)` y `macro_substage = 'devolucion_fisica_pendiente'` baja de unos
+335 a unos 28, que son los pedidos con otra caja todavía afuera. Ninguna fila queda en `mom-v1.41-recalc`.
+
+Volver atrás: revertir el commit y correr el mismo `update` sobre los pedidos con esa guía.
+
+### 26-12-2026 · La guía de GF Courier se anula sola si otro courier ya entregó (sin migración, MOM §29.17)
+
+Sin migración, variables, permisos ni crons nuevos.
+
+- Con el pedido entregado por Aliclik o Swayp, Kapta anula en GF Courier la guía que quedó abierta, aunque la otra guía la
+  haya creado el reintento automático. Con la caja en la calle espera a que vuelva a GF.
+- No toca una guía GF creada después de que Kapta supo de la entrega.
+- `gf-reconcile` revisa todas las guías GF vivas (la base le cortaba la lista en 1.000 y había 1.411).
+
+**Al publicar anula guías reales en GF**, sin costo: el 26-12-2026 había 68 pedidos así. Va de a unas 10 por pasada (cada
+20 minutos), así que la primera limpieza toma unas 2 a 3 horas. Las que GF tiene en la calle quedan para cuando vuelvan.
+
+Verificar:
+1. `select count(*) from order_events where note like 'Guía de GF Courier anulada sola por Kapta: % ya entregó%';` sube en
+   cada pasada.
+2. Lo que falta: `select count(*) from shipments g where g.courier = 'gf_courier' and g.delivery_status in ('pendiente','en_ruta') and g.returned_at is null and exists (select 1 from shipments o where o.order_id = g.order_id and o.courier in ('aliclik','fenix','swayp') and o.delivery_status = 'entregado' and o.returned_at is null);`
+   baja de 68 a las pocas que GF tiene en la calle.
+
+Volver atrás: revertir el commit. Las guías ya anuladas en GF no se reabren.
+
+### 26-12-2026 · Lista negra: todo rechazo en la puerta entra, aunque el pedido se anule (0389, MOM §41.11)
+
+Migración **0389** (solo la función `pago_online_candidates`; no cambia datos). Sin variables ni permisos nuevos. El
+código y la migración se pueden aplicar en cualquier orden: la que corre es la de la base.
+
+- Un pedido rechazado en la puerta cuenta aunque después se anule en la tienda, y aunque la guía ya diga «Devuelta».
+- Suman los rechazos de Swayp (novedades 15 y 16). Antes solo contaban Aliclik, GF Courier y el motorizado propio.
+- La lista nueva aparece con la corrida de las 05:00 de Lima (o «Calcular ahora») y se manda a las tiendas ese día.
+
+Medido antes de aplicarla: de 4.490 a 4.844 clientes; entran 354 y no sale nadie. Está lejos del freno de cambio brusco
+(el doble).
+
+Verificar tras la corrida:
+1. `select run_date, status, phones, rechazos, guard from pago_online_runs order by started_at desc limit 2;` → `rechazos`
+   pasa de unos 190 a unos 550.
+2. `select store_id, status, phones_sent from pago_online_sends order by started_at desc limit 2;` → `enviado` en las dos.
+3. En Clientes › Lista negra, el celular de #KP214275 dice «Rechazó 1 pedido en la puerta y nunca recibió».
+
+Volver atrás: volver a crear `pago_online_candidates` como en la 0334.
+
+### 23-12-2026 · Aliclik en Lima: ALIDRIVER se puede elegir siempre a mano (sin migración, MOM §9 «ALIDRIVER, a mano y siempre»)
+
+Sin migración, variables ni permisos nuevos.
+
+- En Lima, la ficha y «Guía Aliclik» de Repro Lima dejan elegir ALIDRIVER desde el primer envío. Hasta hoy solo se
+  abría si el pedido ya había salido con AUTOECOM. AUTOECOM viene marcado siempre, aunque ALIDRIVER cueste menos.
+- Chatby, el agente y la guía del día programado siguen saliendo por AUTOECOM en Lima: antes elegían el más barato de
+  los elegibles y ahora usan el transporte propuesto. Provincia COD no cambia.
+- «Recojo» muestra la fecha del transporte elegido.
+
+Verificar:
+1. Un pedido de Lima sin envíos previos, «Crear guía en Aliclik» › «Cotizar»: AutoEcom Logistic marcado y ALIDRIVER
+   elegible.
+2. Las guías automáticas de Lima no pasan a ALIDRIVER, salvo los reintentos a los que les toca:
+   `select s.aliclik_transport_name, count(*) from shipments s join order_master m on m.order_id = s.order_id where s.courier = 'aliclik' and m.macro_operation = 'lima' and s.created_at > '2026-12-23' group by 1;`
+
+### 22-12-2026 · Los pagos con link de Flow se registran solos y sueltan la clave (MOM §12)
+
+Sin migración, variables ni permisos nuevos. **Cron nuevo** en `vercel.json`: `/api/cron/flow-reconcile`, diez
+veces por hora (`3,8,13,18,28,33,38,43,53,58 * * * *`; deja libres el 23 y el 48, de otros procesos).
+
+El caso: #KP214336 pagó S/ 348 con el link y Kapta no se enteró. Ninguno de los 67 links desde septiembre se confirmó
+por el aviso de Flow, y el registro no decía por qué.
+
+- El repaso le pregunta a Flow por los links sin comprobante, registra y valida los pagados y, si el pago completa un
+  pedido de agencia, manda la clave por WhatsApp (mismas rejas que Yape: envío automático encendido, 24 h, una vez).
+- El aviso y el repaso comparten función: comprobante por la validación de siempre, hora de Lima (antes quedaba 5 h
+  corrida) y nunca dos veces la misma orden.
+- La constancia de Flow subida a mano también suelta la clave.
+- Los montos de Flow llegan como texto («348.00») y Kapta solo los leía como número: el pago parecía sin monto. La
+  primera pasada (12:38) dejó por eso #KP214336 «por revisar», y es también por lo que ninguna constancia subida a mano
+  se validaba sola. Corregido el mismo día. Para que el repaso vuelva a tomar ese link:
+  `update flowcl_payment_links set status = 'creado', register_error = null where flow_order = 193119532 and payment_id is null;`
+- Un link vencido se sigue consultando mientras Flow lo tenga pendiente: tarda unos días en anularlo.
+- La ventana de 24 h se le pregunta a Kapso cuando lo que sabe Kapta dice «cerrada».
+- El aviso lee el token venga como venga y anota cada rechazo con su motivo (`[flowcl-webhook] rechazado`).
+
+**Al desplegar escribe datos reales.** La primera pasada consulta los links de los últimos 120 días: registra los
+pagados que nadie cargó y puede mandar claves a clientas dentro de las 24 h. Los ya cargados a mano con su orden solo
+quedan atados al link.
+
+Verificar:
+1. `GET /api/cron/flow-reconcile?dry=1` con `Authorization: Bearer $CRON_SECRET`: cuenta los pagados
+   (`resultados.pagado_dry`) sin escribir ni enviar nada.
+2. Tras una pasada, el log `[flow-reconcile]` trae conteos y `errores: []`. En la base:
+   `select status, count(*), count(payment_id), count(register_error) from flowcl_payment_links group by 1;`
+3. Un link pagado: el pedido muestra el pago «Validado por la pasarela» y, si quedó completo, «Clave de recojo enviada»
+   o «Clave de recojo sin enviar» con el motivo.
+4. Con el próximo pago por link, buscar `[flowcl-webhook]` en los logs: `outcome` si el aviso entró, o `rechazado` con
+   su motivo. `secreto_distinto` = el link se creó con otro secreto del webhook (§5v.1).
+
+### 20-12-2026 · Repro Lima: la guía desde Operar cuenta como gestión y pasa al siguiente (0388, MOM §9.5 «La guía generada desde «Operar» cuenta como gestión»)
+
+**Migración `0388_lima_repro_record_operar.sql`: ya aplicada en producción el 20-12-2026 a las 9:00 pm de Lima**
+(domingo, sin candados vivos). Verificada en producción: el canal acepta `operar`; solo service_role ejecuta la
+función; `lima_repro_record` sigue sin aceptar `operar`; probada con un caso real dentro de un bloque que se deshace
+(anota «Confirma · operar · fenix · mantener · nuevos», el mismo envío no anota otra y una segunda salida del día
+responde `ya_confirmado`; no quedó ninguna fila). Sin ella, crear la salida igual pasa al siguiente, pero la gestión no se anota (la acción responde «No se
+pudo registrar la gestión.» y el aviso lo dice). Se puede correr dos veces; no borra ni cambia datos.
+
+Owner: «que cuente la gestión y pase a siguiente pedido si genero la guía desde operar».
+
+- `lima_repro_calls.channel` acepta `operar`. `lima_repro_record_operar` (service_role) inserta una fila «Confirma»
+  por `operar` con el courier del acuerdo, el día en Lima, la caja del caso (o «mantener») y el paso del tablero. No
+  toca el caso ni la salida. No anota si el caso ya tiene un «Confirma» de hoy, si el `operation_id` ya existe o si la
+  salida es de Shalom/Olva. `lima_repro_record` (la gestión normal) sigue sin aceptar `operar`.
+- La ficha, solo en un pedido abierto desde el tablero: al crear la salida en la Mesa de ruta anota la gestión
+  (`recordReproGuideFromOperar`) y pasa al siguiente del tablero. GF Courier, Aliclik y el rótulo de Grupo GF, en el
+  acto; Tanders, Shalom, Swayp, Axel, Urpi y Olva, al cerrar su ventana.
+- «Gestión del equipo», «Atendidos hoy», «+N resueltos hoy» y la productividad por sección la cuentan sin más cambios.
+- Pruebas: `test/repro-lima-operar.test.ts` y `scripts/sql/lima_repro_record_operar_smoke.sql` (en `verify-db.sh`).
+
+Verificar tras aplicarla y desplegar:
+
+1. Desde el tablero de Repro Lima, abrir un pedido, ir a Operar y crear su salida (p. ej. Aliclik): la ficha pasa al
+   siguiente con «Salida creada desde Operar · gestión registrada.», y en «Gestión del equipo» suma una gestión.
+2. Con «Confirma» guardado antes en la pestaña Repro Lima y la salida creada después: pasa al siguiente con «la
+   gestión ya se contó al confirmar» y no suma otra.
+
+### 19-12-2026 · CPA: los dólares de Meta a S/ 3.50, no 3.75 (sin migración, MOM §17.2, §17.7 y §17.8)
+
+Owner: «El tipo de cambio anda como en 3.50 soles el dólar en Perú. Quizás por eso el CPA me sale un poco más elevado.»
+
+- `USD_TO_PEN` pasa de 3.75 (fijado el 13-10-2026) a 3.50. Es el mismo cambio para LTV : CPA, el CPA del periodo y
+  el CPA por producto, y vale para todos los meses, también los pasados. La pantalla dice «US$ a S/ 3.50».
+- Qué mueve (diciembre hasta el 18): Aurela gasta todo en dólares (US$ 6.821), así que su gasto en soles y su CPA
+  bajan 6,7 %. Kenku tiene 3 cuentas en dólares (US$ 13.516) y 4 en soles (S/ 60.253): su gasto en soles baja ~3 %.
+- Pruebas: `test/ltv.test.ts`, `test/periodo-cpa.test.ts`, `test/producto-cpa.test.ts`.
+- Verificar tras el deploy: en Consolidado, «Gasto en Meta» dice «US$ a S/ 3.50» y el CPA del periodo baja en la
+  misma proporción.
+
 ### 18-12-2026 · CPA por producto: el anuncio de un pedido web por su nombre (sin migración, MOM §17.8)
 
 Owner, con la captura de Kenku: Ads Manager da 24 compras a «CBO KC ETHIOPIAN 0211 CINCO» y Kapta le ponía 0 pedidos y «Bajar primero».
@@ -6712,6 +6906,8 @@ esperado solo la primera vez —después se reenvía el mismo mientras el import
 no cambie—. Filas en `anulado` con `last_status->>'create_error'` son cobros
 que Flow rechazó; con `status='pagado'` y `register_error` relleno, dinero que
 entró y no se pudo anotar como comprobante: eso hay que mirarlo a mano.
+Desde el 22-12-2026 el repaso (`/api/cron/flow-reconcile`, diez veces por hora) registra los pagos aunque el aviso de Flow no
+llegue, y ese caso también sale en el pedido como «Pago de Flow por revisar».
 
 **El riesgo que no desaparece.** Un link vivo cobra el importe con el que
 nació. Si la clienta paga parte por Yape, el siguiente botón crea uno nuevo por

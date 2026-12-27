@@ -116,6 +116,12 @@ describe("«Confirmado» en GF (owner, 20-11-2026)", () => {
     expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null })).toBe(true);
     expect(gfGuideConfirmed({ actor: null, scheduledDate: "2026-11-21" })).toBe(true);
   });
+  it("tras una visita fallida (owner, 22-12-2026) solo la confirma el día acordado", () => {
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, callAgain: true })).toBe(false);
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, closedInLeads: true, callAgain: true })).toBe(false);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: "2026-12-23", callAgain: true })).toBe(true);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, callAgain: false })).toBe(true);
+  });
   it("manda confirmed:true solo cuando corresponde", () => {
     const yes = buildGfOrderInput({ ...base, confirmed: true }), no = buildGfOrderInput(base);
     expect(yes.ok && yes.input.confirmed).toBe(true);

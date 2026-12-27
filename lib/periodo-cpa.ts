@@ -14,13 +14,13 @@
 //   la última sincronización, y los pedidos de ESOS mismos días: dividir un
 //   gasto a medias entre los pedidos de todo el día lo bajaría en falso.
 // - **Una sola moneda.** Las cuentas en dólares pasan a soles con
-//   `USD_TO_PEN` (3.75, el cambio que fijó el owner para LTV : CPA, §17.2).
+//   `USD_TO_PEN` (3.50 desde el 19-12-2026, el cambio que fija el owner para LTV : CPA, §17.2).
 //   Otra moneda no se suma y se avisa.
 
-import { USD_TO_PEN, spendInCurrency } from "@/lib/ltv";
+import { USD_TO_PEN, USD_TO_PEN_LABEL, spendInCurrency } from "@/lib/ltv";
 import type { OriginDayRow, OriginSalesResult } from "@/lib/consolidado-origen";
 
-export { USD_TO_PEN };
+export { USD_TO_PEN, USD_TO_PEN_LABEL };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 

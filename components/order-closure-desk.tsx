@@ -19,6 +19,7 @@ import {
   type ClosureGfDelivery,
   type LogisticsCostRow,
 } from "@/lib/closure-blocks";
+import { gfBoxClosed } from "@/lib/gf-courier-status";
 import type { GfTariffCheck } from "@/lib/gf-tariff";
 import { macroSubstageLabel, type MacroSubstage } from "@/lib/order-macro-stage";
 import { outputDisplayCode } from "@/lib/shipment-output";
@@ -218,6 +219,25 @@ export function OrderClosureDesk({
 
     if (reasons.includes("devolucion_fisica_pendiente") && permissions.canReturn) {
       next.push("return_request", "return_receive");
+    }
+    // GF ya cerró la guía y la caja volvió a su almacén, pero en Kapta nadie la
+    // recibió: el reingreso a stock pide esa recepción antes (MOM §29.17).
+    if (
+      reasons.includes("devolucion_pendiente_inventario") &&
+      permissions.canReturn &&
+      guides.some(
+        (guide) =>
+          guide.custody_state !== "empresa" &&
+          guide.custody_state !== "devuelto" &&
+          !guide.returned_at &&
+          gfBoxClosed({
+            courier: guide.courier,
+            deliveryStatus: guide.delivery_status,
+            reportedStatus: guide.reported_status,
+          }),
+      )
+    ) {
+      next.push("return_receive");
     }
     if (reasons.includes("devolucion_pendiente_inventario") && permissions.canInventory) {
       next.push("inventory_restock", "inventory_merma");

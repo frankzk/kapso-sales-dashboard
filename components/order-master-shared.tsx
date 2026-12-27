@@ -690,7 +690,11 @@ export const TIMELINE_LABEL: Record<string, string> = {
   whatsapp_template: "Plantilla de WhatsApp enviada",
   key_view: "Clave de recojo consultada",
   key_shared: "Clave de recojo enviada",
+  // MOM §12 (22-12-2026): el pago completó el pedido y la clave no salió sola.
+  key_not_sent: "Clave de recojo sin enviar",
   payment: "Pago",
+  // MOM §12: Flow cobró y Kapta no pudo registrarlo sola. La nota dice por qué.
+  flow_payment_held: "Pago de Flow por revisar",
   payment_recipient_exception: "Pago validado con cuenta receptora no verificada",
   aliclik_risk_exception: "Excepción al riesgo de Aliclik",
   // MOM §8.6: Aliclik cerrado por riesgo de no entrega, levantado con motivo.

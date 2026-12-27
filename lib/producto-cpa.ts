@@ -27,7 +27,7 @@
 //
 // Las mismas reglas que el CPA del periodo: solo los días con el gasto
 // completo, el día local de la tienda, sin cancelados, y los dólares a soles a
-// 3.75. Las ventas de un producto son el neto del pedido (total − reembolso)
+// `USD_TO_PEN` (3.50). Las ventas de un producto son el neto del pedido (total − reembolso)
 // repartido por el valor de sus líneas.
 
 import { atribuyePedidoWeb, construyeCatalogo, type AnuncioMeta, type WebAdOrder } from "@/lib/cod-cart-attribution";

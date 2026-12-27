@@ -572,6 +572,13 @@ export function isFenixCity(city: string | null | undefined): boolean {
  * 07-11-2026 con #KP202768 («es a todos estos donde tiene cobertura swayp»).
  * Distrito → su provincia.
  *
+ * CHUPACA NO ESTÁ, y es a propósito (26-12-2026, #KP210314). El owner dice que
+ * Swayp la tiene, pero su API contestó «No se encontraron datos para la ciudad
+ * 120901». Mientras tanto sigue como satélite de Huancayo: una persona puede
+ * intentar la guía (`buildSwaypGuideInput` la saca de Huancayo), y el agente de
+ * voz y los automáticos no la ofrecen porque no tiene bodega propia. Cuando una
+ * guía a Chupaca salga, se agrega aquí.
+ *
  * Hace falta porque la dirección de Shopify trae el distrito («El Tambo») y el
  * departamento («Junín»), casi nunca la provincia: «Huancayo» no aparece en
  * ningún lado y la cobertura caía a «el tambo», que no existe, aunque Swayp ya

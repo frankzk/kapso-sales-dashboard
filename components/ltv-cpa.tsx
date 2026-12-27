@@ -18,7 +18,7 @@ import {
   DELIVERY_SETTLE_DAYS,
   HORIZONS,
   LTV_ZONES,
-  USD_TO_PEN,
+  USD_TO_PEN_LABEL,
   formatRatio,
   monthLabel,
   ratioZone,
@@ -251,7 +251,7 @@ export function LtvCpaPanel({ stores, views }: { stores: StoreLite[]; views: Coh
                 </h3>
                 <p>
                   Valor: ingreso bruto de los pedidos entregados de cada clienta desde su primera compra; sin costo de producto, que no
-                  está cargado en Costos. Costo: el gasto de Meta del mes, con los dólares a S/ {USD_TO_PEN}, entre las clientas nuevas
+                  está cargado en Costos. Costo: el gasto de Meta del mes, con los dólares a S/ {USD_TO_PEN_LABEL}, entre las clientas nuevas
                   con entrega ese mes; otros canales pagados no entran.
                 </p>
                 <p>

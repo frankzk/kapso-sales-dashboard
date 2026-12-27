@@ -1,3 +1,4 @@
+import { gfAnotherBoxOffered } from "@/lib/gf-courier-status";
 import { gfBlockedByOtherCourierText, otherCourierLabel } from "@/lib/gf-other-courier";
 import { ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
 import type { OperationKind } from "@/lib/order-macro-stage";
@@ -558,6 +559,8 @@ function applyOutputPolicy(
         // consecutivo y obligaba a armar otra caja para el mismo paquete.
         : route.key === "propio"
         ? `${route.label} ya tiene una salida ${stillActive ? "activa" : "sin entregar"} en este pedido${blocking.outputCode ? ` (${blocking.outputCode})` : ""}. Si no se entregó, se reprograma con esa misma salida desde Despacho del día («Desde la lista»).`
+        : route.key === "gf_courier" && gfAnotherBoxOffered(blocking.reportedStatus)
+        ? "La visita de GF Courier falló y su guía sigue abierta hasta que la caja vuelva a GF."
         : route.key === "gf_courier"
         ? "GF Courier ya tiene la guía de este pedido. GF solo la anula antes de prepararla; después sigue su estado en «Salidas y guías»."
         : route.key === "shalom"
@@ -724,14 +727,14 @@ export function buildOrderRoutePlan(input: OrderRoutePlanInput): OrderRoutePlan 
     const groupCutoff = sameDayCutoffMinute(input.grupoGfCourier?.sameDayCutoff);
     // Axel ya no se sugiere (09-10-2026): casi no se usa, y sugerirlo antes
     // del mediodía lo ponía con el anillo azul por delante de Tanders.
-    // Tanders deja de crear guías y Aliclik entra a Lima, solo con AUTOECOM
-    // (26-10-2026, decisión del owner, MOM §9 «Aliclik en Lima»): ocupa el
-    // lugar de Tanders detrás de Grupo GF.
+    // Tanders deja de crear guías y Aliclik entra a Lima (26-10-2026, decisión
+    // del owner, MOM §9 «Aliclik en Lima»): ocupa el lugar de Tanders detrás de
+    // Grupo GF. Propone AUTOECOM; ALIDRIVER se elige a mano (23-12-2026).
     const aliclik = (recommended: boolean) =>
       candidate(
         "aliclik",
         "Según la cotización de Aliclik",
-        "Aliclik con AUTOECOM: guía y rótulo de Aliclik.",
+        "Aliclik con AUTOECOM, o ALIDRIVER si lo eliges: guía y rótulo de Aliclik.",
         { recommended },
       );
     let lead: RouteCandidate[];
