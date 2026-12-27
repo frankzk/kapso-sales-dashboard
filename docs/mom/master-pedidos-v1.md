@@ -18230,6 +18230,12 @@ se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
 - **Días, moneda y tiendas:** los mismos del CPA del periodo (§17.7): solo los
   días con el gasto completo, el día local de la tienda, los dólares a soles a
   3.50, y solo las tiendas cuyo CPA del periodo se muestra.
+- **Hasta qué día cuenta (owner, 27-12-2026).** El título de la tabla lleva los
+  días que cuentan («Por producto · del 23 dic al 25 dic»). Si el periodo
+  elegido llega más lejos, el panel avisa que el gasto y los pedidos cuentan
+  hasta ese día y que el gasto que Meta muestra de más es de los días
+  siguientes. Pasó con Nails Repairing: con «23 – 26 dic», S/ 174 en Kapta
+  (hasta el 25) y S/ 404.90 en Meta (con el 26).
 - **Pedidos del producto:** TODOS los de la tienda en esos días que lo llevan,
   sin cancelados (la misma base que el CPA del periodo). Un producto son las
   líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1).

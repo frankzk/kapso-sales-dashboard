@@ -85,6 +85,19 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 27-12-2026 · Se revierte la lectura de Meta de las 08:15, y «CPA por producto» dice hasta qué día cuenta (sin migración, MOM §17.7 y §17.8)
+
+Sin migración, variables ni permisos nuevos.
+
+- **Reversa del #1395.** `/api/cron/meta-insights` vuelve a `15 10 * * *` (05:15 de Lima) y el día anterior cuenta desde esa
+  lectura. El #1395 suponía que a las 05:15 Meta no había terminado de reportar el día anterior. No era así: al volver a
+  leer el 25-12 el día 27, cada cuenta cambió menos de 1 %.
+- **«CPA por producto».** El título de la tabla lleva los días que cuentan y, si el periodo llega más lejos que el gasto, un
+  aviso lo dice. La diferencia de Nails Repairing con Meta (S/ 174 contra S/ 404.90) era el gasto del 26, que aún no entraba.
+
+Verificar: con un periodo que incluya hoy, «CPA por producto» dice «Por producto · del … al <ayer>» y «Cuenta el gasto y los
+pedidos hasta el <ayer>». Con «Ayer», después de las 05:20 de Lima, el aviso no sale.
+
 ### 26-12-2026 · Reintentos Aliclik: GF Courier o ALIDRIVER en la misma fila (sin migración, MOM §9.5)
 
 Sin migración, variables ni permisos nuevos.

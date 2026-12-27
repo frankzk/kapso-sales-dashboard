@@ -35,6 +35,19 @@ const data = (rows: ProductCpaRow[], campaigns: CampaignProductRow[]): ProductCp
 const render = (d: ProductCpa) => renderToStaticMarkup(createElement(ProductCpaPanel, { data: d, storeNames: {}, canAssign: true, single: true }));
 
 describe("CPA por producto: el panel", () => {
+  it("el título dice qué días cuentan y, si el gasto llega antes que el periodo, lo avisa (owner, 27-12-2026)", () => {
+    // Del 23 al 26 elegidos, con el gasto hasta el 25: Meta mostraba S/ 404.90 y el panel S/ 174.
+    const cutData = data([productRow()], []);
+    cutData.stores[0] = { ...cutData.stores[0]!, window: { from: "2026-12-23", to: "2026-12-25" }, cut: true };
+    const html = render(cutData).replace(/<!-- -->/g, "").replace(/\u00a0/g, " ");
+    expect(html).toContain("Por producto · del 23 dic al 25 dic</h4>");
+    expect(html).toContain("Cuenta el gasto y los pedidos hasta el 25 dic.");
+    // Con el periodo entero, solo el título; un solo día va sin «del … al …».
+    const whole = render(data([productRow()], [])).replace(/<!-- -->/g, "").replace(/\u00a0/g, " ");
+    expect(whole).toContain("Por producto · 12 dic</h4>");
+    expect(whole).not.toContain("Cuenta el gasto y los pedidos hasta");
+  });
+
   it("las tres pestañas con su cantidad: Todos, Asignados y Por asignar", () => {
     const html = render(data([productRow()], [
       campaign("111111111111", { confirmed: { productName: "Aceite", skus: [], confirmedAt: null } }),

@@ -53,6 +53,11 @@ function shortDay(iso: string): string {
   return `${Number(d)} ${months[Number(m) - 1] ?? ""}`;
 }
 
+/** Los días que cuentan, para el título: «del 23 dic al 25 dic», o «25 dic» si es uno solo. */
+function windowText(w: { from: string; to: string }): string {
+  return w.from === w.to ? shortDay(w.to) : `del ${shortDay(w.from)} al ${shortDay(w.to)}`;
+}
+
 function SignalBadge({ row }: { row: ProductCpaRow }) {
   if (row.signal === "escalar") return <Badge tone="ok" title={`CPA ÷ ticket debajo del ${pctText(SCALE_BELOW, 0)}`}>Escalar</Badge>;
   if (row.signal === "mantener") {
@@ -883,12 +888,19 @@ export function ProductCpaPanel({
             {!single && <h3 className="text-base font-semibold text-ink-900">{storeNames[store.storeId] ?? "Tienda"}</h3>}
             <section className="flex flex-col gap-3">
               <div>
-                <h4 className="text-sm font-semibold leading-5 text-ink-900">Por producto</h4>
+                <h4 className="text-sm font-semibold leading-5 text-ink-900">
+                  Por producto{SEP}
+                  {windowText(store.window)}
+                </h4>
+                {store.cut && (
+                  <p className="mt-0.5 max-w-[72ch] text-[13px] font-medium leading-5 text-ink-900">
+                    Cuenta el gasto y los pedidos hasta el {shortDay(store.window.to)}. Si en Meta ves más gasto, es de los días siguientes, que aún no
+                    entran aquí.
+                  </p>
+                )}
                 <p className="mt-0.5 max-w-[72ch] text-[13px] leading-5 text-ink-500">
                   CPA = gasto ÷ todos los pedidos de la tienda que llevan el producto. CPA ÷ ticket = gasto ÷ ventas del producto: debajo del{" "}
-                  {pctText(SCALE_BELOW, 0)}, escalar; más del {pctText(REDUCE_ABOVE, 0)}, reducir; entre los dos, mantener. Del {shortDay(store.window.from)} al {shortDay(store.window.to)}
-                  {store.cut ? " (sin los días cuyo gasto aún no llega)" : ""}
-                  {SEP}
+                  {pctText(SCALE_BELOW, 0)}, escalar; más del {pctText(REDUCE_ABOVE, 0)}, reducir; entre los dos, mantener.{" "}
                   {pctText(coverage, 0)} del gasto ({money(store.assignedSpend, store.currency)} de {money(store.spend, store.currency)}) tiene producto.
                   {store.unknownCurrencies.length ? ` Sin el gasto en ${store.unknownCurrencies.join(", ")}.` : ""}
                 </p>
