@@ -40,11 +40,13 @@ export const OAUTH_MIGRATION_MISSING = "Falta aplicar la migración 0319 (OAuth 
 export const OAUTH_SCOPES: AgentScope[] = Object.keys(AGENT_SCOPES) as AgentScope[];
 
 /**
- * Las que vienen marcadas si el agente no pide ninguna: solo las de lectura.
+ * Las que vienen marcadas si el agente no pide ninguna: solo las de lectura de
+ * pedidos. El gasto y el CPA (`anuncios.leer`, MOM §42.15) no le hacen falta a
+ * un agente que atiende pedidos: los marca la persona.
  * Las de escritura las marca la persona en la pantalla del permiso, o el agente
  * las pide por su nombre en `scope`.
  */
-export const OAUTH_DEFAULT_SCOPES: AgentScope[] = OAUTH_SCOPES.filter((s) => !AGENT_SCOPES[s].write);
+export const OAUTH_DEFAULT_SCOPES: AgentScope[] = OAUTH_SCOPES.filter((s) => !AGENT_SCOPES[s].write && s !== "anuncios.leer");
 
 export const MCP_PATH = "/api/mcp";
 

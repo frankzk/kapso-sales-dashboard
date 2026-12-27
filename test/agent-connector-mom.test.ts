@@ -45,8 +45,8 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
 const MOM = read("docs/mom/master-pedidos-v1.md");
 const DEPLOY = read("DEPLOY.md");
 const MIGRATION = read("db/migrations/0314_agent_tokens.sql");
-// Los permisos que acepta la base: los del último check (0378 suma `pedidos.ubicacion`, 09-12-2026).
-const SCOPES_MIGRATION = read("db/migrations/0378_agent_guardar_ubicacion.sql");
+// Los permisos que acepta la base: los del último check (0391 suma los de anuncios, 27-12-2026).
+const SCOPES_MIGRATION = read("db/migrations/0391_agent_presupuesto_meta.sql");
 const ROUTE = read("app/api/mcp/route.ts");
 const POLICIES_MIGRATION = read("db/migrations/0315_store_policies.sql");
 
@@ -70,7 +70,8 @@ describe("§42 Conector para agentes de IA", () => {
     expect(s42).toContain("La parte 3 (08-11-2026, 0323) le da los tres cambios permitidos");
     // Las de escritura son esos tres cambios; la ubicación propuesta (§42.11, 06-12-2026) es otra forma de nota,
     // y guardar la ubicación del pedido desde el chat (§42.14, 09-12-2026, 0378) es la cuarta.
-    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => t.name)).toEqual(["agregar_nota", "proponer_ubicacion", "guardar_ubicacion", "enviar_whatsapp", "crear_guia_aliclik"]);
+    // La quinta no es de un pedido: el presupuesto de Meta (§42.15, 27-12-2026, 0391).
+    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => t.name)).toEqual(["agregar_nota", "proponer_ubicacion", "guardar_ubicacion", "enviar_whatsapp", "crear_guia_aliclik", "cambiar_presupuesto"]);
   });
 
   it("las herramientas y sus permisos son los del código", () => {
@@ -91,6 +92,8 @@ describe("§42 Conector para agentes de IA", () => {
       "guardar_ubicacion",
       "enviar_whatsapp",
       "crear_guia_aliclik",
+      "ver_presupuestos",
+      "cambiar_presupuesto",
     ]);
     expect(s423).toContain("Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby");
     expect(s423).toContain(`(${ADELANTO_MINIMO_LABEL}, \`lib/adelanto-minimo.ts\`)`);
@@ -272,8 +275,9 @@ describe("DEPLOY.md 0319", () => {
 
 describe("§42.9 Lo que el agente puede hacer", () => {
   const s429 = section("### 42.9 Lo que el agente puede hacer: notas, WhatsApp y guía de Aliclik (parte 3, 08-11-2026; 0323)");
-  // La 0378 suma la acción `ubicacion` (09-12-2026).
-  const ACTIONS_MIGRATION = read("db/migrations/0323_agent_actions.sql") + read("db/migrations/0378_agent_guardar_ubicacion.sql");
+  // La 0378 suma la acción `ubicacion` (09-12-2026) y la 0391, `presupuesto` (27-12-2026).
+  const ACTIONS_MIGRATION =
+    read("db/migrations/0323_agent_actions.sql") + read("db/migrations/0378_agent_guardar_ubicacion.sql") + read("db/migrations/0391_agent_presupuesto_meta.sql");
 
   it("lo que decidió el owner", () => {
     expect(s429).toContain("**Notas: solas desde el primer día.**");
@@ -300,7 +304,7 @@ describe("§42.9 Lo que el agente puede hacer", () => {
     expect(WHATSAPP_ORDER_GAP_MS).toBe(4 * 3600_000);
     expect(s429).toContain("un WhatsApp por pedido **cada 4 horas**");
     expect(WHATSAPP_WINDOW_MS).toBe(24 * 3600_000);
-    expect(DEFAULT_AGENT_SETTINGS).toEqual({ whatsappMode: "simulacion", guideMode: "simulacion", whatsappDailyCap: 20, guideDailyCap: 10 });
+    expect(DEFAULT_AGENT_SETTINGS).toEqual({ whatsappMode: "simulacion", guideMode: "simulacion", whatsappDailyCap: 20, guideDailyCap: 10, budgetMode: "simulacion", budgetDailyCap: 10 });
     expect(s429).toContain("**20 WhatsApp** y **10 guías** de fábrica (hasta 200 y 100)");
     expect([AGENT_WHATSAPP_CAP_MAX, AGENT_GUIDE_CAP_MAX]).toEqual([200, 100]);
     expect(ACTIONS_MIGRATION).toContain("whatsapp_daily_cap  integer not null default 20 check (whatsapp_daily_cap between 1 and 200)");

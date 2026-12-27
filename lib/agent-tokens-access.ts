@@ -18,6 +18,8 @@ import {
   type AgentActionStatus,
   type AgentOrigin,
 } from "@/lib/agent-actions";
+import { SIGNAL_LABEL } from "@/lib/agent-budget";
+import type { ProductSignal } from "@/lib/producto-cpa";
 
 /** Una acción del agente, como la ve la pantalla (MOM §42.9). */
 export interface AgentActionView {
@@ -27,12 +29,15 @@ export interface AgentActionView {
   origin: AgentOrigin;
   mode: string | null;
   tokenLabel: string;
-  orderId: string;
+  /** null en un presupuesto: no es de un pedido. */
+  orderId: string | null;
   orderName: string | null;
   storeName: string;
   body: string | null;
   /** Lo que importa de la guía: courier, costo, cobro y número. */
   guide: { courier: string | null; cost: number | null; collect: number | null; number: string | null } | null;
+  /** Lo que importa del presupuesto de Meta (MOM §42.15). */
+  budget: { name: string; level: string; before: number | null; after: number | null; pct: number | null; currency: string; signal: ProductSignal | null } | null;
   errorCode: string | null;
   createdAt: string;
   resolvedAt: string | null;
@@ -92,6 +97,8 @@ export interface AgentConnectorData {
   endpointUrl: string;
   orgs: AgentConnectorOrg[];
 }
+
+const isSignal = (v: unknown): v is ProductSignal => typeof v === "string" && Object.prototype.hasOwnProperty.call(SIGNAL_LABEL, v);
 
 /** La dirección del servidor MCP que se pega en Grok Bot. */
 export function agentEndpointUrl(siteUrl: string): string {
@@ -162,7 +169,7 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
   let actionsMissing = false;
   const settingsByOrg = new Map<string, AgentActionSettings>();
   let actionRows: {
-    id: string; org_id: string; token_id: string; store_id: string; order_id: string; action: AgentActionKind; status: AgentActionStatus;
+    id: string; org_id: string; token_id: string; store_id: string; order_id: string | null; action: AgentActionKind; status: AgentActionStatus;
     origin: AgentOrigin; mode: string | null; body: string | null; details: Record<string, unknown> | null; error_code: string | null;
     created_at: string; resolved_at: string | null;
   }[] = [];
@@ -187,7 +194,7 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
     actionRows = (actionsRes.data ?? []) as typeof actionRows;
   }
   const orderNames = new Map<string, string | null>();
-  const actionOrderIds = [...new Set(actionRows.map((a) => a.order_id))];
+  const actionOrderIds = [...new Set(actionRows.flatMap((a) => (a.order_id ? [a.order_id] : [])))];
   if (actionOrderIds.length) {
     const { data } = await admin.from("order_master").select("order_id,order_name").in("order_id", actionOrderIds);
     for (const r of (data ?? []) as { order_id: string; order_name: string | null }[]) orderNames.set(r.order_id, r.order_name);
@@ -203,12 +210,24 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
     mode: a.mode,
     tokenLabel: tokenLabel.get(a.token_id) ?? "Token",
     orderId: a.order_id,
-    orderName: orderNames.get(a.order_id) ?? null,
+    orderName: a.order_id ? orderNames.get(a.order_id) ?? null : null,
     storeName: storeName.get(a.store_id) ?? "Tienda",
     body: a.body,
     guide:
       a.action === "guia_aliclik"
         ? { courier: str(a.details?.courier), cost: num(a.details?.costo_envio), collect: num(a.details?.cobrar), number: str(a.details?.guia) }
+        : null,
+    budget:
+      a.action === "presupuesto"
+        ? {
+            name: str(a.details?.nombre) ?? "Campaña",
+            level: a.details?.nivel === "conjunto" ? "conjunto" : "campaña",
+            before: num(a.details?.antes),
+            after: num(a.details?.despues),
+            pct: num(a.details?.pct),
+            currency: str(a.details?.moneda) ?? "",
+            signal: isSignal(a.details?.decision) ? a.details.decision : null,
+          }
         : null,
     errorCode: a.error_code,
     createdAt: a.created_at,

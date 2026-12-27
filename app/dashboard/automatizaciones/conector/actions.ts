@@ -30,7 +30,10 @@ import {
   isAgentMode,
   parseAgentSettings,
 } from "@/lib/agent-actions";
+import { AGENT_BUDGET_CAP_MAX, isBudgetMigrationMissing } from "@/lib/agent-budget";
 import {
+  AGENT_BUDGET_CAP_EVENT,
+  AGENT_BUDGET_MODE_EVENT,
   AGENT_GUIDE_CAP_EVENT,
   AGENT_GUIDE_MODE_EVENT,
   AGENT_WHATSAPP_CAP_EVENT,
@@ -167,8 +170,8 @@ export async function updateAgentTokenScopes(_prev: AgentTokenFormState, formDat
 // ---------------------------------------------------------------------------
 
 /**
- * El interruptor de WhatsApp y el de guías (Apagado / Simulación / Activo) y sus
- * topes del día, por organización. Cada cambio queda en «Últimos cambios» de
+ * Los interruptores de WhatsApp, guías y presupuesto de Meta (Apagado /
+ * Simulación / Activo) y sus topes del día, por organización. Cada cambio queda en «Últimos cambios» de
  * Automatizaciones, como los demás interruptores (§40).
  */
 export async function saveAgentActionSettings(_prev: AgentTokenFormState, formData: FormData): Promise<AgentTokenFormState> {
@@ -177,32 +180,39 @@ export async function saveAgentActionSettings(_prev: AgentTokenFormState, formDa
   if (!ctx) return { error: "Sin permiso." };
   const whatsappMode = String(formData.get("whatsapp_mode") ?? "");
   const guideMode = String(formData.get("guide_mode") ?? "");
-  if (!isAgentMode(whatsappMode) || !isAgentMode(guideMode)) return { error: "Esa posición no existe." };
+  const budgetMode = String(formData.get("budget_mode") ?? "");
+  if (!isAgentMode(whatsappMode) || !isAgentMode(guideMode) || !isAgentMode(budgetMode)) return { error: "Esa posición no existe." };
   const whatsappCap = Number(formData.get("whatsapp_daily_cap"));
   const guideCap = Number(formData.get("guide_daily_cap"));
+  const budgetCap = Number(formData.get("budget_daily_cap"));
   if (!Number.isInteger(whatsappCap) || whatsappCap < 1 || whatsappCap > AGENT_WHATSAPP_CAP_MAX) {
     return { error: `El tope de WhatsApp va de 1 a ${AGENT_WHATSAPP_CAP_MAX} por día.` };
   }
   if (!Number.isInteger(guideCap) || guideCap < 1 || guideCap > AGENT_GUIDE_CAP_MAX) {
     return { error: `El tope de guías va de 1 a ${AGENT_GUIDE_CAP_MAX} por día.` };
   }
+  if (!Number.isInteger(budgetCap) || budgetCap < 1 || budgetCap > AGENT_BUDGET_CAP_MAX) {
+    return { error: `El tope de cambios de presupuesto va de 1 a ${AGENT_BUDGET_CAP_MAX} por día.` };
+  }
   const admin = createAdminSupabase();
   const { data: current, error: readError } = await admin.from("agent_action_settings").select("*").eq("org_id", orgId).maybeSingle();
   if (readError) return { error: isAgentActionsMigrationMissing(readError) ? AGENT_ACTIONS_MIGRATION_MISSING : "No se pudo leer la configuración." };
   const before = parseAgentSettings(current as Record<string, unknown> | null);
   const now = new Date().toISOString();
-  const { error } = await admin.from("agent_action_settings").upsert(
-    {
-      org_id: orgId,
-      whatsapp_mode: whatsappMode,
-      guide_mode: guideMode,
-      whatsapp_daily_cap: whatsappCap,
-      guide_daily_cap: guideCap,
-      updated_at: now,
-      updated_by: ctx.userId,
-    },
-    { onConflict: "org_id" },
-  );
+  const row = {
+    org_id: orgId,
+    whatsapp_mode: whatsappMode,
+    guide_mode: guideMode,
+    whatsapp_daily_cap: whatsappCap,
+    guide_daily_cap: guideCap,
+    updated_at: now,
+    updated_by: ctx.userId,
+  };
+  const save = (values: Record<string, unknown>) => admin.from("agent_action_settings").upsert(values, { onConflict: "org_id" });
+  let { error } = await save({ ...row, budget_mode: budgetMode, budget_daily_cap: budgetCap });
+  // Sin la 0391 las columnas del presupuesto no existen: lo demás se guarda igual.
+  const budgetMissing = isBudgetMigrationMissing(error);
+  if (budgetMissing) ({ error } = await save(row));
   if (error) return { error: isAgentActionsMigrationMissing(error) ? AGENT_ACTIONS_MIGRATION_MISSING : "No se pudo guardar." };
   // Sin fila, el historial dice «Sin configurar» como valor anterior.
   const had = Boolean(current);
@@ -211,6 +221,12 @@ export async function saveAgentActionSettings(_prev: AgentTokenFormState, formDa
     { automation: AGENT_GUIDE_MODE_EVENT, previous: had ? before.guideMode : null, next: guideMode },
     { automation: AGENT_WHATSAPP_CAP_EVENT, previous: had ? String(before.whatsappDailyCap) : null, next: String(whatsappCap) },
     { automation: AGENT_GUIDE_CAP_EVENT, previous: had ? String(before.guideDailyCap) : null, next: String(guideCap) },
+    ...(budgetMissing
+      ? []
+      : [
+          { automation: AGENT_BUDGET_MODE_EVENT, previous: had ? before.budgetMode : null, next: budgetMode },
+          { automation: AGENT_BUDGET_CAP_EVENT, previous: had ? String(before.budgetDailyCap) : null, next: String(budgetCap) },
+        ]),
   ].filter((c) => c.previous !== c.next);
   let historyNote = "";
   if (changes.length) {
@@ -219,10 +235,11 @@ export async function saveAgentActionSettings(_prev: AgentTokenFormState, formDa
       .insert(changes.map((c) => ({ org_id: orgId, store_id: null, actor: ctx.userId, ...c })));
     if (historyError) historyNote = " No quedó en «Últimos cambios».";
   }
-  console.info(`[agent-actions] ${JSON.stringify({ org: orgId, step: "settings", by: ctx.userId, whatsappMode, guideMode, whatsappCap, guideCap })}`);
+  console.info(`[agent-actions] ${JSON.stringify({ org: orgId, step: "settings", by: ctx.userId, whatsappMode, guideMode, whatsappCap, guideCap, budgetMode, budgetCap, budgetMissing })}`);
   revalidatePath(PATH);
   revalidatePath("/dashboard/automatizaciones");
-  return { notice: `Guardado.${historyNote}` };
+  const budgetNote = budgetMissing ? " El presupuesto de Meta no: falta la migración 0391." : "";
+  return { notice: `Guardado.${budgetNote}${historyNote}` };
 }
 
 // ---------------------------------------------------------------------------

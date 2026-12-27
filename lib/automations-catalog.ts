@@ -749,6 +749,9 @@ export const AGENT_WHATSAPP_MODE_EVENT = "agent_whatsapp_mode";
 export const AGENT_GUIDE_MODE_EVENT = "agent_guide_mode";
 export const AGENT_WHATSAPP_CAP_EVENT = "agent_whatsapp_cap";
 export const AGENT_GUIDE_CAP_EVENT = "agent_guide_cap";
+/** El presupuesto de Meta (0391, MOM §42.15). */
+export const AGENT_BUDGET_MODE_EVENT = "agent_budget_mode";
+export const AGENT_BUDGET_CAP_EVENT = "agent_budget_cap";
 
 /** El nombre de lo que cambió, para «Últimos cambios». Pura. */
 export function automationEventLabel(key: string): string {
@@ -756,6 +759,8 @@ export function automationEventLabel(key: string): string {
   if (key === AGENT_GUIDE_MODE_EVENT) return "Agente de IA · guías de Aliclik";
   if (key === AGENT_WHATSAPP_CAP_EVENT) return "Agente de IA · tope de WhatsApp del día";
   if (key === AGENT_GUIDE_CAP_EVENT) return "Agente de IA · tope de guías del día";
+  if (key === AGENT_BUDGET_MODE_EVENT) return "Agente de IA · presupuesto de Meta";
+  if (key === AGENT_BUDGET_CAP_EVENT) return "Agente de IA · tope de cambios de presupuesto del día";
   if (key === PREPAY_MODE_EVENT) return lnHistoryLabel("regla automática de la lista a mano (retirada)");
   if (key === PAGO_ONLINE_MODE_EVENT) return lnHistoryLabel("posición");
   if (key === PAGO_ONLINE_REQUIREMENT_EVENT) return lnHistoryLabel("lo que se cobra");
@@ -785,6 +790,7 @@ export function automationValueLabel(key: string, value: string | null): string 
   if (key === PAGO_ONLINE_REQUIREMENT_EVENT && isPagoOnlineRequirement(value)) return PAGO_ONLINE_REQUIREMENT_LABEL[value];
   if (key === RETRY_CAP_EVENT && /^\d+$/.test(value)) return `${value} ${value === "1" ? "guía" : "guías"} al día`;
   if (key === AGENT_GUIDE_CAP_EVENT && /^\d+$/.test(value)) return `${value} ${value === "1" ? "guía" : "guías"} al día`;
+  if (key === AGENT_BUDGET_CAP_EVENT && /^\d+$/.test(value)) return `${value} ${value === "1" ? "cambio" : "cambios"} al día`;
   if (key === AGENT_WHATSAPP_CAP_EVENT && /^\d+$/.test(value)) return `${value} ${value === "1" ? "mensaje" : "mensajes"} al día`;
   return value;
 }

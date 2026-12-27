@@ -53,6 +53,8 @@ interface ScopeOption {
   key: string;
   label: string;
   write: boolean;
+  /** Viene marcada al crear un token, como al conectar por OAuth. */
+  byDefault: boolean;
 }
 
 function ScopeCheckbox({ scope, defaultChecked }: { scope: ScopeOption; defaultChecked: boolean }) {
@@ -105,7 +107,7 @@ function CreateTokenForm({ org, scopes }: { org: AgentConnectorOrg; scopes: Scop
           <legend className="text-[13px] font-medium text-ink-700">Herramientas</legend>
           <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
             {scopes.map((s) => (
-              <ScopeCheckbox key={s.key} scope={s} defaultChecked={!s.write} />
+              <ScopeCheckbox key={s.key} scope={s} defaultChecked={s.byDefault} />
             ))}
           </div>
           <p className={cn(HELP, "mt-2")}>

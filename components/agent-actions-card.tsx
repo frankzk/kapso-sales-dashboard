@@ -1,8 +1,8 @@
 "use client";
 
 // Lo que el agente de IA puede HACER (MOM §42.9, parte 3; 0323), en
-// Automatizaciones › Conector de IA: el interruptor de WhatsApp y el de guías de
-// Aliclik (Apagado / Simulación / Activo) con sus topes por día de Lima, y la
+// Automatizaciones › Conector de IA: los interruptores de WhatsApp, guías de
+// Aliclik y presupuesto de Meta (§42.15, 0391) (Apagado / Simulación / Activo) con sus topes por día de Lima, y la
 // lista de lo que hizo el agente —lo simulado incluido— para revisarlo. Las
 // notas no tienen interruptor: van solas desde el primer día.
 
@@ -23,6 +23,7 @@ import {
   type AgentActionStatus,
   type AgentMode,
 } from "@/lib/agent-actions";
+import { AGENT_BUDGET_CAP_MAX, AGENT_BUDGET_MAX_PCT, SIGNAL_LABEL, budgetText } from "@/lib/agent-budget";
 
 const MODES: AgentMode[] = ["apagado", "simulacion", "activo"];
 
@@ -72,13 +73,14 @@ function SettingsForm({ org }: { org: AgentConnectorOrg }) {
   const [state, action, pending] = useActionState(saveAgentActionSettings, {} as AgentTokenFormState);
   const [whatsapp, setWhatsapp] = useState<AgentMode>(org.actionSettings.whatsappMode);
   const [guide, setGuide] = useState<AgentMode>(org.actionSettings.guideMode);
+  const [budget, setBudget] = useState<AgentMode>(org.actionSettings.budgetMode);
   useEffect(() => {
     if (state.notice) router.refresh();
   }, [state, router]);
   return (
     <form action={action} className={cn(ROW, "space-y-4")}>
       <input type="hidden" name="org_id" value={org.id} />
-      <div className="grid gap-5 sm:grid-cols-2">
+      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
         <div className="space-y-3">
           <ModePicker name="whatsapp_mode" legend="WhatsApp a la clienta" value={whatsapp} onChange={setWhatsapp} />
           <label className="block text-[13px] font-medium text-ink-700">
@@ -113,11 +115,29 @@ function SettingsForm({ org }: { org: AgentConnectorOrg }) {
             </span>
           </label>
         </div>
+        <div className="space-y-3">
+          <ModePicker name="budget_mode" legend="Presupuesto de Meta" value={budget} onChange={setBudget} />
+          <label className="block text-[13px] font-medium text-ink-700">
+            Tope por día
+            <span className="mt-1.5 flex items-center gap-2 font-normal text-ink-600">
+              <input
+                type="number"
+                name="budget_daily_cap"
+                min={1}
+                max={AGENT_BUDGET_CAP_MAX}
+                defaultValue={org.actionSettings.budgetDailyCap}
+                className={cn(NUMBER_NARROW, "w-24")}
+              />
+              cambios
+            </span>
+          </label>
+        </div>
       </div>
       <p className={HELP}>
         Siempre, en cualquier posición: los permisos de quien conectó el agente; WhatsApp solo dentro de las 24 h desde el
         último mensaje de la clienta, uno por pedido cada 4 horas y nunca el mismo texto dos veces; una guía por pedido, con las
-        mismas compuertas que el botón. El agente no cambia estados ni anula guías. Las notas van solas.
+        mismas compuertas que el botón; el presupuesto se mueve hasta {AGENT_BUDGET_MAX_PCT} % por vez y una vez al día por campaña o conjunto, y por su cuenta
+        solo hace lo que recomienda «CPA por producto». El agente no cambia estados ni anula guías. Las notas van solas.
       </p>
       {(state.error || state.notice) && (
         <Banner tone={state.error ? "crit" : "ok"} role={state.error ? "alert" : "status"}>
@@ -138,9 +158,11 @@ function ActionItem({ a }: { a: AgentActionView }) {
         <span className="font-medium text-ink-900">{AGENT_ACTION_LABEL[a.action]}</span>
         <Badge tone={STATUS_TONE[a.status]}>{AGENT_STATUS_LABEL[a.status]}</Badge>
         <Badge tone="neutral">{a.origin === "chat" ? "Pedida en el chat" : "Por su cuenta"}</Badge>
-        <a href={masterOrderHref(a.orderId, "historial")} className="text-sm text-brand-700 underline">
-          {a.orderName ?? "Pedido"}
-        </a>
+        {a.orderId && (
+          <a href={masterOrderHref(a.orderId, "historial")} className="text-sm text-brand-700 underline">
+            {a.orderName ?? "Pedido"}
+          </a>
+        )}
       </div>
       {a.body && <p className="whitespace-pre-line break-words text-sm text-ink-700">{a.body}</p>}
       {a.guide && (
@@ -149,6 +171,16 @@ function ActionItem({ a }: { a: AgentActionView }) {
           {a.guide.cost != null ? ` · envío S/ ${a.guide.cost.toFixed(2)}` : ""}
           {a.guide.collect != null ? ` · cobrar S/ ${a.guide.collect.toFixed(2)}` : ""}
           {a.guide.number ? ` · guía ${a.guide.number}` : ""}
+        </p>
+      )}
+      {a.budget && (
+        <p className="break-words text-sm text-ink-700">
+          {a.budget.name} ({a.budget.level})
+          {a.budget.before != null && a.budget.after != null
+            ? ` · de ${budgetText(a.budget.before * 100, a.budget.currency)} a ${budgetText(a.budget.after * 100, a.budget.currency)} al día`
+            : ""}
+          {a.budget.pct != null ? ` (${a.budget.pct > 0 ? "+" : ""}${a.budget.pct} %)` : ""}
+          {a.budget.signal ? ` · CPA por producto: ${SIGNAL_LABEL[a.budget.signal]}` : ""}
         </p>
       )}
       <p className={HELP}>
@@ -166,12 +198,12 @@ export function AgentActionsCard({ org, missing }: { org: AgentConnectorOrg; mis
     <div className={cn(CARD, "divide-y divide-line")}>
       <CardHeader
         title="Lo que puede hacer el agente"
-        description="Notas en el pedido, WhatsApp a la clienta y guías de Aliclik. Cada token necesita además esas herramientas marcadas."
+        description="Notas en el pedido, WhatsApp a la clienta, guías de Aliclik y presupuesto de Meta. Cada token necesita además esas herramientas marcadas."
       />
       {missing ? (
         <div className={ROW}>
           <Banner tone="info" title="Falta la migración 0323">
-            Hasta aplicarla, el agente solo puede leer: las herramientas de notas, WhatsApp y guías contestan que falta la migración.
+            Hasta aplicarla, el agente solo puede leer: las herramientas de notas, WhatsApp, guías y presupuesto contestan que falta la migración.
           </Banner>
         </div>
       ) : (

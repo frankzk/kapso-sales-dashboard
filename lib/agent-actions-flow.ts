@@ -22,7 +22,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AgentContext } from "@/lib/agent-auth";
 import type { AgentToolOutcome } from "@/lib/agent-tools";
-import { PERMISSION_LABEL, type Permission } from "@/lib/permissions";
+import type { Permission } from "@/lib/permissions";
 import { normalizePhone } from "@/lib/phone";
 import type { KapsoClientOpts, KapsoConversation, WhatsappSendResult } from "@/lib/kapso";
 import {
@@ -49,7 +49,6 @@ import {
   isAgentActionsMigrationMissing,
   limaDayStartIso,
   maskPhone,
-  parseAgentSettings,
   whatsappOrderBlock,
   whatsappWindow,
   type AgentActionKind,
@@ -58,6 +57,7 @@ import {
   type AgentOrigin,
   type PriorAgentAction,
 } from "@/lib/agent-actions";
+import { CANT_READ, createActionCore, no, yes, type ActionRow } from "@/lib/agent-actions-core";
 import { bodyKey, generateConfirmationCode, hashConfirmationCode } from "@/lib/agent-action-codes";
 import { saveOrderCoordinate } from "@/lib/order-coordinate-save";
 import { agentLocationMapsUrl } from "@/lib/agent-location";
@@ -133,63 +133,12 @@ export interface AgentActions {
   confirm: (ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik" | "ubicacion", code: string) => Promise<AgentToolOutcome>;
 }
 
-interface ActionRow {
-  id: string;
-  token_id: string;
-  org_id: string;
-  store_id: string;
-  order_id: string;
-  action: AgentActionKind;
-  origin: AgentOrigin;
-  status: AgentActionStatus;
-  body: string | null;
-  body_key: string | null;
-  details: Record<string, unknown> | null;
-  code_expires_at: string | null;
-  created_at: string;
-}
-
-const ACTION_COLUMNS = "id,token_id,org_id,store_id,order_id,action,origin,status,body,body_key,details,code_expires_at,created_at";
-
-/** Un «no» para el agente, con la tienda y el pedido para el registro. */
-function no(order: AgentOrderRef, code: string, message: string): AgentToolOutcome {
-  return { ok: false, code, message, storeId: order.storeId, orderId: order.orderId };
-}
-
-function yes(order: AgentOrderRef, data: Record<string, unknown>): AgentToolOutcome {
-  return { ok: true, storeId: order.storeId, orderId: order.orderId, data };
-}
-
-const CANT_READ = "No se pudo leer el registro de acciones del agente ahora. Reintenta en unos segundos.";
-
 /** La organización entera, porque el tope es de la organización. */
 const ACTION_LABEL_PLURAL: Record<"whatsapp" | "guia_aliclik", string> = { whatsapp: "WhatsApp", guia_aliclik: "guías" };
 
 export function createAgentActions(ext: AgentActionsExternal): AgentActions {
   const { admin } = ext;
-
-  async function permissionBlock(ctx: AgentContext, order: AgentOrderRef, permission: Permission): Promise<AgentToolOutcome | null> {
-    const perms = await ext.permissions(ctx.orgId, ctx.userId).catch(() => null);
-    if (!perms) return no(order, "permisos_no_disponibles", "No se pudieron leer los permisos de quien conectó el agente. Reintenta en unos segundos.");
-    if (!perms.has(permission)) {
-      return no(
-        order,
-        "sin_permiso",
-        `Quien conectó este agente no tiene el permiso «${PERMISSION_LABEL[permission]}» en Kapta, así que el agente tampoco. Lo concede el dueño en Equipo.`,
-      );
-    }
-    return null;
-  }
-
-  async function loadSettings(orgId: string): Promise<{ settings?: AgentActionSettings; error?: { code: string; message: string } }> {
-    const { data, error } = await admin.from("agent_action_settings").select("*").eq("org_id", orgId).maybeSingle();
-    if (error) {
-      return isAgentActionsMigrationMissing(error)
-        ? { error: { code: "migracion_pendiente", message: AGENT_ACTIONS_MIGRATION_MISSING } }
-        : { error: { code: "base_no_disponible", message: CANT_READ } };
-    }
-    return { settings: parseAgentSettings(data as Record<string, unknown> | null) };
-  }
+  const { permissionBlock, loadSettings, countedToday, finish, insertAction, claim } = createActionCore(ext);
 
   /** Lo que el agente ya hizo (o está haciendo) en este pedido, sin la fila `exceptId`. */
   async function priorOnOrder(orderId: string, action: AgentActionKind, exceptId: string | null): Promise<PriorAgentAction[] | null> {
@@ -202,20 +151,6 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
     if (exceptId) query = query.neq("id", exceptId);
     const { data, error } = await query.limit(200);
     return error ? null : ((data ?? []) as PriorAgentAction[]);
-  }
-
-  /** Cuántas cuentan hoy (día de Lima) en la organización, sin la fila `exceptId`. */
-  async function countedToday(orgId: string, action: AgentActionKind, exceptId: string | null): Promise<number | null> {
-    let query = admin
-      .from("agent_actions")
-      .select("id", { count: "exact", head: true })
-      .eq("org_id", orgId)
-      .eq("action", action)
-      .in("status", [...AGENT_COUNTED_STATUSES])
-      .gte("created_at", limaDayStartIso(ext.now()));
-    if (exceptId) query = query.neq("id", exceptId);
-    const { count, error } = await query;
-    return error ? null : count ?? 0;
   }
 
   /** Tope del día y «una vez y no más». null: se puede. */
@@ -268,35 +203,6 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
 
   const WINDOW_CLOSED =
     "La clienta no escribió en las últimas 24 horas: WhatsApp no deja mandarle texto libre. Que le escriba una persona con una plantilla, o esperar a que ella escriba.";
-
-  /** Cierra la fila con su resultado. Nunca falla hacia el agente. */
-  async function finish(
-    id: string,
-    status: AgentActionStatus,
-    extra: { mode?: string | null; errorCode?: string | null; details?: Record<string, unknown> } = {},
-  ): Promise<void> {
-    const patch: Record<string, unknown> = { status, resolved_at: ext.now().toISOString() };
-    if (extra.mode !== undefined) patch.mode = extra.mode;
-    if (extra.errorCode) patch.error_code = /^[a-z_]{2,40}$/.test(extra.errorCode) ? extra.errorCode : "error";
-    if (extra.details) patch.details = extra.details;
-    try {
-      await admin.from("agent_actions").update(patch).eq("id", id);
-    } catch {
-      // El registro es de ayuda; la acción ya pasó o no pasó.
-    }
-  }
-
-  async function insertAction(row: Record<string, unknown>): Promise<{ id?: string; error?: { code: string; message: string } }> {
-    const { data, error } = await admin.from("agent_actions").insert(row).select("id").single();
-    if (error || !data) {
-      return {
-        error: isAgentActionsMigrationMissing(error)
-          ? { code: "migracion_pendiente", message: AGENT_ACTIONS_MIGRATION_MISSING }
-          : { code: "base_no_disponible", message: CANT_READ },
-      };
-    }
-    return { id: (data as { id: string }).id };
-  }
 
   function baseRow(ctx: AgentContext, order: AgentOrderRef, action: AgentActionKind, origin: AgentOrigin) {
     return {
@@ -752,35 +658,9 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
   // -------------------------------------------------------------------------
 
   async function confirm(ctx: AgentContext, order: AgentOrderRef, action: "whatsapp" | "guia_aliclik" | "ubicacion", rawCode: string): Promise<AgentToolOutcome> {
-    const code = rawCode.trim();
-    if (!/^[A-Za-z0-9_-]{8,40}$/.test(code)) return no(order, "codigo_invalido", "Ese código de confirmación no es válido.");
-    const { data, error } = await admin
-      .from("agent_actions")
-      .select(ACTION_COLUMNS)
-      .eq("code_hash", hashConfirmationCode(code))
-      .eq("token_id", ctx.tokenId)
-      .maybeSingle();
-    if (error) {
-      return isAgentActionsMigrationMissing(error) ? no(order, "migracion_pendiente", AGENT_ACTIONS_MIGRATION_MISSING) : no(order, "base_no_disponible", CANT_READ);
-    }
-    const row = data as ActionRow | null;
-    if (!row || row.action !== action || row.order_id !== order.orderId) {
-      return no(order, "codigo_invalido", "Ese código no es de esta acción ni de este pedido. Pide una vista previa nueva.");
-    }
-    if (row.status !== "prevista") return no(order, "codigo_usado", "Ese código ya se usó. Para otra acción, pide una vista previa nueva.");
-    if (!row.code_expires_at || Date.parse(row.code_expires_at) <= ext.now().getTime()) {
-      await admin.from("agent_actions").update({ status: "rechazada", error_code: "codigo_vencido", resolved_at: ext.now().toISOString() }).eq("id", row.id).eq("status", "prevista");
-      return no(order, "codigo_vencido", "El código venció (dura 10 minutos). Pide una vista previa nueva.");
-    }
-    // Se toma la fila una sola vez: dos confirmaciones a la vez no hacen dos envíos.
-    const { data: claimed, error: claimError } = await admin
-      .from("agent_actions")
-      .update({ status: "en_curso" })
-      .eq("id", row.id)
-      .eq("status", "prevista")
-      .select("id");
-    if (claimError) return no(order, "base_no_disponible", CANT_READ);
-    if (!(claimed ?? []).length) return no(order, "codigo_usado", "Ese código ya se usó. Para otra acción, pide una vista previa nueva.");
+    const claimed = await claim(order, rawCode, ctx.tokenId, (row) => row.action === action && row.order_id === order.orderId);
+    if ("out" in claimed) return claimed.out;
+    const { row } = claimed;
     try {
       return await (action === "whatsapp" ? confirmWhatsapp(ctx, order, row) : action === "ubicacion" ? confirmLocation(ctx, order, row) : confirmGuide(ctx, order, row));
     } catch {

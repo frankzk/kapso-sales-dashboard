@@ -75,7 +75,7 @@ type Call = {
   timeoutMs?: number;
 };
 
-async function graph(call: Call, opts?: MetaWriteOpts): Promise<MetaResult<{ data: any }>> {
+export async function graph(call: Call, opts?: MetaWriteOpts): Promise<MetaResult<{ data: any }>> {
   const token = call.token?.trim();
   if (!token) return { ok: false, error: "Falta el access token de Meta." };
   const base = (call.video ? (opts?.videoBaseUrl ?? GRAPH_VIDEO_BASE) : (opts?.baseUrl ?? GRAPH_BASE)).replace(/\/$/, "");
@@ -116,7 +116,7 @@ async function graph(call: Call, opts?: MetaWriteOpts): Promise<MetaResult<{ dat
 }
 
 /** Sigue `paging.next` hasta `maxPages`. La URL siguiente ya lleva el token. */
-async function graphList(call: Call, opts: MetaWriteOpts | undefined, maxPages = 5): Promise<MetaResult<{ rows: any[] }>> {
+export async function graphList(call: Call, opts: MetaWriteOpts | undefined, maxPages = 5): Promise<MetaResult<{ rows: any[] }>> {
   const first = await graph(call, opts);
   if (!first.ok) return first;
   const rows: any[] = [...(first.data?.data ?? [])];
@@ -137,9 +137,9 @@ async function graphList(call: Call, opts: MetaWriteOpts | undefined, maxPages =
   return { ok: true, rows };
 }
 
-const act = (accountId: string) => `act_${String(accountId).replace(/^act_/, "")}`;
-const str = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
-const accountOf = (v: unknown): string | null => str(v)?.replace(/^act_/, "") ?? null;
+export const act = (accountId: string) => `act_${String(accountId).replace(/^act_/, "")}`;
+export const str = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" ? String(v) : null);
+export const accountOf = (v: unknown): string | null => str(v)?.replace(/^act_/, "") ?? null;
 const clone = <T,>(v: T): T => (v == null ? v : (JSON.parse(JSON.stringify(v)) as T));
 
 // ── Permisos del token ─────────────────────────────────────────────────────

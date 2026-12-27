@@ -25,7 +25,9 @@
 // Este archivo es PURO y sin `node:crypto` (la pantalla lo importa para sus
 // nombres); el hash y los códigos viven en lib/agent-action-codes.ts.
 
-export type AgentActionKind = "nota" | "whatsapp" | "guia_aliclik" | "ubicacion";
+import { AGENT_BUDGET_CAP_DEFAULT, AGENT_BUDGET_CAP_MAX } from "@/lib/agent-budget";
+
+export type AgentActionKind = "nota" | "whatsapp" | "guia_aliclik" | "ubicacion" | "presupuesto";
 export type AgentMode = "apagado" | "simulacion" | "activo";
 export type AgentOrigin = "chat" | "rutina";
 export type AgentActionStatus = "prevista" | "en_curso" | "simulada" | "hecha" | "rechazada" | "error" | "incierta";
@@ -41,6 +43,7 @@ export const AGENT_ACTION_LABEL: Record<AgentActionKind, string> = {
   whatsapp: "WhatsApp a la clienta",
   guia_aliclik: "Guía de Aliclik",
   ubicacion: "Ubicación del pedido",
+  presupuesto: "Presupuesto de Meta",
 };
 
 /**
@@ -90,6 +93,9 @@ export interface AgentActionSettings {
   guideMode: AgentMode;
   whatsappDailyCap: number;
   guideDailyCap: number;
+  /** El presupuesto de Meta (MOM §42.15, 0391). */
+  budgetMode: AgentMode;
+  budgetDailyCap: number;
 }
 
 /** Sin fila en `agent_action_settings`: Simulación con los topes de fábrica. */
@@ -98,6 +104,8 @@ export const DEFAULT_AGENT_SETTINGS: AgentActionSettings = {
   guideMode: "simulacion",
   whatsappDailyCap: 20,
   guideDailyCap: 10,
+  budgetMode: "simulacion",
+  budgetDailyCap: AGENT_BUDGET_CAP_DEFAULT,
 };
 
 export const AGENT_CODE_TTL_MS = 10 * 60_000;
@@ -245,6 +253,9 @@ export function parseAgentSettings(row: Record<string, unknown> | null | undefin
     guideMode: isAgentMode(row.guide_mode) ? row.guide_mode : DEFAULT_AGENT_SETTINGS.guideMode,
     whatsappDailyCap: cap(row.whatsapp_daily_cap, AGENT_WHATSAPP_CAP_MAX, DEFAULT_AGENT_SETTINGS.whatsappDailyCap),
     guideDailyCap: cap(row.guide_daily_cap, AGENT_GUIDE_CAP_MAX, DEFAULT_AGENT_SETTINGS.guideDailyCap),
+    // Sin la 0391 las columnas no están: los valores de fábrica.
+    budgetMode: isAgentMode(row.budget_mode) ? row.budget_mode : DEFAULT_AGENT_SETTINGS.budgetMode,
+    budgetDailyCap: cap(row.budget_daily_cap, AGENT_BUDGET_CAP_MAX, DEFAULT_AGENT_SETTINGS.budgetDailyCap),
   };
 }
 

@@ -2,6 +2,7 @@ import { EmptyState } from "@/components/ui";
 import { AgentConnectorPanel } from "@/components/agent-connector-panel";
 import { loadAgentConnector } from "@/lib/agent-tokens-access";
 import { AGENT_SCOPES } from "@/lib/agent-auth";
+import { OAUTH_DEFAULT_SCOPES } from "@/lib/agent-oauth";
 
 // Automatizaciones › Conector de IA (MOM §42, 08-11-2026): los tokens con los que
 // un agente (Grok Bot) consulta pedidos, conversaciones y políticas de Kapta por
@@ -32,7 +33,12 @@ export default async function ConectorPage() {
       </EmptyState>
     );
   }
-  const scopes = Object.entries(AGENT_SCOPES).map(([key, s]) => ({ key, label: s.label, write: s.write }));
+  const scopes = Object.entries(AGENT_SCOPES).map(([key, s]) => ({
+    key,
+    label: s.label,
+    write: s.write,
+    byDefault: (OAUTH_DEFAULT_SCOPES as string[]).includes(key),
+  }));
   return (
     <AgentConnectorPanel
       endpointUrl={data.endpointUrl}

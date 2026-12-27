@@ -32,6 +32,8 @@ import { coberturaParaAgente } from "@/lib/voice-leads";
 import type { ConversationMessage, KapsoClientOpts } from "@/lib/kapso";
 import { coordinateInText, type ChatbyConversation, type ChatbyMessage } from "@/lib/chatby-conversation";
 import type { AgentActions, AgentOrderRef } from "@/lib/agent-actions-flow";
+import type { AgentBudget } from "@/lib/agent-budget-flow";
+import { AGENT_BUDGET_MAX_PCT } from "@/lib/agent-budget";
 import { POLICIES_FOR_AGENT_MAX, agentWrittenPolicy, policiesInForce, type StorePolicyRow } from "@/lib/store-policies";
 import {
   AGENT_AUTO_MAX_METERS, AGENT_LAT_RANGE, AGENT_LNG_RANGE, AGENT_LOCATION_CLASSES, AGENT_PRECISION_RANGE, agentCoordinateOk, agentLocationDetails,
@@ -63,6 +65,8 @@ export interface AgentToolDeps {
   chatby?: (phone: string) => Promise<ChatbyConversation>;
   /** Las acciones de escritura (lib/agent-actions-server.ts). Sin ellas, las herramientas de escritura no responden. */
   actions?: AgentActions;
+  /** El presupuesto de Meta (lib/agent-budget-server.ts). Sin él, sus dos herramientas no responden. */
+  budget?: AgentBudget;
 }
 
 export interface AgentTool<S extends z.ZodType = z.ZodType> {
@@ -1129,6 +1133,64 @@ const guardarUbicacion: AgentTool<typeof saveLocationInput> = {
 };
 
 // ---------------------------------------------------------------------------
+// ver_presupuestos y cambiar_presupuesto (MOM §42.15, owner 27-12-2026; 0391)
+// ---------------------------------------------------------------------------
+
+const budgetsInput = z.object({
+  tienda: z.string().max(60).optional().describe("Tienda (por ejemplo «Kenku Peru» o «Aurela»)."),
+}).strict();
+
+const verPresupuestos: AgentTool<typeof budgetsInput> = {
+  name: "ver_presupuestos",
+  title: "Ver los presupuestos de Meta",
+  description:
+    "Lista los presupuestos diarios activos de Meta Ads de una tienda (el de la campaña o, si lo lleva cada conjunto, el de cada uno) con lo que dice «CPA por producto» " +
+    "de los últimos días: el CPA entre el ticket, la decisión (Escalar, Mantener o Reducir) y qué puedes hacer por tu cuenta (subir, bajar o nada). Primero los que piden un cambio. " +
+    "Úsala antes de cambiar_presupuesto. Solo lectura.",
+  scope: "anuncios.leer",
+  input: budgetsInput,
+  async run(ctx, args, deps) {
+    if (!deps.budget) return ACTIONS_UNAVAILABLE;
+    const pick = pickAgentStore(ctx.stores, args.tienda);
+    return pick.ok ? deps.budget.list(ctx, pick.store) : fail("tienda_desconocida", pick.message);
+  },
+};
+
+const budgetInput = z.object({
+  tienda: budgetsInput.shape.tienda,
+  // Solo dígitos: el id va en la dirección de la API de Meta.
+  id: z.string().regex(/^[0-9]{5,25}$/).describe("El `id` de la campaña o del conjunto, tal como lo devolvió ver_presupuestos."),
+  nivel: z.enum(["campana", "conjunto"]).optional().describe("El `nivel` que devolvió ver_presupuestos. Solo en la vista previa."),
+  presupuesto_diario: z.number().positive().max(1_000_000).optional().describe("Cuánto debe quedar al día, en la moneda de la cuenta (no el aumento). Solo en la vista previa."),
+  origen: origenField.optional(),
+  codigo: codigoField.optional(),
+}).strict();
+
+const cambiarPresupuesto: AgentTool<typeof budgetInput> = {
+  name: "cambiar_presupuesto",
+  title: "Subir o bajar un presupuesto de Meta",
+  description:
+    "Sube o baja el presupuesto diario de una campaña o de un conjunto activo de Meta Ads: es dinero real. En DOS pasos: " +
+    "1) Con `id`, `nivel`, `presupuesto_diario` y `origen`: vista previa con el monto de hoy, el nuevo, el porcentaje y la decisión de «CPA por producto»; no cambia nada y devuelve un " +
+    "`codigo_confirmacion` de 10 minutos. 2) Con el mismo `id` y el `codigo`: lo cambia en Meta (o, en Simulación y con origen «rutina», lo registra sin cambiarlo). " +
+    `Hasta ${AGENT_BUDGET_MAX_PCT} % por vez, un cambio por día en cada presupuesto y un tope diario. ` +
+    "Con origen «rutina» solo se permite lo que ver_presupuestos dice en `por_tu_cuenta_puedes`. Con origen «chat», enséñale la vista previa (y su `aviso`, si trae) a quien te lo pidió y confirma solo si la aprueba. " +
+    "No prende, pausa ni crea campañas. Si dice «incierto», no lo vuelvas a pedir.",
+  scope: "anuncios.presupuesto",
+  input: budgetInput,
+  async run(ctx, args, deps) {
+    if (!deps.budget) return ACTIONS_UNAVAILABLE;
+    const pick = pickAgentStore(ctx.stores, args.tienda);
+    if (!pick.ok) return fail("tienda_desconocida", pick.message);
+    if (args.codigo) return deps.budget.confirm(ctx, pick.store, args.id, args.codigo);
+    if (!args.nivel || args.presupuesto_diario == null || !args.origen) {
+      return fail("faltan_datos", "Para la vista previa indica `nivel`, `presupuesto_diario` y `origen`; para cambiarlo, el `codigo` de la vista previa.", { storeId: pick.store.id });
+    }
+    return deps.budget.preview(ctx, pick.store, { id: args.id, level: args.nivel, daily: args.presupuesto_diario, origin: args.origen });
+  },
+};
+
+// ---------------------------------------------------------------------------
 // El catálogo
 // ---------------------------------------------------------------------------
 
@@ -1144,6 +1206,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   guardarUbicacion as unknown as AgentTool,
   enviarWhatsapp as unknown as AgentTool,
   crearGuiaAliclik as unknown as AgentTool,
+  verPresupuestos as unknown as AgentTool,
+  cambiarPresupuesto as unknown as AgentTool,
 ];
 
 /** Las herramientas que el token puede usar, en el orden del catálogo. PURA. */

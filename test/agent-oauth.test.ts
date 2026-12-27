@@ -106,6 +106,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/ingest", () => ({ getStoreCreds: async () => null }));
 // Las acciones de escritura cargan Aliclik; aquí no se usan.
 vi.mock("@/lib/agent-actions-server", () => ({ agentActionsFor: () => undefined }));
+vi.mock("@/lib/agent-budget-server", () => ({ agentBudgetFor: () => undefined }));
 
 const ORIGIN = "https://kapta.example";
 const ORG = "00000000-0000-4000-8000-0000000000aa";
@@ -141,7 +142,7 @@ describe("metadatos", () => {
     });
   });
   it("por OAuth se dan todas; si el agente no pide ninguna, vienen marcadas solo las de lectura", () => {
-    expect(OAUTH_SCOPES).toEqual(["pedidos.leer", "conversaciones.leer", "politicas.leer", "pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion"]);
+    expect(OAUTH_SCOPES).toEqual(["pedidos.leer", "conversaciones.leer", "politicas.leer", "pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion", "anuncios.leer", "anuncios.presupuesto"]);
     expect(OAUTH_DEFAULT_SCOPES).toEqual(["pedidos.leer", "conversaciones.leer", "politicas.leer"]);
   });
 });
