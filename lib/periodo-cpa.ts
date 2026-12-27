@@ -8,13 +8,11 @@
 //
 // Dos reglas lo hacen honesto:
 //
-// - **Solo días con el gasto completo.** Meta se lee dos veces cada mañana
-//   (05:15 y 08:15 de Lima, `vercel.json`), así que el gasto de hoy no está.
-//   El de ayer cuenta recién con la lectura de las 08:15: a las 05:15 Meta
-//   puede no haber terminado de reportarlo (26-12-2026, la cuenta Kenku Per 9
-//   trajo un 10 % del día 25). Los pedidos se cortan en ESOS mismos días:
-//   dividir un gasto a medias entre los pedidos de todo el día lo bajaría en
-//   falso.
+// - **Solo días con el gasto completo.** Meta se sincroniza una vez al día
+//   (05:15 de Lima, `vercel.json`), así que el gasto de hoy no está y el de
+//   ayer llega recién con esa corrida. El CPA cuenta hasta el día anterior a
+//   la última sincronización, y los pedidos de ESOS mismos días: dividir un
+//   gasto a medias entre los pedidos de todo el día lo bajaría en falso.
 // - **Una sola moneda.** Las cuentas en dólares pasan a soles con
 //   `USD_TO_PEN` (3.50 desde el 19-12-2026, el cambio que fija el owner para LTV : CPA, §17.2).
 //   Otra moneda no se suma y se avisa.
@@ -46,24 +44,13 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** La hora local desde la que una lectura de Meta ya trae entero el día anterior (la segunda lectura es a las 08:15). */
-export const SPEND_SETTLED_HOUR = 8;
-
-/** La hora (0–23) de un instante en la zona horaria dada. */
-function localHour(iso: string, timeZone: string): number {
-  const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(new Date(iso)));
-  return hour === 24 ? 0 : hour;
-}
-
 /**
- * El último día con el gasto de Meta completo, en el día de la tienda. Una
- * lectura desde las 08:00 trae entero el día anterior; una de madrugada (la de
- * las 05:15) todavía no: Meta puede seguir reportando ese día, así que el
- * último completo es el de antes.
+ * El último día con el gasto de Meta completo: el anterior al de la última
+ * sincronización, en el día de la tienda. La corrida de las 05:15 trae entero
+ * el día que terminó a medianoche y solo un pedazo del que empieza.
  */
 export function lastCompleteSpendDay(lastRunAt: string, timeZone: string): string {
-  const settled = localHour(lastRunAt, timeZone) >= SPEND_SETTLED_HOUR;
-  return addDays(localDate(lastRunAt, timeZone), settled ? -1 : -2);
+  return addDays(localDate(lastRunAt, timeZone), -1);
 }
 
 /** Los días del CPA: los de la ventana de ventas, hasta el último día completo. null si no queda ninguno. */
