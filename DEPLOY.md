@@ -85,6 +85,27 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 27-12-2026 · Guías del agente: vale el botón «Confirmar pedido», y preguntar la hora no frena (sin migración, MOM §42.15)
+
+**Sin migración.** Sin variables, crones ni permisos nuevos. Solo cambia la guía que el agente pide por su cuenta en Provincia
+contraentrega; la confirmación automática de Chatby (§6.1) sigue sin confirmar con el botón.
+
+- Vale el botón «Confirmar pedido» si lo pulsó un minuto o más después de hacer el pedido. El de los carritos que se completan
+  por Chatby es la compra y no vale (`boton_de_la_compra`).
+- «¿A qué hora vienen?» o «me confirma la fecha para esperar» después de confirmar ya no la dejan para una persona. Nombrar un
+  día o una condición, sí.
+
+**Guías del agente está en Activo:** desde este despliegue, la siguiente corrida puede crear guías reales con el botón, con el tope
+de 10 al día.
+
+La rutina de Grok tiene que dejar de descartar esos casos: si su texto dice que el botón no confirma, hay que cambiarlo.
+
+Verificar: `select a.status, a.details->'confirmacion' from agent_actions a where a.action = 'guia_aliclik' and
+a.details->'confirmacion'->>'boton' = 'true' order by a.created_at desc;` lista las guías pedidas con el botón, y en «Lo que hizo el
+agente» dicen «pulsó el botón «Confirmar pedido»».
+
+**Marcha atrás.** Volver al código anterior; o Guías en Simulación o Apagado, con efecto inmediato.
+
 ### 27-12-2026 · Guías del agente: «envíalo» vale como «envíelo», y el aviso del domingo dice el lunes (sin migración, MOM §42.15)
 
 **Sin migración.** Sin variables, crones ni permisos nuevos. Dos correcciones de la primera corrida de la rutina de Grok:

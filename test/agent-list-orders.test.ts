@@ -2,7 +2,8 @@
 // (`chatbyConfirmButtonAt`, MOM §6.1). Lo que se fija:
 //   - la etapa entera por páginas, con el total, solo en las tiendas del token;
 //   - lo que dijo Chatby sale de `chatby_auto_checks`, sin leer Chatby;
-//   - «confirmó con mensaje» es el mensaje completo; el botón solo no confirma;
+//   - «confirmó con mensaje» es el mensaje completo; el botón dice si es el de la
+//     compra o el de después, que vale para la guía del agente (§42.15);
 //   - el botón cuenta solo si es de este pedido.
 // Sin red ni base real.
 
@@ -135,28 +136,36 @@ const run = (args: Record<string, unknown>, d: AgentToolDeps) => tool.run(ctx, t
 
 // ---------------------------------------------------------------------------
 
+const CREATED_AT = "2026-11-08T15:00:00Z";
+
 describe("lo que dijo Chatby", () => {
   it("el mensaje completo es «confirmó con mensaje», con el motivo si quedó para una persona", () => {
-    expect(agentChatbyState(check("o1", "confirmado", null))).toMatchObject({ estado: "confirmo_con_mensaje", motivo: null });
-    const held = agentChatbyState(check("o1", "para_asesora", "direccion_incompleta"));
+    expect(agentChatbyState(check("o1", "confirmado", null), CREATED_AT)).toMatchObject({ estado: "confirmo_con_mensaje", motivo: null });
+    const held = agentChatbyState(check("o1", "para_asesora", "direccion_incompleta"), CREATED_AT);
     expect(held).toMatchObject({ estado: "confirmo_con_mensaje", motivo: "direccion_incompleta" });
     expect(held.que_dijo).toContain("quedó para una persona: La dirección no tiene el nombre de la calle");
-    expect(agentChatbyState(check("o1", "para_asesora", "sin_ubicacion_cerrado")).que_dijo).toContain("Kapta dejó de mirar el chat");
+    expect(agentChatbyState(check("o1", "para_asesora", "sin_ubicacion_cerrado"), CREATED_AT).que_dijo).toContain("Kapta dejó de mirar el chat");
   });
 
-  it("el botón solo no confirma; un rechazo es un rechazo", () => {
-    const button = agentChatbyState(check("o1", "sin_confirmacion", "sin_confirmacion", { boton_confirmar_at: "2026-11-08T16:27:00Z" }));
+  it("el botón de después del pedido vale para la guía; el de la compra no; un rechazo es un rechazo", () => {
+    const pressed = check("o1", "sin_confirmacion", "sin_confirmacion", { boton_confirmar_at: "2026-11-08T16:27:00Z" });
+    const button = agentChatbyState(pressed, "2026-11-08T16:00:00Z");
     expect(button).toMatchObject({ estado: "pulso_confirmar", pulso_confirmar: "2026-11-08T16:27:00Z" });
-    expect(button.que_dijo).toContain("el botón solo no confirma");
-    expect(agentChatbyState(check("o1", "sin_confirmacion", "sin_confirmacion"))).toMatchObject({ estado: "sin_respuesta" });
-    expect(agentChatbyState(check("o1", "sin_conversacion", "sin_conversacion"))).toMatchObject({ estado: "sin_respuesta" });
-    expect(agentChatbyState(check("o1", "para_asesora", "rechazo"))).toMatchObject({ estado: "rechazo", que_dijo: "La clienta escribió que no quiere el pedido." });
-    expect(agentChatbyState(check("o1", "para_asesora", "anulado_en_chat"))).toMatchObject({ estado: "rechazo" });
+    expect(button.que_dijo).toContain("vale para pedir la guía por tu cuenta");
+    for (const created of ["2026-11-08T16:27:03Z", null]) {
+      const purchase = agentChatbyState(pressed, created);
+      expect(purchase.estado).toBe("pulso_confirmar");
+      expect(purchase.que_dijo).toContain("ese botón es la compra, no la confirmación");
+    }
+    expect(agentChatbyState(check("o1", "sin_confirmacion", "sin_confirmacion"), CREATED_AT)).toMatchObject({ estado: "sin_respuesta" });
+    expect(agentChatbyState(check("o1", "sin_conversacion", "sin_conversacion"), CREATED_AT)).toMatchObject({ estado: "sin_respuesta" });
+    expect(agentChatbyState(check("o1", "para_asesora", "rechazo"), CREATED_AT)).toMatchObject({ estado: "rechazo", que_dijo: "La clienta escribió que no quiere el pedido." });
+    expect(agentChatbyState(check("o1", "para_asesora", "anulado_en_chat"), CREATED_AT)).toMatchObject({ estado: "rechazo" });
   });
 
   it("sin lectura o con la lectura fallida: «no_leido»", () => {
-    expect(agentChatbyState(null)).toMatchObject({ estado: "no_leido", leido: null });
-    expect(agentChatbyState(check("o1", "error", "chatby"))).toMatchObject({ estado: "no_leido" });
+    expect(agentChatbyState(null, CREATED_AT)).toMatchObject({ estado: "no_leido", leido: null });
+    expect(agentChatbyState(check("o1", "error", "chatby"), CREATED_AT)).toMatchObject({ estado: "no_leido" });
   });
 });
 

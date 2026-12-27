@@ -8,6 +8,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AGENT_COUNTED_STATUSES, parseAgentSettings, type AgentMode } from "@/lib/agent-actions";
+import { buttonConfirmsOrder } from "@/lib/agent-guide-confirmation";
 import { direccionCompleta } from "@/lib/chatby-autoconfirm";
 import { readAllPages } from "@/lib/postgrest-pages";
 import { esRecojoEnAgencia } from "@/lib/swayp-por-confirmar-auto";
@@ -81,10 +82,11 @@ export function agentGuideMissing(row: Pick<AgentGuideQueueRow, "address" | "lat
   return hasPoint ? [] : ["No tiene ubicación: sirve la que la clienta haya mandado por WhatsApp; si no, hay que pedírsela."];
 }
 
-/** Primero los que ya mandaron su mensaje, después los que pulsaron el botón y al final el resto. */
-function rank(check: AgentGuideQueueCheck | undefined): number {
+/** Primero los que ya mandaron su mensaje, después los que pulsaron el botón que confirma (no el de la compra) y al final el resto. */
+function rank(row: AgentGuideQueueRow, check: AgentGuideQueueCheck | null): number {
   if (check?.outcome === "para_asesora" || check?.outcome === "confirmado") return 0;
-  return typeof check?.evidence?.boton_confirmar_at === "string" ? 1 : 2;
+  const button = check?.evidence?.boton_confirmar_at;
+  return typeof button === "string" && buttonConfirmsOrder(button, row.order_created_at) ? 1 : 2;
 }
 
 export interface AgentGuideQueueItem {
@@ -112,7 +114,7 @@ export function selectAgentGuideQueue(input: {
     .map((row) => ({ row, check: input.checks.get(row.order_id) ?? null }))
     .sort(
       (a, b) =>
-        rank(a.check ?? undefined) - rank(b.check ?? undefined) ||
+        rank(a.row, a.check) - rank(b.row, b.check) ||
         (b.row.order_created_at ?? "").localeCompare(a.row.order_created_at ?? "") ||
         a.row.order_id.localeCompare(b.row.order_id),
     );

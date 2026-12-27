@@ -211,6 +211,26 @@ describe("la creación y la confirmación", () => {
     expect(m.recompute).toHaveBeenLastCalledWith(db.client, [order.orderId]);
   });
 
+  it("con el botón «Confirmar pedido» también, y queda dicho que fue el botón", async () => {
+    const button = (at: string) => chat(msg("b1", at, "Confirmar pedido", { button: true }), msg("c2", "2026-12-26T16:01:00Z", "Ubicación", { location: { lat: -16.39, lng: -71.54 } }));
+    m.chatby.mockResolvedValue(button("2026-12-26T16:00:00Z"));
+    const db = memoryDb(seed());
+    const actions = agentActionsFor(db.client, () => NOW);
+    const seen = await actions.previewGuide(ctx, order, { origin: "rutina", confirmation: "Confirmar pedido" });
+    expect(seen).toMatchObject({ ok: true, data: { confirmacion: { mensaje: "Confirmar pedido", chat: "Chatby", boton: true } } });
+    expect(await actions.confirm(ctx, order, "guia_aliclik", code(seen))).toMatchObject({ ok: true, data: { estado: "hecha", confirmacion_registrada: true } });
+    const args = db.rpc.mock.calls[0]![1];
+    expect(args.p_note).toContain("pulsó el botón «Confirmar pedido»");
+    expect(args.p_payload_extra).toEqual({ agente: { label: "Grok", chat: "chatby", message_id: "b1", message_at: "2026-12-26T16:00:00Z", button: true } });
+    expect(db.tables.agent_actions![0]).toMatchObject({ status: "hecha", details: { confirmacion: { canal: "chatby", mensaje_id: "b1", boton: true } } });
+
+    // El que hizo el pedido, segundos antes, es la compra.
+    m.create.mockClear();
+    m.chatby.mockResolvedValue(button("2026-12-26T14:59:57Z"));
+    expect(await preview(memoryDb(seed()), { origin: "rutina", confirmation: "Confirmar pedido" })).toMatchObject({ ok: false, code: "boton_de_la_compra" });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
   it("en Simulación no crea ni confirma nada", async () => {
     const db = memoryDb(seed({ settings: { guide_mode: "simulacion" } }));
     const actions = agentActionsFor(db.client, () => NOW);

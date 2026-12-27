@@ -12,6 +12,9 @@
 // comprobar sin interpretar. Una duda es un «no» con su motivo, y el pedido
 // sigue en Por confirmar para una persona.
 //
+// También vale el botón «Confirmar pedido» (owner, 27-12-2026), si lo pulsó
+// después de hacer el pedido: el que lo hace es la compra.
+//
 // Vale para Provincia contraentrega: Lima no pasa por confirmación y Agencia
 // confirma con el pago, no con un mensaje.
 
@@ -70,6 +73,30 @@ export function plainWords(text: string): string {
  * un texto cualquiera, así que se reconoce por lo que dice.
  */
 const BUTTON_TEXTS = new Set(["confirmar pedido", "confirmar mi pedido"]);
+
+/** Lo que dice el botón que confirma el pedido. «Confirmar dirección» es otra cosa. */
+const CONFIRM_BUTTON = /^(?:si )?confirm(?:o|ar)(?: (?:el|mi|este))?(?: (?:pedido|compra|orden))?$/;
+
+function isConfirmButton(m: AgentChatMessage): boolean {
+  const words = plainWords(m.text);
+  return (m.button || BUTTON_TEXTS.has(words)) && CONFIRM_BUTTON.test(words);
+}
+
+/**
+ * En los carritos que se completan por Chatby (§6), «Confirmar pedido» es el
+ * botón que HACE el pedido: queda pulsado entre 2 y 16 segundos antes de que
+ * exista. Ese dice que compró, no que confirmó: 1 de cada 3 se anuló antes de
+ * tener guía, el doble que con el botón de la plantilla, que llega minutos
+ * después (medido el 27-12-2026). El minuto cubre la diferencia de relojes.
+ */
+export const AGENT_BUTTON_MIN_AFTER_ORDER_MS = 60_000;
+
+/** ¿El botón es de después de hacer el pedido? Solo ese confirma. PURA. */
+export function buttonConfirmsOrder(buttonAt: string | null | undefined, orderCreatedAt: string | null | undefined): boolean {
+  const at = Date.parse(buttonAt ?? "");
+  const created = Date.parse(orderCreatedAt ?? "");
+  return Number.isFinite(at) && Number.isFinite(created) && at - created >= AGENT_BUTTON_MIN_AFTER_ORDER_MS;
+}
 
 function fromKapso(m: ConversationMessage): AgentChatMessage {
   // Un tipo de mensaje que Kapta no conoce (un contacto, una reacción) llega
@@ -182,15 +209,34 @@ export function asksForChange(text: string): boolean {
   return PIDE_CAMBIO.test(sinTildes(withoutData(text)));
 }
 
-/** «¿Para cuándo llega?»: pregunta por la entrega, sin pedir una fecha. PURA. */
+/** «¿cuándo…?», «¿a qué hora…?», «¿qué fecha…?», «¿cuál es el horario?». */
+const PREGUNTA_CUANDO =
+  /\b(?:cuando|en\s+cuanto|cuanto\s+(?:demora|tarda)|(?:que|cual(?:\s+(?:es|seria|sera))?(?:\s+(?:la|el))?)\s+(?:dia|fecha|hora|horario)s?)\b/g;
+/** «Me confirma la fecha», «me avisa la hora», «quisiera saber el día»: se lo pide a la tienda. «Le confirmo la hora» no: aplaza ella. */
+const PIDE_QUE_LE_DIGAN =
+  /\b(?:(?:confirm|avis)(?:a|as|an|e|es|en|ame|eme|enme)|di(?:ce|ces|cen|ga|gan|me|game|ganme)|indi(?:ca|can|que|quen|came|queme)|inform(?:a|an|e|en|ame|eme)|(?:pued(?:e|es|en)|podri(?:a|as|an))\s+(?:confirmar|avisar|decir|indicar|informar|dar|brindar)(?:me)?|saber)\s+(?:por\s+favor\s+|porfa\s+)?(?:(?:la|el)\s+)?(?:dia|fecha|hora|horario)s?\b/g;
+const DE_LA_ENTREGA = /\b(?:lleg|estar|entreg|demor|tard|envi|mand|vien|ven(?:ir|ga|dr)|recib|tra(?:e|ig)|esper)/;
+/** Pone una condición o nombra un día: ya no es solo una pregunta. */
+const CONDICION =
+  /\d|\b(?:hoy|no|solo|solamente|unicamente|hasta|desde|antes|a\s+partir|pero|porque|trabaj\w*|viaj\w*|salgo|fuera|ocupad\w*|navidad|ano\s+nuevo|enero|febrero|marzo|abril|mayo|junio|julio|agosto|se(?:p)?tiembre|octubre|noviembre|diciembre)\b/;
+/** Lo que acompaña a una pregunta sin verbo: «¿Y a qué hora?», «Fecha y hora para esperar, por favor». */
+const SUELTAS = new Set(
+  ("y o a en la el de del me mi para mas menos hora horas fecha dia horario pedido paquete entrega llegada envio exacta exacto aproximada aproximado " +
+    "seria sera quisiera quiero deseo necesito esperar esperarlo esperarla esperarlos recibir recibirlo recibirla estar pendiente " +
+    "senorita senor senora amiga amigo disculpe disculpa").split(" "),
+);
+
+/**
+ * «¿Para cuándo llega?», «¿a qué hora vienen?», «me confirma la fecha para
+ * esperar»: pregunta por la entrega, sin pedir un día ni poner una condición. PURA.
+ */
 export function asksWhenItArrives(text: string): boolean {
-  const t = sinTildes(text);
-  return (
-    t.length <= 90 &&
-    /\b(?:cuando|que\s+dia|en\s+cuanto|cuanto\s+(?:demora|tarda))\b/.test(t) &&
-    /\b(?:lleg|estar|entreg|demor|tard|envi|mand|vien|recib)/.test(t) &&
-    !talksAboutAnotherTime(text)
-  );
+  // El número del pedido no es una fecha.
+  const t = sinTildes(text).replace(/#?\b[a-z]{0,4}\d{5,}\b/g, " ");
+  if (t.length > 140 || talksAboutAnotherTime(text) || CONDICION.test(t)) return false;
+  const rest = t.replace(PIDE_QUE_LE_DIGAN, " ").replace(PREGUNTA_CUANDO, " ");
+  const loose = plainWords(rest).split(" ").every((w) => SUELTAS.has(w) || isCourtesy(w));
+  return rest === t ? loose && /\b(?:fecha|hora|horario)\b/.test(t) : loose || DE_LA_ENTREGA.test(rest);
 }
 
 /** Lo que puede escribir después de confirmar sin que cambie nada. */
@@ -211,7 +257,8 @@ export type AgentConfirmationProblem =
   | "falta_confirmacion"
   | "mensaje_no_encontrado"
   | "no_es_de_la_clienta"
-  | "solo_boton"
+  | "otro_boton"
+  | "boton_de_la_compra"
   | "es_un_adjunto"
   | "antes_del_pedido"
   | "mensaje_viejo"
@@ -236,13 +283,14 @@ export const AGENT_CONFIRMATION_PROBLEMS: Record<AgentConfirmationProblem, strin
     "Para crear la guía por tu cuenta indica en `confirmacion` el mensaje exacto con el que la clienta confirmó, copiado de leer_conversacion.",
   mensaje_no_encontrado: "Ese mensaje no está en el chat de la clienta. Cópialo tal cual de leer_conversacion.",
   no_es_de_la_clienta: "Ese mensaje lo escribió la tienda o el bot, no la clienta.",
-  solo_boton: "Es el botón «Confirmar pedido»: el botón solo no confirma. Falta que ella lo escriba.",
+  otro_boton: "Es un botón, pero no el de «Confirmar pedido»: no dice que confirma.",
+  boton_de_la_compra: "Ese botón es el que hizo el pedido: dice que lo compró, no que lo confirmó después. Falta que ella lo confirme.",
   es_un_adjunto: "Es un audio, una foto u otro adjunto: lo tiene que escuchar o ver una persona.",
   antes_del_pedido: "Es de antes de este pedido, o no trae hora: no se sabe si lo confirma.",
   mensaje_viejo: `Confirmó hace más de ${AGENT_CONFIRMATION_MAX_DAYS} días: hay que volver a preguntarle.`,
   otro_pedido: "Habla de otro pedido, no de este.",
-  varios_pedidos: "La clienta tiene más de un pedido por confirmar y el mensaje no dice cuál: lo decide una persona.",
-  no_confirma: "Ese mensaje no dice que confirma. Vale «confirmo…» o un «sí» a la pregunta de si confirma.",
+  varios_pedidos: "La clienta tiene más de un pedido por confirmar y el mensaje (o el botón) no dice cuál: lo decide una persona.",
+  no_confirma: "Ese mensaje no dice que confirma. Vale «confirmo…», un «sí» a la pregunta de si confirma o el botón «Confirmar pedido».",
   otro_momento: "Habla de otro momento: puede estar aplazando la confirmación o pidiendo una fecha. Lo ve una persona.",
   rechazo: "La clienta escribió que no quiere el pedido.",
   anulado_en_chat: "En el chat quedó una nota de anulación.",
@@ -263,6 +311,8 @@ export interface AgentConfirmation {
   at: string;
   /** Lo que dijo, recortado y sin su dirección. */
   excerpt: string;
+  /** No lo escribió: pulsó el botón «Confirmar pedido». */
+  button?: true;
 }
 
 export type AgentConfirmationVerdict = { ok: true; confirmation: AgentConfirmation } | { ok: false; code: AgentConfirmationProblem; message: string };
@@ -316,12 +366,15 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   const m = findMessage(messages, input.ref);
   if (!m) return problem("quote" in input.ref && !plainWords(input.ref.quote) ? "falta_confirmacion" : "mensaje_no_encontrado");
   if (m.kind !== "cliente") return problem("no_es_de_la_clienta");
-  if (m.button) return problem("solo_boton");
+  const button = isConfirmButton(m);
+  if (m.button && !button) return problem("otro_boton");
   if (m.media) return problem("es_un_adjunto");
 
   const created = Date.parse(input.orderCreatedAt);
   const at = millis(m);
-  if (!Number.isFinite(created) || !Number.isFinite(at) || at < created) return problem("antes_del_pedido");
+  if (!Number.isFinite(created) || !Number.isFinite(at)) return problem("antes_del_pedido");
+  if (button && !buttonConfirmsOrder(m.at, input.orderCreatedAt)) return problem("boton_de_la_compra");
+  if (at < created) return problem("antes_del_pedido");
   if (input.now.getTime() - at > AGENT_CONFIRMATION_MAX_DAYS * 86_400_000) return problem("mensaje_viejo");
 
   // De qué pedido habla: el que ella nombra o, si no nombra ninguno, el último
@@ -329,7 +382,13 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   const index = messages.indexOf(m);
   const mentions = (x: AgentChatMessage) => chatbyMentionsOrder(x, orderName);
   const before = messages.slice(0, index).filter((x) => x.kind === "bot" || x.kind === "equipo");
-  if (!mentions(m)) {
+  if (button) {
+    // El botón contesta a una plantilla de su mismo chat, que pudo ser cualquiera
+    // de las que recibió: con otro pedido por confirmar no se sabe cuál.
+    const asked = before.filter((x) => x.channel === m.channel && (mentions(x) || namesAnotherOrder(x.text, orderName))).at(-1);
+    if (asked && !mentions(asked)) return problem("otro_pedido");
+    if (input.otherOrders.length) return problem("varios_pedidos");
+  } else if (!mentions(m)) {
     if (namesAnotherOrder(m.text, orderName)) return problem("otro_pedido");
     const named = before.filter((x) => mentions(x) || namesAnotherOrder(x.text, orderName)).at(-1);
     if (named && !mentions(named)) return problem("otro_pedido");
@@ -344,7 +403,7 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   if (fromClient.some((x) => x.text && customerRejects(x.text))) return problem("rechazo");
   if (sinceOrder.some((x) => x.kind === "nota" && /\banulad|\bcancelad/.test(sinTildes(x.text)))) return problem("anulado_en_chat");
 
-  if (!assertsConfirmation(m.text)) {
+  if (!button && !assertsConfirmation(m.text)) {
     const asked = before.filter((x) => x.channel === m.channel).at(-1);
     const answers = asked && asksToConfirm(asked.text) && at - millis(asked) <= ANSWER_MAX_MS;
     if (!isPlainYes(m.text) || !answers) return problem(talksAboutAnotherTime(m.text) && /\bconfirm/.test(sinTildes(m.text)) ? "otro_momento" : "no_confirma");
@@ -354,8 +413,10 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   // Si además escribió el monto o la dirección, tienen que ser los del pedido.
   const cents = confirmationAmountCents(m.text);
   if (cents !== null && !amountMatchesTotal(cents, input.totalAmount)) return problem("monto_distinto");
-  const written = messageAddress(m.text);
-  if (written) {
+  // El botón no trae dirección: cuenta la que haya escrito en esta compra.
+  for (const said of button ? fromClient : [m]) {
+    const written = messageAddress(said.text);
+    if (!written) continue;
     const match = addressMatchesOrder(written, input.order);
     if (!match.ok) return problem(match.reason);
   }
@@ -368,7 +429,7 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   const chatby = messages.filter((x) => x.channel === "chatby");
   if (m.channel !== "chatby" && chatby.length >= CHATBY_MESSAGES_LIMIT && !chatby.some((x) => millis(x) <= at)) return problem("mensaje_posterior");
 
-  return { ok: true, confirmation: { channel: m.channel, id: m.id, at: m.at!, excerpt: confirmationExcerpt(m.text) } };
+  return { ok: true, confirmation: { channel: m.channel, id: m.id, at: m.at!, excerpt: confirmationExcerpt(m.text), ...(button ? { button: true as const } : {}) } };
 }
 
 // ---------------------------------------------------------------------------
@@ -447,7 +508,8 @@ export function agentGuidePoint(facts: Pick<AgentGuideFacts, "candidate" | "poin
 export function agentConfirmationNote(input: { confirmation: AgentConfirmation; agent: string; orderName: string; location: boolean }): string {
   const c = input.confirmation;
   return (
-    `Confirmó por WhatsApp (${AGENT_CHAT_LABEL[c.channel]}): mensaje de la clienta${limaStamp(c.at)}, «${c.excerpt}». ` +
+    `Confirmó por WhatsApp (${AGENT_CHAT_LABEL[c.channel]}): ` +
+    (c.button ? `pulsó el botón «${c.excerpt}»${limaStamp(c.at)}. ` : `mensaje de la clienta${limaStamp(c.at)}, «${c.excerpt}». `) +
     `Lo encontró el agente de IA «${input.agent.trim() || "Agente de IA"}» y Kapta lo comprobó en el chat del pedido ${input.orderName}.` +
     (input.location ? " La guía va con la ubicación que ella mandó por WhatsApp." : "")
   );

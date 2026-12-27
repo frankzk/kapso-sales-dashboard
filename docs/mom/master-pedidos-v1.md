@@ -863,7 +863,10 @@ agente de IA, con las comprobaciones de §42.15.
   (el último mensaje del bot o del equipo antes del botón) tampoco. Sirve para
   encontrar a esas clientas y cerrarlas con una llamada corta: el agente de IA
   las lista con `listar_pedidos` (§42.10). Si el botón sale de los últimos 20
-  mensajes que trae Chatby, la marca se pierde en la lectura siguiente.
+  mensajes que trae Chatby, la marca se pierde en la lectura siguiente. Desde el
+  27-12-2026, el que se pulsó **después de hacer el pedido** sí vale para la guía
+  que pide el agente de IA en Provincia contraentrega (§42.15); esta pasada sigue
+  sin confirmar con él.
 - **Solo sale de Por confirmar con la guía creada** (owner, 02-11-2026). Al
   principio la pasada confirmaba y creaba la guía después; las 14 primeras
   confirmaciones (01-11) salieron a Preparación y ninguna guía se pudo crear
@@ -32141,8 +32144,9 @@ frenos de abajo no dependen de esa declaración.
   entrega, posible duplicado, pago exigido y otras salidas. El agente no
   escribe motivos ni excepciones: lo que pide motivo lo decide una persona.
 - **La guía por su cuenta necesita la confirmación de la clienta** (§42.15,
-  27-12-2026): el agente indica con qué mensaje confirmó y Kapta lo comprueba en
-  el chat, en la vista previa y otra vez al crear. Solo Provincia contraentrega.
+  27-12-2026): el agente indica con qué mensaje (o botón) confirmó y Kapta lo
+  comprueba en el chat, en la vista previa y otra vez al crear. Solo Provincia
+  contraentrega.
 - **Una vez y no más:**
   - una guía por pedido;
   - un WhatsApp por pedido **cada 4 horas**;
@@ -32228,7 +32232,7 @@ automática (`chatby_auto_checks`, §6.1), **sin leer Chatby otra vez**:
 | Estado | Qué quiere decir |
 | --- | --- |
 | `confirmo_con_mensaje` | Mandó el mensaje completo de §6.1 (pedido, monto, pago en casa y dirección). O Kapta lo confirmó solo, o quedó para una persona y trae el motivo (dirección incompleta, sin ubicación, escribió algo después…). Es la «confirmación expresa». |
-| `pulso_confirmar` | Solo pulsó el botón «Confirmar pedido» y no mandó su mensaje: **no confirma**. Una llamada corta lo cierra. |
+| `pulso_confirmar` | Pulsó el botón «Confirmar pedido» y no mandó su mensaje. `que_dijo` distingue los dos casos (27-12-2026): si lo pulsó **después** de hacer el pedido, en Provincia contraentrega vale para la guía del agente (§42.15) y fuera de ahí lo cierra una llamada corta; si es el botón con el que **hizo** el pedido, no confirma nada. |
 | `rechazo` | Escribió que no lo quiere, o el equipo dejó una nota de anulación. |
 | `sin_respuesta` | No mandó su confirmación, o no tiene conversación en Chatby. |
 | `no_leido` | Kapta no lee su Chatby: Lima, Agencia o fuera de las 72 h de la confirmación automática. |
@@ -32506,9 +32510,35 @@ no el trozo que citó el agente. Vale si:
   en cualquiera de las tiendas de la organización;
 - si trae el monto o la dirección, son los del pedido (las reglas de §6.1).
 
-**No vale:** el botón «Confirmar pedido» solo; un audio, una foto u otro adjunto;
-«ok», «gracias» o «listo»; una pregunta («¿cómo confirmo?»); lo que habla de otro
-momento («mañana le confirmo», «para el lunes»).
+**También vale el botón «Confirmar pedido»** (owner, 27-12-2026), si:
+
+- lo pulsó **un minuto o más después** de hacerse el pedido. En los carritos que
+  se completan por Chatby, ese mismo texto es el botón que **hace** el pedido y
+  queda pulsado entre 2 y 16 segundos antes: es la compra, no la confirmación (165
+  de los 168 botones de antes del pedido o de su primer minuto son de esos
+  carritos; de los 384 de después, 1);
+- lo último que la tienda nombró en ese chat es este pedido, y la clienta no tiene
+  otro por confirmar: el botón no dice cuál;
+- la dirección que ella haya escrito en esta compra, si escribió alguna, es la del
+  pedido. Lo demás (rechazo, agencia, cambios, lo que escribió después, los 7
+  días) se mira igual que con un mensaje.
+
+Lo decidió con lo medido en Provincia contraentrega, pedidos del 08-11 al
+13-12-2026, guías ya terminadas y sin llamada registrada antes de la guía:
+
+| Cómo confirmó | Guías | Entregadas |
+| --- | --- | --- |
+| Escribió su mensaje (§6.1) | 246 | 70 % |
+| Botón, después de hacer el pedido | 122 | 69 % |
+| Botón con el que hizo el pedido | 26 | 62 % |
+
+De los que solo tienen el botón de la compra, 32 de 98 se anularon antes de tener
+guía; con el de después, 44 de 283. Las guías del botón las decidió una persona,
+así que el agente se mide aparte: `payload.agente.button` en la confirmación.
+
+**No vale:** el botón de la compra ni otro botón; un audio, una foto u otro
+adjunto; «ok», «gracias» o «listo»; una pregunta («¿cómo confirmo?»); lo que habla
+de otro momento («mañana le confirmo», «para el lunes»).
 
 **Lo que lo deja para una persona aunque haya confirmado:**
 
@@ -32518,8 +32548,10 @@ momento («mañana le confirmo», «para el lunes»).
 - pidió cambiar algo (color, cantidad, dirección…): el pedido de Kapta puede no
   ser ya el que ella confirmó;
 - **escribió algo más después**. Solo no cuentan: una cortesía, otra
-  confirmación, un «sí» o «envíalo ya», su ubicación, un sticker y «¿cuándo
-  llega?» sin pedir fecha;
+  confirmación, un «sí» o «envíalo ya», su ubicación, un sticker y preguntar
+  cuándo llega («¿a qué hora vienen?», «me confirma la fecha para esperar»), si no
+  nombra un día («hoy», «el 31», «para el lunes») ni pone una condición («solo
+  estoy hasta las 2»);
 - un chat no se pudo leer. Un chat que la tienda no tiene no cuenta.
 
 **La ubicación** (`agentGuidePoint`), con la misma regla que la guía de Chatby
@@ -32546,7 +32578,8 @@ frenar; si confirma, también se registra.
 
 **La lista** (`pedidos_para_guia`, `lib/agent-guide-queue.ts`): primero los que
 mandaron su mensaje y quedaron para una persona, después los que solo pulsaron el
-botón y luego el resto; dentro de cada grupo, el más reciente. No salen los
+botón después de hacer el pedido y luego el resto; dentro de cada grupo, el más
+reciente. No salen los
 pagados, programados, de agencia o con rechazo, ni los que el agente ya hizo (en
 Simulación, tampoco los que ya simuló). Un pedido que Kapta no dejó crear por algo
 suyo **descansa 6 horas** antes de volver; un tope o una caída no cuentan.
@@ -32568,6 +32601,11 @@ que se revisa en Simulación antes de pasar a Activo.
 
 Ese mismo día, después de verla, el owner la pasó de Simulación a **Activo**
 («activémoslo y vamos arreglando más en el camino»), con el tope de 10 al día.
+
+Por la tarde, Grok le dijo que Kapta no aceptaba el botón y que #KP216620 no salía
+porque la clienta preguntó la fecha y la hora. El owner: «¿aquí ya no debería poder
+generar la guía?». De ahí salen las dos reglas de arriba: el botón y las preguntas
+de fecha y hora.
 
 Sin migración. Código: `lib/agent-guide-confirmation.ts` (reglas puras),
 `lib/agent-guide-queue.ts`, `lib/agent-actions-flow.ts`,

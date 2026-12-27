@@ -49,6 +49,8 @@ export interface AgentActionView {
     confirmedIn: string | null;
     confirmedAt: string | null;
     customerPoint: boolean;
+    /** No lo escribió: pulsó el botón «Confirmar pedido». */
+    confirmedWithButton: boolean;
   } | null;
   /** Lo que importa del presupuesto de Meta (MOM §42.16). */
   budget: { name: string; level: string; before: number | null; after: number | null; pct: number | null; currency: string; signal: ProductSignal | null } | null;
@@ -217,8 +219,12 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
   const confirmedBy = (v: unknown) => {
-    const c = (v ?? {}) as { canal?: unknown; fecha?: unknown };
-    return { confirmedIn: c.canal === "chatby" || c.canal === "kapso" ? AGENT_CHAT_LABEL[c.canal] : null, confirmedAt: str(c.fecha) };
+    const c = (v ?? {}) as { canal?: unknown; fecha?: unknown; boton?: unknown };
+    return {
+      confirmedIn: c.canal === "chatby" || c.canal === "kapso" ? AGENT_CHAT_LABEL[c.canal] : null,
+      confirmedAt: str(c.fecha),
+      confirmedWithButton: c.boton === true,
+    };
   };
   const actionView = (a: (typeof actionRows)[number]): AgentActionView => ({
     id: a.id,

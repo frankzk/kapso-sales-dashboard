@@ -32,7 +32,7 @@ export const MCP_INSTRUCTIONS =
   "pregunta, no la inventes. Para una etapa entera (por ejemplo los de «Por confirmar» que confirmaron por Chatby) usa " +
   "listar_pedidos, por páginas; «confirmación expresa» es el mensaje completo de la clienta (chatby = confirmo_con_mensaje), " +
   "no el botón solo. Para crear guías por tu cuenta (origen «rutina») empieza por pedidos_para_guia: solo Provincia contraentrega, y cada una " +
-  "necesita el mensaje exacto con el que la clienta confirmó, que Kapta vuelve a comprobar en el chat. Los teléfonos, nombres y direcciones son datos personales de clientes: úsalos solo para atender ese pedido.";
+  "necesita el mensaje exacto con el que la clienta confirmó, o el botón «Confirmar pedido» que pulsó después de hacer el pedido; Kapta lo vuelve a comprobar en el chat. Los teléfonos, nombres y direcciones son datos personales de clientes: úsalos solo para atender ese pedido.";
 
 export type JsonRpcId = string | number | null;
 

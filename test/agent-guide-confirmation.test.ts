@@ -14,6 +14,7 @@ import {
   asksToConfirm,
   asksWhenItArrives,
   assertsConfirmation,
+  buttonConfirmsOrder,
   confirmationExcerpt,
   evaluateAgentConfirmation,
   isPlainYes,
@@ -94,6 +95,18 @@ describe("el mensaje dice que confirma", () => {
     expect(asksWhenItArrives("Para cuando estará llegando")).toBe(true);
     expect(asksWhenItArrives("¿Puede llegar mañana? ¿cuándo?")).toBe(false);
   });
+
+  it("preguntar la fecha o la hora no cambia nada; un día o una condición, sí", () => {
+    for (const t of [
+      "Me confirma la fecha y hora para esperar", "¿Qué fecha y a qué hora llega?", "A qué hora vienen", "Me avisa la hora por favor", "¿Qué día llega?", "¿A qué hora?",
+      "¿Y la hora?", "Fecha y hora para esperar por favor", "Quisiera saber la fecha", "Hola, ¿me podría confirmar la fecha y hora de entrega?", "¿Cuál es el horario de entrega?",
+      `¿Cuándo llega mi pedido ${ORDER}?`, "¿En qué horario lo traen?",
+    ]) expect(asksWhenItArrives(t), t).toBe(true);
+    for (const t of [
+      "¿A qué hora llegan hoy?", "¿Cuándo llega? Lo necesito para el 31", "¿A qué hora llega? Solo estoy hasta las dos", "¿Cuándo llega? Es que viajo", "Le confirmo la hora",
+      "¿Llega antes de Navidad?", "¿A qué hora atienden?", "¿Cuándo puedo devolver el pedido?", "Llámeme una hora antes", "¿A qué hora llega? Estaré fuera", "Buenos días", "¿Cuál es la dirección?",
+    ]) expect(asksWhenItArrives(t), t).toBe(false);
+  });
 });
 
 describe("evaluateAgentConfirmation: lo que vale", () => {
@@ -121,6 +134,26 @@ describe("evaluateAgentConfirmation: lo que vale", () => {
     expect(codeOf(judge([...chat, chatby("cliente", 22, "Envíalo a la casa de mi hermana")], "Confirmo mi pedido"))).toBe("mensaje_posterior");
   });
 
+  it("después puede preguntar la fecha y la hora (el caso del 27-12-2026)", () => {
+    const chat = [ASK(), chatby("cliente", 9, "Confirmo mi pedido"), chatby("cliente", 20, "Me confirma la fecha y hora para esperar")];
+    expect(judge(chat, "Confirmo mi pedido").ok).toBe(true);
+    expect(codeOf(judge([...chat, chatby("cliente", 22, "Que sea a las 5")], "Confirmo mi pedido"))).toBe("mensaje_posterior");
+  });
+
+  it("el botón «Confirmar pedido» de la plantilla, en Chatby y en Kapso", () => {
+    const press = (minutes = 9) => chatby("cliente", minutes, "Confirmar pedido", { button: true });
+    const chat = [ASK(), press(), chatby("bot", 10, "¡Gracias! Mándanos tu ubicación"), chatby("cliente", 12, "¿A qué hora llega?")];
+    expect(judge(chat, "Confirmar pedido")).toEqual({
+      ok: true,
+      confirmation: { channel: "chatby", id: chat[1]!.id, at: chat[1]!.at, excerpt: "Confirmar pedido", button: true },
+    });
+    // Kapso lo entrega como un texto cualquiera.
+    const k = [kapso("outbound", 10, `¿Nos confirmas tu pedido ${ORDER}?`), kapso("inbound", 12, "Confirmar pedido")];
+    expect(judge([], "Confirmar pedido", { kapso: k })).toMatchObject({ ok: true, confirmation: { channel: "kapso", button: true } });
+    // Uno escrito no lleva la marca.
+    expect(judge([ASK(), chatby("cliente", 9, "Confirmo mi pedido")], "Confirmo mi pedido")).not.toHaveProperty("confirmation.button");
+  });
+
   it("al confirmar se busca el mismo mensaje por su id", () => {
     const chat = [ASK(), chatby("cliente", 9, "Confirmo mi pedido")];
     const messages = agentChatMessages(chat, []);
@@ -135,7 +168,13 @@ describe("evaluateAgentConfirmation: lo que no", () => {
     ["no está en el chat", [ASK(), c("Hola")], "Confirmo mi pedido", "mensaje_no_encontrado"],
     ["cita vacía", [ASK(), c("Hola")], " … ", "falta_confirmacion"],
     ["lo escribió la tienda", [chatby("equipo", 9, "La clienta confirmó su pedido")], "La clienta confirmó su pedido", "no_es_de_la_clienta"],
-    ["el botón", [ASK(), c("Confirmar pedido", { button: true })], "Confirmar pedido", "solo_boton"],
+    ["otro botón", [ASK(), c("Confirmar dirección", { button: true })], "Confirmar dirección", "otro_boton"],
+    ["el botón que hizo el pedido", [chatby("cliente", -0.1, "Confirmar pedido", { button: true })], "Confirmar pedido", "boton_de_la_compra"],
+    ["el botón de otra plantilla", [ASK(), chatby("bot", 7, "¿Confirmas tu pedido #AUR900111?"), c("Confirmar pedido", { button: true })], "Confirmar pedido", "otro_pedido"],
+    ["el botón y después un cambio", [ASK(), c("Confirmar pedido", { button: true }), chatby("cliente", 30, "Quiero cambiar el color")], "Confirmar pedido", "pide_cambio"],
+    ["el botón y después una duda", [ASK(), c("Confirmar pedido", { button: true }), chatby("cliente", 30, "¿Es original?")], "Confirmar pedido", "mensaje_posterior"],
+    ["el botón y después un día", [ASK(), c("Confirmar pedido", { button: true }), chatby("cliente", 30, "Que llegue el lunes")], "Confirmar pedido", "mensaje_posterior"],
+    ["el botón y después un rechazo", [ASK(), c("Confirmar pedido", { button: true }), chatby("cliente", 30, "Ya no lo quiero")], "Confirmar pedido", "rechazo"],
     ["un audio con texto", [ASK(), c("Confirmo", { media: "audio" })], "Confirmo", "es_un_adjunto"],
     ["antes del pedido", [chatby("cliente", -30, "Confirmo mi pedido")], "Confirmo mi pedido", "antes_del_pedido"],
     ["sin hora", [chatby("cliente", null, "Confirmo mi pedido")], "Confirmo mi pedido", "antes_del_pedido"],
@@ -201,8 +240,25 @@ describe("evaluateAgentConfirmation: lo que no", () => {
     expect(judge(many.slice(1), "Confirmo mi pedido", { kapso: k }).ok).toBe(true);
   });
 
-  it("el botón de Kapso llega como texto y tampoco vale", () => {
-    expect(codeOf(judge([], "Confirmar pedido", { kapso: [kapso("inbound", 9, "Confirmar pedido")] }))).toBe("solo_boton");
+  it("con el botón no se sabe cuál de sus dos pedidos: lo decide una persona", () => {
+    const chat = [ASK(), c("Confirmar pedido", { button: true })];
+    expect(codeOf(judge(chat, "Confirmar pedido", { otherOrders: ["#AUR900111"] }))).toBe("varios_pedidos");
+  });
+
+  it("con el botón, la dirección que haya escrito antes también tiene que ser la del pedido", () => {
+    const press = c("Confirmar pedido", { button: true });
+    expect(["direccion_distinta", "destino_distinto"]).toContain(codeOf(judge([ASK(), chatby("cliente", 6, "Dirección: Av. Ejército 900, Cayma"), press], "Confirmar pedido")));
+    expect(judge([ASK(), chatby("cliente", 6, "Dirección: Jr. Los Olivos 245, Yanahuara"), press], "Confirmar pedido").ok).toBe(true);
+  });
+
+  it("solo cuenta el botón de un minuto o más después del pedido", () => {
+    expect(buttonConfirmsOrder("2026-12-26T14:59:55Z", CREATED)).toBe(false);
+    expect(buttonConfirmsOrder("2026-12-26T15:00:09Z", CREATED)).toBe(false);
+    expect(buttonConfirmsOrder("2026-12-26T15:01:00Z", CREATED)).toBe(true);
+    for (const missing of [null, undefined, "", "ayer"]) {
+      expect(buttonConfirmsOrder(missing, CREATED)).toBe(false);
+      expect(buttonConfirmsOrder("2026-12-26T16:00:00Z", missing)).toBe(false);
+    }
   });
 
   it("cada «no» tiene su motivo escrito", () => {
@@ -273,6 +329,8 @@ describe("lo que queda escrito", () => {
     expect(note).toContain("«Confirmo mi pedido»");
     expect(note).toContain("Lo encontró el agente de IA «Grok» y Kapta lo comprobó en el chat del pedido #KP300001.");
     expect(note).toContain("ubicación que ella mandó por WhatsApp");
+    const button = agentConfirmationNote({ confirmation: { channel: "chatby", id: "c1", at: "2026-12-26T15:09:00Z", excerpt: "Confirmar pedido", button: true }, agent: "Grok", orderName: ORDER, location: false });
+    expect(button).toContain("Confirmó por WhatsApp (Chatby): pulsó el botón «Confirmar pedido» del 26-12 a las 10:09.");
   });
 });
 
@@ -289,6 +347,9 @@ describe("la lista de trabajo", () => {
     const checks = new Map([["3", check("sin_confirmacion", null, { boton_confirmar_at: "2026-12-26T11:00:00Z" })], ["4", check("para_asesora", "direccion_incompleta")]]);
     const { items } = selectAgentGuideQueue({ rows, checks, done: new Set(), resting: new Set() });
     expect(items.map((i) => i.row.order_id)).toEqual(["4", "3", "2", "1"]);
+    // El botón con el que hizo el pedido no adelanta a nadie.
+    const purchase = new Map([["3", check("sin_confirmacion", null, { boton_confirmar_at: "2026-12-26T09:59:57Z" })]]);
+    expect(selectAgentGuideQueue({ rows, checks: purchase, done: new Set(), resting: new Set() }).items.map((i) => i.row.order_id)).toEqual(["2", "1", "3", "4"]);
   });
 
   it("fuera: pagados, programados, agencia, rechazos, los ya hechos y los que descansan", () => {
@@ -309,7 +370,7 @@ describe("la lista de trabajo", () => {
   });
 
   it("un «no» sobre el pedido descansa; uno pasajero no", () => {
-    for (const code of ["mensaje_posterior", "pide_cambio", "regla_kapta", "sin_ubicacion", "solo_boton"]) expect(AGENT_GUIDE_TRANSIENT_CODES).not.toContain(code);
+    for (const code of ["mensaje_posterior", "pide_cambio", "regla_kapta", "sin_ubicacion", "otro_boton", "boton_de_la_compra"]) expect(AGENT_GUIDE_TRANSIENT_CODES).not.toContain(code);
     for (const code of ["tope_por_minuto", "chat_no_disponible", "mensaje_no_encontrado", "codigo_vencido"]) expect(AGENT_GUIDE_TRANSIENT_CODES).toContain(code);
   });
 });

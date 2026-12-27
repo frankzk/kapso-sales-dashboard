@@ -766,7 +766,9 @@ export function evaluateChatbyConfirmation(input: {
  * dirección, y por eso `evaluateChatbyConfirmation` no lo cuenta (01-11-2026).
  * Se anota en `chatby_auto_checks.evidence.boton_confirmar_at` para que el
  * equipo (y el agente de IA) encuentre a las clientas que dijeron que sí con el
- * botón y todavía no mandaron su mensaje: una llamada corta las confirma.
+ * botón y todavía no mandaron su mensaje: una llamada corta las confirma. Para
+ * la guía del agente en Provincia sí vale, si es de después de hacer el pedido
+ * (`buttonConfirmsOrder`, MOM §42.15, 27-12-2026).
  *
  * Es de este pedido si es de después de crearse (con el mismo margen de media
  * hora), el botón no nombra otro pedido y el último mensaje del bot o del equipo

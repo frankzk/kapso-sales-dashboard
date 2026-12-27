@@ -43,6 +43,7 @@ import { limaDateKey } from "@/lib/aliclik-geo";
 import { loadAgentLocationQueue, type AgentLocationQueueItem } from "@/lib/agent-location-requests-server";
 import { AGENT_LOCATION_REQUEST_LABEL } from "@/lib/agent-location-requests";
 import { AGENT_MODE_LABEL } from "@/lib/agent-actions";
+import { buttonConfirmsOrder } from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS, agentGuideMissing, loadAgentGuideQueue, type AgentGuideQueueItem } from "@/lib/agent-guide-queue";
 
 // ---------------------------------------------------------------------------
@@ -300,10 +301,11 @@ function holdLabel(reason: string | null): string | null {
 /**
  * Lo que dijo Chatby de un pedido, según la última lectura de la confirmación
  * automática. «Confirmó con mensaje» es el mensaje completo de §6.1 (pedido,
- * monto, pago en casa y dirección); «pulsó Confirmar» es solo el botón, que no
- * confirma. PURA.
+ * monto, pago en casa y dirección); «pulsó Confirmar» es solo el botón. Con él la
+ * confirmación automática no confirma, pero el agente puede pedir la guía si lo
+ * pulsó después de hacer el pedido (§42.15): por eso hace falta su fecha. PURA.
  */
-export function agentChatbyState(check: AgentChatbyCheck | null) {
+export function agentChatbyState(check: AgentChatbyCheck | null, orderCreatedAt: string | null) {
   if (!check) {
     return {
       estado: "no_leido" as AgentChatbyState,
@@ -333,7 +335,9 @@ export function agentChatbyState(check: AgentChatbyCheck | null) {
         ? {
             ...base,
             estado: "pulso_confirmar" as AgentChatbyState,
-            que_dijo: "Pulsó «Confirmar pedido», pero no mandó su mensaje con el monto y la dirección: el botón solo no confirma. Una llamada corta lo cierra.",
+            que_dijo: buttonConfirmsOrder(button, orderCreatedAt)
+              ? "Pulsó «Confirmar pedido» después de hacer su pedido, sin mandar su mensaje. En Provincia contraentrega ese botón vale para pedir la guía por tu cuenta (Kapta comprueba lo demás); fuera de ahí, lo cierra una llamada corta."
+              : "Pulsó «Confirmar pedido» al hacer su pedido: ese botón es la compra, no la confirmación. Falta que confirme; una llamada corta lo cierra.",
           }
         : { ...base, estado: "sin_respuesta" as AgentChatbyState, que_dijo: "Todavía no mandó su confirmación por Chatby." };
     case "sin_conversacion":
@@ -365,7 +369,7 @@ export function agentListResult(row: ListRow, check: AgentChatbyCheck | null, st
     cobertura: row.macro_operation ? OPERATION_LABEL[row.macro_operation] ?? row.macro_operation : null,
     guia: row.guide_code,
     ultimo_movimiento: row.last_movement_at,
-    chatby: agentChatbyState(check),
+    chatby: agentChatbyState(check, row.order_created_at),
   };
 }
 
@@ -381,7 +385,7 @@ const listInput = z.object({
     .optional()
     .describe(
       "Lo que dijo la clienta en Chatby: «confirmo_con_mensaje» (su mensaje con pedido, monto, pago en casa y dirección), «pulso_confirmar» " +
-        "(solo el botón, que no confirma), «rechazo», «sin_respuesta» o «no_leido» (Kapta no lee su Chatby).",
+        "(solo el botón: `que_dijo` dice si vale para la guía), «rechazo», «sin_respuesta» o «no_leido» (Kapta no lee su Chatby).",
     ),
   pagina: z.number().int().min(1).max(100).optional().describe("Página (1 si no se dice)."),
   por_pagina: z.number().int().min(1).max(LIST_PAGE_MAX).optional().describe(`Pedidos por página (1 a ${LIST_PAGE_MAX}; 25 si no se dice).`),
@@ -458,7 +462,7 @@ const listarPedidos: AgentTool<typeof listInput> = {
       }
       checks = await chatbyChecksFor(deps, all.map((r) => r.order_id));
       if (!checks) return unavailable;
-      const matching = all.filter((r) => agentChatbyState(checks!.get(r.order_id) ?? null).estado === args.chatby);
+      const matching = all.filter((r) => agentChatbyState(checks!.get(r.order_id) ?? null, r.order_created_at).estado === args.chatby);
       total = matching.length;
       rows = matching.slice(from, from + size);
     }
@@ -942,7 +946,7 @@ export const GUIDE_QUEUE_PAGE_MAX = 30;
 /** Un pedido de la lista, como lo ve el agente: sin nombre, celular ni dirección, que no hacen falta para elegirlo. PURA. */
 export function agentGuideQueueResult(item: AgentGuideQueueItem, stores: readonly AgentStore[]) {
   const { row, check } = item;
-  const chatby = agentChatbyState(check);
+  const chatby = agentChatbyState(check, row.order_created_at);
   return {
     pedido: row.order_name,
     tienda: storeName(stores, row.store_id),
@@ -968,9 +972,10 @@ const pedidosParaGuia: AgentTool<typeof guideQueueInput> = {
   title: "Pedidos a los que se les puede crear la guía",
   description:
     "Los pedidos de Provincia contraentrega que siguen en Por confirmar y todavía no tienen guía: los que hay que revisar para crear guías por tu cuenta (origen «rutina»). " +
-    "Primero los que ya mandaron su mensaje por Chatby, después los que solo pulsaron el botón y luego el resto. Estar en la lista NO quiere decir que la clienta confirmó. " +
-    "Para cada uno: lee su conversación (`leer_conversacion`), busca el mensaje en el que ella confirma con sus palabras y, si existe, llama a `crear_guia_aliclik` con ese " +
-    "mensaje copiado tal cual en `confirmacion`. Si no confirmó, si dudas o si pidió cambiar algo, pasa al siguiente. " +
+    "Primero los que ya mandaron su mensaje por Chatby, después los que pulsaron el botón «Confirmar pedido» y luego el resto. Estar en la lista NO quiere decir que la clienta confirmó. " +
+    "Para cada uno: lee su conversación (`leer_conversacion`), busca el mensaje en el que ella confirma con sus palabras o el botón «Confirmar pedido» que pulsó después de hacer el pedido " +
+    "y, si existe, llama a `crear_guia_aliclik` con ese mensaje (o el texto del botón) copiado tal cual en `confirmacion`. Que después pregunte cuándo o a qué hora llega no es un cambio: " +
+    "pídela igual y que decida Kapta. Si no confirmó, si pidió un día concreto o si pidió cambiar algo, pasa al siguiente. " +
     `Los que ya trabajaste salen de la lista; los que Kapta no dejó crear vuelven a las ${AGENT_GUIDE_RETRY_HOURS} horas. Solo lectura.`,
   scope: "pedidos.leer",
   input: guideQueueInput,
@@ -1138,7 +1143,7 @@ const guideInput = z.object({
     .optional()
     .describe(
       "El mensaje con el que la clienta confirmó ESTE pedido, copiado tal cual de leer_conversacion (de Kapso o de Chatby). Obligatorio con origen «rutina»; solo en la vista previa. " +
-        "Kapta lo busca en el chat: si no está, si no es de ella o si después escribió algo más, no hay guía. El botón «Confirmar pedido» no vale, ni un audio.",
+        "Kapta lo busca en el chat: si no está, si no es de ella o si después escribió algo que cambie el pedido, no hay guía. Vale el botón «Confirmar pedido» si lo pulsó después de hacer el pedido; un audio no vale.",
     ),
   codigo: codigoField.optional(),
 }).strict();
@@ -1151,7 +1156,7 @@ const crearGuiaAliclik: AgentTool<typeof guideInput> = {
     "rechazos, duplicados, riesgo, salidas). 1) Con `origen`: cotiza y devuelve courier, costo, lo que se cobra en la puerta y un `codigo_confirmacion` " +
     "de 10 minutos; no crea nada. 2) Con el mismo `pedido` y `codigo`: la crea (o, en Simulación y con origen «rutina», la registra sin crearla). " +
     "Con origen «chat», enséñale la vista previa a quien te lo pidió y confirma solo si la aprueba. " +
-    "Con origen «rutina» (por tu cuenta) solo vale para Provincia contraentrega en Por confirmar, y hay que indicar en `confirmacion` el mensaje exacto con el que la clienta " +
+    "Con origen «rutina» (por tu cuenta) solo vale para Provincia contraentrega en Por confirmar, y hay que indicar en `confirmacion` el mensaje exacto (o el botón) con el que la clienta " +
     "confirmó: Kapta lo comprueba en el chat antes de cotizar y otra vez al crear, y con la guía creada registra la confirmación del pedido. " +
     "Si al pedido le falta la ubicación, usa la que la clienta mandó por WhatsApp. Una guía por pedido y un tope diario. " +
     "No anula guías. Si Kapta dice que no, no insistas ni cambies el mensaje: pasa al siguiente. Si dice «incierto», no la vuelvas a pedir.",

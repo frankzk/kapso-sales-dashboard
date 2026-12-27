@@ -168,7 +168,7 @@ function ActionItem({ a }: { a: AgentActionView }) {
       </div>
       {a.body && (
         <p className="whitespace-pre-line break-words text-sm text-ink-700">
-          {a.guide?.confirmedIn ? `La clienta, por ${a.guide.confirmedIn}${a.guide.confirmedAt ? ` (${when(a.guide.confirmedAt)})` : ""}: «${a.body}»` : a.body}
+          {a.guide?.confirmedIn ? `La clienta, por ${a.guide.confirmedIn}${a.guide.confirmedAt ? ` (${when(a.guide.confirmedAt)})` : ""}: ${a.guide.confirmedWithButton ? "pulsó el botón " : ""}«${a.body}»` : a.body}
         </p>
       )}
       {a.guide && (

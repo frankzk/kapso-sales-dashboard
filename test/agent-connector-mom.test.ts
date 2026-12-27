@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
 import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
-import { AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, isPlainYes } from "@/lib/agent-guide-confirmation";
+import { AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksWhenItArrives, isPlainYes } from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS } from "@/lib/agent-guide-queue";
 import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { CHATBY_MESSAGES_LIMIT } from "@/lib/chatby-conversation";
@@ -401,6 +401,24 @@ describe("§42.15 La guía por su cuenta", () => {
     expect(s4215).toContain("«envíalo a mi trabajo» la sigue leyendo una persona");
     expect(sundayPickupNotice("2026-12-28")).toContain("el lunes 28/12, no el domingo");
     expect(s4215).toContain("Ahora dice el día en que sí recogen");
+  });
+
+  it("vale el botón de después del pedido, y preguntar la hora no frena", () => {
+    expect(AGENT_BUTTON_MIN_AFTER_ORDER_MS).toBe(60_000);
+    expect(s4215).toContain("**También vale el botón «Confirmar pedido»** (owner, 27-12-2026)");
+    expect(s4215).toContain("**un minuto o más después** de hacerse el pedido");
+    expect(s4215).toContain("es la compra, no la confirmación");
+    expect(asksWhenItArrives("me confirma la fecha para esperar")).toBe(true);
+    expect(asksWhenItArrives("¿a qué hora vienen?")).toBe(true);
+    expect(asksWhenItArrives("¿a qué hora vienen? solo estoy hasta las 2")).toBe(false);
+    expect(s4215).toContain("ni pone una condición («solo estoy hasta las 2»)");
+    const guide = AGENT_TOOLS.find((t) => t.name === "crear_guia_aliclik")!;
+    const list = AGENT_TOOLS.find((t) => t.name === "pedidos_para_guia")!;
+    expect(guide.description).toContain("el mensaje exacto (o el botón)");
+    expect(list.description).toContain("el botón «Confirmar pedido» que pulsó después de hacer el pedido");
+    expect(MCP_INSTRUCTIONS).toContain("o el botón «Confirmar pedido» que pulsó después de hacer el pedido");
+    // La pasada automática de Chatby no cambia.
+    expect(section("#### Confirmó por Chatby (decisión del owner, 01-11-2026)")).toContain("esta pasada sigue sin confirmar con él");
   });
 
   it("la herramienta y las instrucciones le dicen al agente lo mismo", () => {
