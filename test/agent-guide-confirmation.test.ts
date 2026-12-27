@@ -75,6 +75,11 @@ describe("el mensaje dice que confirma", () => {
     for (const t of ["Ok", "Gracias", "Listo", "Si pero en azul", "Si no hay problema", "Sí, el lunes", ""]) expect(isPlainYes(t), t).toBe(false);
   });
 
+  it("«envíalo» vale igual de tú, de usted o de ustedes, pero solo si no dice nada más", () => {
+    for (const t of ["Envíalo ya", "envialo", "Envíamelo por favor", "Mándalo", "Mándamela ya", "Envíelos", "Envíenmelo", "Mándenlo, gracias"]) expect(isPlainYes(t), t).toBe(true);
+    for (const t of ["No lo envíes", "No envíalo", "Envíalo a mi trabajo", "Envíalo mañana", "¿Ya lo enviaste?", "Envía", "Mándame fotos", "Enviarlo"]) expect(isPlainYes(t), t).toBe(false);
+  });
+
   it("lo que pregunta la tienda, otro momento, cambios y la pregunta por la entrega", () => {
     expect(asksToConfirm("¿Confirmas tu pedido?")).toBe(true);
     expect(asksToConfirm("Tu pedido fue registrado")).toBe(false);
@@ -107,6 +112,13 @@ describe("evaluateAgentConfirmation: lo que vale", () => {
     const chat = [ASK(), chatby("cliente", 9, "Confirmo mi pedido"), chatby("cliente", 10, "Muchas gracias"), chatby("cliente", 11, "Para cuando estará llegando?"), chatby("cliente", 12, "Ubicación", { location: { lat: -16.39, lng: -71.54 } })];
     const k = [kapso("inbound", 20, "", { mediaKind: "sticker" })];
     expect(judge(chat, "Confirmo mi pedido", { kapso: k }).ok).toBe(true);
+  });
+
+  it("después puede apurar el envío: «Hola», «Envíalo ya» (el caso del 27-12-2026)", () => {
+    const chat = [ASK(), chatby("cliente", 9, "Confirmo mi pedido"), chatby("cliente", 20, "Hola"), chatby("cliente", 21, "Envíalo ya")];
+    expect(judge(chat, "Confirmo mi pedido").ok).toBe(true);
+    // Con algo más, la sigue leyendo una persona.
+    expect(codeOf(judge([...chat, chatby("cliente", 22, "Envíalo a la casa de mi hermana")], "Confirmo mi pedido"))).toBe("mensaje_posterior");
   });
 
   it("al confirmar se busca el mismo mensaje por su id", () => {

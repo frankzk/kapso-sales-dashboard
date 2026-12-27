@@ -138,20 +138,23 @@ export function assertsConfirmation(text: string): boolean {
     });
 }
 
+/** «Envíelo», «envíenmelo», «envíalo» o «mándamela»: de usted, de ustedes o de tú (27-12-2026). */
+const ENVIELO = String.raw`(?:envi|mand)(?:en?|a)(?:me)?l[oa]s?`;
+const ES_ENVIELO = new RegExp(`^${ENVIELO}$`);
+
 const SI = new RegExp(
-  String.raw`\b(?:si+|sip|correct[oa]|asi\s+es|exacto|conforme|de\s+acuerdo|afirmativo|efectivamente|proceda[n]?|(?:lo|la|los|las)\s+(?:quiero|deseo)|envi(?:e|en)(?:me|nme)?l[oa]s?|mand(?:e|en)(?:me|nme)?l[oa]s?)\b`,
+  String.raw`\b(?:si+|sip|correct[oa]|asi\s+es|exacto|conforme|de\s+acuerdo|afirmativo|efectivamente|proceda[n]?|(?:lo|la|los|las)\s+(?:quiero|deseo)|${ENVIELO})\b`,
 );
 const PALABRAS_DE_SI = new Set([
   "si", "sii", "siii", "siiii", "sip", "correcto", "correcta", "asi", "es", "exacto", "conforme", "acuerdo", "de", "esta", "todo", "bien",
   "lo", "la", "los", "las", "quiero", "deseo", "mi", "el", "pedido", "en", "efecto", "efectivamente", "afirmativo", "proceda", "procedan",
-  "envielo", "enviela", "envienlo", "enviemelo", "enviemela", "envienmelo", "mandelo", "mandela", "mandenlo", "mandemelo", "mandemela", "mandenmelo",
   "senor", "senora", "senorita", "amigo", "amiga", "con", "gusto",
 ]);
 
-/** Un «sí» y nada más: «Sí, por favor», «Es correcto», «Lo quiero». PURA. */
+/** Un «sí» y nada más: «Sí, por favor», «Es correcto», «Lo quiero», «Envíalo ya». PURA. */
 export function isPlainYes(text: string): boolean {
   const t = plainWords(text);
-  return SI.test(t) && t.split(" ").every((w) => PALABRAS_DE_SI.has(w) || isCourtesy(w));
+  return SI.test(t) && t.split(" ").every((w) => PALABRAS_DE_SI.has(w) || ES_ENVIELO.test(w) || isCourtesy(w));
 }
 
 /** ¿El mensaje de la tienda le pide confirmar? «¿Confirmas tu pedido?», «Para que confirmes…». PURA. */

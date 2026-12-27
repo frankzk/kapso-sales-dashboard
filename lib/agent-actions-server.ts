@@ -34,6 +34,7 @@ import {
   previewAliclikGuideFor,
   type AliclikGuideOrigin,
 } from "@/lib/aliclik-guide";
+import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { autoTransport } from "@/lib/aliclik-scheduled";
 import { AGENT_EVENT_SOURCE, AGENT_GUIDE_ORIGIN_KIND } from "@/lib/agent-actions";
 import { agentChatMessages, type AgentConfirmation, type AgentGuideFacts } from "@/lib/agent-guide-confirmation";
@@ -108,7 +109,7 @@ async function quoteGuide(admin: SupabaseClient, order: AgentOrderRef, today: st
   const transport = autoTransport(preview.couriers);
   if (!transport) return { ok: false, code: "sin_courier", message: "Ninguna transportadora de Aliclik se puede agendar ahora para este destino." };
   const warnings = [...(preview.warnings ?? [])];
-  if (preview.dispatch?.fallsOnSunday) warnings.push("El recojo calculado cae en domingo.");
+  if (preview.dispatch?.fallsOnSunday) warnings.push(sundayPickupNotice(preview.dispatch.date));
   return {
     ok: true,
     transportId: transport.transportId,

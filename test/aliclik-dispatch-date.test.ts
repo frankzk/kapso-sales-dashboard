@@ -3,6 +3,8 @@ import {
   dispatchFallsOnSunday,
   expectedDispatchDate,
   naiveDispatchDate,
+  sundayPickupNotice,
+  transportPickup,
 } from "@/lib/aliclik-dispatch-date";
 
 // Las horas se escriben en UTC y se leen en Lima (UTC−5, sin horario de verano).
@@ -96,6 +98,24 @@ describe("dispatchFallsOnSunday — cuándo hay algo que advertir", () => {
       "2026-09-07T21:00:00Z", // lunes después → martes
     ]) {
       expect(dispatchFallsOnSunday(CUTOFF, lima(iso))).toBe(false);
+    }
+  });
+});
+
+describe("sundayPickupNotice — el aviso dice el día en que sí recogen", () => {
+  it("el domingo 27-12-2026 a las 11:18 lo recogen el lunes 28", () => {
+    // El caso real: «El recojo calculado cae en domingo» se leyó como «domingo 28/12».
+    const pickup = transportPickup(CUTOFF, lima("2026-12-27T16:18:00Z"));
+    expect(pickup).toEqual({ date: "2026-12-28", fallsOnSunday: true });
+    expect(sundayPickupNotice(pickup.date)).toBe(
+      "Lo recogen el lunes 28/12, no el domingo. Aliclik puede fechar la guía en domingo, que no recogen: al crearla, una persona tiene que revisar la fecha en su portal.",
+    );
+  });
+
+  it("siempre que avisa, el día es un lunes", () => {
+    for (let h = 0; h < 24 * 14; h++) {
+      const pickup = transportPickup(CUTOFF, new Date(Date.parse("2026-12-20T05:00:00Z") + h * 3600_000));
+      if (pickup.fallsOnSunday) expect(new Date(`${pickup.date}T00:00:00Z`).getUTCDay(), pickup.date).toBe(1);
     }
   });
 });

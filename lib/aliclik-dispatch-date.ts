@@ -110,3 +110,17 @@ export function transportPickup(
 ): { date: string; fallsOnSunday: boolean } {
   return { date: expectedDispatchDate(schedule, now), fallsOnSunday: dispatchFallsOnSunday(schedule, now) };
 }
+
+/**
+ * El aviso cuando Aliclik puede fechar la guía en domingo. `date` es el día que
+ * de verdad recogen (`expectedDispatchDate`): con `fallsOnSunday`, siempre un
+ * lunes. Dice ese día con su nombre: «El recojo calculado cae en domingo» se
+ * leyó como si recogieran el domingo (Grok, 27-12-2026). Pura.
+ */
+export function sundayPickupNotice(date: string): string {
+  const [, month, day] = date.split("-");
+  return (
+    `Lo recogen el lunes ${day}/${month}, no el domingo. Aliclik puede fechar la guía en domingo, que no recogen: ` +
+    "al crearla, una persona tiene que revisar la fecha en su portal."
+  );
+}

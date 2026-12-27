@@ -9619,7 +9619,9 @@ Replicamos su cálculo por dos motivos, y ninguno es cambiar la guía:
    reclama, en vez de «nos pasa a veces».
 
 El aviso solo aparece cuando su cálculo cae en domingo. El resto de los días las
-dos fechas coinciden, y un aviso que sale siempre se deja de leer.
+dos fechas coinciden, y un aviso que sale siempre se deja de leer. Al agente de IA
+(§42.15) le dice el lunes en que sí recogen, con su fecha (`sundayPickupNotice`,
+27-12-2026): «cae en domingo» se leyó como que recogían ese día.
 
 > ⚠️ **Esto NO corrige la guía.** Su API no admite fecha, así que el paquete
 > sigue llevando lo que Aliclik decida y corregirlo sigue siendo manual, en su
@@ -32497,8 +32499,8 @@ no el trozo que citó el agente. Vale si:
 - es **de la clienta**, escrito, de después de creado el pedido y de hace **7
   días** a lo sumo;
 - dice que confirma («confirmo mi pedido», «quiero confirmar»), o es un «sí» («sí,
-  es correcto», «lo quiero») que contesta, en 72 h a lo sumo, a un mensaje de la
-  tienda que le pide confirmar;
+  es correcto», «lo quiero», «envíalo») que contesta, en 72 h a lo sumo, a un
+  mensaje de la tienda que le pide confirmar;
 - habla de **este** pedido: lo nombra, o es el último que nombró la tienda. Si
   nadie nombró ninguno, no vale cuando la clienta tiene otro pedido por confirmar
   en cualquiera de las tiendas de la organización;
@@ -32516,7 +32518,8 @@ momento («mañana le confirmo», «para el lunes»).
 - pidió cambiar algo (color, cantidad, dirección…): el pedido de Kapta puede no
   ser ya el que ella confirmó;
 - **escribió algo más después**. Solo no cuentan: una cortesía, otra
-  confirmación, su ubicación, un sticker y «¿cuándo llega?» sin pedir fecha;
+  confirmación, un «sí» o «envíalo ya», su ubicación, un sticker y «¿cuándo
+  llega?» sin pedir fecha;
 - un chat no se pudo leer. Un chat que la tienda no tiene no cuenta.
 
 **La ubicación** (`agentGuidePoint`), con la misma regla que la guía de Chatby
@@ -32551,6 +32554,20 @@ suyo **descansa 6 horas** antes de volver; un tope o una caída no cuentan.
 **La pantalla.** «Lo que hizo el agente» muestra en cada guía lo que dijo la
 clienta, por qué chat y cuándo, y si sale con la ubicación que ella mandó: es lo
 que se revisa en Simulación antes de pasar a Activo.
+
+**Lo que enseñó la primera corrida (27-12-2026).** 15 pedidos: 2 guías simuladas,
+10 que Kapta no dejó y 3 que el agente descartó. Dos correcciones:
+
+- «Envíalo ya» dejó #KP216721 para una persona, porque la regla solo conocía
+  «envíelo». Vale igual de tú, de usted y de ustedes («envíalo», «mándamela»,
+  «envíenmelo»), siempre que el mensaje no diga nada más: «envíalo a mi trabajo»
+  la sigue leyendo una persona.
+- El aviso del domingo (§10.1) decía «El recojo calculado cae en domingo» y el
+  agente entendió que recogían el domingo 28; el 28 es lunes. Ahora dice el día en
+  que sí recogen.
+
+Ese mismo día, después de verla, el owner la pasó de Simulación a **Activo**
+(«activémoslo y vamos arreglando más en el camino»), con el tope de 10 al día.
 
 Sin migración. Código: `lib/agent-guide-confirmation.ts` (reglas puras),
 `lib/agent-guide-queue.ts`, `lib/agent-actions-flow.ts`,

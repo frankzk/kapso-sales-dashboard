@@ -147,7 +147,7 @@ function AliclikQuick({ row, size, onDone, onOpenFicha }: { row: QuickRow; size:
                   {pickup?.date && (
                     <>
                       <dt className="text-ink-500">Lo recoge</dt>
-                      <dd className="text-ink-900">el {programDayLabel(pickup.date)}{pickup.fallsOnSunday ? " (cae en domingo: revisa la fecha en su portal)" : ""}</dd>
+                      <dd className="text-ink-900">el {programDayLabel(pickup.date)}{pickup.fallsOnSunday ? " (Aliclik puede fecharlo en domingo: revisa la fecha en su portal)" : ""}</dd>
                     </>
                   )}
                 </dl>

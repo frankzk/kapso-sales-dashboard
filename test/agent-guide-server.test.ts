@@ -125,6 +125,17 @@ beforeEach(() => {
 const preview = (db: ReturnType<typeof memoryDb>, input: { origin: "chat" | "rutina"; confirmation?: string } = { origin: "rutina", confirmation: SAID }) =>
   agentActionsFor(db.client, () => NOW).previewGuide(ctx, order, input);
 
+describe("el aviso del domingo", () => {
+  it("la vista previa dice que lo recogen el lunes, y ningún otro día avisa", async () => {
+    const quoted = { ok: true, collectTotal: 178, orderTotal: 178, warnings: [], couriers: [{ transportId: 7, transportName: "Urbano", deliveryCost: 12, selectable: true, preferred: true }] };
+    m.preview.mockResolvedValue({ ...quoted, dispatch: { date: "2026-12-28", fallsOnSunday: true } });
+    const sunday = await preview(memoryDb(seed()));
+    expect(sunday).toMatchObject({ ok: true, data: { recojo: "2026-12-28", avisos: [expect.stringContaining("Lo recogen el lunes 28/12, no el domingo.")] } });
+    m.preview.mockResolvedValue({ ...quoted, dispatch: { date: "2026-12-29", fallsOnSunday: false } });
+    expect(await preview(memoryDb(seed()))).toMatchObject({ ok: true, data: { recojo: "2026-12-29", avisos: [] } });
+  });
+});
+
 describe("los chats de la clienta", () => {
   it("lee Chatby y todas las conversaciones de Kapso de esta compra, y cotiza con la ubicación que ella mandó", async () => {
     m.conversations.mockResolvedValue([

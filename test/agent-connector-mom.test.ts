@@ -8,8 +8,9 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
 import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
-import { AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS } from "@/lib/agent-guide-confirmation";
+import { AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, isPlainYes } from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS } from "@/lib/agent-guide-queue";
+import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { CHATBY_MESSAGES_LIMIT } from "@/lib/chatby-conversation";
 import { MCP_INSTRUCTIONS, MCP_PROTOCOL_VERSIONS } from "@/lib/mcp-server";
 import { ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
@@ -391,6 +392,15 @@ describe("§42.15 La guía por su cuenta", () => {
     expect(s4215).toContain("Una duda es un «no» con su motivo");
     expect(s4215).toContain("Con la guía creada, y nunca antes");
     expect(s4215).toContain("`source = agente_ia`");
+  });
+
+  it("lo que enseñó la primera corrida: «envíalo ya» y el lunes en que sí recogen", () => {
+    expect(isPlainYes("Envíalo ya")).toBe(true);
+    expect(isPlainYes("Envíalo a mi trabajo")).toBe(false);
+    expect(s4215).toContain("Vale igual de tú, de usted y de ustedes");
+    expect(s4215).toContain("«envíalo a mi trabajo» la sigue leyendo una persona");
+    expect(sundayPickupNotice("2026-12-28")).toContain("el lunes 28/12, no el domingo");
+    expect(s4215).toContain("Ahora dice el día en que sí recogen");
   });
 
   it("la herramienta y las instrucciones le dicen al agente lo mismo", () => {

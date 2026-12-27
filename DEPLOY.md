@@ -85,6 +85,21 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 27-12-2026 · Guías del agente: «envíalo» vale como «envíelo», y el aviso del domingo dice el lunes (sin migración, MOM §42.15)
+
+**Sin migración.** Sin variables, crones ni permisos nuevos. Dos correcciones de la primera corrida de la rutina de Grok:
+
+- «Envíalo ya», «mándamelo» y parecidos cuentan como un «sí», igual que «envíelo», si el mensaje no dice nada más.
+- Cuando Aliclik puede fechar la guía en domingo, la vista previa del agente dice «Lo recogen el lunes 28/12, no el domingo».
+  En Repro Lima, la guía rápida dice «Aliclik puede fecharlo en domingo» en lugar de «cae en domingo».
+
+**Guías del agente ya está en Activo** (27-12-2026, 11:47 a. m. de Lima, decisión del owner): desde este despliegue, un «Envíalo ya»
+sin nada más puede terminar en una guía real, con el tope de 10 al día.
+
+Verificar: `crear_guia_aliclik` de un pedido como #KP216721 ya no responde `mensaje_posterior`.
+
+**Marcha atrás.** Volver al código anterior; o Guías en Simulación o Apagado, con efecto inmediato.
+
 ### 27-12-2026 · Correos automáticos de Kenku: «Sin pedido» y «Con pedido», apagados (0392, MOM §46.8)
 
 1. Aplicar la migración **0392** antes de publicar el código. Es aditiva y no manda ningún correo. Sin ella, la página dice
