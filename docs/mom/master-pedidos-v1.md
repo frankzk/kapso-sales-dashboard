@@ -18166,16 +18166,12 @@ total y, en «Por tienda», las columnas «Gasto Meta» y «CPA» de cada una.
 - **Pedidos:** TODOS los de la tienda, los mismos de la cabecera (§17.4: todos
   los canales, sin cancelados, por el día local de la tienda y desde el día en
   que cuenta), no solo los del bot.
-- **Solo días con el gasto completo.** Meta se lee dos veces cada mañana, a
-  las 05:15 y a las 08:15 de Lima, y cada lectura reescribe los últimos 3 días.
-  El día anterior cuenta recién con una lectura desde las 08:00: a las 05:15
-  Meta a veces no terminó de reportarlo (26-12-2026: la cuenta Kenku Per 9
-  traía un 10 % del día 25, y «CPA por producto» dio «Escalar» con la mitad
-  del gasto de Nails Repairing). Hasta entonces el CPA corta en el día de
-  antes. Los pedidos se cortan en esos mismos días: dividir un gasto a medias
-  entre los pedidos de todo el día lo bajaría en falso. Cuando corta, lo dice
-  («hasta el 5 dic»). «Hoy» no tiene CPA hasta mañana a las 08:15, antes del
-  resumen diario de las 08:37.
+- **Solo días con el gasto completo.** Meta se sincroniza una vez al día a las
+  05:15 de Lima y esa corrida trae entero el día anterior. El CPA cuenta hasta
+  el día anterior a la última sincronización, y los pedidos de esos mismos
+  días: dividir el gasto a medias de hoy entre los pedidos de todo el día lo
+  bajaría en falso. Cuando corta, lo dice («hasta el 5 dic»). «Hoy» no tiene
+  CPA hasta mañana.
 - **Lo que no entra.** Una tienda sin Meta, o cuya última sincronización falló
   entera, no suma ni su gasto ni sus pedidos, y se nombra. Una sincronización
   con alguna cuenta sin leer cuenta y se avisa. Tiendas en monedas distintas no
@@ -18234,6 +18230,12 @@ se puede; quitar devuelve el gasto a «Sin producto». Confirmar pide el permiso
 - **Días, moneda y tiendas:** los mismos del CPA del periodo (§17.7): solo los
   días con el gasto completo, el día local de la tienda, los dólares a soles a
   3.50, y solo las tiendas cuyo CPA del periodo se muestra.
+- **Hasta qué día cuenta (owner, 27-12-2026).** El título de la tabla lleva los
+  días que cuentan («Por producto · del 23 dic al 25 dic»). Si el periodo
+  elegido llega más lejos, el panel avisa que el gasto y los pedidos cuentan
+  hasta ese día y que el gasto que Meta muestra de más es de los días
+  siguientes. Pasó con Nails Repairing: con «23 – 26 dic», S/ 174 en Kapta
+  (hasta el 25) y S/ 404.90 en Meta (con el 26).
 - **Pedidos del producto:** TODOS los de la tienda en esos días que lo llevan,
   sin cancelados (la misma base que el CPA del periodo). Un producto son las
   líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1).

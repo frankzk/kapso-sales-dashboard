@@ -111,7 +111,7 @@
     },
     {
       "path": "/api/cron/meta-insights",
-      "schedule": "15 10,13 * * *"
+      "schedule": "15 10 * * *"
     },
     {
       "path": "/api/cron/tanders-payments",

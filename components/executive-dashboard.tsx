@@ -1574,6 +1574,13 @@ export function ExecutiveDashboard({
   const toReduce = productRows.filter((r) => r.signal === "reducir").length;
   const toConfirm = productCpaData?.stores.reduce((n, st) => n + st.campaigns.filter((c) => c.suggested).length, 0) ?? 0;
   const cpaCurrencies = new Set(productCpaData?.stores.map((st) => st.currency) ?? []);
+  // El periodo elegido puede incluir hoy, que el CPA aún no cuenta: el panel dice hasta qué día llega (owner, 27-12-2026).
+  const productEnds = [...new Set((productCpaData?.stores ?? []).map((s) => s.window.to))];
+  const productDays = !productCpaData?.stores.some((s) => s.cut)
+    ? "gasto de Meta de los días completos"
+    : productEnds.length === 1
+      ? `gasto y pedidos hasta el ${shortDay(productEnds[0]!)}`
+      : "gasto y pedidos hasta el último día completo de cada tienda";
   const productCoverage =
     productCpaData && cpaCurrencies.size === 1
       ? (() => {
@@ -1614,7 +1621,7 @@ export function ExecutiveDashboard({
               />
             ) : undefined,
             panel: {
-              meta: `${periodMeta}${SEP}gasto de Meta de los días completos${SEP}CPA ÷ ticket debajo de 16 %: escalar; más de 19 %: reducir`,
+              meta: `${periodMeta}${SEP}${productDays}${SEP}CPA ÷ ticket debajo de 16 %: escalar; más de 19 %: reducir`,
               width: "max-w-[1120px]",
               body: (
                 <ProductCpaPanel data={productCpaData} storeNames={names} canAssign={canAssignProducts} single={!!singleStore || productCpaData.stores.length === 1} />
