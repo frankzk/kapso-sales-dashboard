@@ -53,6 +53,9 @@ async function run(req: NextRequest) {
       .maybeSingle();
     // Primera ejecución: 90 días. Después: reescribe los últimos 3 para
     // capturar atribución tardía y correcciones que Meta hace retroactivamente.
+    // Corre a las 05:15 y a las 08:15 de Lima (`vercel.json`): la segunda
+    // completa el día anterior, que a las 05:15 Meta a veces aún no termina de
+    // reportar, antes del resumen de las 08:37 (MOM §17.7).
     const days = Number.isFinite(daysParam) && daysParam > 0
       ? Math.min(365, Math.trunc(daysParam))
       : state?.cursor && state.status === "ok"
