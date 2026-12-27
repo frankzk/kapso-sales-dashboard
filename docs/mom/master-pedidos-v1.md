@@ -33848,7 +33848,8 @@ detiene a quienes van a la mitad. Hoy solo **Kenku** (`lib/email-flow-brands.ts`
 - «Sin pedido»: formulario a medias de COD Core con correo, con la casilla de
   ofertas marcada (`cliente.suscripcion = true`) y con enlace de recuperación.
   Sin pedido del mismo celular desde el día anterior. Una vez cada 30 días por
-  correo y por celular.
+  correo y por celular. Si la tienda avisa del formulario con atraso, entra igual
+  hasta 14 horas después de su última actividad (0393).
 - Quien **ya había comprado** (en Kapta o en el Historial de Shopify) recibe
   solo el correo 1: el descuento es para quien nunca pidió.
 - «Con pedido»: pedido web con correo y `_cod_suscripcion = yes`, no cancelado.
@@ -33898,7 +33899,7 @@ ofertas (COD Core 0.10.97 publicado y al menos un formulario con ese dato).
 
 **Datos (0392), solo servidor:** `email_flow_settings`,
 `email_flow_enrollments`, `email_flow_sends`, `email_opt_outs` y la función
-`email_flow_tick`. No crean eventos ni estados del Master. Las ventas que llegan
+`email_flow_tick` (0393). No crean eventos ni estados del Master. Las ventas que llegan
 por estos correos cuentan como «Email marketing» (`utm_source=resend`).
 
 Código: `lib/email-flows.ts` (reglas), `lib/email-flow-templates.ts` (los 8
