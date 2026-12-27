@@ -16,7 +16,7 @@ import {
 
 const sync = (storeId: string, over: Partial<MetaSyncState> = {}): MetaSyncState => ({
   storeId,
-  lastRunAt: "2026-12-06T10:15:00.000Z",
+  lastRunAt: "2026-12-06T13:15:00.000Z",
   status: "ok",
   error: null,
   ...over,
@@ -48,8 +48,18 @@ const input = (over: Partial<CpaStoreInput> = {}): CpaStoreInput => ({
 });
 
 describe("lastCompleteSpendDay", () => {
-  it("la corrida de las 05:15 de Lima trae entero el día anterior", () => {
-    expect(lastCompleteSpendDay("2026-12-06T10:15:00.000Z", "America/Lima")).toBe("2026-12-05");
+  it("la lectura de las 08:15 de Lima trae entero el día anterior", () => {
+    expect(lastCompleteSpendDay("2026-12-06T13:15:00.000Z", "America/Lima")).toBe("2026-12-05");
+  });
+
+  it("la de las 05:15 todavía no: Meta puede seguir reportando el día anterior", () => {
+    // 26-12-2026: a las 05:15 la cuenta Kenku Per 9 traía un 10 % del día 25.
+    expect(lastCompleteSpendDay("2026-12-26T10:15:00.000Z", "America/Lima")).toBe("2026-12-24");
+  });
+
+  it("desde las 08:00 en punto cuenta el día anterior; a las 07:59, no", () => {
+    expect(lastCompleteSpendDay("2026-12-06T13:00:00.000Z", "America/Lima")).toBe("2026-12-05");
+    expect(lastCompleteSpendDay("2026-12-06T12:59:00.000Z", "America/Lima")).toBe("2026-12-04");
   });
 
   it("cuenta en el día de la tienda, no en UTC", () => {
@@ -57,8 +67,14 @@ describe("lastCompleteSpendDay", () => {
     expect(lastCompleteSpendDay("2026-12-06T03:00:00.000Z", "America/Lima")).toBe("2026-12-04");
   });
 
+  it("a medianoche de Lima la última lectura sigue siendo la de ayer", () => {
+    // 05:00 UTC del 6 son las 00:00 del 6 en Lima: una lectura justo a medianoche es de madrugada.
+    expect(lastCompleteSpendDay("2026-12-06T05:00:00.000Z", "America/Lima")).toBe("2026-12-04");
+  });
+
   it("cruza el cambio de mes", () => {
-    expect(lastCompleteSpendDay("2026-12-01T10:15:00.000Z", "America/Lima")).toBe("2026-11-30");
+    expect(lastCompleteSpendDay("2026-12-01T13:15:00.000Z", "America/Lima")).toBe("2026-11-30");
+    expect(lastCompleteSpendDay("2026-12-01T10:15:00.000Z", "America/Lima")).toBe("2026-11-29");
   });
 });
 
