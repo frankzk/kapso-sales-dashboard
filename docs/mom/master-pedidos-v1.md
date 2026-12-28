@@ -6551,6 +6551,15 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   - **El historial** de cada variante («Suele entregarse · 3 de 8») cuenta
     también las guías de GF Courier; una con incidencia cuenta como no
     entregada, porque GF no la cierra.
+  - **Encendida en Activo (owner, 27-12-2026, 20:33).** Nació apagada el 08-12 y
+    nadie la encendió: desde el 04-12, 70 pedidos cuya primera salida fue
+    AUTOECOM y no contestaron se quedaron sin segundo intento. El owner:
+    «préndela… que se vaya a GF Courier en "por llamar"». «No contesta» y «No
+    estaba» pasaron directo a Activo, sin Simulación; «Otro» sigue Apagado. La
+    guía nace sin confirmar (`CREATED:TO_CALL`) y GF la llama antes de salir. Lo
+    medido (4 entregadas de 63 que salieron por GF Courier tras un AUTOECOM
+    fallido) es todo de guías creadas antes del 22-12, y 54 de ellas salieron sin
+    volver a acordar con la clienta: todavía no dice cómo irá así.
   - Pruebas: `test/lima-retry-autoecom-gf.test.ts`.
 - **Dos opciones: GF Courier o ALIDRIVER (owner, 26-12-2026).** El owner,
   viendo que «Reintentos Aliclik» solo le daba «Aprobar · GF Courier»:
