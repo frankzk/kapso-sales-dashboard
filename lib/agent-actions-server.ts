@@ -37,7 +37,7 @@ import {
 import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { autoTransport } from "@/lib/aliclik-scheduled";
 import { AGENT_EVENT_SOURCE, AGENT_GUIDE_ORIGIN_KIND } from "@/lib/agent-actions";
-import { agentChatMessages, type AgentConfirmation, type AgentGuideFacts } from "@/lib/agent-guide-confirmation";
+import { AGENT_CHAT_SALE_MAX_HOURS, agentChatMessages, isChatSale, type AgentConfirmation, type AgentGuideFacts } from "@/lib/agent-guide-confirmation";
 import {
   createAgentActions,
   type AgentActions,
@@ -198,7 +198,7 @@ async function readChats(admin: SupabaseClient, order: AgentOrderRef, phone: str
 
 const FACTS_MASTER_COLUMNS =
   "order_id,store_id,macro_stage,macro_substage,shipping_mode,coverage,region,province,district,address,reference,payment_state,customer_phone," +
-  "latitude,longitude,geo_source,dispatch_scheduled_on";
+  "latitude,longitude,geo_source,dispatch_scheduled_on,sales_channel";
 
 /** El pedido y los dos chats, para decidir la guía. */
 async function guideFacts(
@@ -222,6 +222,7 @@ async function guideFacts(
     longitude: number | null;
     geo_source: string | null;
     dispatch_scheduled_on: string | null;
+    sales_channel: string | null;
   };
   const saleRow = sale.data as unknown as ChatbyCandidate["order"];
   const hasCoordinate = row.latitude != null && row.longitude != null;
@@ -229,6 +230,7 @@ async function guideFacts(
 
   let messages: AgentGuideFacts["messages"] = [];
   let otherOrders: string[] = [];
+  let previousOrdersAt: string[] = [];
   if (phone && !(opts.onlyForPoint && hasCoordinate)) {
     const read = await readChats(admin, order, phone, saleRow.created_at);
     if (!read) return CHAT_UNREADABLE;
@@ -241,16 +243,26 @@ async function guideFacts(
       ? await admin.from("stores").select("id").eq("org_id", (store as { org_id: string }).org_id)
       : { data: null, error: null };
     if (storeError || siblingsError || !siblings) return FACTS_UNREADABLE;
-    const { data: others, error: othersError } = await admin
-      .from("order_master")
-      .select("order_name")
-      .in("store_id", (siblings as { id: string }[]).map((x) => x.id))
-      .in("customer_phone", [phone, phone.replace(/^51(?=9\d{8}$)/, "")])
-      .eq("macro_stage", "por_confirmar")
-      .neq("order_id", order.orderId)
-      .limit(20);
+    const theirs = (columns: string) =>
+      admin
+        .from("order_master")
+        .select(columns)
+        .in("store_id", (siblings as { id: string }[]).map((x) => x.id))
+        .in("customer_phone", [phone, phone.replace(/^51(?=9\d{8}$)/, "")])
+        .neq("order_id", order.orderId);
+    const { data: others, error: othersError } = await theirs("order_name").eq("macro_stage", "por_confirmar").limit(20);
     if (othersError) return FACTS_UNREADABLE;
-    otherOrders = ((others ?? []) as { order_name: string | null }[]).map((o) => o.order_name ?? "sin número");
+    otherOrders = ((others ?? []) as unknown as { order_name: string | null }[]).map((o) => o.order_name ?? "sin número");
+    // En una venta por chat el «sí» es de antes del pedido: si en esas horas se
+    // registró otro, en la etapa que esté, pudo ser el de aquel.
+    if (isChatSale(row.sales_channel)) {
+      const since = new Date(Date.parse(saleRow.created_at) - AGENT_CHAT_SALE_MAX_HOURS * 3600_000).toISOString();
+      const { data: recent, error: recentError } = await theirs("order_created_at").gte("order_created_at", since).limit(50);
+      if (recentError) return FACTS_UNREADABLE;
+      previousOrdersAt = ((recent ?? []) as unknown as { order_created_at: string }[])
+        .map((o) => o.order_created_at)
+        .filter((x) => Date.parse(x) <= Date.parse(saleRow.created_at));
+    }
   }
   return {
     ok: true,
@@ -264,6 +276,8 @@ async function guideFacts(
       hasShalomDraft: (draft.data ?? []).length > 0,
       point: { hasCoordinate, source: row.geo_source },
       otherOrders,
+      salesChannel: row.sales_channel,
+      previousOrdersAt,
       messages,
     },
   };
@@ -290,7 +304,7 @@ async function registerConfirmation(
     p_occurred_at: now.toISOString(),
     p_reminder_due_at: null,
     p_source: AGENT_EVENT_SOURCE,
-    p_payload_extra: { agente: { label: input.agent, chat: c.channel, message_id: c.id, message_at: c.at, ...(c.button ? { button: true } : {}) } },
+    p_payload_extra: { agente: { label: input.agent, chat: c.channel, message_id: c.id, message_at: c.at, ...(c.button ? { button: true } : {}), ...(c.sale ? { sale: true } : {}) } },
   });
   if (error) return error.message;
   await recomputeOrderMasterSafe(admin, [order.orderId]);

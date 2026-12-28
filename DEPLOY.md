@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 28-12-2026 · Guías del agente: en una venta por chat vale el «sí» que la cerró (sin migración, MOM §42.15)
+
+**Sin migración.** Sin variables, crones ni permisos nuevos. Solo cambia la guía que el agente pide por su cuenta en Provincia
+contraentrega: si la venta la cerró el bot de WhatsApp o una asesora (`order_master.sales_channel` = `chatbot` o `asesora`),
+vale el mensaje o el botón «Confirmar pedido» de hasta 24 horas antes del pedido. La web y el bot de carritos siguen igual.
+
+`pedidos_para_guia` marca esos pedidos con `venta_por_chat` y los sube después de los que ya escribieron. Los que Kapta
+devolvió con `antes_del_pedido` descansan 6 horas y vuelven solos. La descripción de las herramientas ya se lo dice al agente;
+si el texto de la rutina en Grok pide «después de hacer el pedido», hay que agregarle la excepción.
+
+Verificar, con la rutina corriendo:
+
+1. `select error_code, count(*) from agent_tool_calls where tool = 'crear_guia_aliclik' and created_at > now() - interval '1 day' group by 1;`:
+   `antes_del_pedido` baja, y en esas ventas pasa a `sin_ubicacion` o `direccion_incompleta` si la clienta no mandó su ubicación.
+   Si sube `no_confirma` en ventas por chat, la pregunta con la que cierra el bot no está entre las que reconoce `asksToCloseSale`.
+2. Las guías que salgan así: `select order_id, occurred_at from order_events where payload->'agente'->>'sale' = 'true';`.
+
 ### 27-12-2026 · Reintentos de Lima: un tope del día por courier (sin migración, MOM §9.5)
 
 «AUTOECOM → GF Courier (cadena de dos)» quedó en Activo con sus tres motivos (interruptores en `automation_switch_events`,
