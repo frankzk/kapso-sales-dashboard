@@ -85,6 +85,17 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 27-12-2026 · Reintentos de Lima: un tope del día por courier (sin migración, MOM §9.5)
+
+«AUTOECOM → GF Courier (cadena de dos)» quedó en Activo con sus tres motivos (interruptores en `automation_switch_events`,
+ids 100 a 102). La pasada toma primero el fallo más viejo, así que sus 117 pedidos en espera se llevaban el tope único de 25
+y dejaban sin salir a «GF Courier → AUTOECOM». El número de «Tope del día» (`lima_retry_auto_settings.daily_cap`) vale ahora
+para Aliclik y para GF Courier por separado. No cambia ningún dato guardado.
+
+Verificar: en Automatizaciones, «Tope del día» dice «Hoy: Aliclik n · GF Courier n, de 25 cada uno»; y tras la pasada de las
+8:35, `select variant, outcome, count(*) from lima_retry_auto_log where lima_day = '2026-12-28' and mode = 'activo' group by 1, 2;`
+no tiene `tope` en `gfcourier_autoecom:*` con menos de 25 guías de Aliclik creadas.
+
 ### 27-12-2026 · Guías del agente: vale el botón «Confirmar pedido», y preguntar la hora no frena (sin migración, MOM §42.15)
 
 **Sin migración.** Sin variables, crones ni permisos nuevos. Solo cambia la guía que el agente pide por su cuenta en Provincia

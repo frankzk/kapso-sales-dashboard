@@ -114,6 +114,7 @@ import {
   retryNoLocationDetail,
   autoRetryMotive,
   retryCapLeft,
+  retryCountedByCourier,
   retryHeldDetail,
   retryKaptaBlockReason,
   retryModes,
@@ -170,6 +171,15 @@ describe("la variante es el paso de la cadena por el motivo del intento que fall
     expect([7, 8, 13, 14].map(retryPassOpen)).toEqual([false, true, true, false]);
     expect(retryCapLeft(3, 10)).toBe(7);
     expect(retryCapLeft(12, 10)).toBe(0);
+  });
+
+  it("lo contado se reparte entre los dos topes: GF Courier aparte; lo demás, y lo viejo, en Aliclik (27-12-2026)", () => {
+    expect(retryCountedByCourier([])).toEqual({ aliclik: 0, gf: 0 });
+    expect(retryCountedByCourier([
+      { variant: "autoecom_gfcourier:no_contesta" }, { variant: "autoecom_gfcourier:otro" },
+      { variant: "gfcourier_autoecom:no_contesta" }, { variant: "autoecom_alidriver_3:no_contesta" },
+      { variant: "autoecom_alidriver_2:no_contesta" }, { variant: null },
+    ])).toEqual({ aliclik: 4, gf: 2 });
   });
 
   it("el motivo de la salida adicional lo dice: automático, por la regla encendida", () => {
@@ -430,6 +440,31 @@ describe("la pasada", () => {
     expect(report.orgs[0]!.items[0]).toMatchObject({ outcome: "tope" });
     expect(h.core).toEqual([]);
     expect(db.lima_retry_auto_log!.find((r) => r.order_id === "a")).toMatchObject({ outcome: "tope" });
+  });
+
+  it("un tope por courier (27-12-2026): los de GF Courier, más viejos, no dejan sin salir a los de Aliclik; ni al revés", async () => {
+    const gf = (id: string) => {
+      const row = order(id, "2026-10-28T17:00:00Z");
+      h.facts.set(id, { ...h.facts.get(id)!, retryChain: next("autoecom", "gf_courier", 2, "otro", "2026-10-28T17:00:00Z") });
+      return row;
+    };
+    const variants = [
+      { org_id: ORG, variant: "alexis_autoecom:no_contesta", mode: "activo" },
+      { org_id: ORG, variant: "autoecom_gfcourier:otro", mode: "activo" },
+    ];
+    const settings = [{ org_id: ORG, daily_cap: 2 }];
+    const { admin, db } = seed("activo", [gf("g1"), gf("g2"), gf("g3"), order("a")], { lima_retry_auto_variants: variants, lima_retry_auto_settings: settings });
+    const report = await runLimaRetryAuto(admin, { now: OPEN_HOUR });
+    const outcome = (id: string) => db.lima_retry_auto_log!.find((r) => r.order_id === id)?.outcome;
+    expect(["g1", "g2", "g3", "a"].map(outcome)).toEqual(["creada", "creada", "tope", "creada"]);
+    expect(db.lima_retry_auto_log!.find((r) => r.order_id === "g3")!.detail).toBe("Tope de 2 guías automáticas de GF Courier del día.");
+    expect(report.orgs[0]).toMatchObject({ dailyCap: 2, capLeft: 1, capLeftGf: 0 });
+
+    const done = (id: number) => ({ id, org_id: ORG, order_id: `x${id}`, lima_day: "2026-11-04", mode: "activo", outcome: "creada", variant: "gfcourier_autoecom:no_contesta" });
+    const full = seed("activo", [gf("g4"), order("b")], { lima_retry_auto_variants: variants, lima_retry_auto_settings: settings, lima_retry_auto_log: [done(1), done(2)] });
+    await runLimaRetryAuto(full.admin, { now: OPEN_HOUR });
+    expect(full.db.lima_retry_auto_log!.find((r) => r.order_id === "g4")?.outcome).toBe("creada");
+    expect(full.db.lima_retry_auto_log!.find((r) => r.order_id === "b")).toMatchObject({ outcome: "tope", detail: "Tope de 2 guías automáticas de Aliclik del día." });
   });
 
   it("una persona con el caso tomado: atendiendo, sin crear", async () => {

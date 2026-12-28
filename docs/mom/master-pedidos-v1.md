@@ -6084,7 +6084,9 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
   - **Una creación por pedido y día** (`lima_retry_auto_log`, único por pedido,
     día y modo) y un **tope diario** por organización (10 por omisión, de 1 a
     50) que cuenta lo creado y lo que pudo crearse (Aliclik no respondió, o la
-    creó y Kapta no pudo guardarla).
+    creó y Kapta no pudo guardarla). Desde el 27-12-2026 el tope vale **por
+    courier**: Aliclik y GF Courier llevan cada uno su cuenta («Un tope por
+    courier», en AUTOECOM → GF Courier).
     Lo que no se pudo agendar, el tope, Aliclik caído o el caso tomado se
     reintentan en la pasada siguiente. Lo que no se creó avisa **una vez** por
     Telegram y deja `lima_retry_auto_failed`, según por qué:
@@ -6538,28 +6540,38 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     Lima, como Aliclik sin el transporte; una regla de Kapta, «Activo no la
     crearía».
   - **Cuándo:** como los demás pasos que vienen de AUTOECOM, desde el tercer
-    día y nunca en sábado, en las pasadas de la mañana. Cuenta para el mismo
-    tope del día.
+    día y nunca en sábado, en las pasadas de la mañana. Contaba para el mismo
+    tope del día; desde el 27-12-2026 tiene el suyo.
   - **«Aprobar» a mano** crea la guía de GF y pide el permiso
     `gf_courier.create_guide`, como la Mesa de ruta.
   - **Variantes:** las tres de «AUTOECOM → GF Courier (cadena de dos)», que
-    nacen apagadas. «Otro» (Aliclik lo reporta cancelado) se deja Apagado: la
-    clienta ya dijo que no. Las de «AUTOECOM → ALIDRIVER (cadena de dos)» ya no
+    nacen apagadas. «Otro» (Aliclik lo reporta cancelado) se dejó Apagado —la
+    clienta ya dijo que no— hasta el 27-12-2026, cuando el owner la encendió. Las de «AUTOECOM → ALIDRIVER (cadena de dos)» ya no
     existen; sus renglones (`autoecom_alidriver_2:*`) quedan en la base sin
     leerse. Migración 0375. Desde el 26-12-2026 una persona puede elegir
     ALIDRIVER en la bandeja («Dos opciones», abajo); el automático, no.
   - **El historial** de cada variante («Suele entregarse · 3 de 8») cuenta
     también las guías de GF Courier; una con incidencia cuenta como no
     entregada, porque GF no la cierra.
-  - **Encendida en Activo (owner, 27-12-2026, 20:33).** Nació apagada el 08-12 y
+  - **Encendida en Activo (owner, 27-12-2026).** Nació apagada el 08-12 y
     nadie la encendió: desde el 04-12, 70 pedidos cuya primera salida fue
     AUTOECOM y no contestaron se quedaron sin segundo intento. El owner:
-    «préndela… que se vaya a GF Courier en "por llamar"». «No contesta» y «No
-    estaba» pasaron directo a Activo, sin Simulación; «Otro» sigue Apagado. La
+    «préndela… que se vaya a GF Courier en "por llamar"». Pasaron
+    directo a Activo, sin Simulación: «No contesta» y «No estaba» a las 20:33, y
+    «Otro» a las 20:41 («Enciende Otro», después de leer que son los cancelados). La
     guía nace sin confirmar (`CREATED:TO_CALL`) y GF la llama antes de salir. Lo
     medido (4 entregadas de 63 que salieron por GF Courier tras un AUTOECOM
     fallido) es todo de guías creadas antes del 22-12, y 54 de ellas salieron sin
     volver a acordar con la clienta: todavía no dice cómo irá así.
+  - **Un tope por courier (27-12-2026).** La pasada toma primero el fallo más
+    viejo, y los que van a GF Courier siempre lo son: esperan tres días, y los
+    de «GF Courier → AUTOECOM» salen al siguiente. Con un solo tope de 25, los
+    117 pedidos en espera al encenderla se lo llevaban entero varios días y
+    dejaban sin salir a «GF Courier → AUTOECOM», el reintento que mejor entrega
+    (75 de 211 con resultado desde el 08-12, el 36 %). El número de «Tope del
+    día» vale ahora para cada courier por separado (`retryCountedByCourier`): 25
+    de Aliclik y 25 de GF Courier. El panel y «Simular ahora» dicen los dos.
+    Prueba: `test/lima-retry-auto.test.ts`.
   - Pruebas: `test/lima-retry-autoecom-gf.test.ts`.
 - **Dos opciones: GF Courier o ALIDRIVER (owner, 26-12-2026).** El owner,
   viendo que «Reintentos Aliclik» solo le daba «Aprobar · GF Courier»:

@@ -24,8 +24,10 @@ import {
   RETRY_OUTCOMES,
   RETRY_OUTCOMES_COUNTED,
   isRetryVariant,
+  retryCountedByCourier,
   retryModes,
   retryVariantLabel,
+  type RetryCounted,
   type RetryMode,
   type RetryOutcome,
   type RetryVariant,
@@ -87,8 +89,8 @@ export interface RetryView {
   error: string | null;
   modes: Record<RetryVariant, RetryMode>;
   dailyCap: number;
-  /** Guías automáticas que hoy cuentan para el tope. */
-  countedToday: number;
+  /** Guías automáticas que hoy cuentan para cada tope: el de Aliclik y el de GF Courier. */
+  countedToday: RetryCounted;
   log: RetryLogView[];
   geocode: RetryGeocodeView;
   chatbyAsk: RetryChatbyAskView;
@@ -432,7 +434,7 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
     error: null,
     modes: retryModes([]),
     dailyCap: RETRY_DAILY_CAP_DEFAULT,
-    countedToday: 0,
+    countedToday: { aliclik: 0, gf: 0 },
     log: [],
     geocode: noGeocode(null),
     chatbyAsk: { available: false, mode: "apagado", keyPresent: !!env.chatbyApiKey() },
@@ -445,7 +447,7 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
     if (error) return null;
     return loadRetryHistory(admin as never, ((data ?? []) as { id: string }[]).map((s) => s.id));
   })().catch(() => null);
-  const [variantsRes, settingsRes, logRes, runRes, agentRes] = await Promise.all([
+  const [variantsRes, settingsRes, logRes, runRes, agentRes, countedRes] = await Promise.all([
     admin.from("lima_retry_auto_variants").select("variant,mode").eq("org_id", orgId),
     // `*`: sin la 0308, `geocode_enabled` no viene y el interruptor se bloquea.
     admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle(),
@@ -465,11 +467,19 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
       .limit(1),
     // La cola del agente de hoy (0377); sin la tabla, el control se bloquea.
     admin.from("agent_location_requests").select("status").eq("org_id", orgId).eq("lima_day", today).limit(1000),
+    // Lo que cuenta para los topes, aparte del registro: ese se corta en LOG_LIMIT y dejaría fuera guías de hoy.
+    admin
+      .from("lima_retry_auto_log")
+      .select("variant")
+      .eq("org_id", orgId)
+      .eq("lima_day", today)
+      .eq("mode", "activo")
+      .in("outcome", RETRY_OUTCOMES_COUNTED as RetryOutcome[]),
   ]);
   if ([variantsRes.error, settingsRes.error, logRes.error].some(isMissingTable)) {
     return { ...empty, error: "Los reintentos automáticos aún no están instalados en la base de datos." };
   }
-  if (variantsRes.error || settingsRes.error) {
+  if (variantsRes.error || settingsRes.error || countedRes.error) {
     return { ...empty, error: "No se pudo leer la posición de los reintentos: no se pueden cambiar ahora." };
   }
   const rows = (logRes.data ?? []) as {
@@ -507,7 +517,7 @@ async function loadRetry(admin: SupabaseClient, orgId: string, today: string, ye
       at: formatLimaDateTime(r.updated_at),
     };
   });
-  const countedToday = log.filter((r) => r.day === "hoy" && r.mode === "activo" && r.outcome && RETRY_OUTCOMES_COUNTED.includes(r.outcome)).length;
+  const countedToday = retryCountedByCourier((countedRes.data ?? []) as { variant: string | null }[]);
 
   // La ubicación por dirección: el interruptor y la última medición de Lima.
   const settings = settingsRes.data as {
