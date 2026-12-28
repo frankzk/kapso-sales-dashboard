@@ -43,7 +43,7 @@ import { limaDateKey } from "@/lib/aliclik-geo";
 import { loadAgentLocationQueue, type AgentLocationQueueItem } from "@/lib/agent-location-requests-server";
 import { AGENT_LOCATION_REQUEST_LABEL } from "@/lib/agent-location-requests";
 import { AGENT_MODE_LABEL } from "@/lib/agent-actions";
-import { buttonConfirmsOrder } from "@/lib/agent-guide-confirmation";
+import { AGENT_CHAT_SALE_MAX_HOURS, buttonConfirmsOrder, isChatSale } from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS, agentGuideMissing, loadAgentGuideQueue, type AgentGuideQueueItem } from "@/lib/agent-guide-queue";
 
 // ---------------------------------------------------------------------------
@@ -956,6 +956,7 @@ export function agentGuideQueueResult(item: AgentGuideQueueItem, stores: readonl
     departamento: textOrNull(row.region),
     total: numOrNull(row.order_total),
     chatby: { estado: chatby.estado, que_dijo: chatby.que_dijo, leido: chatby.leido },
+    venta_por_chat: isChatSale(row.sales_channel),
     ubicacion_del_pedido: row.latitude != null && row.longitude != null,
     falta: agentGuideMissing(row),
   };
@@ -972,9 +973,12 @@ const pedidosParaGuia: AgentTool<typeof guideQueueInput> = {
   title: "Pedidos a los que se les puede crear la guía",
   description:
     "Los pedidos de Provincia contraentrega que siguen en Por confirmar y todavía no tienen guía: los que hay que revisar para crear guías por tu cuenta (origen «rutina»). " +
-    "Primero los que ya mandaron su mensaje por Chatby, después los que pulsaron el botón «Confirmar pedido» y luego el resto. Estar en la lista NO quiere decir que la clienta confirmó. " +
+    "Primero los que ya mandaron su mensaje por Chatby, después los que pulsaron el botón «Confirmar pedido» y las ventas por chat, y luego el resto. Estar en la lista NO quiere decir que la clienta confirmó. " +
     "Para cada uno: lee su conversación (`leer_conversacion`), busca el mensaje en el que ella confirma con sus palabras o el botón «Confirmar pedido» que pulsó después de hacer el pedido " +
-    "y, si existe, llama a `crear_guia_aliclik` con ese mensaje (o el texto del botón) copiado tal cual en `confirmacion`. Que después pregunte cuándo o a qué hora llega no es un cambio: " +
+    "y, si existe, llama a `crear_guia_aliclik` con ese mensaje (o el texto del botón) copiado tal cual en `confirmacion`. " +
+    "Con `venta_por_chat: true` la venta la cerró el bot o una asesora conversando y el pedido se registró después: ahí también vale el «sí», el «confirmo» o el botón «Confirmar pedido» " +
+    `con el que ella cerró la compra, hasta ${AGENT_CHAT_SALE_MAX_HOURS} horas antes del pedido; no lo descartes por ser de antes. ` +
+    "Que después pregunte cuándo o a qué hora llega no es un cambio: " +
     "pídela igual y que decida Kapta. Si no confirmó, si pidió un día concreto o si pidió cambiar algo, pasa al siguiente. " +
     `Los que ya trabajaste salen de la lista; los que Kapta no dejó crear vuelven a las ${AGENT_GUIDE_RETRY_HOURS} horas. Solo lectura.`,
   scope: "pedidos.leer",
@@ -1143,7 +1147,8 @@ const guideInput = z.object({
     .optional()
     .describe(
       "El mensaje con el que la clienta confirmó ESTE pedido, copiado tal cual de leer_conversacion (de Kapso o de Chatby). Obligatorio con origen «rutina»; solo en la vista previa. " +
-        "Kapta lo busca en el chat: si no está, si no es de ella o si después escribió algo que cambie el pedido, no hay guía. Vale el botón «Confirmar pedido» si lo pulsó después de hacer el pedido; un audio no vale.",
+        "Kapta lo busca en el chat: si no está, si no es de ella o si después escribió algo que cambie el pedido, no hay guía. Vale el botón «Confirmar pedido» si lo pulsó después de hacer el pedido; un audio no vale. " +
+        "En una venta por chat (`venta_por_chat` en pedidos_para_guia) vale el mensaje o el botón con el que cerró la compra, aunque sea de antes de que se registrara el pedido.",
     ),
   codigo: codigoField.optional(),
 }).strict();

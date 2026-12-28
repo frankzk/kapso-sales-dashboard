@@ -8,7 +8,9 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
 import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
-import { AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksWhenItArrives, isPlainYes } from "@/lib/agent-guide-confirmation";
+import {
+  AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, isChatSale, isPlainYes,
+} from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS } from "@/lib/agent-guide-queue";
 import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { CHATBY_MESSAGES_LIMIT } from "@/lib/chatby-conversation";
@@ -419,6 +421,24 @@ describe("§42.15 La guía por su cuenta", () => {
     expect(MCP_INSTRUCTIONS).toContain("o el botón «Confirmar pedido» que pulsó después de hacer el pedido");
     // La pasada automática de Chatby no cambia.
     expect(section("#### Confirmó por Chatby (decisión del owner, 01-11-2026)")).toContain("esta pasada sigue sin confirmar con él");
+  });
+
+  it("en una venta por chat vale el «sí» que la cerró, y en la web no", () => {
+    expect(s4215).toContain("**En una venta por chat vale el «sí» que la cerró** (owner, 28-12-2026)");
+    expect(AGENT_CHAT_SALE_MAX_HOURS).toBe(24);
+    expect(s4215).toContain(`- es de las **${AGENT_CHAT_SALE_MAX_HOURS} horas** previas al registro`);
+    expect(["chatbot", "asesora", "web_formulario", "web_carrito", "bot_carritos"].filter(isChatSale)).toEqual(["chatbot", "asesora"]);
+    expect(s4215).toContain("(`sales_channel` = `chatbot` o `asesora`,");
+    expect(s4215).toContain("El bot de carritos tampoco entra.");
+    expect(s4215).toContain("**no se registró otro pedido** de la misma clienta entre ese «sí» y este");
+    expect(asksToCloseSale("¿confirmamos tu pedido?")).toBe(true);
+    expect(asksToCloseSale("¿me confirmas tu distrito?")).toBe(false);
+    const guide = AGENT_TOOLS.find((t) => t.name === "crear_guia_aliclik")!;
+    const list = AGENT_TOOLS.find((t) => t.name === "pedidos_para_guia")!;
+    expect(list.description).toContain("Con `venta_por_chat: true`");
+    expect(list.description).toContain(`hasta ${AGENT_CHAT_SALE_MAX_HOURS} horas antes del pedido`);
+    expect((guide.input as unknown as { shape: { confirmacion: { description?: string } } }).shape.confirmacion.description).toContain("En una venta por chat (`venta_por_chat` en pedidos_para_guia)");
+    expect(MCP_INSTRUCTIONS).toContain("en una venta que cerró el bot o una asesora por chat, el «sí» con el que aceptó antes de que se registrara");
   });
 
   it("la herramienta y las instrucciones le dicen al agente lo mismo", () => {
