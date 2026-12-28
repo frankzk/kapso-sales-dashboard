@@ -24245,6 +24245,38 @@ guía GF que GF todavía no asignó.
   distrito, y la intención escrita antes del POST en `gf_order_requests`. Usa la misma `Idempotency-Key`. Lo pagado
   por la clienta se descuenta como en la tarjeta. Justo antes de crear vuelve a mirar dos cosas: si el pedido ya
   tiene guía de cualquier courier y si tiene una creación GF pendiente.
+- **Primer courier por distrito (owner, 28-12-2026).** Con el comparativo de primeros envíos desde el 01-09-2026, el
+  owner decidió: «pasa Carabayllo a AUTOECOM» y «Callao para Swayp». La misma pasada intenta primero el courier del
+  distrito (`LIMA_FIRST_COURIER`, `lib/lima-district-courier.ts`; `sendByDistrictCourier`,
+  `lib/lima-district-courier-server.ts`):
+
+  | Distrito | Primer courier | Lo que se midió |
+  | --- | --- | --- |
+  | Carabayllo | Aliclik AUTOECOM | AUTOECOM 41 de 65 (63 %) · GF Courier 13 de 41 (32 %) |
+  | Callao | Swayp | Swayp 12 de 21 (57 %) · GF Courier 45 de 114 (39 %) |
+
+  - **Solo el distrito**, por su ubigeo: Ventanilla, Bellavista o La Perla no son «Callao».
+  - **Solo el primer envío** (`isFirstSend`): no entra un pedido con una caja que ya salió, ni uno que ya tuvo guía de
+    ese courier (alguien la anuló). Un courier elegido o un día en «Programar envío» mandan sobre la regla
+    (`dispatch_courier`, `dispatch_scheduled_on`), igual que el acuerdo de Repro Lima.
+  - **AUTOECOM** exige la ubicación: la del pedido, la que la clienta mandó por WhatsApp, la del agente de IA o el
+    edificio en Google, con los mismos candados que los reintentos de Lima (§9.5, `locateRetryOrder`). ALIDRIVER no lo
+    reemplaza.
+  - **Swayp** sale con despacho del próximo día que reparte (de lunes a sábado; pasadas las 21:20 de la víspera, el
+    siguiente: `swaypDistrictDay`), con sus compuertas de siempre: stock, cobertura y vínculo de productos. Con un pago
+    registrado o pagado en la web no va por Swayp: su guía cobra el total en la puerta. Al decidirlo, Swayp no tenía
+    en Lima stock de ningún producto de Aurela: esos pedidos siguen por GF Courier hasta que lo tenga.
+  - **Si el courier del distrito no puede, sigue GF Courier** en la misma pasada, y el registro del panel dice por qué
+    («Callao sale primero por Swayp, pero no pudo: … Fue por GF Courier.»). Ningún pedido espera por esta regla.
+  - **Si no se sabe si ese courier creó la guía, no se crea otra.** Un timeout de Aliclik queda `en_curso` hasta que
+    el barrido lo resuelve. Un 5xx, una guía emitida sin guardar o una emisión Swayp en revisión avisan por Telegram
+    (`fallo`) para que una persona la busque en el panel del courier. Solo un «no» claro (4xx, o una compuerta de Kapta)
+    deja seguir a GF.
+  - **Lo que sigue si no se entrega** no cambia (§9.5): después de AUTOECOM, el reintento por GF Courier; después de
+    Swayp no hay cadena, y el pedido va a Repro Lima.
+  - En Simulación y con `?dry=1` no se consulta a ese courier: el detalle dice que se intentaría primero.
+  - Agregar o quitar un distrito es una línea en `LIMA_FIRST_COURIER` y su fila aquí.
+  - Pruebas: `test/lima-district-courier.test.ts`.
 - **Qué queda.** La guía creada lleva su hecho `guide_registered` sin actor (lo creó el sistema), igual que la que
   vincula `gf-reconcile`. En el registro del panel (`gf_auto_guide_log`) queda el renglón `creada` con el número `GF…`.
 - **Si falla: una alerta por ese pedido.** Falla si falta el SKU, el apellido o el distrito, o si GF responde
@@ -31077,7 +31109,8 @@ Vercel— y algunas no tenían interruptor.
   - **Logística Lima, con tres posiciones:** «Guía GF automática» (§29.17, 15-11-2026; 0345, clave
     `gf_auto_guide`, `gf_auto_guide_settings.mode`, `setGfAutoGuideMode`). Cada 10 minutos, todo el día (desde el
     16-11-2026; antes a las 9:00, 10:00 y 11:00), crea la guía GF de los pedidos de Lima por generar rótulo, sin fecha
-    o programados para hoy o un día que viene (con ese día), de las tiendas con GF Courier por API. Apagado / Simulación / Activo, nace Apagado. Sin fila es Apagado y la acción la crea al cambiarla. Activo
+    o programados para hoy o un día que viene (con ese día), de las tiendas con GF Courier por API. Carabayllo sale primero
+    por AUTOECOM y Callao por Swayp (§29.17, «Primer courier por distrito», 28-12-2026). Apagado / Simulación / Activo, nace Apagado. Sin fila es Apagado y la acción la crea al cambiarla. Activo
     pide confirmación y no se deja elegir sin `GF_COURIER_WRITE_ENABLED` ni sin una tienda con GF Courier por API y su
     token. Si eso falta después, la fila dice «Está en Activo, pero no corre» y no cuenta entre las encendidas. La
     fila nombra las tiendas con GF Courier por API y enlaza a sus Ajustes. Debajo está «Guía GF automática: hoy y

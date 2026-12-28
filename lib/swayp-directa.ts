@@ -383,7 +383,11 @@ export async function emitirGuiaSwaypDirecta(
     new_status: null,
     note: [
       `Guía Swayp directa creada: ${code} (pedido ${order.name ?? "sin número"}).`,
-      input.automatico ? "La emitió el automático desde Por confirmar (MOM §11.13)." : null,
+      input.automatico
+        ? input.automatico.origen === "distrito_lima"
+          ? "La emitió el automático: Swayp es el primer courier de ese distrito (MOM §29.17)."
+          : "La emitió el automático desde Por confirmar (MOM §11.13)."
+        : null,
       input.note?.trim() || null,
     ]
       .filter(Boolean)

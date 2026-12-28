@@ -944,8 +944,11 @@ export interface AliclikGuideOrigin {
    * («Programar» de Repro Lima con courier, 0348/0349, owner 16-11-2026), con
    * la automatización encendida. Como el reintento, puede justificar otra
    * salida en Lima: el motivo lo escribe la regla y lo dice.
+   * `distrito_lima`: el primer envío de un distrito cuyo primer courier es
+   * AUTOECOM (MOM §29.17, owner 28-12-2026). Es un primer envío: no puede
+   * justificar otra salida.
    */
-  kind: "envio_programado" | "confirmado_chatby" | "reintento_lima" | "agente_ia" | "dia_programado_lima";
+  kind: "envio_programado" | "confirmado_chatby" | "reintento_lima" | "agente_ia" | "dia_programado_lima" | "distrito_lima";
   /** El día (YYYY-MM-DD) por el que se creó hoy: el programado, o el de la pasada. */
   scheduledOn: string;
   /** El motivo que queda en el hecho `guide_registered`. */

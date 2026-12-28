@@ -157,7 +157,7 @@ export const AUTOMATIONS: readonly AutomationEntry[] = [
     // la pasada, en lib/gf-auto-guide-server.ts. Solo en las tiendas con GF
     // Courier por API habilitado.
     what:
-      "Apenas un pedido de Lima entra a «Por generar rótulo» (cada 10 minutos, todo el día) crea su guía de GF Courier; si está programado para otro día, con ese día. Si una no sale, avisa por Telegram. En Simulación solo dice qué habría creado.",
+      "Cada 10 minutos crea la guía de GF Courier de lo de Lima que entra a «Por generar rótulo», con su día si está programado. Carabayllo sale primero por AUTOECOM y Callao por Swayp; si no pueden, por GF Courier. Si una no sale, avisa por Telegram.",
     effect: "Crea guías",
     scope: "org",
     control: { kind: "org_mode", table: "gf_auto_guide_settings", column: "mode" },
