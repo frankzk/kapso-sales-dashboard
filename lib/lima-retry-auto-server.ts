@@ -89,6 +89,7 @@ import {
   anyRetryVariantOn,
   retryAutoWait,
   retryCapLeft,
+  retryCountedByCourier,
   retryModes,
   retryHeldDetail,
   retryNoLocationDetail,
@@ -104,6 +105,7 @@ import {
   retryVariantIsGf,
   retryVariantLabel,
   retryVariantOf,
+  type RetryCounted,
   type RetryGeocodeMiss,
   type RetryMode,
   type RetryOutcome,
@@ -152,9 +154,12 @@ export interface LimaRetryAutoItem {
 
 export interface LimaRetryAutoOrgReport {
   orgId: string;
+  /** El tope del día. Vale por separado para lo que se crea en Aliclik y en GF Courier (27-12-2026). */
   dailyCap: number;
-  /** Guías automáticas que quedan hoy, al terminar la pasada. */
+  /** Guías automáticas de Aliclik que quedan hoy, al terminar la pasada. */
   capLeft: number;
+  /** Lo mismo, para las de GF Courier. */
+  capLeftGf: number;
   items: LimaRetryAutoItem[];
   /** Tomados y soltados sin crear: al releerlos ya no tocaba (`retryRecheck`). */
   released: { orderId: string; orderName: string | null; reason: string }[];
@@ -495,9 +500,12 @@ async function recheckCandidate(
   return { action: "crear", candidate: { ...c, row, facts, chain, raw: facts.retryChain, mode, claimed: false, unsaved: null } };
 }
 
-/** Las guías automáticas de hoy que cuentan para el tope, sin contar `exceptId`. */
-async function countedToday(admin: SupabaseClient, orgId: string, today: string, exceptId?: number | string): Promise<number> {
-  let query = admin.from(LOG).select("id")
+/**
+ * Las guías automáticas de hoy que cuentan para el tope, sin contar `exceptId`:
+ * las de Aliclik y las de GF Courier, cada una con el suyo (27-12-2026).
+ */
+async function countedToday(admin: SupabaseClient, orgId: string, today: string, exceptId?: number | string): Promise<RetryCounted> {
+  let query = admin.from(LOG).select("id,variant")
     .eq("org_id", orgId)
     .eq("lima_day", today)
     .eq("mode", "activo")
@@ -505,7 +513,7 @@ async function countedToday(admin: SupabaseClient, orgId: string, today: string,
   if (exceptId !== undefined) query = query.neq("id", exceptId);
   const { data, error } = await query;
   if (error) throw new Error(`No se pudo contar el tope del día: ${error.message}`);
-  return (data ?? []).length;
+  return retryCountedByCourier((data ?? []) as { variant: string | null }[]);
 }
 
 /**
@@ -872,7 +880,7 @@ export async function runLimaRetryAuto(
 
   outer: for (const { orgId, modes } of orgModes) {
     const dailyCap = capByOrg.get(orgId) ?? RETRY_DAILY_CAP_DEFAULT;
-    const org: LimaRetryAutoOrgReport = { orgId, dailyCap, capLeft: dailyCap, items: [], released: [], held: [], waiting: [] };
+    const org: LimaRetryAutoOrgReport = { orgId, dailyCap, capLeft: dailyCap, capLeftGf: dailyCap, items: [], released: [], held: [], waiting: [] };
     report.orgs.push(org);
     try {
       const geocodeKey = !opts.noGeocode && geocodeOnByOrg.get(orgId) ? await geocodeKeyFor(admin, orgId, errors) : null;
@@ -1004,9 +1012,10 @@ export async function runLimaRetryAuto(
             continue;
           }
           const counted = await countedToday(admin, orgId, today, claimId);
-          if (retryCapLeft(counted, dailyCap) <= 0) {
+          // Cada courier con su tope: los de GF Courier no le quitan el lugar a «GF Courier → AUTOECOM».
+          if (retryCapLeft(chainNextIsAliclik(chain.next) ? counted.aliclik : counted.gf, dailyCap) <= 0) {
             item.outcome = "tope";
-            item.detail = `Tope de ${dailyCap} guías automáticas del día.`;
+            item.detail = `Tope de ${dailyCap} guías automáticas de ${retryVariantCourier(variant)} del día.`;
             await finish();
             continue;
           }
@@ -1114,7 +1123,9 @@ export async function runLimaRetryAuto(
       errors.push(`Organización ${orgId}: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       try {
-        org.capLeft = retryCapLeft(await countedToday(admin, orgId, today), dailyCap);
+        const counted = await countedToday(admin, orgId, today);
+        org.capLeft = retryCapLeft(counted.aliclik, dailyCap);
+        org.capLeftGf = retryCapLeft(counted.gf, dailyCap);
       } catch {
         /* el tope es informativo en el reporte */
       }

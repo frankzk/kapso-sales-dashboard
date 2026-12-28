@@ -409,6 +409,24 @@ export const RETRY_OUTCOME_LABEL: Record<RetryOutcome, string> = {
   sin_ubicacion: "Sin ubicación: falta la coordenada",
 };
 
+/** Lo que cuenta hoy para cada tope: el de Aliclik y el de GF Courier (27-12-2026). */
+export interface RetryCounted {
+  aliclik: number;
+  gf: number;
+}
+
+/**
+ * Reparte lo contado de hoy entre los dos topes. Desde el 27-12-2026 cada
+ * courier tiene el suyo: la pasada toma primero el fallo más viejo, los de
+ * «AUTOECOM → GF Courier» siempre lo son (esperan tres días) y se llevaban el
+ * tope entero, sin dejar salir a «GF Courier → AUTOECOM». Una variante vieja
+ * que la pasada ya no lee contaba en Aliclik y ahí sigue. Pura.
+ */
+export function retryCountedByCourier(rows: readonly { variant: string | null }[]): RetryCounted {
+  const gf = rows.filter((r) => RETRY_GF_STEPS.includes((r.variant ?? "").split(":")[0] as RetryStep)).length;
+  return { aliclik: rows.length - gf, gf };
+}
+
 /** Quedan guías para hoy. Pura. */
 export function retryCapLeft(countedToday: number, cap: number): number {
   return Math.max(0, cap - countedToday);

@@ -472,8 +472,8 @@ function RetryGroup({ org, writable }: { org: AutomationsOrgView; writable: bool
       <SettingsSection
         id="retry-tope"
         title="Tope del día"
-        badge={retry.available ? <Badge>{`Hoy: ${retry.countedToday} de ${retry.dailyCap}`}</Badge> : undefined}
-        description="Cuántas guías automáticas pueden salir por día entre todas las tiendas. Al llegar al tope, lo que falta espera a mañana."
+        badge={retry.available ? <Badge>{`Hoy: Aliclik ${retry.countedToday.aliclik} · GF Courier ${retry.countedToday.gf}, de ${retry.dailyCap} cada uno`}</Badge> : undefined}
+        description="Cuántas guías automáticas pueden salir por día con cada courier, entre todas las tiendas: Aliclik y GF Courier tienen cada uno este tope. Al llegar, lo que falta espera a mañana."
       >
         {/* Sin `key` del tope: guardar lo cambia, y remontar borraba el «Guardado». */}
         <CapCard orgId={org.orgId} cap={retry.dailyCap} canEdit={canEdit} />
@@ -807,7 +807,7 @@ function CapCard({ orgId, cap, canEdit }: { orgId: string; cap: number; canEdit:
     >
       <div className={ROW}>
         <label htmlFor={id} className="text-[13px] font-medium leading-5 text-ink-700">
-          Guías automáticas por día
+          Guías automáticas por día y courier
         </label>
         <div className="mt-1.5 flex items-center gap-2">
           <input
@@ -830,7 +830,7 @@ function CapCard({ orgId, cap, canEdit }: { orgId: string; cap: number; canEdit:
           <span className="text-sm text-ink-500">al día</span>
         </div>
         <p id={`${id}-hint`} className={cn(HELP, "mt-1.5")}>
-          De {RETRY_DAILY_CAP_MIN} a {RETRY_DAILY_CAP_MAX}. Cuentan las guías creadas y las que Aliclik pudo haber creado sin responder.
+          De {RETRY_DAILY_CAP_MIN} a {RETRY_DAILY_CAP_MAX}. Aliclik y GF Courier llevan cada uno su cuenta: las guías creadas y las que el courier pudo haber creado sin responder.
         </p>
       </div>
       <div className={cn(ROW, "flex flex-wrap items-center justify-end gap-3 border-t border-line py-3")}>
@@ -894,8 +894,9 @@ function SimulateSection({ orgId, canEdit }: { orgId: string; canEdit: boolean }
             {sim.stopped && <Banner tone="warn">La simulación se cortó por tiempo: muestra lo evaluado. Los pedidos que faltan los revisa la pasada siguiente.</Banner>}
             <div className={CARD}>
               <div className={cn(ROW, "border-b border-line py-3 text-[13px] text-ink-600")}>
-                Quedan <span className="font-semibold tabular-nums text-ink-900">{sim.capLeft}</span> de{" "}
-                <span className="tabular-nums">{sim.dailyCap}</span> guías para hoy.
+                Quedan para hoy <span className="font-semibold tabular-nums text-ink-900">{sim.capLeft}</span> guías de Aliclik y{" "}
+                <span className="font-semibold tabular-nums text-ink-900">{sim.capLeftGf}</span> de GF Courier, de{" "}
+                <span className="tabular-nums">{sim.dailyCap}</span> cada uno.
               </div>
               {sim.items.length === 0 ? (
                 <p className={cn(ROW, "text-sm text-ink-500")}>{result?.notice ?? "Ningún pedido está listo para reintentar ahora."}</p>

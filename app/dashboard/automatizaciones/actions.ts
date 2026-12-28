@@ -515,6 +515,7 @@ export interface RetrySimulationResult extends AutomationActionResult {
     limaHour: number;
     dailyCap: number;
     capLeft: number;
+    capLeftGf: number;
     stopped: boolean;
     skipped: string | null;
     items: RetrySimulationItem[];
@@ -543,6 +544,7 @@ export async function simulateRetriesNow(orgId: string): Promise<RetrySimulation
         limaHour: report.limaHour,
         dailyCap: org?.dailyCap ?? 0,
         capLeft: org?.capLeft ?? 0,
+        capLeftGf: org?.capLeftGf ?? 0,
         stopped: !!report.stopped,
         skipped,
         items: (org?.items ?? []).map((item) => {
