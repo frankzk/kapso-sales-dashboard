@@ -1,6 +1,7 @@
 // La venta que cerró una vendedora en Leads entra a GF como confirmada (owner, 10-12-2026: «algo que cierre en Leads Tania
 // Millones o Rosario Millones Albornoz o cualquiera de ellas debería entrar directamente como confirmado a GF Courier»).
-// La guía automática de esa venta lleva `confirmed: true` y GF no la pone en «Por llamar». Datos FICTICIOS.
+// La guía automática de esa venta llevaba `confirmed: true` y GF no la ponía en «Por llamar». Desde el 28-12-2026, por ahora,
+// ya no: «que ya no entren como con la etiqueta "confirmado"» (`GF_CONFIRMS_WITHOUT_DATE`). Datos FICTICIOS.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,12 +48,20 @@ function fakeAdmin(sale: { data: unknown[] | null; error: unknown }) {
 
 const sentInput = () => createOrder.mock.calls[0]![1] as Record<string, unknown>;
 
-describe("venta cerrada en Leads → «Confirmado» en GF (owner, 10-12-2026)", () => {
+describe("venta cerrada en Leads → «Por llamar» en GF, por ahora (owner, 28-12-2026)", () => {
   beforeEach(() => { createOrder.mockReset(); createOrder.mockResolvedValue(CREATED); });
 
-  it("la guía automática de una venta de vendedora nace confirmada", async () => {
-    const r = await createGfGuideFor(ORDER, { userId: null }, fakeAdmin({ data: [{ order_id: ORDER }], error: null }));
-    expect(r).toMatchObject({ ok: true, trackingId: "KENKU-KP900003" });
+  it("la guía de una venta de vendedora sale sin confirmar, automática o a mano", async () => {
+    for (const userId of [null, "user-1"]) {
+      createOrder.mockClear();
+      const r = await createGfGuideFor(ORDER, { userId }, fakeAdmin({ data: [{ order_id: ORDER }], error: null }));
+      expect(r).toMatchObject({ ok: true, trackingId: "KENKU-KP900003" });
+      expect("confirmed" in sentInput()).toBe(false);
+    }
+  });
+
+  it("con un día acordado con la clienta, confirmada", async () => {
+    await createGfGuideFor(ORDER, { userId: null, scheduledFor: "2099-01-05" }, fakeAdmin({ data: [{ order_id: ORDER }], error: null }));
     expect(sentInput().confirmed).toBe(true);
   });
 
@@ -67,14 +76,17 @@ describe("venta cerrada en Leads → «Confirmado» en GF (owner, 10-12-2026)", 
     expect("confirmed" in sentInput()).toBe(false);
   });
 
-  it("la regla pura: persona, día acordado o venta en Leads", () => {
-    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, closedInLeads: true })).toBe(true);
-    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, closedInLeads: false })).toBe(false);
-    expect(gfGuideConfirmed({ actor: null, scheduledDate: null })).toBe(false);
+  it("la regla anterior, si se vuelve a encender: persona, día acordado o venta en Leads", () => {
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, closedInLeads: true }, true)).toBe(true);
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, closedInLeads: false }, true)).toBe(false);
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: null }, true)).toBe(false);
   });
 
   it("el MOM lo documenta", () => {
     const mom = readFileSync(join(process.cwd(), "docs/mom/master-pedidos-v1.md"), "utf8");
+    expect(mom).toContain("**Por ahora, solo un día acordado confirma (owner, 28-12-2026).**");
+    expect(mom).toContain("| Automática, venta cerrada en Leads | Confirmada | Por llamar |");
+    expect(mom).toContain("`GF_CONFIRMS_WITHOUT_DATE = true`");
     expect(mom).toContain("**Venta cerrada en Leads (owner, 10-12-2026).**");
     expect(mom).toContain("`confirmLeadsSalesInGf`");
   });
@@ -110,6 +122,13 @@ const STORES = [{ id: "store-1", gf_courier_enabled: true, gf_courier_api_token_
 describe("venta de Leads que GF tiene en «Por llamar» → se confirma una vez (gf-reconcile, paso 5)", () => {
   beforeEach(() => { confirmOrder.mockReset(); confirmOrder.mockResolvedValue({ ok: true, data: {} }); });
 
+  it("por ahora no confirma ninguna: la sacaría de «Por llamar» (owner, 28-12-2026)", async () => {
+    const { admin, inserts } = tableAdmin({ shipments: [guide("A", "KENKU-A")], order_sales: [{ order_id: "A" }], stores: STORES });
+    expect(await confirmLeadsSalesInGf(admin)).toEqual({ candidates: 0, confirmed: 0, errors: [] });
+    expect(confirmOrder).not.toHaveBeenCalled();
+    expect(inserts).toEqual([]);
+  });
+
   it("confirma solo la venta de Leads que Kapta nunca confirmó", async () => {
     const { admin, inserts } = tableAdmin({
       shipments: [guide("A", "KENKU-A"), guide("B", "KENKU-B"), guide("C", "KENKU-C"), guide("D", "KENKU-D")],
@@ -118,7 +137,7 @@ describe("venta de Leads que GF tiene en «Por llamar» → se confirma una vez 
       order_events: [{ order_id: "C", kind: "courier_status" }], // Kapta ya la confirmó después
       stores: STORES,
     });
-    const r = await confirmLeadsSalesInGf(admin);
+    const r = await confirmLeadsSalesInGf(admin, 20, true);
     expect(r).toEqual({ candidates: 1, confirmed: 1, errors: [] });
     expect(confirmOrder).toHaveBeenCalledTimes(1);
     expect(confirmOrder.mock.calls[0]![1]).toBe("KENKU-A");
@@ -129,7 +148,7 @@ describe("venta de Leads que GF tiene en «Por llamar» → se confirma una vez 
 
   it("si una lectura falla no confirma nada", async () => {
     const { admin } = tableAdmin({ shipments: [guide("A", "KENKU-A")], order_sales: [{ order_id: "A" }], stores: STORES }, { order_sales: { message: "boom" } });
-    const r = await confirmLeadsSalesInGf(admin);
+    const r = await confirmLeadsSalesInGf(admin, 20, true);
     expect(r.confirmed).toBe(0);
     expect(r.errors[0]).toContain("boom");
     expect(confirmOrder).not.toHaveBeenCalled();
@@ -141,7 +160,7 @@ describe("venta de Leads que GF tiene en «Por llamar» → se confirma una vez 
       shipments: [guide("A", "KENKU-A"), guide("B", "KENKU-B"), guide("C", "KENKU-C")],
       order_sales: [{ order_id: "A" }, { order_id: "B" }, { order_id: "C" }], stores: STORES,
     });
-    const r = await confirmLeadsSalesInGf(admin, 2);
+    const r = await confirmLeadsSalesInGf(admin, 2, true);
     expect(r).toMatchObject({ candidates: 3, confirmed: 1 });
     expect(r.errors).toEqual(["A (Leads): GF dijo que no"]);
     expect(confirmOrder).toHaveBeenCalledTimes(2);

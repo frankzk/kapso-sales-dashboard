@@ -1,6 +1,7 @@
 // Tras una visita fallida se vuelve a llamar a la clienta (owner, 22-12-2026; MOM §29.17, «Confirmado» en GF): el reintento
 // tras fallar AUTOECOM y la guía hecha a mano después de una visita fallida o un «No contesta» van a «Por llamar», «salvo que
-// tengan una fecha acordada con la clienta». Las demás hechas a mano siguen confirmadas. Datos FICTICIOS.
+// tengan una fecha acordada con la clienta». Las demás hechas a mano seguían confirmadas hasta el
+// 28-12-2026: por ahora solo confirma el día acordado (`GF_CONFIRMS_WITHOUT_DATE`). Datos FICTICIOS.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +16,7 @@ vi.mock("@/lib/order-master", () => ({ recomputeOrderMasterSafe: async () => und
 vi.mock("@/lib/shipments", async (orig) => ({ ...(await orig<typeof import("@/lib/shipments")>()), limaTodayKey: () => "2026-12-22" }));
 
 const { confirmLeadsSalesInGf, createGfGuideFor } = await import("@/lib/gf-courier-guide");
-const { gfMustCallAgain, lastFailedVisitAt } = await import("@/lib/gf-failed-visit");
+const { gfAgreedDate, gfMustCallAgain, lastFailedVisitAt } = await import("@/lib/gf-failed-visit");
 type Facts = Parameters<typeof gfMustCallAgain>[0];
 
 const TODAY = "2026-12-22";
@@ -76,6 +77,14 @@ describe("la fecha acordada con la clienta", () => {
     expect(gfMustCallAgain(facts({ ...failed, events: [agreed("2026-12-16T15:00:00Z", "2026-12-23")] }), TODAY)).toBe(true);
     expect(gfMustCallAgain(facts({ ...failed, events: [agreed("2026-12-20T15:00:00Z", "2026-12-21")] }), TODAY)).toBe(true);
   });
+  it("`gfAgreedDate`: vigente y posterior al fallo, si lo hubo; sin acuerdo, no", () => {
+    expect(gfAgreedDate(facts({ ...failed, events: [agreed("2026-12-21T15:00:00Z", "2026-12-23")] }), TODAY)).toBe(true);
+    expect(gfAgreedDate(facts({ events: [agreed("2026-12-21T15:00:00Z", "2026-12-23")] }), TODAY)).toBe(true);
+    expect(gfAgreedDate(facts({ ...failed, events: [agreed("2026-12-16T15:00:00Z", "2026-12-23")] }), TODAY)).toBe(false);
+    expect(gfAgreedDate(facts({ ...failed, events: [agreed("2026-12-20T15:00:00Z", "2026-12-21")] }), TODAY)).toBe(false);
+    expect(gfAgreedDate(facts({ events: [agreed("2026-12-19T15:00:00Z", "2026-12-23")] }), TODAY, "2026-12-20T14:00:00Z")).toBe(false);
+    expect(gfAgreedDate(facts({}), TODAY)).toBe(false);
+  });
   it("el reintento de Lima trae su propio fallo, aunque las salidas no lo digan", () => {
     expect(gfMustCallAgain(facts({}), TODAY, "2026-12-18T14:00:00Z")).toBe(true);
     expect(gfMustCallAgain(facts({ events: [agreed("2026-12-21T15:00:00Z", "2026-12-23")] }), TODAY, "2026-12-18T14:00:00Z")).toBe(false);
@@ -119,12 +128,12 @@ describe("la guía GF que se crea", () => {
     createOrder.mockResolvedValue({ ok: true, data: { tracking_id: "KENKU-KP900009", external_id: "#KP900009", shipping_cost: 10, estimated_delivery_date: "2026-12-23", label_url: null } });
   });
 
-  it("a mano, pedido nuevo o rehecho sin que la anterior saliera: confirmada", async () => {
+  it("a mano, pedido nuevo o rehecho sin que la anterior saliera: por ahora, sin confirmar (owner, 28-12-2026)", async () => {
     expect(await createGfGuideFor(ORDER, { userId: "user-1" }, fakeAdmin(base()))).toMatchObject({ ok: true });
-    expect(sentInput().confirmed).toBe(true);
+    expect("confirmed" in sentInput()).toBe(false);
     createOrder.mockClear();
     await createGfGuideFor(ORDER, { userId: "user-1" }, fakeAdmin(base({ shipments: [{ ...returned, dispatched_at: null, returned_at: null, reported_status: "PENDING_DELIVERY" }] })));
-    expect(sentInput().confirmed).toBe(true);
+    expect("confirmed" in sentInput()).toBe(false);
   });
 
   it("a mano tras una visita fallida: sin confirmar, también si la venta es de Leads", async () => {
@@ -158,12 +167,12 @@ describe("la pasada de gf-reconcile no confirma la venta de Leads que volvió a 
   beforeEach(() => { confirmOrder.mockReset(); confirmOrder.mockResolvedValue({ ok: true, data: {} }); });
 
   it("confirma la que nunca falló y salta la otra", async () => {
-    expect(await confirmLeadsSalesInGf(fakeAdmin(rows))).toEqual({ candidates: 1, confirmed: 1, errors: [] });
+    expect(await confirmLeadsSalesInGf(fakeAdmin(rows), 20, true)).toEqual({ candidates: 1, confirmed: 1, errors: [] });
     expect(confirmOrder.mock.calls.map((c) => c[1])).toEqual(["KENKU-A"]);
   });
 
   it("si no puede leer las visitas, no confirma ninguna", async () => {
-    const r = await confirmLeadsSalesInGf(fakeAdmin(rows, { delivery_stops: { message: "boom" } }));
+    const r = await confirmLeadsSalesInGf(fakeAdmin(rows, { delivery_stops: { message: "boom" } }), 20, true);
     expect(r).toEqual({ candidates: 0, confirmed: 0, errors: ["visitas fallidas: boom"] });
     expect(confirmOrder).not.toHaveBeenCalled();
   });

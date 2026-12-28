@@ -24184,7 +24184,7 @@ lectura y una escritura por guía (unas 3.000 y 3.000 por hora). Una guía que s
 escribirla (`lib/gf-read-ahead.ts`). **Releer no es reportar** (15-12-2026, §19.2): la guía que GF no cambió solo recibe
 ese sello, que no mueve `updated_at`, y su pedido no se recalcula; `last_report_at` se mueve solo cuando GF dice algo
 distinto, y es la fecha con la que Repartos del día cuenta la novedad de una guía viva. La cola se ordena por
-`api_report_at`: las que llevan más tiempo sin leerse, primero. No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026;
+`api_report_at`: las que llevan más tiempo sin leerse, primero. No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026, apagado por ahora desde el 28-12-2026;
 ver «Venta cerrada en Leads»).
 
 | GF | Salida en Kapta |
@@ -24334,7 +24334,33 @@ el filtro de llamadas». Se llama desde los dos lados: GF y Kapta.
 En GF, Alexis tiene «Solo confirmados» (GF 077). En su zona, lo que no está «Confirmado» va a «Por llamar», en Preparación
 → Por asignar, y no se le puede asignar. Las reglas de «Confirmado» son de GF: confirmado por oficina o por la tienda, la
 fecha se movió («Cambiar fecha»), la fecha la pidió la clienta, o venía programado. Un «No contesta» lo deja sin confirmar.
-Kapta pone su parte:
+Kapta pone su parte.
+
+**Por ahora, solo un día acordado confirma (owner, 28-12-2026).** «Alexis está teniendo muy baja efectividad y estamos
+sacando pedidos por las puras porque al parecer no están muy bien confirmados»; «pasemos un buen grupo a "por llamar", que
+ya no entren como con la etiqueta "confirmado" por ahora». Que una persona cree la guía, o que la venta se cerrara en
+Leads, ya no la confirma: nadie volvió a llamar a la clienta. Suspende, no borra, las reglas del 20-11, del 10-12 y del
+22-12-2026 que siguen abajo.
+
+| Guía GF nueva | Antes | Desde el 28-12-2026 |
+| --- | --- | --- |
+| Automática, venta cerrada en Leads | Confirmada | Por llamar |
+| A mano, sin día, con venta de Leads o sin ella | Confirmada | Por llamar |
+| Con un día acordado y vigente («Programar envío» o el acuerdo de Repro Lima, aunque fuera con otro courier) | Confirmada | Confirmada |
+| Automática sin venta de Leads y sin día; después de una visita fallida sin fecha nueva | Por llamar | Por llamar |
+
+- **La clienta que confirma de verdad sigue confirmando:** «Confirmó el pedido» en Kapta o el botón de la oficina en GF.
+- **`confirmLeadsSalesInGf` queda apagado:** si no, sacaría esas ventas de «Por llamar» a los 20 minutos.
+- **No va por distrito.** «Por llamar» solo existe en la zona de un motorizado con «Solo confirmados»; en las demás la guía
+  sale igual, sin la etiqueta. Filtrar por los distritos con menos de 50 % de entrega dejaba fuera a los que peor van con
+  estas guías: con Alexis, SJL 4 de 18, San Martín de Porres 5 de 15, Los Olivos 3 de 10, Ventanilla 3 de 10.
+- **Las guías ya creadas no cambian:** vale para las que se creen desde que se publica.
+- **Medido** (guías del 10 al 26-12-2026, primera visita, Alexis): automáticas de Leads, 46 entregas de 132 visitas (35 %);
+  a mano con venta de Leads, 17 de 36; a mano sin ella, 11 de 28; las que sí pasaron por «Por llamar», 76 de 179 (42 %).
+  Son unas 28 llamadas más al día como máximo, contando Surco.
+- Se vuelve a la regla anterior con `GF_CONFIRMS_WITHOUT_DATE = true` (`lib/gf-courier-order.ts`).
+
+La regla anterior, suspendida en lo que dice arriba:
 
 - **Al crear la guía** (`createGfGuideFor`), manda `confirmed: true` si la guía nace coordinada (`gfGuideConfirmed`):
   - la creó una persona: Mesa de ruta o Repro Lima (salvo después de una visita fallida, ver abajo);
@@ -24366,7 +24392,7 @@ Kapta pone su parte:
     usó: no confirma.
   - **La venta de Leads es anterior a la visita**, así que tampoco confirma; `confirmLeadsSalesInGf` salta estas guías.
   - Si no se pueden leer las salidas o los hechos, la guía sale igual, sin confirmar: una llamada de más.
-  - Medido en los 14 días al 22-12-2026: 55 reintentos (unos 4 al día) y 9 guías a mano pasan de confirmadas a «Por
+  - Medido en los 14 días al 22-12-2026: 55 reintentos (54 en un solo día) y 9 guías a mano pasan de confirmadas a «Por
     llamar». De los 55, ninguno tenía una fecha acordada después del fallo.
   - Qué hace GF con una guía sin confirmar no cambia: solo la retiene en «Por llamar» en la zona de un motorizado que sale
     con confirmados (Alexis).
@@ -24393,7 +24419,7 @@ Kapta pone su parte:
 
 Código: `lib/gf-courier-order.ts` (`gfGuideConfirmed`, `confirmed` en el cuerpo), `lib/gf-courier.ts` (`confirmOrder`),
 `lib/gf-courier-guide.ts` (`confirmGfGuideFor`; la venta en Leads se lee en `prepareGfGuide`), `lib/gf-failed-visit.ts`
-(`gfMustCallAgain`; la lectura, en `lib/gf-failed-visit-server.ts`) y
+(`gfMustCallAgain`, `gfAgreedDate`; la lectura, en `lib/gf-failed-visit-server.ts`) y
 `registerConfirmationAttempt` en `app/dashboard/pedidos/actions.ts`.
 Pruebas: `test/gf-courier-order.test.ts`, `test/gf-leads-confirmed.test.ts` y `test/gf-failed-visit.test.ts`.
 Pruebas: `test/gf-auto-guide.test.ts`.

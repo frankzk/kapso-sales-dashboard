@@ -28,7 +28,7 @@ import { gfCourier, gfIdempotencyKey, type GfOrder } from "@/lib/gf-courier";
 import { gfSkuNotFound, gfSkuUploadItem } from "@/lib/gf-courier-catalog";
 import { uploadGfSku } from "@/lib/gf-catalog-upload-server";
 import { gfAnotherBoxBlocked, gfCancelBlockedByRider, gfDateBoxText, liveGfGuides } from "@/lib/gf-courier-status";
-import { buildGfOrderInput, gfGuideConfirmed, gfNextDayNote, gfNotesInSync, gfOrderNote, gfRequestedDay } from "@/lib/gf-courier-order";
+import { buildGfOrderInput, GF_CONFIRMS_WITHOUT_DATE, gfGuideConfirmed, gfNextDayNote, gfNotesInSync, gfOrderNote, gfRequestedDay } from "@/lib/gf-courier-order";
 import { isWebPrepaid } from "@/lib/order-paid";
 import { applyGfSnapshot, GF_COURIER, GF_CREATED_VIA } from "@/lib/gf-courier-track";
 import { gfCancelRequestedText } from "@/lib/gf-courier-status";
@@ -219,8 +219,9 @@ async function prepareGfGuide(
   const externalId = `${row.order_name ?? order.data.name}${sequence > 1 ? `-S${sequence}` : ""}`.slice(0, 100);
   const lines = ((order.data.line_items ?? []) as any[]).map((l) => ({ sku: l.sku ?? null, title: l.title ?? null, variantTitle: l.variant_title ?? null,
     quantity: Number(l.quantity), price: Number(l.price) }));
-  // La venta que cerró una vendedora en Leads (`order_sales`) entra a GF como confirmada (owner, 10-12-2026). Siempre se
-  // registra antes que la guía automática. Si la lectura falla, la guía sale igual, sin confirmar: GF la llama.
+  // La venta que cerró una vendedora en Leads (`order_sales`) entraba a GF como confirmada (owner, 10-12-2026); desde el
+  // 28-12-2026 no, por ahora (`GF_CONFIRMS_WITHOUT_DATE`). Siempre se registra antes que la guía automática. Si la
+  // lectura falla, la guía sale igual, sin confirmar: GF la llama.
   const sale = await admin.from("order_sales").select("order_id").eq("order_id", orderId).limit(1);
   const closedInLeads = !sale.error && (sale.data ?? []).length > 0;
   const day = scheduledFor ?? (row.dispatch_scheduled_on && row.dispatch_scheduled_on >= new Date().toISOString().slice(0, 10) ? row.dispatch_scheduled_on : null)
@@ -230,6 +231,7 @@ async function prepareGfGuide(
   const isFirst = !shipments.data?.length && !others.data?.length && !ctx.failedVisitAt;
   const again = isFirst || day ? null : await ordersToCallAgain(admin, [orderId], ctx.failedVisitAt);
   const callAgain = again ? !again.ok || again.orders.has(orderId) : false;
+  const agreed = Boolean(again?.ok && again.agreed.has(orderId));
   // Hoy no se le pide a GF: decide su corte, y pasado el corte la guía sale el siguiente día de reparto (#KP211416).
   const today = limaTodayKey();
   const asked = gfRequestedDay(day, today);
@@ -239,9 +241,9 @@ async function prepareGfGuide(
     latitude: row.latitude, longitude: row.longitude, orderTotal: Number(row.order_total), advancePaid: advance,
     webPrepaid: isWebPrepaid({ financialStatus: order.data.financial_status, totalRefunded: Number(order.data.total_refunded ?? 0), paymentGateway: order.data.payment_gateway }),
     scheduledFor: asked,
-    // «Confirmado» en GF: la creó una persona, tiene un día acordado (owner, 20-11-2026) o la venta se cerró en Leads
-    // (owner, 10-12-2026). Cuenta el día que tocaba, aunque sea hoy y no se le pida a GF.
-    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day, closedInLeads, callAgain }),
+    // «Confirmado» en GF: por ahora solo con un día acordado con la clienta (owner, 28-12-2026). Cuenta el día que
+    // tocaba, aunque sea hoy y no se le pida a GF.
+    confirmed: gfGuideConfirmed({ actor: ctx.userId, scheduledDate: day, closedInLeads, callAgain, agreed }),
     // La nota del pedido sale en el rótulo de GF (owner, 20-11-2026).
     observations: gfOrderNote(order.data.raw),
     lines,
@@ -352,10 +354,14 @@ export const GF_LEADS_CONFIRM_PER_RUN = 20;
  * `CREATED:TO_CALL`, con venta en `order_sales` y que Kapta nunca confirmó (ni al crearla ni después): una sola vez, así un
  * «No contesta» que GF marque luego no se pisa. Tampoco la que salió después de una visita fallida (owner, 22-12-2026,
  * `gfMustCallAgain`): esa va a «Por llamar» a propósito. Si una lectura falla, no confirma nada en esa pasada.
+ *
+ * Desde el 28-12-2026 no confirma nada (`GF_CONFIRMS_WITHOUT_DATE`): las ventas de Leads pasan por «Por llamar», y esto las
+ * sacaría de ahí a los 20 minutos.
  */
-export async function confirmLeadsSalesInGf(admin: SupabaseClient, limit = GF_LEADS_CONFIRM_PER_RUN):
+export async function confirmLeadsSalesInGf(admin: SupabaseClient, limit = GF_LEADS_CONFIRM_PER_RUN, withoutDate = GF_CONFIRMS_WITHOUT_DATE):
   Promise<{ candidates: number; confirmed: number; errors: string[] }> {
   const out = { candidates: 0, confirmed: 0, errors: [] as string[] };
+  if (!withoutDate) return out;
   const toCall = await admin.from("shipments").select("order_id,guide_code").eq("courier", GF_COURIER).eq("delivery_status", "pendiente")
     .is("returned_at", null).eq("reported_status", "CREATED:TO_CALL").not("guide_code", "is", null).limit(500);
   if (toCall.error) return { ...out, errors: [`por llamar: ${toCall.error.message}`] };

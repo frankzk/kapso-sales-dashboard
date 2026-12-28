@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { allocateLines, buildGfOrderInput, gfDistrictText, gfGuideConfirmed, gfNotesInSync, gfOrderNote, splitName, type GfOrderSource } from "@/lib/gf-courier-order";
+import { allocateLines, buildGfOrderInput, gfDistrictText, GF_CONFIRMS_WITHOUT_DATE, gfGuideConfirmed, gfNotesInSync, gfOrderNote, splitName, type GfOrderSource } from "@/lib/gf-courier-order";
 import { mapGfStatus } from "@/lib/gf-courier-status";
 
 const sum = (items: { quantity: number; unit_price: number }[]) => Math.round(items.reduce((s, i) => s + i.unit_price * 100 * i.quantity, 0));
@@ -111,16 +111,28 @@ describe("pagado en el checkout web: la guía sale sin cobro (17-11-2026, #KP206
 });
 
 describe("«Confirmado» en GF (owner, 20-11-2026)", () => {
-  it("la guía automática sin día no nace confirmada; la de una persona o con día acordado sí", () => {
+  it("por ahora (owner, 28-12-2026) solo confirma un día acordado: ni la persona que la crea ni la venta de Leads", () => {
+    expect(GF_CONFIRMS_WITHOUT_DATE).toBe(false);
     expect(gfGuideConfirmed({ actor: null, scheduledDate: null })).toBe(false);
-    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null })).toBe(true);
-    expect(gfGuideConfirmed({ actor: null, scheduledDate: "2026-11-21" })).toBe(true);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null })).toBe(false);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, closedInLeads: true })).toBe(false);
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: "2026-12-30" })).toBe(true);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: "2026-12-30", closedInLeads: true })).toBe(true);
+    // La fecha acordada en Repro Lima con otro courier también es un día acordado; la automática sigue sin confirmar.
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, agreed: true })).toBe(true);
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, agreed: true })).toBe(false);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, agreed: true, callAgain: true })).toBe(false);
+  });
+  it("la regla anterior, si se vuelve a encender: la de una persona o con día acordado sí", () => {
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: null }, true)).toBe(false);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null }, true)).toBe(true);
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: "2026-11-21" }, true)).toBe(true);
   });
   it("tras una visita fallida (owner, 22-12-2026) solo la confirma el día acordado", () => {
-    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, callAgain: true })).toBe(false);
-    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, closedInLeads: true, callAgain: true })).toBe(false);
-    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: "2026-12-23", callAgain: true })).toBe(true);
-    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, callAgain: false })).toBe(true);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, callAgain: true }, true)).toBe(false);
+    expect(gfGuideConfirmed({ actor: null, scheduledDate: null, closedInLeads: true, callAgain: true }, true)).toBe(false);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: "2026-12-23", callAgain: true }, true)).toBe(true);
+    expect(gfGuideConfirmed({ actor: "user-1", scheduledDate: null, callAgain: false }, true)).toBe(true);
   });
   it("manda confirmed:true solo cuando corresponde", () => {
     const yes = buildGfOrderInput({ ...base, confirmed: true }), no = buildGfOrderInput(base);
