@@ -24352,8 +24352,8 @@ Leads, ya no la confirma: nadie volvió a llamar a la clienta. Suspende, no borr
 - **La clienta que confirma de verdad sigue confirmando:** «Confirmó el pedido» en Kapta o el botón de la oficina en GF.
 - **`confirmLeadsSalesInGf` queda apagado:** si no, sacaría esas ventas de «Por llamar» a los 20 minutos.
 - **No va por distrito.** «Por llamar» solo existe en la zona de un motorizado con «Solo confirmados»; en las demás la guía
-  sale igual, sin la etiqueta. Filtrar por los distritos con menos de 50 % de entrega dejaba fuera a los que peor van con
-  estas guías: con Alexis, SJL 4 de 18, San Martín de Porres 5 de 15, Los Olivos 3 de 10, Ventanilla 3 de 10.
+  sale igual, sin la etiqueta. Con Alexis, estas guías van mal en los distritos con menos de 50 % de entrega (14 de 47)
+  y también en los demás (44 de 114): SJL 4 de 18, San Martín de Porres 5 de 15, Los Olivos 3 de 10.
 - **Las guías ya creadas no cambian:** vale para las que se creen desde que se publica.
 - **Medido** (guías del 10 al 26-12-2026, primera visita, Alexis): automáticas de Leads, 46 entregas de 132 visitas (35 %);
   a mano con venta de Leads, 17 de 36; a mano sin ella, 11 de 28; las que sí pasaron por «Por llamar», 76 de 179 (42 %).
