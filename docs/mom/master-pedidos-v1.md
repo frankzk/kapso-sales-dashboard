@@ -23884,13 +23884,22 @@ panel suelto y su entrada «GF Courier» en el índice de la ficha se retiraron.
 - **Un distrito fuera del contrato de la tienda en GF, igual** (owner, 09-12-2026, #KP211317: «en este Ancón GF
   Courier no nos da cobertura. No debería de salir como opción»). Cada tienda tiene su propio contrato en GF —ese día
   Kenku cubría 43 distritos y Aurela 40, sin Rímac, Lurín ni Pachacámac— y Kapta sugería GF para cualquier pedido de
-  Lima. Ahora la ficha lee la cobertura de la tienda en GF (`GET /v1/coverage`, recordada 10 minutos,
-  `lib/gf-coverage-server.ts`) y, si el distrito del pedido no tiene una tarifa encendida y vigente hoy o en los dos
-  días siguientes, la tarjeta sale bloqueada con «GF Courier no cubre Ancón en el contrato de esta tienda. Usa otra
+  Lima. Ahora la ficha lee la cobertura de la tienda en GF (`GET /v1/coverage`, `lib/gf-coverage-server.ts`) y, si el
+  distrito del pedido no tiene una tarifa encendida y vigente hoy o en los dos días siguientes, la tarjeta sale bloqueada con «GF Courier no cubre Ancón en el contrato de esta tienda. Usa otra
   salida o pide a GF que agregue el distrito.» y la sugerencia pasa a Aliclik. El distrito se cruza por ubigeo
   (`limaCallaoUbigeo`: nombre oficial o una grafía de Kapta). Solo se bloquea lo que Kapta sabe: un distrito que no
   reconoce, «Lima» a secas o una cobertura que GF no devolvió no bloquean, y GF decide al crear la guía, como antes.
   Para que GF lo cubra se agrega el distrito al contrato en el portal de GF (Comercios → la tienda → Cobertura).
+  - **La última cobertura conocida (owner, 29-12-2026: «ya quité Cieneguilla, revisa que Kapta ya no la ofrezca»).**
+    Kapta guarda la última respuesta de GF por tienda en `sync_state`, fuente `gf_coverage` (distrito, si está
+    encendido y sus fechas; no la tarifa). Con una copia de menos de 10 minutos no pregunta a GF; con una más vieja
+    vuelve a leer y, **si GF no contesta** (`RATE_LIMITED`, caída o demora), **vale la última copia**, hasta 7 días. Se
+    mira con las fechas de hoy: un distrito cuyo último día fue ayer ya no se ofrece aunque la copia sea de ayer. Sin
+    copia, o con una de más de 7 días, no bloquea. Antes la copia vivía en la caché de la página y se borraba cada vez
+    que el equipo guardaba algo en Pedidos: si justo entonces GF rechazaba la lectura, la ficha volvía a ofrecer GF en
+    un distrito que no cubre (Kenku, 5 veces en 24 horas).
+  - Configuración → Sincronización lo lista como «Cobertura GF Courier», con la hora de la última lectura y cuántos
+    distritos cubre.
 - Con el interruptor apagado la mesa queda como antes (Grupo GF).
 - «Crear guía en GF Courier» crea la guía desde la tarjeta. La respuesta de GF —guía y costo, o el error con los
   distritos válidos— se lee ahí mismo.

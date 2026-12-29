@@ -500,7 +500,7 @@ const INDEX: IndexGroup[] = [
 ];
 
 /** Fuentes con nombre propio en la tabla de sincronización. */
-const SOURCE_NAMES: Record<string, string> = { gf_catalog: "Catálogo GF Courier" };
+const SOURCE_NAMES: Record<string, string> = { gf_catalog: "Catálogo GF Courier", gf_coverage: "Cobertura GF Courier" };
 
 /** El nombre de una fuente de sincronización (`shopify_all` → «Shopify all»). */
 function sourceLabel(source: string): string {
