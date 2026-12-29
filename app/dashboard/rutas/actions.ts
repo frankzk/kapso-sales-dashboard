@@ -554,14 +554,14 @@ export async function linkRiderAccount(
       userId = data.user.id;
       notice = ` Se le envió la invitación a ${clean}.`;
     } else {
-      // Sin SMTP configurado se crea igual: podrá entrar con enlace mágico
-      // desde la pantalla de acceso, que es como entra el resto del equipo.
+      // Si el correo no sale se crea igual: entra con Google desde la pantalla
+      // de acceso, que es como entra el resto del equipo.
       const created = await g.admin.auth.admin.createUser({ email: clean, email_confirm: false });
       if (created.error || !created.data?.user) {
         return { ok: false, error: `No se pudo crear el usuario: ${error?.message ?? created.error?.message}` };
       }
       userId = created.data.user.id;
-      notice = ` Cuenta creada; que entre con "enlace mágico" usando ${clean}.`;
+      notice = ` Cuenta creada; que entre con «Continuar con Google» usando ${clean}.`;
     }
   }
 

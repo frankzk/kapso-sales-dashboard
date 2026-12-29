@@ -152,13 +152,14 @@ export async function addMember(
       userId = data.user.id;
       invited = true;
     } else {
-      // SMTP may be unconfigured — create the account so they can magic-link in.
+      // El correo no salió (Supabase sin SMTP propio): la cuenta se crea igual y
+      // la persona entra con Google usando ese mismo correo.
       const created = await admin.auth.admin.createUser({ email, email_confirm: false });
       if (created.error || !created.data?.user) {
         return { error: `No se pudo invitar/crear al usuario: ${error?.message ?? errMsg(created.error)}` };
       }
       userId = created.data.user.id;
-      notice = `Usuario ${email} creado (sin email de invitación); podrá entrar con magic link.`;
+      notice = `Usuario ${email} creado (sin email de invitación); que entre con «Continuar con Google» usando ese correo.`;
     }
   }
 

@@ -24,7 +24,7 @@ motorizado en mano.
   de la ficha. Ese rol solo concede `routes.deliver`; la RLS de 0179
   (`auth_is_rider_only()`) acota sus lecturas a su hoja cuando ese es su único
   rol. **Un motorizado no debe tener ningún otro rol**: el script lo rechaza.
-- En `/login` hay un enlace discreto «Entrar con usuario y contraseña»
+- En `/login`, debajo de Google, está «Entrar con usuario y contraseña»
   (`components/auth-form.tsx`, `signInWithPassword`). Al entrar, `proxy.ts`
   manda a un usuario solo motorizado a `/reparto`, y le cierra el resto del
   panel.
