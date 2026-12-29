@@ -22,6 +22,8 @@ import {
   ownAppStatusLine,
 } from "@/lib/shopify-own-app";
 import { limaDateTimeInputValue } from "@/lib/repro-lima";
+import { GF_COVERAGE_SYNC_SOURCE, describeGfCoverageCopy } from "@/lib/gf-coverage";
+import { limaTodayKey } from "@/lib/shipments";
 import { WOO_INTAKE_TOPICS, WOO_SYNC_SOURCE, wooWebhookDeliveryUrl } from "@/lib/woocommerce-intake";
 import { codCoreAbandonedUrl } from "@/lib/cod-core-abandoned";
 import { kaptaWebhookOrigins } from "@/lib/woocommerce-webhooks-health";
@@ -712,7 +714,9 @@ export default async function StoreSettingsPage({
       report: leadVoiceReport,
     },
     siteUrl,
-    sync: (sync as StoreSettingsData["sync"]) ?? [],
+    // La cobertura de GF se guarda como lista de tarifas: aquí se muestra cuántos distritos cubre hoy.
+    sync: ((sync as StoreSettingsData["sync"]) ?? []).map((r) =>
+      r.source === GF_COVERAGE_SYNC_SOURCE ? { ...r, cursor: describeGfCoverageCopy(r.cursor, limaTodayKey()) } : r),
     lastOpsAt: ops?.captured_at ?? null,
     webhookCount: count ?? 0,
     webhookEvents: (events as StoreSettingsData["webhookEvents"]) ?? [],

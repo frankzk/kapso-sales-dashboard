@@ -53,6 +53,33 @@ export function gfCoveredUbigeos(rates: readonly GfCoverageRate[], today: string
   return covered;
 }
 
+/** La fuente de `sync_state` donde queda la última cobertura que GF devolvió a cada tienda (lib/gf-coverage-server.ts). */
+export const GF_COVERAGE_SYNC_SOURCE = "gf_coverage";
+
+/** Lo que se guarda de cada lectura: solo lo que decide si un distrito está cubierto; la tarifa no va. */
+export function gfCoverageCopy(rates: readonly GfCoverageRate[]): string {
+  return JSON.stringify(rates.map((r) => ({ ubigeo: r.ubigeo, enabled: r.enabled, valid_from: r.valid_from, valid_until: r.valid_until ?? null })));
+}
+
+/** La copia guardada (`sync_state.cursor`), o null si no se entiende. */
+export function readGfCoverageCopy(cursor: string | null | undefined): GfCoverageRate[] | null {
+  if (!cursor) return null;
+  try {
+    const body: unknown = JSON.parse(cursor);
+    return Array.isArray(body) ? gfCoverageRows(body) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Lo que muestra Configuración → Sincronización en vez de la copia: «42 distritos con cobertura». */
+export function describeGfCoverageCopy(cursor: string | null | undefined, today: string): string | null {
+  const rates = readGfCoverageCopy(cursor);
+  if (!rates) return null;
+  const count = gfCoveredUbigeos(rates, today).size;
+  return `${count} ${count === 1 ? "distrito" : "distritos"} con cobertura`;
+}
+
 /**
  * El ubigeo de un distrito de Lima Metropolitana o del Callao, si Kapta lo reconoce (nombre oficial o una grafía
  * suya: «Villa María», «SJL», «Huachipa»). «Lima» a secas no es un distrito para GF: null.
