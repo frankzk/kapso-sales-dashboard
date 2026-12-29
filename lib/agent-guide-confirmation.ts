@@ -15,6 +15,9 @@
 // También vale el botón «Confirmar pedido» (owner, 27-12-2026), si lo pulsó
 // después de hacer el pedido: el que lo hace es la compra.
 //
+// En una venta que cerró el bot o una asesora por chat, la clienta dice que sí
+// ANTES de que exista el pedido: ahí vale ese «sí» (owner, 28-12-2026).
+//
 // Vale para Provincia contraentrega: Lima no pasa por confirmación y Agencia
 // confirma con el pago, no con un mensaje.
 
@@ -36,6 +39,7 @@ import {
 } from "@/lib/chatby-autoconfirm";
 import { CHATBY_MESSAGES_LIMIT, chatbyMentionsOrder, type ChatbyMediaKind, type ChatbyMessage } from "@/lib/chatby-conversation";
 import type { ConversationMessage, MediaKind } from "@/lib/kapso";
+import type { SalesChannel } from "@/lib/sales-channel";
 import { esRecojoEnAgencia } from "@/lib/swayp-por-confirmar-auto";
 
 // ---------------------------------------------------------------------------
@@ -192,6 +196,62 @@ export function asksToConfirm(text: string): boolean {
 /** Un «sí» contesta a lo último que preguntó la tienda; pasados tres días ya no se sabe a qué contesta. */
 const ANSWER_MAX_MS = 72 * 3600_000;
 
+/**
+ * Las ventas que se cierran conversando (owner, 28-12-2026): la clienta acepta en
+ * el chat y DESPUÉS el bot o la asesora registran el pedido. No entran el carrito
+ * ni el formulario de la web: ahí lo que hay antes del pedido es la compra.
+ */
+const CHAT_SALE_CHANNELS: readonly SalesChannel[] = ["chatbot", "asesora"];
+
+/** ¿La venta la cerró el bot o una asesora por chat? PURA. */
+export function isChatSale(channel: string | null | undefined): boolean {
+  return CHAT_SALE_CHANNELS.some((c) => c === channel);
+}
+
+/**
+ * Lo más que puede preceder al pedido el «sí» que cerró la venta. En las 449
+ * ventas del bot de 45 días (Provincia contraentrega, medido el 28-12-2026) la
+ * conversación empezó 13 minutos antes del pedido en la mitad, y más de un día
+ * antes en 11.
+ */
+export const AGENT_CHAT_SALE_MAX_HOURS = 24;
+
+/** «¿Confirmamos tu pedido?», «¿Confirmas la compra?». Confirmar la dirección, la talla o «si eres de Puno» es otra cosa. */
+const CIERRA_LA_VENTA = /\bconfirm(?:a|as|ar|amos|emos|e|es|en|o)\s+(?:(?:con\s+)?(?:tu|su|el|la|este|esta)\s+)?(?:pedido|compra|orden|reserva|envio)\b/;
+/** «¿Confirmas?», «¿Lo confirmamos?», «¿Todo correcto, confirmas?». */
+const SOLO_CONFIRMAS = /^(?:(?:entonces|todo|esta|bien|correcto|conforme|y|me|nos|lo|la|te|deseas?|quieres?|podemos)\s+)*confirm(?:a|as|ar|arlo|amos|o)(?:\s+(?:entonces|por\s+favor|porfavor))?$/;
+/** «Responde SÍ para confirmar tu pedido». */
+const RESPONDE_SI = /\b(?:respond|escrib|contest)\w*\b/;
+
+/**
+ * ¿La tienda le pide cerrar la venta? Más estricta que `asksToConfirm`: antes de
+ * que exista el pedido el bot pregunta muchas cosas, y un «sí» a «¿me confirmas tu
+ * distrito?» no es la compra. Cuenta su ÚLTIMA pregunta. PURA.
+ */
+export function asksToCloseSale(text: string): boolean {
+  const t = sinTildes(text);
+  const end = text.lastIndexOf("?");
+  if (end < 0) return RESPONDE_SI.test(t) && CIERRA_LA_VENTA.test(t);
+  const previous = end > 0 ? text.lastIndexOf("?", end - 1) : -1;
+  const open = text.lastIndexOf("¿", end);
+  // Sin «¿», la pregunta empieza donde termina la frase anterior. El punto de «129.00» no termina nada.
+  const question = open > previous ? text.slice(open + 1, end) : text.slice(previous + 1, end).split(/[.!:]\s|\n/).at(-1)!;
+  return CIERRA_LA_VENTA.test(sinTildes(question)) || SOLO_CONFIRMAS.test(plainWords(question));
+}
+
+const DUDA = /\b(?:pens(?:ar|arlo|arla|are|ando)|pienso|consult(?:o|ar|arlo|are|ando)|no\s+se|no\s+estoy\s+segur[oa]|todavia\s+no|aun\s+no)\b/;
+
+/**
+ * Lo que puede escribir entre el «sí» y el registro del pedido: sus datos, que son
+ * los que lleva el pedido. Una duda, otra pregunta, otro momento o un adjunto lo
+ * lee una persona. PURA.
+ */
+function harmlessInSale(m: AgentChatMessage): boolean {
+  if (harmlessAfter(m)) return true;
+  if (m.media || m.button) return false;
+  return !/[?¿]/.test(m.text) && !talksAboutAnotherTime(m.text) && !DUDA.test(sinTildes(m.text));
+}
+
 const OTRO_MOMENTO =
   /\b(?:luego|despues|mas\s+(?:tarde|rato)|manana|ahorita|en\s+un\s+(?:rato|momento)|en\s+la\s+(?:tarde|noche)|proxim[oa]s?|fin\s+de\s+mes|quincena|lunes|martes|miercoles|jueves|viernes|sabado|domingo|(?:te|le|les)\s+avis\w+)\b/;
 
@@ -286,10 +346,12 @@ export const AGENT_CONFIRMATION_PROBLEMS: Record<AgentConfirmationProblem, strin
   otro_boton: "Es un botón, pero no el de «Confirmar pedido»: no dice que confirma.",
   boton_de_la_compra: "Ese botón es el que hizo el pedido: dice que lo compró, no que lo confirmó después. Falta que ella lo confirme.",
   es_un_adjunto: "Es un audio, una foto u otro adjunto: lo tiene que escuchar o ver una persona.",
-  antes_del_pedido: "Es de antes de este pedido, o no trae hora: no se sabe si lo confirma.",
+  antes_del_pedido:
+    "Es de antes de este pedido, o no trae hora: no se sabe si lo confirma. " +
+    `Lo de antes solo vale en una venta que cerró el bot o una asesora por chat, en las ${AGENT_CHAT_SALE_MAX_HOURS} horas previas al pedido.`,
   mensaje_viejo: `Confirmó hace más de ${AGENT_CONFIRMATION_MAX_DAYS} días: hay que volver a preguntarle.`,
   otro_pedido: "Habla de otro pedido, no de este.",
-  varios_pedidos: "La clienta tiene más de un pedido por confirmar y el mensaje (o el botón) no dice cuál: lo decide una persona.",
+  varios_pedidos: "La clienta tiene otro pedido y el mensaje (o el botón) no dice cuál confirma: lo decide una persona.",
   no_confirma: "Ese mensaje no dice que confirma. Vale «confirmo…», un «sí» a la pregunta de si confirma o el botón «Confirmar pedido».",
   otro_momento: "Habla de otro momento: puede estar aplazando la confirmación o pidiendo una fecha. Lo ve una persona.",
   rechazo: "La clienta escribió que no quiere el pedido.",
@@ -313,6 +375,8 @@ export interface AgentConfirmation {
   excerpt: string;
   /** No lo escribió: pulsó el botón «Confirmar pedido». */
   button?: true;
+  /** Es el «sí» con el que cerró la venta por chat, de antes de que existiera el pedido. */
+  sale?: true;
 }
 
 export type AgentConfirmationVerdict = { ok: true; confirmation: AgentConfirmation } | { ok: false; code: AgentConfirmationProblem; message: string };
@@ -353,6 +417,10 @@ export interface AgentConfirmationInput {
   order: { address?: string | null; reference?: string | null; district?: string | null; province?: string | null; region?: string | null };
   /** Los otros pedidos de la misma clienta que siguen en Por confirmar. */
   otherOrders: readonly string[];
+  /** Por dónde se generó el pedido (`order_master.sales_channel`). */
+  salesChannel?: string | null;
+  /** En una venta por chat, cuándo se registraron los pedidos anteriores de la misma clienta. */
+  previousOrdersAt?: readonly string[];
   now: Date;
 }
 
@@ -373,15 +441,23 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   const created = Date.parse(input.orderCreatedAt);
   const at = millis(m);
   if (!Number.isFinite(created) || !Number.isFinite(at)) return problem("antes_del_pedido");
-  if (button && !buttonConfirmsOrder(m.at, input.orderCreatedAt)) return problem("boton_de_la_compra");
-  if (at < created) return problem("antes_del_pedido");
+  // En una venta por chat ella acepta y después se registra el pedido: el «sí» (o
+  // el botón «Confirmar pedido» del bot) de esas horas es el que la cerró.
+  const chatSale = isChatSale(input.salesChannel);
+  const saleStart = created - AGENT_CHAT_SALE_MAX_HOURS * 3600_000;
+  const sale = chatSale && at < created && at >= saleStart;
+  if (button && !chatSale && !buttonConfirmsOrder(m.at, input.orderCreatedAt)) return problem("boton_de_la_compra");
+  if (at < created && !sale) return problem("antes_del_pedido");
   if (input.now.getTime() - at > AGENT_CONFIRMATION_MAX_DAYS * 86_400_000) return problem("mensaje_viejo");
 
   // De qué pedido habla: el que ella nombra o, si no nombra ninguno, el último
   // que nombró la tienda antes. Sin ninguno, solo si no tiene otro por confirmar.
   const index = messages.indexOf(m);
   const mentions = (x: AgentChatMessage) => chatbyMentionsOrder(x, orderName);
-  const before = messages.slice(0, index).filter((x) => x.kind === "bot" || x.kind === "equipo");
+  // En la venta, lo que la tienda nombró antes de esa conversación ya no cuenta.
+  const before = messages.slice(0, index).filter((x) => (x.kind === "bot" || x.kind === "equipo") && !(sale && millis(x) < saleStart));
+  // Con otro pedido registrado entre su «sí» y este, el «sí» pudo cerrar aquel.
+  if (sale && input.previousOrdersAt?.some((x) => !(Date.parse(x) < at))) return problem("varios_pedidos");
   if (button) {
     // El botón contesta a una plantilla de su mismo chat, que pudo ser cualquiera
     // de las que recibió: con otro pedido por confirmar no se sabe cuál.
@@ -397,15 +473,16 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
 
   // Lo que pesa más que cualquier confirmación, haya sido antes o después.
   const own = (x: AgentChatMessage) => mentions(x) || !namesAnotherOrder(x.text, orderName);
-  // Uno sin hora no se sabe si es de antes del pedido: cuenta.
-  const sinceOrder = messages.filter((x) => !(millis(x) < created) && own(x));
+  // Uno sin hora no se sabe si es de antes del pedido: cuenta. En la venta por
+  // chat cuenta desde su «sí»: lo de antes es la conversación que lo trajo.
+  const sinceOrder = messages.filter((x) => !(millis(x) < (sale ? at : created)) && own(x));
   const fromClient = sinceOrder.filter((x) => x.kind === "cliente");
   if (fromClient.some((x) => x.text && customerRejects(x.text))) return problem("rechazo");
   if (sinceOrder.some((x) => x.kind === "nota" && /\banulad|\bcancelad/.test(sinTildes(x.text)))) return problem("anulado_en_chat");
 
   if (!button && !assertsConfirmation(m.text)) {
     const asked = before.filter((x) => x.channel === m.channel).at(-1);
-    const answers = asked && asksToConfirm(asked.text) && at - millis(asked) <= ANSWER_MAX_MS;
+    const answers = asked && (sale ? asksToCloseSale(asked.text) : asksToConfirm(asked.text)) && at - millis(asked) <= ANSWER_MAX_MS;
     if (!isPlainYes(m.text) || !answers) return problem(talksAboutAnotherTime(m.text) && /\bconfirm/.test(sinTildes(m.text)) ? "otro_momento" : "no_confirma");
   }
   if (talksAboutAnotherTime(m.text)) return problem("otro_momento");
@@ -421,15 +498,17 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
     if (!match.ok) return problem(match.reason);
   }
 
-  if (fromClient.some((x) => esRecojoEnAgencia(x.text))) return problem("pide_agencia");
+  // La agencia se conversa antes de cerrar: en la venta cuenta desde el principio.
+  const inSale = sale ? messages.filter((x) => x.kind === "cliente" && millis(x) >= saleStart && millis(x) < at) : [];
+  if ([...inSale, ...fromClient].some((x) => esRecojoEnAgencia(x.text))) return problem("pide_agencia");
   if (fromClient.some((x) => asksForChange(x.text))) return problem("pide_cambio");
-  if (fromClient.some((x) => messages.indexOf(x) > index && !harmlessAfter(x))) return problem("mensaje_posterior");
+  if (fromClient.some((x) => messages.indexOf(x) > index && !(millis(x) < created ? harmlessInSale(x) : harmlessAfter(x)))) return problem("mensaje_posterior");
   // Chatby solo entrega los últimos mensajes: si ninguno alcanza al de la
   // confirmación (que está en Kapso), puede haber otros que no se ven.
   const chatby = messages.filter((x) => x.channel === "chatby");
   if (m.channel !== "chatby" && chatby.length >= CHATBY_MESSAGES_LIMIT && !chatby.some((x) => millis(x) <= at)) return problem("mensaje_posterior");
 
-  return { ok: true, confirmation: { channel: m.channel, id: m.id, at: m.at!, excerpt: confirmationExcerpt(m.text), ...(button ? { button: true as const } : {}) } };
+  return { ok: true, confirmation: { channel: m.channel, id: m.id, at: m.at!, excerpt: confirmationExcerpt(m.text), ...(button ? { button: true as const } : {}), ...(sale ? { sale: true as const } : {}) } };
 }
 
 // ---------------------------------------------------------------------------
@@ -444,6 +523,9 @@ export interface AgentGuideFacts {
   /** La coordenada que tiene el pedido y quién la puso (`geo_source`). */
   point: { hasCoordinate: boolean; source: string | null };
   otherOrders: string[];
+  /** Por dónde se generó el pedido y, si fue por chat, cuándo se registraron los anteriores de la clienta. */
+  salesChannel?: string | null;
+  previousOrdersAt?: string[];
   messages: AgentChatMessage[];
 }
 
@@ -466,7 +548,7 @@ export const AGENT_ORDER_PROBLEMS: Record<AgentOrderProblem, string> = {
 };
 
 /** Por qué el agente no puede crear POR SU CUENTA la guía de este pedido, o null. Lo que decide la base, sin mirar el chat. PURA. */
-export function agentOrderBlock(facts: Omit<AgentGuideFacts, "messages" | "otherOrders" | "point">, now: Date): { code: AgentOrderProblem; message: string } | null {
+export function agentOrderBlock(facts: Pick<AgentGuideFacts, "candidate" | "scheduledOn" | "hasShalomDraft">, now: Date): { code: AgentOrderProblem; message: string } | null {
   const code: AgentOrderProblem | null =
     chatbyOrderSkip(facts.candidate, { window_hours: AGENT_GUIDE_WINDOW_DAYS * 24 }, now) ??
     chatbyGuideBlock({ dispatch_scheduled_on: facts.scheduledOn }) ??
@@ -510,6 +592,7 @@ export function agentConfirmationNote(input: { confirmation: AgentConfirmation; 
   return (
     `Confirmó por WhatsApp (${AGENT_CHAT_LABEL[c.channel]}): ` +
     (c.button ? `pulsó el botón «${c.excerpt}»${limaStamp(c.at)}. ` : `mensaje de la clienta${limaStamp(c.at)}, «${c.excerpt}». `) +
+    (c.sale ? "Con eso cerró la venta por chat, antes de que se registrara el pedido. " : "") +
     `Lo encontró el agente de IA «${input.agent.trim() || "Agente de IA"}» y Kapta lo comprobó en el chat del pedido ${input.orderName}.` +
     (input.location ? " La guía va con la ubicación que ella mandó por WhatsApp." : "")
   );

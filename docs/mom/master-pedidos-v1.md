@@ -24184,7 +24184,7 @@ lectura y una escritura por guía (unas 3.000 y 3.000 por hora). Una guía que s
 escribirla (`lib/gf-read-ahead.ts`). **Releer no es reportar** (15-12-2026, §19.2): la guía que GF no cambió solo recibe
 ese sello, que no mueve `updated_at`, y su pedido no se recalcula; `last_report_at` se mueve solo cuando GF dice algo
 distinto, y es la fecha con la que Repartos del día cuenta la novedad de una guía viva. La cola se ordena por
-`api_report_at`: las que llevan más tiempo sin leerse, primero. No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026;
+`api_report_at`: las que llevan más tiempo sin leerse, primero. No crea guías: eso es `gf-auto-guide`. También confirma en GF la venta cerrada en Leads que GF tiene en «Por llamar» (paso 5, 10-12-2026, apagado por ahora desde el 28-12-2026;
 ver «Venta cerrada en Leads»).
 
 | GF | Salida en Kapta |
@@ -24366,7 +24366,33 @@ el filtro de llamadas». Se llama desde los dos lados: GF y Kapta.
 En GF, Alexis tiene «Solo confirmados» (GF 077). En su zona, lo que no está «Confirmado» va a «Por llamar», en Preparación
 → Por asignar, y no se le puede asignar. Las reglas de «Confirmado» son de GF: confirmado por oficina o por la tienda, la
 fecha se movió («Cambiar fecha»), la fecha la pidió la clienta, o venía programado. Un «No contesta» lo deja sin confirmar.
-Kapta pone su parte:
+Kapta pone su parte.
+
+**Por ahora, solo un día acordado confirma (owner, 28-12-2026).** «Alexis está teniendo muy baja efectividad y estamos
+sacando pedidos por las puras porque al parecer no están muy bien confirmados»; «pasemos un buen grupo a "por llamar", que
+ya no entren como con la etiqueta "confirmado" por ahora». Que una persona cree la guía, o que la venta se cerrara en
+Leads, ya no la confirma: nadie volvió a llamar a la clienta. Suspende, no borra, las reglas del 20-11, del 10-12 y del
+22-12-2026 que siguen abajo.
+
+| Guía GF nueva | Antes | Desde el 28-12-2026 |
+| --- | --- | --- |
+| Automática, venta cerrada en Leads | Confirmada | Por llamar |
+| A mano, sin día, con venta de Leads o sin ella | Confirmada | Por llamar |
+| Con un día acordado y vigente («Programar envío» o el acuerdo de Repro Lima, aunque fuera con otro courier) | Confirmada | Confirmada |
+| Automática sin venta de Leads y sin día; después de una visita fallida sin fecha nueva | Por llamar | Por llamar |
+
+- **La clienta que confirma de verdad sigue confirmando:** «Confirmó el pedido» en Kapta o el botón de la oficina en GF.
+- **`confirmLeadsSalesInGf` queda apagado:** si no, sacaría esas ventas de «Por llamar» a los 20 minutos.
+- **No va por distrito.** «Por llamar» solo existe en la zona de un motorizado con «Solo confirmados»; en las demás la guía
+  sale igual, sin la etiqueta. Con Alexis, estas guías van mal en los distritos con menos de 50 % de entrega (14 de 47)
+  y también en los demás (44 de 114): SJL 4 de 18, San Martín de Porres 5 de 15, Los Olivos 3 de 10.
+- **Las guías ya creadas no cambian:** vale para las que se creen desde que se publica.
+- **Medido** (guías del 10 al 26-12-2026, primera visita, Alexis): automáticas de Leads, 46 entregas de 132 visitas (35 %);
+  a mano con venta de Leads, 17 de 36; a mano sin ella, 11 de 28; las que sí pasaron por «Por llamar», 76 de 179 (42 %).
+  Son unas 28 llamadas más al día como máximo, contando Surco.
+- Se vuelve a la regla anterior con `GF_CONFIRMS_WITHOUT_DATE = true` (`lib/gf-courier-order.ts`).
+
+La regla anterior, suspendida en lo que dice arriba:
 
 - **Al crear la guía** (`createGfGuideFor`), manda `confirmed: true` si la guía nace coordinada (`gfGuideConfirmed`):
   - la creó una persona: Mesa de ruta o Repro Lima (salvo después de una visita fallida, ver abajo);
@@ -24398,7 +24424,7 @@ Kapta pone su parte:
     usó: no confirma.
   - **La venta de Leads es anterior a la visita**, así que tampoco confirma; `confirmLeadsSalesInGf` salta estas guías.
   - Si no se pueden leer las salidas o los hechos, la guía sale igual, sin confirmar: una llamada de más.
-  - Medido en los 14 días al 22-12-2026: 55 reintentos (unos 4 al día) y 9 guías a mano pasan de confirmadas a «Por
+  - Medido en los 14 días al 22-12-2026: 55 reintentos (54 en un solo día) y 9 guías a mano pasan de confirmadas a «Por
     llamar». De los 55, ninguno tenía una fecha acordada después del fallo.
   - Qué hace GF con una guía sin confirmar no cambia: solo la retiene en «Por llamar» en la zona de un motorizado que sale
     con confirmados (Alexis).
@@ -24425,7 +24451,7 @@ Kapta pone su parte:
 
 Código: `lib/gf-courier-order.ts` (`gfGuideConfirmed`, `confirmed` en el cuerpo), `lib/gf-courier.ts` (`confirmOrder`),
 `lib/gf-courier-guide.ts` (`confirmGfGuideFor`; la venta en Leads se lee en `prepareGfGuide`), `lib/gf-failed-visit.ts`
-(`gfMustCallAgain`; la lectura, en `lib/gf-failed-visit-server.ts`) y
+(`gfMustCallAgain`, `gfAgreedDate`; la lectura, en `lib/gf-failed-visit-server.ts`) y
 `registerConfirmationAttempt` en `app/dashboard/pedidos/actions.ts`.
 Pruebas: `test/gf-courier-order.test.ts`, `test/gf-leads-confirmed.test.ts` y `test/gf-failed-visit.test.ts`.
 Pruebas: `test/gf-auto-guide.test.ts`.
@@ -31982,7 +32008,7 @@ Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391).
 | `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026. Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
 | `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
-| `pedidos_para_guia` | `pedidos.leer` | La lista de trabajo de la guía por su cuenta (§42.15): los pedidos de Provincia contraentrega en Por confirmar («Sin llamar» o «Por confirmar») en los que el agente puede hacer algo, hasta 30 por página (15 si no se dice), con tienda, destino, total, lo que dijo la clienta en Chatby (§42.10), si el pedido trae ubicación y qué le falta. Sin nombre, celular ni dirección. |
+| `pedidos_para_guia` | `pedidos.leer` | La lista de trabajo de la guía por su cuenta (§42.15): los pedidos de Provincia contraentrega en Por confirmar («Sin llamar» o «Por confirmar») en los que el agente puede hacer algo, hasta 30 por página (15 si no se dice), con tienda, destino, total, lo que dijo la clienta en Chatby (§42.10), si es una venta cerrada por chat (`venta_por_chat`), si el pedido trae ubicación y qué le falta. Sin nombre, celular ni dirección. |
 | `ver_presupuestos` | `anuncios.leer` | Los presupuestos diarios activos de Meta de una tienda (el de la campaña o el de cada conjunto) con lo que dice «CPA por producto»: CPA ÷ ticket, decisión y qué puede hacer el agente por su cuenta (§42.16, 27-12-2026). Quien lo conectó necesita «Administrar tiendas». |
 
 Lo que vale para todas (`lib/agent-tools.ts`):
@@ -32554,8 +32580,8 @@ anotado. Ni Lima (no pasa por confirmación) ni Agencia (confirma con el pago).
 mensajes) y en Kapso (las conversaciones de esta compra), y se juzga **entero**,
 no el trozo que citó el agente. Vale si:
 
-- es **de la clienta**, escrito, de después de creado el pedido y de hace **7
-  días** a lo sumo;
+- es **de la clienta**, escrito, de después de creado el pedido (salvo en una
+  venta por chat, ver abajo) y de hace **7 días** a lo sumo;
 - dice que confirma («confirmo mi pedido», «quiero confirmar»), o es un «sí» («sí,
   es correcto», «lo quiero», «envíalo») que contesta, en 72 h a lo sumo, a un
   mensaje de la tienda que le pide confirmar;
@@ -32590,7 +32616,46 @@ De los que solo tienen el botón de la compra, 32 de 98 se anularon antes de ten
 guía; con el de después, 44 de 283. Las guías del botón las decidió una persona,
 así que el agente se mide aparte: `payload.agente.button` en la confirmación.
 
-**No vale:** el botón de la compra ni otro botón; un audio, una foto u otro
+**En una venta por chat vale el «sí» que la cerró** (owner, 28-12-2026). Cuando
+vende el bot de WhatsApp o una asesora (`sales_channel` = `chatbot` o `asesora`,
+§3), la clienta acepta en la conversación y el pedido se registra **después**: con
+la regla de arriba esos pedidos nunca pasaban. Entre el 27-12 y la mañana del
+28-12, los 11 que Kapta le devolvió al agente por «es de antes de este pedido» eran
+todos ventas por chat (9 del bot y 2 de asesoras). Vale el mensaje o el botón «Confirmar pedido» de
+antes del pedido, si:
+
+- es de las **24 horas** previas al registro. En las 449 ventas del bot de 45 días,
+  la conversación empezó 13 minutos antes en la mitad y más de un día antes en 11;
+- dice que confirma, o es un «sí» («si claro») o el botón que contesta a una
+  pregunta que **cierra la venta** («¿confirmamos tu pedido?», «¿lo confirmamos?»).
+  Un «sí» a «¿me confirmas tu distrito?» o a «¿eres talla M?» no cuenta, ni «si en
+  talla M» ni «al recibir»;
+- **no se registró otro pedido** de la misma clienta entre ese «sí» y este, en la
+  etapa que esté y en cualquiera de las tiendas de la organización: pudo cerrar
+  aquel (20 de 449 ventas del bot y 84 de 905 de asesoras tenían otro pedido en las
+  24 horas previas). Tampoco si tiene otro por confirmar.
+
+Lo que se conversó **antes** de aceptar (precios, colores, un «no gracias» a la
+promo) es la venta y no cuenta, salvo que hable de recoger en agencia. **Entre el
+«sí» y el registro** puede mandar sus datos y su ubicación; un rechazo, un cambio,
+una pregunta, una duda («déjeme consultarlo»), un día o un adjunto lo dejan para
+una persona. **Después del pedido** rige lo mismo que en los demás.
+
+Lo medido en Provincia contraentrega, pedidos de hace 10 a 45 días (28-12-2026):
+
+| Por dónde se vendió | Anulados sin guía | Entregados, de los que tuvieron guía |
+| --- | --- | --- |
+| Asesora | 26 de 701 | 478 de 674 (71 %) |
+| Bot de WhatsApp | 58 de 293 | 156 de 235 (66 %) |
+| Formulario de la web | 571 de 1.819 | 711 de 1.244 (57 %) |
+| Carrito de la web | 140 de 750 | 318 de 609 (52 %) |
+
+En la web nada cambia: lo de antes del pedido, incluido el botón, es la compra. El
+bot de carritos tampoco entra. Las ventas por chat casi nunca traen ubicación (de
+las 28 que esperaban ese día, ninguna): sin la que ella mande por WhatsApp no hay
+guía, y el «no» ahora dice que falta la ubicación y no que falte confirmar. Se miden aparte: `payload.agente.sale` en la confirmación.
+
+**No vale:** el botón de la compra en la web ni otro botón; un audio, una foto u otro
 adjunto; «ok», «gracias» o «listo»; una pregunta («¿cómo confirmo?»); lo que habla
 de otro momento («mañana le confirmo», «para el lunes»).
 
@@ -32632,8 +32697,8 @@ frenar; si confirma, también se registra.
 
 **La lista** (`pedidos_para_guia`, `lib/agent-guide-queue.ts`): primero los que
 mandaron su mensaje y quedaron para una persona, después los que solo pulsaron el
-botón después de hacer el pedido y luego el resto; dentro de cada grupo, el más
-reciente. No salen los
+botón después de hacer el pedido y las ventas por chat, y luego el resto; dentro de
+cada grupo, el más reciente. No salen los
 pagados, programados, de agencia o con rechazo, ni los que el agente ya hizo (en
 Simulación, tampoco los que ya simuló). Un pedido que Kapta no dejó crear por algo
 suyo **descansa 6 horas** antes de volver; un tope o una caída no cuentan.

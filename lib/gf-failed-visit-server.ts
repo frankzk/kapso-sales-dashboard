@@ -2,7 +2,7 @@ import "server-only";
 
 // Lo que lee `gfMustCallAgain` (lib/gf-failed-visit.ts): las salidas, las paradas de Grupo GF y los hechos del pedido.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { GF_AGREED_EVENT, gfMustCallAgain, type GfFailedVisitFacts } from "@/lib/gf-failed-visit";
+import { GF_AGREED_EVENT, gfAgreedDate, gfMustCallAgain, type GfFailedVisitFacts } from "@/lib/gf-failed-visit";
 import { CHAIN_EVENT_KINDS } from "@/lib/lima-retry-chain";
 import { SALIDA_ACTIVA_COLUMNS } from "@/lib/salida-activa-server";
 import { limaTodayKey } from "@/lib/shipments";
@@ -10,11 +10,12 @@ import { limaTodayKey } from "@/lib/shipments";
 /** Pedidos por lectura: los hechos de un pedido son unos 15 y PostgREST corta en 1.000 filas. */
 const ORDERS_PER_READ = 25;
 
-/** Los pedidos cuya guía GF nueva va a «Por llamar». Si una lectura falla, lo dice y no decide. */
+/** Los pedidos cuya guía GF nueva va a «Por llamar», y los que tienen una fecha acordada vigente (`agreed`). Si una lectura
+ * falla, lo dice y no decide. */
 export async function ordersToCallAgain(
   admin: SupabaseClient, orderIds: readonly string[], failedAt?: string | null,
-): Promise<{ ok: true; orders: Set<string> } | { ok: false; error: string }> {
-  const orders = new Set<string>(), today = limaTodayKey();
+): Promise<{ ok: true; orders: Set<string>; agreed: Set<string> } | { ok: false; error: string }> {
+  const orders = new Set<string>(), agreed = new Set<string>(), today = limaTodayKey();
   for (let i = 0; i < orderIds.length; i += ORDERS_PER_READ) {
     const ids = orderIds.slice(i, i + ORDERS_PER_READ);
     const [outputs, stops, reports, decisions] = await Promise.all([
@@ -34,7 +35,8 @@ export async function ordersToCallAgain(
         events: own([...(reports.data ?? []), ...(decisions.data ?? [])], id),
       };
       if (gfMustCallAgain(facts, today, failedAt)) orders.add(id);
+      if (gfAgreedDate(facts, today, failedAt)) agreed.add(id);
     }
   }
-  return { ok: true, orders };
+  return { ok: true, orders, agreed };
 }

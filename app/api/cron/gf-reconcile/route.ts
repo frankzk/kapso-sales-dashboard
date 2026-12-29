@@ -44,7 +44,8 @@ const GHOSTS_BUDGET_MS = 255_000;
 //     la caja volvió antes de esta regla (#KP207043). Desde el 26-12-2026, también la de un pedido que otro courier YA
 //     ENTREGÓ, aunque su guía la haya creado el reintento automático; esas van primero.
 //  5. VENTAS DE LEADS EN «POR LLAMAR» (owner, 10-12-2026): la guía viva que GF tiene en «Por llamar» de una venta que
-//     cerró una vendedora en Leads se confirma en GF, una sola vez (`confirmLeadsSalesInGf`).
+//     cerró una vendedora en Leads se confirma en GF, una sola vez (`confirmLeadsSalesInGf`). Apagado por ahora desde
+//     el 28-12-2026 (`GF_CONFIRMS_WITHOUT_DATE`): esas ventas también se llaman.
 const eq = (a: string | null, b: string) => { if (!a) return false; const x = createHash("sha256").update(a).digest(), y = createHash("sha256").update(b).digest(); return timingSafeEqual(x, y); };
 function authorized(req: NextRequest) {
   const secret = env.cronSecret(), bearer = req.headers.get("authorization");

@@ -37,8 +37,9 @@ secreto de webhook por tienda; esta guía es el paso a paso operativo.
 
 ## 1. El amigo crea su cuenta y su organización
 
-1. Le pasas la URL del panel. Entra en **/login** e inicia sesión con **Google**
-   (lo más rápido) o con **magic link** a su correo.
+1. Le pasas la URL del panel con **/signup**. Crea su cuenta con **Google** (lo
+   más rápido) o con «Crear cuenta con otro correo». En **/login** el enlace por
+   correo solo sale para quien ya tiene cuenta.
 2. Al entrar sin tiendas ve *"Aún no tienes tiendas conectadas"* →
    **Conectar tu primera tienda**.
 3. Como no tiene organización, primero crea la suya (queda como **owner**). Esta

@@ -482,6 +482,8 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
           totalAmount: facts.candidate.order.total_amount,
           order: facts.candidate.master,
           otherOrders: facts.otherOrders,
+          salesChannel: facts.salesChannel,
+          previousOrdersAt: facts.previousOrdersAt,
           now,
         })
       : null;
@@ -538,7 +540,7 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
         costo_envio: quote.deliveryCost,
         cobrar: quote.collectTotal,
         ...(grounds.confirmation
-          ? { confirmacion: { canal: grounds.confirmation.channel, mensaje_id: grounds.confirmation.id, fecha: grounds.confirmation.at, ...(grounds.confirmation.button ? { boton: true } : {}) } }
+          ? { confirmacion: { canal: grounds.confirmation.channel, mensaje_id: grounds.confirmation.id, fecha: grounds.confirmation.at, ...(grounds.confirmation.button ? { boton: true } : {}), ...(grounds.confirmation.sale ? { venta_por_chat: true } : {}) } }
           : {}),
         ...(grounds.coordinate ? { ubicacion_de: "whatsapp" } : {}),
       },
@@ -558,7 +560,7 @@ export function createAgentActions(ext: AgentActionsExternal): AgentActions {
       recojo: quote.pickupDate,
       ubicacion: grounds.coordinate ? "La que la clienta mandó por WhatsApp." : "La del pedido.",
       ...(grounds.confirmation
-        ? { confirmacion: { mensaje: grounds.confirmation.excerpt, fecha: grounds.confirmation.at, chat: AGENT_CHAT_LABEL[grounds.confirmation.channel], ...(grounds.confirmation.button ? { boton: true } : {}) } }
+        ? { confirmacion: { mensaje: grounds.confirmation.excerpt, fecha: grounds.confirmation.at, chat: AGENT_CHAT_LABEL[grounds.confirmation.channel], ...(grounds.confirmation.button ? { boton: true } : {}), ...(grounds.confirmation.sale ? { venta_por_chat: true } : {}) } }
         : {}),
       avisos: grounds.doubt ? [...quote.warnings, `Sobre el mensaje de confirmación: ${grounds.doubt}`] : quote.warnings,
       interruptor: AGENT_MODE_LABEL[settings.guideMode],

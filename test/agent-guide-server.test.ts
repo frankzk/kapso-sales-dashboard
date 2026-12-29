@@ -231,6 +231,38 @@ describe("la creación y la confirmación", () => {
     expect(m.create).not.toHaveBeenCalled();
   });
 
+  it("en una venta por chat vale el «sí» de antes del pedido, y queda dicho", async () => {
+    // El pedido se registró a las 15:00; el bot preguntó y ella aceptó minutos antes, en Kapso.
+    m.chatby.mockResolvedValue(chat());
+    m.conversations.mockResolvedValue([{ id: "venta", last_active_at: "2026-12-26T15:01:00Z" }]);
+    const said = (dir: "inbound" | "outbound", at: string, text: string, over: Row = {}) => ({ id: `k-${at}`, dir, t: Date.parse(at), text, mediaKind: null, mediaUrl: null, status: null, ...over });
+    m.transcript.mockResolvedValue([
+      said("outbound", "2026-12-26T14:55:00Z", "¿Confirmamos tu pedido?"),
+      said("inbound", "2026-12-26T14:57:00Z", "Si claro"),
+      said("inbound", "2026-12-26T14:58:00Z", "", { location: { lat: -16.39, lng: -71.54 } }),
+    ]);
+    const input = { origin: "rutina" as const, confirmation: "Si claro" };
+    const db = memoryDb(seed({ master: { sales_channel: "chatbot" } }));
+    const actions = agentActionsFor(db.client, () => NOW);
+    const seen = await actions.previewGuide(ctx, order, input);
+    expect(seen).toMatchObject({ ok: true, data: { confirmacion: { mensaje: "Si claro", chat: "Kapso", venta_por_chat: true }, ubicacion: "La que la clienta mandó por WhatsApp." } });
+    expect(await actions.confirm(ctx, order, "guia_aliclik", code(seen))).toMatchObject({ ok: true, data: { estado: "hecha", confirmacion_registrada: true } });
+    const args = db.rpc.mock.calls[0]![1];
+    expect(args.p_note).toContain("Con eso cerró la venta por chat, antes de que se registrara el pedido.");
+    expect(args.p_payload_extra).toMatchObject({ agente: { chat: "kapso", sale: true } });
+    expect(db.tables.agent_actions![0]).toMatchObject({ details: { confirmacion: { canal: "kapso", venta_por_chat: true } } });
+
+    // Un pedido de la web, no.
+    expect(await preview(memoryDb(seed({ master: { sales_channel: "web_formulario" } })), input)).toMatchObject({ ok: false, code: "antes_del_pedido" });
+
+    // Otro pedido suyo registrado después de ese «sí», aunque ya esté en otra etapa: pudo ser el de aquel.
+    const other = (at: string, over: Row = {}) => ({ order_id: "o2", store_id: "s2", order_name: "#AUR900111", macro_stage: "preparacion", customer_phone: "51900000001", order_created_at: at, ...over });
+    const with2 = (extra: Row) => preview(memoryDb(seed({ master: { sales_channel: "chatbot" }, extra: [extra] })), input);
+    expect(await with2(other("2026-12-26T14:59:00Z"))).toMatchObject({ ok: false, code: "varios_pedidos" });
+    expect(await with2(other("2026-12-26T14:50:00Z"))).toMatchObject({ ok: true });
+    expect(await with2(other("2026-12-26T14:59:00Z", { store_id: "ajena" }))).toMatchObject({ ok: true });
+  });
+
   it("en Simulación no crea ni confirma nada", async () => {
     const db = memoryDb(seed({ settings: { guide_mode: "simulacion" } }));
     const actions = agentActionsFor(db.client, () => NOW);

@@ -3,6 +3,7 @@
 // mensajes son inventados, con la forma de los que escriben las clientas.
 import { describe, expect, it } from "vitest";
 import {
+  AGENT_CHAT_SALE_MAX_HOURS,
   AGENT_CONFIRMATION_MAX_DAYS,
   AGENT_CONFIRMATION_PROBLEMS,
   AGENT_ORDER_PROBLEMS,
@@ -11,12 +12,14 @@ import {
   agentGuidePoint,
   agentOrderBlock,
   asksForChange,
+  asksToCloseSale,
   asksToConfirm,
   asksWhenItArrives,
   assertsConfirmation,
   buttonConfirmsOrder,
   confirmationExcerpt,
   evaluateAgentConfirmation,
+  isChatSale,
   isPlainYes,
   plainWords,
   talksAboutAnotherTime,
@@ -266,7 +269,104 @@ describe("evaluateAgentConfirmation: lo que no", () => {
   });
 });
 
-describe("el pedido y su ubicación", () => {
+describe("la venta que se cerró por chat (owner, 28-12-2026)", () => {
+  // El bot pregunta, ella acepta y dos minutos después se registra el pedido.
+  const CLOSE = (minutes = -4) => kapso("outbound", minutes, "Resumen: 1 crema, S/ 178.00, Jr. Los Olivos 245. ¿Confirmamos tu pedido?");
+  const yes = (text = "Si claro", minutes = -2) => kapso("inbound", minutes, text);
+  const sale = (k: ConversationMessage[], quote: string, over: Partial<AgentConfirmationInput> = {}, chat: ChatbyMessage[] = []) =>
+    judge(chat, quote, { salesChannel: "chatbot", ...over, kapso: k });
+
+  it("solo el bot y las asesoras; ni la web ni el bot de carritos", () => {
+    expect(["chatbot", "asesora"].every(isChatSale)).toBe(true);
+    for (const c of ["web_formulario", "web_carrito", "bot_carritos", "catalogo", "otro", null, undefined]) expect(isChatSale(c), String(c)).toBe(false);
+  });
+
+  it("vale el «sí» con el que aceptó antes de que existiera el pedido, y queda dicho", () => {
+    const k = [CLOSE(), yes(), kapso("outbound", 1, `Listo, tu pedido ${ORDER} ha sido reservado`), kapso("inbound", 2, "Muchas gracias")];
+    expect(sale(k, "Si claro")).toEqual({ ok: true, confirmation: { channel: "kapso", id: k[1]!.id, at: at(-2), excerpt: "Si claro", sale: true } });
+    expect(sale(k, "Si claro", { salesChannel: "asesora" }).ok).toBe(true);
+    expect(codeOf(sale(k, "Si claro", { salesChannel: "web_carrito" }))).toBe("antes_del_pedido");
+    expect(codeOf(sale(k, "Si claro", { salesChannel: null }))).toBe("antes_del_pedido");
+  });
+
+  it("y el botón «Confirmar pedido» del bot, que en la web es solo la compra", () => {
+    for (const minutes of [-2, -0.05, 0.05]) {
+      const k = [CLOSE(-6), kapso("inbound", minutes, "Confirmar pedido")];
+      expect(sale(k, "Confirmar pedido"), String(minutes)).toMatchObject({ ok: true, confirmation: { button: true } });
+      expect(codeOf(sale(k, "Confirmar pedido", { salesChannel: "web_carrito" }))).toBe("boton_de_la_compra");
+    }
+  });
+
+  it("lo que se conversó antes de aceptar no cuenta: colores, precios, un «no gracias»", () => {
+    const k = [kapso("inbound", -20, "Quiero cambiar el color, mejor en azul"), kapso("inbound", -15, "No quiero la promo"), kapso("inbound", -12, "¿Es original?"), CLOSE(), yes()];
+    expect(sale(k, "Si claro").ok).toBe(true);
+  });
+
+  it("entre el «sí» y el registro puede mandar sus datos y su ubicación", () => {
+    const data = [kapso("inbound", -8, "María Prueba, Jr. Los Olivos 245, frente al parque"), kapso("inbound", -7, "", { location: { lat: -16.39, lng: -71.54 } } as Partial<ConversationMessage>)];
+    expect(sale([CLOSE(-10), yes("Sí", -9), ...data], "Sí").ok).toBe(true);
+    // Los mismos datos después del pedido los lee una persona, como siempre.
+    expect(codeOf(sale([CLOSE(-10), yes("Sí", -9), kapso("inbound", 5, "María Prueba, Jr. Las Flores 900")], "Sí"))).toBe("mensaje_posterior");
+  });
+
+  const no: [string, ConversationMessage[], string, Partial<AgentConfirmationInput>, string][] = [
+    ["un sí a otra pregunta", [kapso("outbound", -4, "¿Me confirmas si eres de Arequipa?"), yes("Sí")], "Sí", {}, "no_confirma"],
+    ["un sí a la dirección", [kapso("outbound", -4, "¿Confirmas tu dirección para el pedido?"), yes("Sí")], "Sí", {}, "no_confirma"],
+    ["un sí a la talla, con el pedido nombrado antes", [kapso("outbound", -4, "Para confirmar tu pedido, ¿eres talla M?"), yes("Sí")], "Sí", {}, "no_confirma"],
+    ["la talla no es un sí", [CLOSE(), yes("Si en talla M")], "Si en talla M", {}, "no_confirma"],
+    ["la forma de pago tampoco", [CLOSE(), yes("Al recibir")], "Al recibir", {}, "no_confirma"],
+    ["más de un día antes", [CLOSE(-25 * 60), yes("Si claro", -24 * 60 - 1)], "Si claro", {}, "antes_del_pedido"],
+    ["se arrepintió antes de que se registrara", [CLOSE(-10), yes("Sí", -9), kapso("inbound", -5, "Mejor ya no lo quiero")], "Sí", {}, "rechazo"],
+    ["y si fue después", [CLOSE(), yes(), kapso("inbound", 30, "Quiero anular")], "Si claro", {}, "rechazo"],
+    ["lo está pensando", [CLOSE(-10), yes("Sí", -9), kapso("inbound", -5, "Déjeme consultarlo con mi esposo")], "Sí", {}, "mensaje_posterior"],
+    ["pregunta algo más", [CLOSE(-10), yes("Sí", -9), kapso("inbound", -5, "¿Tiene garantía?")], "Sí", {}, "mensaje_posterior"],
+    ["pide un día", [CLOSE(-10), yes("Sí", -9), kapso("inbound", -5, "Que llegue el lunes")], "Sí", {}, "mensaje_posterior"],
+    ["un audio", [CLOSE(-10), yes("Sí", -9), kapso("inbound", -5, "", { mediaKind: "audio" })], "Sí", {}, "mensaje_posterior"],
+    ["cambió algo", [CLOSE(-10), yes("Sí", -9), kapso("inbound", -5, "Quiero agregar otro")], "Sí", {}, "pide_cambio"],
+    ["habló de agencia antes de aceptar", [kapso("inbound", -30, "Lo recojo en la agencia Shalom"), CLOSE(), yes()], "Si claro", {}, "pide_agencia"],
+    ["otro monto", [CLOSE(), yes("Sí, confirmo mi pedido por S/ 150.00")], "Sí, confirmo mi pedido por S/ 150.00", {}, "monto_distinto"],
+    ["otro pedido por confirmar", [CLOSE(), yes()], "Si claro", { otherOrders: ["#AUR900111"] }, "varios_pedidos"],
+    ["la tienda hablaba de otro pedido", [kapso("outbound", -40, "Tu pedido #AUR900111 va en camino"), CLOSE(), yes()], "Si claro", {}, "otro_pedido"],
+    ["otro pedido registrado entre el sí y este", [CLOSE(-90), yes("Si claro", -80)], "Si claro", { previousOrdersAt: [at(-75)] }, "varios_pedidos"],
+  ];
+  it.each(no)("no vale: %s", (_name, k, quote, over, code) => {
+    expect(codeOf(sale(k, quote, over))).toBe(code);
+  });
+
+  it("un pedido de antes del «sí» no estorba, ni lo que se habló de él hace días", () => {
+    const k = [kapso("outbound", -3 * 24 * 60, "Tu pedido #AUR900111 fue entregado"), CLOSE(), yes()];
+    expect(sale(k, "Si claro", { previousOrdersAt: [at(-20 * 60)] }).ok).toBe(true);
+  });
+
+  it("qué pregunta cierra la venta", () => {
+    for (const t of [
+      "¿Confirmamos tu pedido?", "Total S/ 129.00\n¿Confirmas tu pedido por S/ 129.00?", "Son S/ 129.00 al recibir. Confirmas la compra?", "Todo listo 🙌 ¿Lo confirmamos?", "¿Todo correcto, confirmas?",
+      "¿Deseas confirmar el pedido? 😊", "Responde SÍ para confirmar tu pedido",
+    ]) expect(asksToCloseSale(t), t).toBe(true);
+    for (const t of [
+      "¿Me confirmas tu distrito?", "¿Confirmas tu dirección?", "¿Me confirmas si eres de Puno?", "Para confirmar tu pedido, ¿cuál es tu talla?", "¿Confirmamos tu pedido? ¿Cuál es tu DNI?", "Tu pedido fue confirmado",
+      "¿Lo registramos como Puno, Puno?", "",
+    ]) expect(asksToCloseSale(t), t).toBe(false);
+  });
+
+  it("la nota y el motivo lo explican", () => {
+    const note = agentConfirmationNote({ confirmation: { channel: "kapso", id: "k1", at: at(-2), excerpt: "Si claro", sale: true }, agent: "Grok", orderName: ORDER, location: false });
+    expect(note).toContain("«Si claro». Con eso cerró la venta por chat, antes de que se registrara el pedido. Lo encontró el agente de IA «Grok»");
+    expect(AGENT_CONFIRMATION_PROBLEMS.antes_del_pedido).toContain(`en las ${AGENT_CHAT_SALE_MAX_HOURS} horas previas al pedido`);
+  });
+
+  it("en la lista van con las del botón: después de los que escribieron y antes del resto", () => {
+    const row = (id: string, sales_channel: string | null, created: string): AgentGuideQueueRow => ({
+      order_id: id, store_id: "s1", order_name: `#KP${id}`, order_created_at: created, region: "Arequipa", province: "Arequipa", district: "Yanahuara", address: "Jr. Los Olivos 245", reference: null,
+      order_total: 178, payment_state: "sin_pago", customer_phone: "51900000001", latitude: null, longitude: null, geo_source: "ubigeo", dispatch_scheduled_on: null, sales_channel,
+    });
+    const rows = [row("web", "web_formulario", "2026-12-27T10:00:00Z"), row("bot", "chatbot", "2026-12-25T10:00:00Z"), row("escribio", "web_formulario", "2026-12-24T10:00:00Z")];
+    const checks = new Map<string, AgentGuideQueueCheck>([["escribio", { outcome: "para_asesora", reason: "sin_ubicacion", evidence: null, checked_at: "2026-12-26T12:00:00Z" }]]);
+    expect(selectAgentGuideQueue({ rows, checks, done: new Set(), resting: new Set() }).items.map((i) => i.row.order_id)).toEqual(["escribio", "bot", "web"]);
+  });
+});
+
+describe("lo que queda escrito", () => {
   const facts = (over: { master?: Partial<AgentGuideFacts["candidate"]["master"]>; order?: Partial<AgentGuideFacts["candidate"]["order"]> } & Partial<AgentGuideFacts> = {}): AgentGuideFacts => {
     const { master, order, ...rest } = over;
     return {

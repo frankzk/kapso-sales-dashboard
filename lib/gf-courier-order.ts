@@ -142,9 +142,18 @@ export function gfNotesInSync(note: string | null, gf: string | null | undefined
 }
 
 /**
- * ¿La guía GF nace «Confirmada»? (owner, 20-11-2026: «los que solo tienen guía automática y no tienen una acción concreta de
- * programación… van a ser llamados»). Sí si una persona la creó (Mesa de ruta, Repro Lima), si el pedido trae un día acordado
- * («Programar envío» o el acuerdo de Repro Lima) o si la venta la cerró una vendedora en Leads (`order_sales`; owner,
+ * ¿Basta con que la creara una persona, o con la venta de Leads, para que la guía entre a GF «Confirmada»? Por ahora no
+ * (owner, 28-12-2026: «que ya no entren como con la etiqueta "confirmado" por ahora»): solo un día acordado con la clienta.
+ * Con Alexis, las ventas de Leads que entraban solas como confirmadas se entregaron el 35 % de las veces en la primera
+ * visita. `true` devuelve la regla anterior, también a `confirmLeadsSalesInGf`.
+ */
+export const GF_CONFIRMS_WITHOUT_DATE: boolean = false;
+
+/**
+ * ¿La guía GF nace «Confirmada»? Desde el 28-12-2026, solo con un día acordado (`GF_CONFIRMS_WITHOUT_DATE`). Lo que sigue es
+ * la regla completa, que vuelve con `withoutDate` (owner, 20-11-2026: «los que solo tienen guía automática y no tienen una
+ * acción concreta de programación… van a ser llamados»). Sí si una persona la creó (Mesa de ruta, Repro Lima),
+ * si el pedido trae un día acordado («Programar envío» o el acuerdo de Repro Lima) o si la venta la cerró una vendedora en Leads (`order_sales`; owner,
  * 10-12-2026: «algo que cierre en Leads Tania Millones o Rosario Millones Albornoz o cualquiera de ellas debería entrar
  * directamente como confirmado a GF Courier»). La guía automática de un pedido que nadie cerró en Leads (formulario web,
  * chatbot) y sin día no: en GF pasa por «Por llamar» si su motorizado sale solo con confirmados (Alexis).
@@ -152,12 +161,14 @@ export function gfNotesInSync(note: string | null, gf: string | null | undefined
  * `callAgain` (owner, 22-12-2026; `gfMustCallAgain`, lib/gf-failed-visit.ts): la guía sale después de una visita fallida y
  * la clienta no acordó otra fecha desde entonces. La persona que la creó y la venta de Leads ya no la confirman; un día
  * acordado, sí.
+ *
+ * `agreed` (`gfAgreedDate`): la clienta acordó una fecha vigente en Repro Lima, aunque fuera con otro courier.
  */
 export function gfGuideConfirmed(input: {
-  actor: string | null; scheduledDate: string | null | undefined; closedInLeads?: boolean; callAgain?: boolean;
-}): boolean {
+  actor: string | null; scheduledDate: string | null | undefined; closedInLeads?: boolean; callAgain?: boolean; agreed?: boolean;
+}, withoutDate: boolean = GF_CONFIRMS_WITHOUT_DATE): boolean {
   if (input.scheduledDate) return true;
-  return !input.callAgain && (Boolean(input.actor) || Boolean(input.closedInLeads));
+  return (withoutDate || Boolean(input.agreed)) && !input.callAgain && (Boolean(input.actor) || Boolean(input.closedInLeads));
 }
 
 /**

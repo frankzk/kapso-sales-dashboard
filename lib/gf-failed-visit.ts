@@ -11,6 +11,7 @@
 //     GF quedó «No entregado»; GF reportó novedad o rechazo; o GF llamó antes de salir y no contestó.
 //   · No es una visita fallida: la guía que nunca salió, la que la clienta pidió para otra fecha (reprogramada) ni la
 //     caja que llegó a la oficina sin reporte (nadie fue a la puerta).
+// Desde el 28-12-2026, por ahora, tampoco confirman sin fallo previo (`GF_CONFIRMS_WITHOUT_DATE`, lib/gf-courier-order.ts).
 // Pura: la alimenta `lib/gf-failed-visit-server.ts`.
 import { ARRIVED_WITHOUT_REPORT_CHAIN_REASON, CHAIN_EVENT_KINDS, stopChainReason } from "@/lib/lima-retry-chain";
 import { courierReportoNoEntrega, type SalidaExistente } from "@/lib/shipment-output";
@@ -52,6 +53,19 @@ export function lastFailedVisitAt(facts: GfFailedVisitFacts): number | null {
   return latest([...outputs, ...stops, ...events]);
 }
 
+/** ¿El hecho es un acuerdo de Repro Lima (con cualquier courier) cuyo día no pasó? */
+const agreedAndCurrent = (e: GfFailedVisitFacts["events"][number], today: string): boolean =>
+  e.kind === GF_AGREED_EVENT && String(e.payload?.agreed_on ?? "").slice(0, 10) >= today;
+
+/**
+ * ¿La clienta acordó una fecha que sigue vigente, después del último fallo si lo hubo? Es un día acordado aunque sea con
+ * otro courier: la guía GF hecha con él sigue naciendo confirmada (owner, 22 y 28-12-2026).
+ */
+export function gfAgreedDate(facts: GfFailedVisitFacts, today: string, failedAt?: string | null): boolean {
+  const failed = latest([lastFailedVisitAt(facts), at(failedAt)]);
+  return facts.events.some((e) => agreedAndCurrent(e, today) && (failed === null || (at(e.occurred_at) ?? 0) > failed));
+}
+
 /**
  * ¿La guía GF nueva va a «Por llamar»? Sí si hubo un intento fallido y, después, la clienta no acordó una fecha que siga
  * vigente (Repro Lima, con cualquier courier) ni pidió otra fecha en la visita. `failedAt`: el fallo que ya conoce quien
@@ -63,7 +77,7 @@ export function gfMustCallAgain(facts: GfFailedVisitFacts, today: string, failed
   return !facts.events.some((e) => {
     const when = at(e.occurred_at);
     if (when === null || when <= failed) return false;
-    if (e.kind === GF_AGREED_EVENT) return String(e.payload?.agreed_on ?? "").slice(0, 10) >= today;
+    if (e.kind === GF_AGREED_EVENT) return agreedAndCurrent(e, today);
     return e.kind === "courier_status" && e.new_operational === "reprogramado";
   });
 }

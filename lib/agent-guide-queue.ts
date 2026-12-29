@@ -8,7 +8,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AGENT_COUNTED_STATUSES, parseAgentSettings, type AgentMode } from "@/lib/agent-actions";
-import { buttonConfirmsOrder } from "@/lib/agent-guide-confirmation";
+import { buttonConfirmsOrder, isChatSale } from "@/lib/agent-guide-confirmation";
 import { direccionCompleta } from "@/lib/chatby-autoconfirm";
 import { readAllPages } from "@/lib/postgrest-pages";
 import { esRecojoEnAgencia } from "@/lib/swayp-por-confirmar-auto";
@@ -30,11 +30,13 @@ export interface AgentGuideQueueRow {
   longitude: number | string | null;
   geo_source: string | null;
   dispatch_scheduled_on: string | null;
+  /** Por dónde se generó: en las ventas por chat la clienta dijo que sí antes de que existiera el pedido. */
+  sales_channel?: string | null;
 }
 
 const QUEUE_COLUMNS =
   "order_id,store_id,order_name,order_created_at,region,province,district,address,reference,order_total,payment_state,customer_phone," +
-  "latitude,longitude,geo_source,dispatch_scheduled_on";
+  "latitude,longitude,geo_source,dispatch_scheduled_on,sales_channel";
 
 /** La última lectura de la confirmación automática de Chatby (`chatby_auto_checks`). */
 export interface AgentGuideQueueCheck {
@@ -82,9 +84,10 @@ export function agentGuideMissing(row: Pick<AgentGuideQueueRow, "address" | "lat
   return hasPoint ? [] : ["No tiene ubicación: sirve la que la clienta haya mandado por WhatsApp; si no, hay que pedírsela."];
 }
 
-/** Primero los que ya mandaron su mensaje, después los que pulsaron el botón que confirma (no el de la compra) y al final el resto. */
+/** Primero los que ya mandaron su mensaje, después los que pulsaron el botón que confirma (no el de la compra) y las ventas por chat, y al final el resto. */
 function rank(row: AgentGuideQueueRow, check: AgentGuideQueueCheck | null): number {
   if (check?.outcome === "para_asesora" || check?.outcome === "confirmado") return 0;
+  if (isChatSale(row.sales_channel)) return 1;
   const button = check?.evidence?.boton_confirmar_at;
   return typeof button === "string" && buttonConfirmsOrder(button, row.order_created_at) ? 1 : 2;
 }
