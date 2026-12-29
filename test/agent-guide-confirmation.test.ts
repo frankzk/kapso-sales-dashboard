@@ -13,6 +13,7 @@ import {
   agentOrderBlock,
   asksForChange,
   asksToCloseSale,
+  choosesHowToPay,
   asksToConfirm,
   asksWhenItArrives,
   assertsConfirmation,
@@ -346,16 +347,45 @@ describe("la venta que se cerró por chat (owner, 28-12-2026)", () => {
       "¿Confirmas y registro tu pedido? 😊", "¿Confirmas y lo registro?", "¿Confirmas para dejártelo registrado? 😊", "¿Confirmas para registrar tu pedido?", "¿Todo correcto para registrarlo?",
       "*Me confirmas si deseas continuar con tu pedido?*", "*Me confirmas para programar tu pedido?*", "¿Confirmas que avanzamos con este pedido?", "¿Confirmas el resumen para registrar tu pedido y asegurar tu promo 2x1?",
       "¿Confirmamos entonces tu pedido para programar el despacho?", "¿Confirmas *tu pedido*?", "*Me confirmas?*",
+      "*Pago:* contraentrega (efectivo, yape)\n\n¿Todo correcto? 👇\nOptions:\n• Confirmar pedido\n• Modificar pedido",
     ]) expect(asksToCloseSale(t), t).toBe(true);
     for (const t of [
       "¿Me confirmas tu distrito?", "¿Confirmas tu dirección?", "¿Me confirmas si eres de Puno?", "Para confirmar tu pedido, ¿cuál es tu talla?", "¿Confirmamos tu pedido? ¿Cuál es tu DNI?", "Tu pedido fue confirmado",
       "¿Lo registramos como Puno, Puno?", "",
       "¿Te lo separamos?", "¿Me confirmas tu distrito para registrar tu pedido?", "¿Me confirmas tus datos para dejarlo listo?", "¿Me confirmas estos datos?", "¿Me confirmas tu nombre completo y registro tu pedido?",
+      "¿Todo correcto?", "¿Todo bien con tu entrega?\nOptions:\n• Sí\n• No",
       "¿Confirmas que coordinamos la entrega a este mismo número?", "*Me confirmas si esta es la agencia donde recibes tu pedido?*", "¿Me confirmas si estás en *Lima* o en *provincia* para dejártelo listo?",
     ]) expect(asksToCloseSale(t), t).toBe(false);
   });
 
+  it("también vale elegir con qué paga, si contesta al cierre o a cómo va a pagar (#AUR904087)", () => {
+    const SUMMARY = "Resumen: 1 crema, S/ 178.00\n*Pago:* contraentrega (al recibir: efectivo, yape, tarjeta, plin o transferencia)\n\n¿Confirmas y registro tu pedido? 😊";
+    const asks = (text: string) => kapso("outbound", -4, text);
+    expect(sale([asks(SUMMARY), yes("Efectivo gracias")], "Efectivo gracias")).toMatchObject({ ok: true, confirmation: { excerpt: "Efectivo gracias", sale: true, payment: true } });
+    for (const q of ["¿Cómo vas a pagar?", "¿Pagas en efectivo o con Yape?", "¿Efectivo o Yape?", "¿Con qué deseas pagar?"]) expect(sale([asks(q), yes("Con yape por favor")], "Con yape por favor").ok, q).toBe(true);
+    // Un «sí» a cómo paga no dice nada, y los datos o el adelanto son otra cosa.
+    expect(codeOf(sale([asks("¿Pagas en efectivo o con Yape?"), yes("Sí")], "Sí"))).toBe("no_confirma");
+    for (const q of ["¿Te lo separamos?", "¿A qué distrito te lo enviamos?", "¿Cómo vas a pagar el adelanto?", "Elige cómo pagar 👇", "Aceptamos efectivo o Yape."]) {
+      expect(codeOf(sale([asks(q), yes("Efectivo gracias")], "Efectivo gracias")), q).toBe("no_confirma");
+    }
+    // Lo que frena a un «sí» lo frena igual.
+    expect(codeOf(sale([asks(SUMMARY), yes("Efectivo", -3), yes("Mejor ya no lo quiero", -2)], "Efectivo"))).toBe("rechazo");
+    expect(codeOf(sale([asks(SUMMARY), yes("Efectivo", -3), yes("¿Es original?", -2)], "Efectivo"))).toBe("mensaje_posterior");
+    expect(codeOf(sale([asks(SUMMARY), yes("Efectivo", -25 * 60)], "Efectivo"))).toBe("antes_del_pedido");
+    expect(codeOf(sale([asks(SUMMARY), yes("Efectivo")], "Efectivo", { previousOrdersAt: [at(-1)] }))).toBe("varios_pedidos");
+    // En la web, y después de hecho el pedido, no.
+    expect(codeOf(sale([asks(SUMMARY), yes("Efectivo")], "Efectivo", { salesChannel: "web_formulario" }))).toBe("antes_del_pedido");
+    expect(codeOf(sale([kapso("outbound", 4, SUMMARY), yes("Efectivo", 5)], "Efectivo"))).toBe("no_confirma");
+  });
+
+  it("qué es elegir el pago y qué no", () => {
+    for (const t of ["Efectivo", "Efectivo gracias", "Yape", "con yape al recibir", "Pago con yape, contra entrega", "Lo pagaré en efectivo", "Sí, en efectivo", "Yape o plin"]) expect(choosesHowToPay(t), t).toBe(true);
+    for (const t of ["Ahí le yapeo", "No tengo yape", "¿Yape?", "A qué número yapeo", "Mañana en efectivo", "Al recibir", "Tengo 50 soles en efectivo", "Gracias", ""]) expect(choosesHowToPay(t), t).toBe(false);
+  });
+
   it("la nota y el motivo lo explican", () => {
+    const paid = agentConfirmationNote({ confirmation: { channel: "kapso", id: "k1", at: at(-2), excerpt: "Efectivo gracias", sale: true, payment: true }, agent: "Grok", orderName: ORDER, location: false });
+    expect(paid).toContain("«Efectivo gracias». Con eso cerró la venta por chat, eligiendo cómo pagar, antes de que se registrara el pedido.");
     const note = agentConfirmationNote({ confirmation: { channel: "kapso", id: "k1", at: at(-2), excerpt: "Si claro", sale: true }, agent: "Grok", orderName: ORDER, location: false });
     expect(note).toContain("«Si claro». Con eso cerró la venta por chat, antes de que se registrara el pedido. Lo encontró el agente de IA «Grok»");
     expect(AGENT_CONFIRMATION_PROBLEMS.antes_del_pedido).toContain(`en las ${AGENT_CHAT_SALE_MAX_HOURS} horas previas al pedido`);

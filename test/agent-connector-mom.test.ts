@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
 import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
 import {
-  AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, isChatSale, isPlainYes,
+  AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, choosesHowToPay, isChatSale, isPlainYes,
 } from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS } from "@/lib/agent-guide-queue";
 import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
@@ -427,6 +427,10 @@ describe("§42.15 La guía por su cuenta", () => {
     expect(s4215).toContain("**En una venta por chat vale el «sí» que la cerró** (owner, 28-12-2026)");
     expect(AGENT_CHAT_SALE_MAX_HOURS).toBe(24);
     expect(s4215).toContain(`- es de las **${AGENT_CHAT_SALE_MAX_HOURS} horas** previas al registro`);
+    expect(s4215).toContain("**elige con qué paga** («Efectivo gracias», «con Yape»)");
+    expect(asksToCloseSale("Pago: contraentrega (efectivo, yape). ¿Confirmas y registro tu pedido?")).toBe(true);
+    for (const t of ["Efectivo gracias", "con Yape"]) expect(choosesHowToPay(t), t).toBe(true);
+    for (const t of ["ahí le yapeo", "no tengo Yape"]) expect(choosesHowToPay(t), t).toBe(false);
     expect(["chatbot", "asesora", "web_formulario", "web_carrito", "bot_carritos"].filter(isChatSale)).toEqual(["chatbot", "asesora"]);
     expect(s4215).toContain("(`sales_channel` = `chatbot` o `asesora`,");
     expect(s4215).toContain("El bot de carritos tampoco entra.");

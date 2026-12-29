@@ -101,6 +101,23 @@ Google.
 Sin variables ni pasos manuales. Verificar: en `/login`, el enlace con un correo sin cuenta muestra el aviso; Google y
 usuario con contraseña entran igual que antes. Reglas en `lib/auth-login.ts` (`test/auth-login.test.ts`).
 
+### 29-12-2026 · Guías del agente: elegir con qué paga cierra la venta por chat (sin migración, MOM §42.15)
+
+En una venta del bot o de una asesora, «Efectivo gracias» o «con Yape» confirma si
+contesta a la pregunta que cierra la venta o a la de cómo va a pagar. Los demás
+frenos (24 horas, otro pedido, rechazo, cambio, agencia, algo escrito después) no
+cambian, y la web tampoco. También cuenta el «sí» a «¿Todo correcto?» cuando trae
+los botones «Confirmar pedido» y «Modificar pedido».
+
+Cómo van las confirmadas así (solo lectura):
+
+```sql
+select o.order_name, o.macro_stage, e.occurred_at
+  from order_events e join order_master o on o.order_id = e.order_id
+ where e.source = 'agente_ia' and e.kind = 'confirmed' and e.payload->'agente'->>'payment' = 'true'
+ order by e.occurred_at desc;
+```
+
 ### 29-12-2026 · Guías del agente: pedidos repetidos y las preguntas con que cierra el bot (sin migración, MOM §42.15)
 
 - **Pedido repetido.** El agente no crea por su cuenta la guía si la clienta ya

@@ -339,7 +339,7 @@ async function registerConfirmation(
     p_occurred_at: now.toISOString(),
     p_reminder_due_at: null,
     p_source: AGENT_EVENT_SOURCE,
-    p_payload_extra: { agente: { label: input.agent, chat: c.channel, message_id: c.id, message_at: c.at, ...(c.button ? { button: true } : {}), ...(c.sale ? { sale: true } : {}) } },
+    p_payload_extra: { agente: { label: input.agent, chat: c.channel, message_id: c.id, message_at: c.at, ...(c.button ? { button: true } : {}), ...(c.sale ? { sale: true } : {}), ...(c.payment ? { payment: true } : {}) } },
   });
   if (error) return error.message;
   await recomputeOrderMasterSafe(admin, [order.orderId]);

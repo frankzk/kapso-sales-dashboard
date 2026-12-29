@@ -32617,6 +32617,13 @@ antes del pedido, si:
   confirmas si deseas continuar con tu pedido?»). Un «sí» a «¿te lo separamos?», a
   «¿me confirmas tu distrito?» o a «¿eres talla M?» no cuenta, ni «si en talla M» ni
   «al recibir»;
+- o **elige con qué paga** («Efectivo gracias», «con Yape») contestando a esa
+  pregunta o a la de cómo va a pagar (owner, 29-12-2026). El resumen del bot dice
+  «Pago: contraentrega (efectivo, yape…). ¿Confirmas y registro tu pedido?» y hay
+  quien contesta eso: #AUR904087, que Kapta frenó y se entregó al día siguiente con
+  la guía que hizo una persona. No cuenta «ahí le yapeo», «no tengo Yape», lo que
+  contesta al adelanto ni «Elige cómo pagar», que es el enlace de pago. Queda en
+  `payload.agente.payment`;
 - **no se registró otro pedido** de la misma clienta entre ese «sí» y este, en la
   etapa que esté y en cualquiera de las tiendas de la organización: pudo cerrar
   aquel (20 de 449 ventas del bot y 84 de 905 de asesoras tenían otro pedido en las

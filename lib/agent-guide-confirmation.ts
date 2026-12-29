@@ -231,22 +231,57 @@ const SOLO_CONFIRMAS = /^(?:(?:entonces|todo|esta|bien|correcto|conforme|y|me|no
 /** «Responde SÍ para confirmar tu pedido». */
 const RESPONDE_SI = /\b(?:respond|escrib|contest)\w*\b/;
 
+/** «¿Todo correcto? 👇 • Confirmar pedido • Modificar pedido»: la pregunta la completan los botones. */
+const TODO_CORRECTO = /^(?:esta\s+)?todo\s+(?:esta\s+)?(?:correcto|bien|conforme)$/;
+
+/** Lo último que pregunta un mensaje, en letras y dígitos (el bot escribe «¿Confirmas *tu pedido*?»), y lo que sigue. PURA. */
+function lastQuestion(text: string): { words: string; rest: string } | null {
+  const end = text.lastIndexOf("?");
+  if (end < 0) return null;
+  const previous = end > 0 ? text.lastIndexOf("?", end - 1) : -1;
+  const open = text.lastIndexOf("¿", end);
+  // Sin «¿», la pregunta empieza donde termina la frase anterior. El punto de «129.00» no termina nada.
+  const question = open > previous ? text.slice(open + 1, end) : text.slice(previous + 1, end).split(/[.!:]\s|\n/).at(-1)!;
+  return { words: plainWords(question), rest: plainWords(text.slice(end + 1)) };
+}
+
 /**
  * ¿La tienda le pide cerrar la venta? Más estricta que `asksToConfirm`: antes de
  * que exista el pedido el bot pregunta muchas cosas, y un «sí» a «¿me confirmas tu
  * distrito?» no es la compra. Cuenta su ÚLTIMA pregunta. PURA.
  */
 export function asksToCloseSale(text: string): boolean {
-  const t = sinTildes(text);
-  const end = text.lastIndexOf("?");
-  if (end < 0) return RESPONDE_SI.test(t) && CIERRA_LA_VENTA.test(t);
-  const previous = end > 0 ? text.lastIndexOf("?", end - 1) : -1;
-  const open = text.lastIndexOf("¿", end);
-  // Sin «¿», la pregunta empieza donde termina la frase anterior. El punto de «129.00» no termina nada.
-  const question = open > previous ? text.slice(open + 1, end) : text.slice(previous + 1, end).split(/[.!:]\s|\n/).at(-1)!;
-  // Sin signos: el bot escribe «¿Confirmas *tu pedido*?».
-  const words = plainWords(question);
-  return CIERRA_LA_VENTA.test(words) || CONFIRMA_Y_REGISTRA.test(words) || SOLO_CONFIRMAS.test(words);
+  const q = lastQuestion(text);
+  if (!q) return RESPONDE_SI.test(sinTildes(text)) && CIERRA_LA_VENTA.test(sinTildes(text));
+  return (
+    CIERRA_LA_VENTA.test(q.words) || CONFIRMA_Y_REGISTRA.test(q.words) || SOLO_CONFIRMAS.test(q.words) ||
+    (TODO_CORRECTO.test(q.words) && /\bconfirmar (?:mi |el )?pedido\b/.test(q.rest))
+  );
+}
+
+/** «¿Cómo vas a pagar?», «¿Con qué deseas pagar?», «¿Pagas en efectivo o con Yape?», «¿Efectivo o Yape?». */
+const COMO_PAGA =
+  /^(?:(?:y|entonces)\s+)?(?:como|con\s+que|de\s+que\s+(?:forma|manera))\s+(?:(?:lo|nos|te|le|va|vas|a|deseas?|quieres?|gustaria|prefieres?)\s+)*(?:pag|cancel)\w*|\b(?:pag|cancel)\w*\b.*\b(?:efectivo|yape)\b|^(?:(?:es|sera|seria|va|a|ser|con|en)\s+)*(?:efectivo|yape|plin|tarjeta)\s+(?:o|u)\s+(?:(?:con|en|por)\s+)?(?:efectivo|yape|plin|tarjeta|transferencia)\b/;
+
+/** ¿La tienda pregunta cómo va a pagar al recibir? El adelanto y el saldo de una agencia son otra cosa. PURA. */
+export function asksHowToPay(text: string): boolean {
+  const q = lastQuestion(text);
+  return q !== null && COMO_PAGA.test(q.words) && !/\b(?:adelant\w*|saldo|separ\w*)\b/.test(q.words);
+}
+
+const MEDIO_DE_PAGO = /\b(?:efectivo|yape|plin|tarjeta|transferencia)\b/;
+const PALABRAS_DE_PAGO = new Set(
+  ("efectivo yape plin tarjeta transferencia pago pagare pagaria pagar voy va ser sera seria con en por al contra entrega contraentrega recibir recibirlo " +
+    "cuando llegue llega el la mi y o").split(" "),
+);
+
+/**
+ * «Efectivo gracias», «con Yape al recibir»: elige con qué paga, y nada más. «Ahí
+ * le yapeo», «no tengo Yape» o «¿a qué número yapeo?» no. PURA.
+ */
+export function choosesHowToPay(text: string): boolean {
+  const t = plainWords(text);
+  return MEDIO_DE_PAGO.test(t) && !/[?¿]/.test(text) && t.split(" ").every((w) => PALABRAS_DE_PAGO.has(w) || PALABRAS_DE_SI.has(w) || isCourtesy(w));
 }
 
 const DUDA = /\b(?:pens(?:ar|arlo|arla|are|ando)|pienso|consult(?:o|ar|arlo|are|ando)|no\s+se|no\s+estoy\s+segur[oa]|todavia\s+no|aun\s+no)\b/;
@@ -387,6 +422,8 @@ export interface AgentConfirmation {
   button?: true;
   /** Es el «sí» con el que cerró la venta por chat, de antes de que existiera el pedido. */
   sale?: true;
+  /** La cerró eligiendo con qué paga («Efectivo gracias»). */
+  payment?: true;
 }
 
 export type AgentConfirmationVerdict = { ok: true; confirmation: AgentConfirmation } | { ok: false; code: AgentConfirmationProblem; message: string };
@@ -490,10 +527,14 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   if (fromClient.some((x) => x.text && customerRejects(x.text))) return problem("rechazo");
   if (sinceOrder.some((x) => x.kind === "nota" && /\banulad|\bcancelad/.test(sinTildes(x.text)))) return problem("anulado_en_chat");
 
+  let payment = false;
   if (!button && !assertsConfirmation(m.text)) {
-    const asked = before.filter((x) => x.channel === m.channel).at(-1);
-    const answers = asked && (sale ? asksToCloseSale(asked.text) : asksToConfirm(asked.text)) && at - millis(asked) <= ANSWER_MAX_MS;
-    if (!isPlainYes(m.text) || !answers) return problem(talksAboutAnotherTime(m.text) && /\bconfirm/.test(sinTildes(m.text)) ? "otro_momento" : "no_confirma");
+    const asked = before.filter((x) => x.channel === m.channel && at - millis(x) <= ANSWER_MAX_MS).at(-1)?.text ?? "";
+    // El resumen del bot dice «Pago: contraentrega (efectivo, yape…). ¿Confirmas y
+    // registro tu pedido?»: hay quien contesta con qué paga (owner, 29-12-2026).
+    payment = sale && choosesHowToPay(m.text) && (asksToCloseSale(asked) || asksHowToPay(asked));
+    const answers = isPlainYes(m.text) && (sale ? asksToCloseSale(asked) : asksToConfirm(asked));
+    if (!payment && !answers) return problem(talksAboutAnotherTime(m.text) && /\bconfirm/.test(sinTildes(m.text)) ? "otro_momento" : "no_confirma");
   }
   if (talksAboutAnotherTime(m.text)) return problem("otro_momento");
 
@@ -518,7 +559,7 @@ export function evaluateAgentConfirmation(input: AgentConfirmationInput): AgentC
   const chatby = messages.filter((x) => x.channel === "chatby");
   if (m.channel !== "chatby" && chatby.length >= CHATBY_MESSAGES_LIMIT && !chatby.some((x) => millis(x) <= at)) return problem("mensaje_posterior");
 
-  return { ok: true, confirmation: { channel: m.channel, id: m.id, at: m.at!, excerpt: confirmationExcerpt(m.text), ...(button ? { button: true as const } : {}), ...(sale ? { sale: true as const } : {}) } };
+  return { ok: true, confirmation: { channel: m.channel, id: m.id, at: m.at!, excerpt: confirmationExcerpt(m.text), ...(button ? { button: true as const } : {}), ...(sale ? { sale: true as const } : {}), ...(payment ? { payment: true as const } : {}) } };
 }
 
 // ---------------------------------------------------------------------------
@@ -607,7 +648,7 @@ export function agentConfirmationNote(input: { confirmation: AgentConfirmation; 
   return (
     `Confirmó por WhatsApp (${AGENT_CHAT_LABEL[c.channel]}): ` +
     (c.button ? `pulsó el botón «${c.excerpt}»${limaStamp(c.at)}. ` : `mensaje de la clienta${limaStamp(c.at)}, «${c.excerpt}». `) +
-    (c.sale ? "Con eso cerró la venta por chat, antes de que se registrara el pedido. " : "") +
+    (c.sale ? `Con eso cerró la venta por chat${c.payment ? ", eligiendo cómo pagar," : ","} antes de que se registrara el pedido. ` : "") +
     `Lo encontró el agente de IA «${input.agent.trim() || "Agente de IA"}» y Kapta lo comprobó en el chat del pedido ${input.orderName}.` +
     (input.location ? " La guía va con la ubicación que ella mandó por WhatsApp." : "")
   );
