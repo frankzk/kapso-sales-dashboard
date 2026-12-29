@@ -17,8 +17,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  AGENT_CHATBY_PAUSE_MINUTES,
+  AGENT_CHATS_PER_HOUR,
   AGENT_RATE_PER_MINUTE,
   AGENT_SCOPES,
+  agentChatStop,
   agentTokenHint,
   agentVisibleStoreIds,
   authenticateAgent,
@@ -70,7 +73,7 @@ function fakeAdmin(reply: (q: Query) => Reply = () => ({ data: [] })) {
       return { data, error: r.error ?? null, count: r.count ?? null };
     };
     const builder: Record<string, unknown> = {};
-    for (const m of ["select", "eq", "in", "or", "order", "limit", "not", "gte", "lte", "is", "insert", "update"]) {
+    for (const m of ["select", "eq", "in", "or", "order", "limit", "not", "gte", "lte", "is", "range", "insert", "update"]) {
       builder[m] = (...args: unknown[]) => {
         q.ops.push([m, ...args]);
         return builder;
@@ -561,6 +564,65 @@ describe("leer_conversacion", () => {
     );
     expect(down.isError).toBe(true);
     expect(down.content[0]!.text).toContain("No se pudo leer la conversación en Kapso");
+  });
+
+  // 29-12-2026: un agente leyó más de 200 chats en cinco minutos y Chatby dejó de contestarle a todos.
+  describe("para que el equipo no se quede sin Chatby", () => {
+    const NOW = new Date("2026-12-29T17:32:10Z");
+    const deps = (client: SupabaseClient, over: Partial<McpDeps> = {}) => mcpDeps(client, { now: NOW, ...over });
+
+    it("con el tope o la pausa no lee ningún chat, y dice desde qué hora", async () => {
+      const { client } = fakeAdmin(() => ({ data: [] }));
+      for (const [code, why] of [["tope_de_chats", `Ya se leyeron ${AGENT_CHATS_PER_HOUR} chats`], ["chatby_en_pausa", "Chatby está recibiendo demasiadas consultas"]] as const) {
+        const chatby = vi.fn();
+        const kapsoKey = vi.fn(async () => "kk");
+        const d = deps(client, { chatby, kapsoKey, chatStop: async () => ({ code, until: new Date("2026-12-29T18:04:30Z") }) });
+        const out = await call(ctxWith(ALL_READ, [KENKU]), "leer_conversacion", { telefono: "987654321" }, d);
+        expect(out.isError).toBe(true);
+        expect(out.content[0]!.text).toContain(why);
+        expect(out.content[0]!.text).toContain("sigue a partir de las 13:05 (hora de Lima)");
+        expect(out.content[0]!.text).toContain("no los des por «sin confirmar»");
+        expect(chatby).not.toHaveBeenCalled();
+        expect(kapsoKey).not.toHaveBeenCalled();
+        expect(d.recorded).toMatchObject([{ ok: false, errorCode: code, storeId: KENKU.id }]);
+      }
+    });
+
+    it("si Chatby rechaza por exceso, para y lo deja anotado; con otra falla devuelve lo de Kapso", async () => {
+      const { client } = fakeAdmin(() => ({ data: [] }));
+      const read = async (saturado: boolean) => {
+        const d = deps(client, { transcript: async () => messages, conversationByPhone: async () => "conv-2", chatStop: async () => null,
+          chatby: async () => ({ status: "error", message: "x", inboxUrl: null, ...(saturado ? { saturado: true as const } : {}) }) });
+        return { out: await call(ctxWith(ALL_READ, [KENKU]), "leer_conversacion", { telefono: "987654321" }, d), d };
+      };
+      const busy = await read(true);
+      expect(busy.out.content[0]!.text).toContain("sigue a partir de las 12:43 (hora de Lima)");
+      expect(busy.d.recorded).toMatchObject([{ ok: false, errorCode: "chatby_saturado" }]);
+      const other = await read(false);
+      expect(other.out.isError).toBe(false);
+      expect(other.out.structuredContent).toMatchObject({ chatby: { nota: "No se pudo leer Chatby ahora: no des este pedido por «sin confirmar»." } });
+    });
+
+    it("cuenta entre todas las conexiones: el tope se libera al cumplir la hora la lectura más vieja", async () => {
+      const at = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString();
+      const isPause = (q: Query) => has(q, "eq", "error_code", "chatby_saturado");
+      const stop = (pause: string | null, nth: string | null, error?: boolean) => {
+        const f = fakeAdmin((q) => (error ? { error: { message: "x" } } : { data: (isPause(q) ? pause : nth) ? [{ created_at: isPause(q) ? pause : nth }] : [] }));
+        return agentChatStop(f.client, NOW).then((r) => ({ r, queries: f.queries }));
+      };
+      const capped = await stop(null, at(20));
+      expect(capped.r).toEqual({ code: "tope_de_chats", until: new Date(NOW.getTime() + 40 * 60_000) });
+      const count = capped.queries.find((q) => !isPause(q))!;
+      expect(has(count, "range", AGENT_CHATS_PER_HOUR - 1, AGENT_CHATS_PER_HOUR - 1)).toBe(true);
+      expect(has(count, "eq", "tool", "leer_conversacion")).toBe(true);
+      expect(has(count, "eq", "ok", true)).toBe(true);
+      expect(has(count, "gte", "created_at", at(60))).toBe(true);
+      expect(capped.queries.some((q) => filterValue(q, "eq", "token_id"))).toBe(false);
+      // La pausa se cuenta desde el rechazo de Chatby, no desde el último intento.
+      expect((await stop(at(4), at(20))).r).toEqual({ code: "chatby_en_pausa", until: new Date(NOW.getTime() + (AGENT_CHATBY_PAUSE_MINUTES - 4) * 60_000) });
+      expect((await stop(null, null)).r).toBeNull();
+      expect((await stop(at(1), at(1), true)).r).toBeNull();
+    });
   });
 
   it("sin pedido ni teléfono no hace nada", async () => {

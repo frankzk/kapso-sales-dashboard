@@ -258,6 +258,51 @@ describe("fetchChatbyConversation: las dos lecturas, y nada más", () => {
     expect(logged).not.toContain("987654321");
   });
 
+  // 29-12-2026: Chatby rechazó más de 300 lecturas en 17 minutos.
+  describe("429: demasiadas consultas", () => {
+    const busy = (headers: Record<string, string> = {}) => new Response(JSON.stringify({ message: "Too Many Attempts." }), { status: 429, headers });
+    const run = (fetchImpl: unknown, sleep = vi.fn(async (_ms: number) => {})) =>
+      fetchChatbyConversation({ phone: "51987654321", apiKey: "clave-secreta", fetchImpl: fetchImpl as typeof fetch, sleep }).then((out) => ({ out, sleep }));
+
+    it("espera un momento y prueba una vez más: si contesta, no se nota", async () => {
+      const ok = okFetch();
+      let first = true;
+      const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (first) {
+          first = false;
+          return busy({ "retry-after": "2" });
+        }
+        return ok(url, init);
+      });
+      const { out, sleep } = await run(fetchImpl);
+      expect(out.status).toBe("ok");
+      expect(sleep.mock.calls).toEqual([[2000]]);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    });
+
+    it("si sigue igual, lo dice claro y anota el tope de Chatby, sin la clave ni el celular", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const fetchImpl = vi.fn(async () => busy({ "x-ratelimit-limit": "1000" }));
+      const { out, sleep } = await run(fetchImpl);
+      expect(out).toEqual({ status: "error", message: "Chatby está recibiendo demasiadas consultas. Espera unos minutos y vuelve a intentar.", inboxUrl: null, saturado: true });
+      expect(sleep.mock.calls).toEqual([[1000]]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      const logged = log.mock.calls.flat().join(" ");
+      expect(logged).toContain('"status":429,"error":"Error","espera":null,"tope":1000');
+      expect(logged).not.toContain("clave-secreta");
+      expect(logged).not.toContain("987654321");
+    });
+
+    it("si Chatby pide esperar más de lo que espera la ficha, no insiste", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const fetchImpl = vi.fn(async () => busy({ "retry-after": "600" }));
+      const { out, sleep } = await run(fetchImpl);
+      expect(out).toMatchObject({ status: "error", saturado: true });
+      expect(sleep).not.toHaveBeenCalled();
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("si fallan los mensajes, el botón «Abrir en Chatby» sigue", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const fetchImpl = vi.fn(async (url: string | URL | Request) =>

@@ -51,7 +51,8 @@ export type ChatbyConversation =
   | { status: "sin_celular" }
   /** Kapta no tiene la clave de Chatby (`CHATBY_API_KEY`). */
   | { status: "sin_clave" }
-  | { status: "error"; message: string; inboxUrl: string | null };
+  /** `saturado`: Chatby contestó 429, demasiadas consultas (29-12-2026). */
+  | { status: "error"; message: string; inboxUrl: string | null; saturado?: true };
 
 export interface ChatbySubscriber {
   userNs: string;

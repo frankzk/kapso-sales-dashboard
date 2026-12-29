@@ -19878,7 +19878,10 @@ estables:
      pestaña lo dice («No se pudo cargar la conversación de Chatby» y el
      motivo: la clave rechazada, el código de Chatby o que no respondió), con
      «Abrir en Chatby» si ya se encontró a la clienta; el resto de la ficha no
-     cambia. Sin la clave, dice que falta conectar Chatby. Sin conversación:
+     cambia. Si Chatby contesta **429** (demasiadas consultas), Kapta espera
+     hasta 2 segundos y prueba **una** vez más; si sigue igual, dice «Chatby está
+     recibiendo demasiadas consultas. Espera unos minutos y vuelve a intentar.»
+     (29-12-2026). Sin la clave, dice que falta conectar Chatby. Sin conversación:
      «Esta clienta no tiene conversación en Chatby».
    - **Cómo se lee:** `GET /subscribers?phone=%2B51…` (el celular del pedido
      **con el `+`**: con «51…» o los 9 dígitos Chatby devuelve 0) da el
@@ -31973,6 +31976,20 @@ Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391).
 - **Tope:** **60 llamadas por minuto** por token, contadas en
   `agent_tool_calls`. Pasado el tope, la herramienta contesta un error sin leer
   nada.
+- **Tope de chats (owner, 29-12-2026):** **150 chats por hora** con
+  `leer_conversacion`, entre **todas** las conexiones: Chatby cuenta juntas las
+  consultas de los agentes, de la ficha y de los procesos. El 29-12-2026 un
+  agente leyó más de 200 chats en cinco minutos y Chatby rechazó más de 300
+  lecturas entre las 12:32 y las 12:49, también las de la ficha, la confirmación
+  automática (§6.1) y los reintentos de Lima. Lo normal son unos 50 por hora, y
+  hasta 132 no hubo rechazos; el tope de Chatby no se conoce.
+  - Pasado el tope contesta `tope_de_chats`.
+  - Si Chatby rechaza por exceso, contesta `chatby_saturado` y **ningún agente
+    lee chats durante 10 minutos** (`chatby_en_pausa`), contados desde ese
+    rechazo.
+  - Los tres dicen desde qué hora puede seguir y que lo que no leyó queda
+    pendiente, no «sin confirmar». `crear_guia_aliclik` no gasta este tope: lee
+    solo el chat de su pedido. Si el conteo falla, se deja pasar.
 
 ### 42.3 Las herramientas de lectura
 

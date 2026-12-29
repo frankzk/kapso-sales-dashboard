@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
+import { AGENT_CHATBY_PAUSE_MINUTES, AGENT_CHATS_PER_HOUR, AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
 import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
 import {
   AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, choosesHowToPay, isChatSale, isPlainYes,
@@ -122,6 +122,10 @@ describe("§42 Conector para agentes de IA", () => {
     expect(s422).toContain("El token es `kagt_` + 32 bytes al azar en base64url; **se muestra una sola vez**");
     expect(AGENT_RATE_PER_MINUTE).toBe(60);
     expect(s422).toContain("**60 llamadas por minuto** por token");
+    expect(s422).toContain(`**${AGENT_CHATS_PER_HOUR} chats por hora** con \`leer_conversacion\`, entre **todas** las conexiones`);
+    expect(s422).toContain(`**ningún agente lee chats durante ${AGENT_CHATBY_PAUSE_MINUTES} minutos** (\`chatby_en_pausa\`)`);
+    expect(AGENT_TOOLS.find((t) => t.name === "leer_conversacion")!.description).toContain(`Se pueden leer ${AGENT_CHATS_PER_HOUR} chats por hora entre todas las conexiones`);
+    expect(ROUTE).toContain("chatStop: () => agentChatStop(admin)");
     expect(s422).toContain("**401 «No autorizado.»**");
     expect(s422).toContain("**403 `sin_tiendas`**");
     expect(ROUTE).toContain('`Bearer realm="kapta", resource_metadata="${protectedResourceMetadataUrl(req.nextUrl.origin)}"`');

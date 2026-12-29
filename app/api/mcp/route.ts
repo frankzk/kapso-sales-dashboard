@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminSupabase } from "@/lib/db";
 import { readBodyCapped } from "@/lib/bot-orders";
-import { agentRateLimited, authenticateAgent, recordAgentCall } from "@/lib/agent-auth";
+import { agentChatStop, agentRateLimited, authenticateAgent, recordAgentCall } from "@/lib/agent-auth";
 import { handleMcpMessage, jsonRpcError, JSONRPC, type JsonRpcResponse } from "@/lib/mcp-server";
 import { getStoreCreds } from "@/lib/ingest";
 import { protectedResourceMetadataUrl } from "@/lib/agent-oauth";
@@ -87,6 +87,8 @@ export async function POST(req: NextRequest) {
     // El presupuesto de Meta (MOM §42.16).
     budget: agentBudgetFor(admin),
     rateLimited: () => agentRateLimited(admin, ctx.tokenId),
+    // Para que los agentes no dejen al equipo sin Chatby (MOM §42.2).
+    chatStop: () => agentChatStop(admin),
     record: (call) => recordAgentCall(admin, { tokenId: ctx.tokenId, ...call }),
   });
   // Una notificación no lleva respuesta: 202 sin cuerpo, como pide MCP.

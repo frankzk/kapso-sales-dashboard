@@ -17,8 +17,8 @@
 
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { AgentContext, AgentScope, AgentStore } from "@/lib/agent-auth";
-import { AGENT_SCOPES, pickAgentStore } from "@/lib/agent-auth";
+import type { AgentChatStop, AgentContext, AgentScope, AgentStore } from "@/lib/agent-auth";
+import { AGENT_CHATBY_PAUSE_MINUTES, AGENT_CHATS_PER_HOUR, AGENT_SCOPES, pickAgentStore } from "@/lib/agent-auth";
 import { botLookupItems, botLookupPayment, normalizeBotOrderName } from "@/lib/bot-order-lookup";
 import { MACRO_SUBSTAGES_BY_STAGE, ORDER_MACRO_STAGES, macroStageLabel, macroSubstageLabel, type OrderMacroStage } from "@/lib/order-macro-stage";
 import { CHATBY_HOLD_REASONS, type ChatbyHoldReason } from "@/lib/chatby-autoconfirm";
@@ -39,7 +39,7 @@ import {
   AGENT_AUTO_MAX_METERS, AGENT_LAT_RANGE, AGENT_LNG_RANGE, AGENT_LOCATION_CLASSES, AGENT_PRECISION_RANGE, agentCoordinateOk, agentLocationDetails,
   agentLocationNoteBody,
 } from "@/lib/agent-location";
-import { limaDateKey } from "@/lib/aliclik-geo";
+import { limaDateKey, limaTimeHHMM } from "@/lib/aliclik-geo";
 import { loadAgentLocationQueue, type AgentLocationQueueItem } from "@/lib/agent-location-requests-server";
 import { AGENT_LOCATION_REQUEST_LABEL } from "@/lib/agent-location-requests";
 import { AGENT_MODE_LABEL } from "@/lib/agent-actions";
@@ -66,6 +66,8 @@ export interface AgentToolDeps {
   conversationByPhone: (opts: KapsoClientOpts, phone: string) => Promise<string | null>;
   /** La conversación con el bot de confirmación Chatby (`fetchChatbyConversation`). Sin ella, no se lee. */
   chatby?: (phone: string) => Promise<ChatbyConversation>;
+  /** Si los agentes tienen que dejar de leer chats, y hasta cuándo (`agentChatStop`). */
+  chatStop?: () => Promise<AgentChatStop | null>;
   /** Las acciones de escritura (lib/agent-actions-server.ts). Sin ellas, las herramientas de escritura no responden. */
   actions?: AgentActions;
   /** El presupuesto de Meta (lib/agent-budget-server.ts). Sin él, sus dos herramientas no responden. */
@@ -691,7 +693,7 @@ export function agentChatbyTranscript(messages: readonly ChatbyMessage[]) {
 }
 
 /** La parte de Chatby de la respuesta, o por qué no está. */
-async function chatbyPart(deps: AgentToolDeps, phone: string | null): Promise<{ ok: boolean; part: Record<string, unknown> }> {
+async function chatbyPart(deps: AgentToolDeps, phone: string | null): Promise<{ ok: boolean; part: Record<string, unknown>; saturado?: true }> {
   if (!deps.chatby) return { ok: false, part: { nota: "Chatby no está disponible en este conector." } };
   if (!phone) return { ok: false, part: { nota: "Sin celular para buscar en Chatby." } };
   try {
@@ -703,10 +705,23 @@ async function chatbyPart(deps: AgentToolDeps, phone: string | null): Promise<{ 
     if (c.status === "sin_conversacion") return { ok: true, part: { mensajes: [], nota: "Esta clienta no tiene conversación en Chatby." } };
     if (c.status === "sin_clave") return { ok: false, part: { nota: "Kapta no tiene la clave de Chatby." } };
     if (c.status === "sin_celular") return { ok: false, part: { nota: "Sin celular para buscar en Chatby." } };
-    return { ok: false, part: { nota: "No se pudo leer Chatby ahora." } };
+    return { ok: false, part: { nota: CHATBY_UNREAD }, ...(c.saturado ? { saturado: true as const } : {}) };
   } catch {
-    return { ok: false, part: { nota: "No se pudo leer Chatby ahora." } };
+    return { ok: false, part: { nota: CHATBY_UNREAD } };
   }
+}
+
+const CHATBY_UNREAD = "No se pudo leer Chatby ahora: no des este pedido por «sin confirmar».";
+
+/** Por qué no se lee el chat y desde qué hora se puede, para que el agente pare en vez de insistir. PURA. */
+export function agentChatStopMessage(code: AgentChatStop["code"] | "chatby_saturado", until: Date): string {
+  const why =
+    code === "tope_de_chats"
+      ? `Ya se leyeron ${AGENT_CHATS_PER_HOUR} chats en la última hora, el tope de Kapta entre todas las conexiones.`
+      : "Chatby está recibiendo demasiadas consultas y no deja leer más por ahora.";
+  // Hacia arriba: a esa hora ya se puede.
+  const at = limaTimeHHMM(new Date(until.getTime() + 59_999));
+  return `${why} Para aquí y sigue a partir de las ${at} (hora de Lima). Los pedidos que no leíste quedan pendientes: no los des por «sin confirmar».`;
 }
 
 const leerConversacion: AgentTool<typeof conversationInput> = {
@@ -715,7 +730,9 @@ const leerConversacion: AgentTool<typeof conversationInput> = {
   description:
     "Lee los mensajes de WhatsApp entre la tienda y el cliente de un pedido o de un teléfono, del más antiguo al más reciente, con fecha y autor. " +
     "`mensajes` son los de Kapso (bot de pedidos y asesoras); `chatby` son los del bot de confirmación Chatby (los últimos 20), donde muchas clientas " +
-    "confirman su pedido. Mira los dos antes de decir si un pedido está confirmado. No marca nada como leído ni envía mensajes.",
+    "confirman su pedido. Mira los dos antes de decir si un pedido está confirmado. No marca nada como leído ni envía mensajes. " +
+    `Se pueden leer ${AGENT_CHATS_PER_HOUR} chats por hora entre todas las conexiones: lee solo los que necesites. Si contesta ` +
+    "`tope_de_chats`, `chatby_saturado` o `chatby_en_pausa`, para y sigue a la hora que dice.",
   scope: "conversaciones.leer",
   input: conversationInput,
   async run(ctx, args, deps) {
@@ -746,6 +763,8 @@ const leerConversacion: AgentTool<typeof conversationInput> = {
         .maybeSingle();
       conversationId = textOrNull((lead as { kapso_conversation_id?: string } | null)?.kapso_conversation_id);
     }
+    const stop = await deps.chatStop?.();
+    if (stop) return fail(stop.code, agentChatStopMessage(stop.code, stop.until), { storeId: store.id, orderId });
     const chatbyRead = chatbyPart(deps, phone);
 
     // Kapso: los mensajes, o por qué no hay. Si Kapso falla y Chatby tampoco
@@ -769,6 +788,12 @@ const leerConversacion: AgentTool<typeof conversationInput> = {
       }
     }
     const chatby = await chatbyRead;
+    // Sin Chatby la mitad de las confirmaciones no se ven: que pare, y con esta
+    // línea del registro paran también las demás conexiones.
+    if (chatby.saturado) {
+      const until = new Date(deps.now.getTime() + AGENT_CHATBY_PAUSE_MINUTES * 60_000);
+      return fail("chatby_saturado", agentChatStopMessage("chatby_saturado", until), { storeId: store.id, orderId });
+    }
     if (!kapso.ok && !chatby.ok) return fail(kapso.code, kapso.message, { storeId: store.id, orderId });
     return {
       ok: true,

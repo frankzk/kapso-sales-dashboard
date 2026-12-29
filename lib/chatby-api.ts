@@ -37,6 +37,13 @@ export const CHATBY_TIMEOUT_MS = 5_000;
 /** Lo leído se reusa un minuto: abrir y cerrar la pestaña no vuelve a llamar. */
 export const CHATBY_CACHE_MS = 60_000;
 const CACHE_MAX = 300;
+/**
+ * Chatby contesta 429 cuando recibe demasiadas consultas (29-12-2026). Una
+ * lectura espera un momento y prueba una vez más; si Chatby pide más espera que
+ * esta, no se insiste.
+ */
+export const CHATBY_RETRY_MAX_MS = 2_000;
+const CHATBY_RETRY_MS = 1_000;
 
 /** Por celular: la conversación, un minuto. Datos personales: nunca más que eso. */
 const cache = new Map<string, { at: number; value: ChatbyConversation }>();
@@ -57,6 +64,8 @@ class ChatbyHttpError extends Error {
     readonly step: "subscribers" | "chat-messages" | "send-content" | "pause-bot",
     readonly status: number,
     message: string,
+    /** Con un 429: los segundos que pide esperar y su tope, si los dice. */
+    readonly limit: { retryAfter: number | null; max: number | null } | null = null,
   ) {
     super(message);
   }
@@ -68,6 +77,7 @@ function errorMessage(cause: unknown): string {
     if (cause.status === 401 || cause.status === 403) {
       return "Chatby rechazó la clave de Kapta: está mal copiada o la revocaron. Avísale al owner.";
     }
+    if (cause.status === 429) return "Chatby está recibiendo demasiadas consultas. Espera unos minutos y vuelve a intentar.";
     return `Chatby respondió ${cause.status}${cause.message ? `: ${cause.message}` : ""}.`;
   }
   if (cause instanceof Error && (cause.name === "AbortError" || cause.name === "TimeoutError")) {
@@ -85,7 +95,12 @@ async function failure(res: Response, step: ChatbyHttpError["step"]): Promise<Ch
   } catch {
     /* sin cuerpo legible */
   }
-  return new ChatbyHttpError(step, res.status, message);
+  const seconds = (name: string) => {
+    const value = Number(res.headers.get(name) || NaN);
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  };
+  const limit = res.status === 429 ? { retryAfter: seconds("retry-after"), max: seconds("x-ratelimit-limit") } : null;
+  return new ChatbyHttpError(step, res.status, message, limit);
 }
 
 async function getJson(
@@ -94,13 +109,24 @@ async function getJson(
   apiKey: string,
   signal: AbortSignal,
   fetchImpl: typeof fetch,
+  sleep: (ms: number) => Promise<void>,
 ): Promise<unknown> {
-  const res = await fetchImpl(url, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-    signal,
-    cache: "no-store",
-  });
+  const get = () =>
+    fetchImpl(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      signal,
+      cache: "no-store",
+    });
+  let res = await get();
+  if (res.status === 429) {
+    const busy = await failure(res, step);
+    const wait = busy.limit?.retryAfter == null ? CHATBY_RETRY_MS : busy.limit.retryAfter * 1000;
+    if (wait > CHATBY_RETRY_MAX_MS) throw busy;
+    await sleep(wait);
+    if (signal.aborted) throw busy;
+    res = await get();
+  }
   if (!res.ok) throw await failure(res, step);
   return res.json();
 }
@@ -144,6 +170,8 @@ export async function fetchChatbyConversation(input: {
   apiKey: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  /** La espera antes de reintentar un 429; las pruebas la reemplazan. */
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<ChatbyConversation> {
   const apiKey = input.apiKey.trim();
   if (!apiKey) return { status: "sin_clave" };
@@ -155,6 +183,7 @@ export async function fetchChatbyConversation(input: {
   if (hit && now() - hit.at < CHATBY_CACHE_MS) return hit.value;
 
   const fetchImpl = input.fetchImpl ?? fetch;
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CHATBY_TIMEOUT_MS);
   let userNs: string | null = null;
@@ -166,6 +195,7 @@ export async function fetchChatbyConversation(input: {
         apiKey,
         controller.signal,
         fetchImpl,
+        sleep,
       ),
     );
     let value: ChatbyConversation;
@@ -180,7 +210,7 @@ export async function fetchChatbyConversation(input: {
         include_note: "1",
       });
       const messages = mapChatbyMessages(
-        await getJson(`${CHATBY_API_BASE}/subscriber/chat-messages?${params}`, "chat-messages", apiKey, controller.signal, fetchImpl),
+        await getJson(`${CHATBY_API_BASE}/subscriber/chat-messages?${params}`, "chat-messages", apiKey, controller.signal, fetchImpl, sleep),
       );
       value = { status: "ok", userNs: found.userNs, name: found.name, inboxUrl: chatbyInboxUrl(found.userNs), messages };
     }
@@ -194,9 +224,16 @@ export async function fetchChatbyConversation(input: {
         paso: cause instanceof ChatbyHttpError ? cause.step : "red",
         status: cause instanceof ChatbyHttpError ? cause.status : null,
         error: cause instanceof Error ? cause.name : "desconocido",
+        // Chatby no publica su tope: si lo dice al rechazar, queda anotado.
+        ...(cause instanceof ChatbyHttpError && cause.limit ? { espera: cause.limit.retryAfter, tope: cause.limit.max } : {}),
       })}`,
     );
-    return { status: "error", message: errorMessage(cause), inboxUrl: userNs ? chatbyInboxUrl(userNs) : null };
+    return {
+      status: "error",
+      message: errorMessage(cause),
+      inboxUrl: userNs ? chatbyInboxUrl(userNs) : null,
+      ...(cause instanceof ChatbyHttpError && cause.status === 429 ? { saturado: true as const } : {}),
+    };
   } finally {
     clearTimeout(timer);
   }

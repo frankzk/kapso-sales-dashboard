@@ -245,6 +245,49 @@ export async function agentRateLimited(admin: SupabaseClient, tokenId: string, n
   return (count ?? 0) >= AGENT_RATE_PER_MINUTE;
 }
 
+/**
+ * Los chats que pueden leer los agentes en una hora, entre TODAS las conexiones
+ * (owner, 29-12-2026). Chatby cuenta juntas las consultas de los agentes, de la
+ * ficha y de los procesos: ese día un agente leyó más de 200 chats en cinco
+ * minutos y Chatby dejó de contestarle a todos durante 17. Lo normal son unos 50
+ * por hora; hasta 132 no hubo rechazos.
+ */
+export const AGENT_CHATS_PER_HOUR = 150;
+/** Cuando Chatby rechaza por exceso, los agentes dejan de leerlo este rato. */
+export const AGENT_CHATBY_PAUSE_MINUTES = 10;
+
+export interface AgentChatStop {
+  code: "tope_de_chats" | "chatby_en_pausa";
+  /** Desde cuándo puede volver a leer. */
+  until: Date;
+}
+
+/**
+ * ¿Hay que dejar de leer chats? Se cuenta en `agent_tool_calls`, así que vale para
+ * todos los servidores a la vez. Si no se puede contar, se deja pasar.
+ */
+export async function agentChatStop(admin: SupabaseClient, now: Date = new Date()): Promise<AgentChatStop | null> {
+  const hour = 3600_000;
+  const pause = AGENT_CHATBY_PAUSE_MINUTES * 60_000;
+  const reads = (since: number) =>
+    admin
+      .from("agent_tool_calls")
+      .select("created_at")
+      .eq("tool", "leer_conversacion")
+      .gte("created_at", new Date(now.getTime() - since).toISOString())
+      .order("created_at", { ascending: false });
+  const [busy, nth] = await Promise.all([
+    reads(pause).eq("error_code", "chatby_saturado").limit(1).maybeSingle(),
+    // La lectura número 150 hacia atrás: cuando cumpla una hora se libera un lugar.
+    reads(hour).eq("ok", true).range(AGENT_CHATS_PER_HOUR - 1, AGENT_CHATS_PER_HOUR - 1).maybeSingle(),
+  ]);
+  const at = (row: unknown) => Date.parse((row as { created_at?: string } | null)?.created_at ?? "");
+  const busyAt = busy.error ? NaN : at(busy.data);
+  if (!Number.isNaN(busyAt)) return { code: "chatby_en_pausa", until: new Date(busyAt + pause) };
+  const nthAt = nth.error ? NaN : at(nth.data);
+  return Number.isNaN(nthAt) ? null : { code: "tope_de_chats", until: new Date(nthAt + hour) };
+}
+
 /** Una línea en `agent_tool_calls` y el «último uso» del token. Nunca falla hacia el agente. */
 export async function recordAgentCall(
   admin: SupabaseClient,

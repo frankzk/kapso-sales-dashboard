@@ -101,6 +101,27 @@ Google.
 Sin variables ni pasos manuales. Verificar: en `/login`, el enlace con un correo sin cuenta muestra el aviso; Google y
 usuario con contraseña entran igual que antes. Reglas en `lib/auth-login.ts` (`test/auth-login.test.ts`).
 
+### 29-12-2026 · Los agentes de IA no dejan al equipo sin Chatby (sin migración, MOM §42.2 y §25)
+
+Los agentes leen como mucho 150 chats por hora entre todas las conexiones, y paran
+10 minutos cuando Chatby contesta 429. Para todos, Kapta espera hasta 2 segundos y
+reintenta una vez ese 429. El registro `[chatby]` de Vercel lleva ahora `espera` y
+`tope`, lo que Chatby diga de su límite (`Retry-After`, `X-RateLimit-Limit`): con
+eso se puede ajustar `AGENT_CHATS_PER_HOUR`.
+
+Cuántos chats leen por hora y cuántas veces pararon (solo lectura):
+
+```sql
+select date_trunc('hour', created_at at time zone 'America/Lima') as hora,
+       count(*) filter (where ok) as leidos,
+       count(*) filter (where error_code = 'tope_de_chats') as por_tope,
+       count(*) filter (where error_code = 'chatby_saturado') as chatby_rechazo,
+       count(*) filter (where error_code = 'chatby_en_pausa') as en_pausa
+  from agent_tool_calls
+ where tool = 'leer_conversacion' and created_at > now() - interval '2 days'
+ group by 1 order by 1 desc;
+```
+
 ### 29-12-2026 · Guías del agente: elegir con qué paga cierra la venta por chat (sin migración, MOM §42.15)
 
 En una venta del bot o de una asesora, «Efectivo gracias» o «con Yape» confirma si
