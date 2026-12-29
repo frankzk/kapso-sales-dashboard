@@ -19,7 +19,7 @@
  */
 export function guideCreatorPhrase(
   creator: string | null | undefined,
-  automatic: boolean | "envio_programado" | "confirmado_chatby" | "reintento_lima" | "agente_ia" | "dia_programado_lima" | "distrito_lima" = false,
+  automatic: boolean | "envio_programado" | "confirmado_chatby" | "reintento_lima" | "agente_ia" | "dia_programado_lima" = false,
   gpsFrom?: string | null,
 ): string {
   // La que pidió el agente de IA por el conector (MOM §42.9): no es una persona.
@@ -32,8 +32,6 @@ export function guideCreatorPhrase(
   if (automatic === "reintento_lima") return "automáticamente (reintento Lima)";
   // La guía del día programado en Lima, desde Repro Lima (0349, 16-11-2026).
   if (automatic === "dia_programado_lima") return "automáticamente (día programado en Lima)";
-  // El primer courier del distrito (MOM §29.17, 28-12-2026).
-  if (automatic === "distrito_lima") return "automáticamente (primer courier del distrito)";
   if (automatic) return "automáticamente (envío programado)";
   const who = creator?.trim();
   return who ? `por ${who}` : "por el sistema";

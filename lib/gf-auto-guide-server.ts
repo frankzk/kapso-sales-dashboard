@@ -42,8 +42,6 @@ import { allCourierRows, courierRowsByIds } from "@/lib/courier-flow";
 import { CUSTOMER_PAYMENT_KINDS } from "@/lib/pending-voucher";
 import { courierUbigeo } from "@/lib/woo-territorio";
 import { formatLimaDateTime } from "@/lib/automations-catalog";
-import { limaFirstCourier, limaFirstCourierDryNote } from "@/lib/lima-district-courier";
-import { sendByDistrictCourier } from "@/lib/lima-district-courier-server";
 import {
   GF_AUTO_FAILED,
   GF_AUTO_GUIDE_REASON,
@@ -557,36 +555,6 @@ export async function runGfAutoGuides(
         continue;
       }
 
-      // --- El primer courier del distrito (owner, 28-12-2026; §29.17). --------
-      // Carabayllo sale primero por AUTOECOM y Callao por Swayp. Si ese courier
-      // no puede llevarlo, sigue por GF Courier con el porqué en el registro.
-      const rule = limaFirstCourier(row);
-      let districtNote: string | null = null;
-      if (rule && simulate) districtNote = limaFirstCourierDryNote(rule);
-      if (rule && !simulate) {
-        const sent = await sendByDistrictCourier(admin, row, rule, new Date());
-        if (sent.outcome === "creada") {
-          item.outcome = "creada";
-          item.guide = sent.guide;
-          item.detail = sent.detail;
-          report.created += 1;
-          await log();
-          continue;
-        }
-        if (sent.outcome === "en_curso") {
-          item.outcome = "en_curso";
-          item.detail = sent.detail;
-          await log();
-          continue;
-        }
-        if (sent.outcome === "revisar") {
-          // Puede haber una guía afuera: ni GF ni otra; avisa para que la miren.
-          await fail(sent.detail);
-          continue;
-        }
-        if (sent.outcome === "sigue_gf") districtNote = sent.detail;
-      }
-
       // --- Simulación: lo que Activo haría, sin crear nada afuera. -----------
       if (simulate) {
         const preview = await previewGfGuide(admin, row, catalogOf(store));
@@ -595,7 +563,7 @@ export async function runGfAutoGuides(
           continue;
         }
         item.outcome = "simulada";
-        item.detail = districtNote ? `${preview.detail} ${districtNote}` : preview.detail;
+        item.detail = preview.detail;
         report.simulated += 1;
         await log();
         continue;
@@ -611,7 +579,7 @@ export async function runGfAutoGuides(
       if (result.ok) {
         item.outcome = "creada";
         item.guide = result.trackingId;
-        item.detail = `Envío S/ ${result.shippingCost}${result.adopted ? " · GF ya la tenía: quedó vinculada" : ""}.${districtNote ? ` ${districtNote}` : ""}`;
+        item.detail = `Envío S/ ${result.shippingCost}${result.adopted ? " · GF ya la tenía: quedó vinculada" : ""}.`;
         report.created += 1;
         await log();
         continue;
