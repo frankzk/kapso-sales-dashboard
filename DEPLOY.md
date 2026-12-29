@@ -101,6 +101,26 @@ Google.
 Sin variables ni pasos manuales. Verificar: en `/login`, el enlace con un correo sin cuenta muestra el aviso; Google y
 usuario con contraseña entran igual que antes. Reglas en `lib/auth-login.ts` (`test/auth-login.test.ts`).
 
+### 29-12-2026 · Guías del agente: pedidos repetidos y las preguntas con que cierra el bot (sin migración, MOM §42.15)
+
+- **Pedido repetido.** El agente no crea por su cuenta la guía si la clienta ya
+  tiene otro pedido con alguno de los mismos productos en Preparación, Por despachar
+  o En curso (`pedido_repetido`). El freno de §8.3 solo mira paquetes que ya
+  salieron: #KP217406 salió junto con #KP216615.
+- **Cierre de la venta por chat.** «¿Confirmas y registro tu pedido?» y las demás
+  preguntas reales del bot de Kapso y de las asesoras cuentan como cierre; con la
+  lista anterior esos «sí» daban `no_confirma`.
+
+Para comprobarlo al día siguiente (solo lectura):
+
+```sql
+select c.error_code, count(distinct c.order_id)
+  from agent_tool_calls c join order_master o on o.order_id = c.order_id
+ where c.tool = 'crear_guia_aliclik' and not c.ok and c.created_at > now() - interval '1 day'
+   and (o.sales_channel in ('chatbot','asesora') or c.error_code = 'pedido_repetido')
+ group by 1 order by 2 desc;
+```
+
 ### 28-12-2026 · Guías del agente: en una venta por chat vale el «sí» que la cerró (sin migración, MOM §42.15)
 
 **Sin migración.** Sin variables, crones ni permisos nuevos. Solo cambia la guía que el agente pide por su cuenta en Provincia

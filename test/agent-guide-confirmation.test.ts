@@ -342,10 +342,16 @@ describe("la venta que se cerró por chat (owner, 28-12-2026)", () => {
     for (const t of [
       "¿Confirmamos tu pedido?", "Total S/ 129.00\n¿Confirmas tu pedido por S/ 129.00?", "Son S/ 129.00 al recibir. Confirmas la compra?", "Todo listo 🙌 ¿Lo confirmamos?", "¿Todo correcto, confirmas?",
       "¿Deseas confirmar el pedido? 😊", "Responde SÍ para confirmar tu pedido",
+      // Las de verdad, del bot de Kapso y de las asesoras (29-12-2026).
+      "¿Confirmas y registro tu pedido? 😊", "¿Confirmas y lo registro?", "¿Confirmas para dejártelo registrado? 😊", "¿Confirmas para registrar tu pedido?", "¿Todo correcto para registrarlo?",
+      "*Me confirmas si deseas continuar con tu pedido?*", "*Me confirmas para programar tu pedido?*", "¿Confirmas que avanzamos con este pedido?", "¿Confirmas el resumen para registrar tu pedido y asegurar tu promo 2x1?",
+      "¿Confirmamos entonces tu pedido para programar el despacho?", "¿Confirmas *tu pedido*?", "*Me confirmas?*",
     ]) expect(asksToCloseSale(t), t).toBe(true);
     for (const t of [
       "¿Me confirmas tu distrito?", "¿Confirmas tu dirección?", "¿Me confirmas si eres de Puno?", "Para confirmar tu pedido, ¿cuál es tu talla?", "¿Confirmamos tu pedido? ¿Cuál es tu DNI?", "Tu pedido fue confirmado",
       "¿Lo registramos como Puno, Puno?", "",
+      "¿Te lo separamos?", "¿Me confirmas tu distrito para registrar tu pedido?", "¿Me confirmas tus datos para dejarlo listo?", "¿Me confirmas estos datos?", "¿Me confirmas tu nombre completo y registro tu pedido?",
+      "¿Confirmas que coordinamos la entrega a este mismo número?", "*Me confirmas si esta es la agencia donde recibes tu pedido?*", "¿Me confirmas si estás en *Lima* o en *provincia* para dejártelo listo?",
     ]) expect(asksToCloseSale(t), t).toBe(false);
   });
 

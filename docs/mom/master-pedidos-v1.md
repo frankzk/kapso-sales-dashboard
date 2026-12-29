@@ -32543,6 +32543,14 @@ hace **30 días** a lo sumo, vivo, en soles, sin pagos registrados, sin envío
 programado, sin «DNI y agencia Shalom», sin recojo en agencia y sin un rechazo
 anotado. Ni Lima (no pasa por confirmación) ni Agencia (confirma con el pago).
 
+Tampoco si la clienta **ya tiene otro pedido con alguno de los mismos productos**
+en Preparación, Por despachar o En curso, en cualquiera de las tiendas de la
+organización (`pedido_repetido`, 29-12-2026): una persona le pregunta si quiere los
+dos. El freno de §8.3 solo mira paquetes que ya salieron, y a #KP217406 el agente le
+creó la guía cuando la de #KP216615, igual y de 37 horas antes, estaba creada y sin
+despachar: salieron las dos. Si los productos no se pueden comparar, cuenta como
+repetido. Lo que pide una persona en el chat sigue con el freno de §8.3.
+
 **El mensaje** (`evaluateAgentConfirmation`) se busca en Chatby (sus últimos 20
 mensajes) y en Kapso (las conversaciones de esta compra), y se juzga **entero**,
 no el trozo que citó el agente. Vale si:
@@ -32594,9 +32602,12 @@ antes del pedido, si:
 - es de las **24 horas** previas al registro. En las 449 ventas del bot de 45 días,
   la conversación empezó 13 minutos antes en la mitad y más de un día antes en 11;
 - dice que confirma, o es un «sí» («si claro») o el botón que contesta a una
-  pregunta que **cierra la venta** («¿confirmamos tu pedido?», «¿lo confirmamos?»).
-  Un «sí» a «¿me confirmas tu distrito?» o a «¿eres talla M?» no cuenta, ni «si en
-  talla M» ni «al recibir»;
+  pregunta que **cierra la venta** («¿confirmamos tu pedido?», «¿lo confirmamos?» y,
+  desde el 29-12-2026, las que de verdad usan el bot de Kapso y las asesoras:
+  «¿confirmas y registro tu pedido?», «¿todo correcto para registrarlo?», «¿me
+  confirmas si deseas continuar con tu pedido?»). Un «sí» a «¿te lo separamos?», a
+  «¿me confirmas tu distrito?» o a «¿eres talla M?» no cuenta, ni «si en talla M» ni
+  «al recibir»;
 - **no se registró otro pedido** de la misma clienta entre ese «sí» y este, en la
   etapa que esté y en cualquiera de las tiendas de la organización: pudo cerrar
   aquel (20 de 449 ventas del bot y 84 de 905 de asesoras tenían otro pedido en las
