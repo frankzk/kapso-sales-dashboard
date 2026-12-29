@@ -179,6 +179,27 @@ describe("los chats de la clienta", () => {
     expect(await preview(memoryDb(seed({ extra: [{ ...other, macro_stage: "entregado" }] })))).toMatchObject({ ok: true });
   });
 
+  it("otro pedido con el mismo producto que ya se prepara o va en camino lo ve una persona (#KP217406)", async () => {
+    const item = (sku: string) => [{ product_id: 1, variant_id: null, sku, quantity: 1 }];
+    const db = (over: { stage?: string; sku?: string | null; store?: string; phone?: string } = {}) => {
+      const tables = seed({ extra: [{ order_id: "o2", store_id: over.store ?? "s1", order_name: "#KP299999", macro_stage: over.stage ?? "preparacion", customer_phone: over.phone ?? "51900000001" }] });
+      tables.orders![0]!.line_items = item("CREMA-100G");
+      tables.orders!.push({ id: "o2", line_items: over.sku === null ? null : item(over.sku ?? "crema-100g") });
+      return memoryDb(tables);
+    };
+    const no = await preview(db());
+    expect(no).toMatchObject({ ok: false, code: "pedido_repetido" });
+    expect(JSON.stringify(no)).toContain("#KP299999");
+    expect(m.preview).not.toHaveBeenCalled();
+    for (const stage of ["por_despachar", "en_curso"]) expect(await preview(db({ stage })), stage).toMatchObject({ ok: false, code: "pedido_repetido" });
+    // Con productos que no se pueden comparar, tampoco sale solo.
+    expect(await preview(db({ sku: null }))).toMatchObject({ ok: false, code: "pedido_repetido" });
+    expect(await preview(db({ store: "s2" }))).toMatchObject({ ok: false, code: "pedido_repetido" });
+    for (const over of [{ sku: "OTRO-1" }, { stage: "finalizado" }, { stage: "por_cerrar" }, { phone: "51900000002" }, { store: "ajena" }]) {
+      expect(await preview(db(over)), JSON.stringify(over)).toMatchObject({ ok: true });
+    }
+  });
+
   it("desde el chat, con el GPS en el pedido, no se leen los chats", async () => {
     expect(await preview(memoryDb(seed({ master: { latitude: -16.4, longitude: -71.5 } })), { origin: "chat" })).toMatchObject({ ok: true, data: { ubicacion: "La del pedido." } });
     expect(m.chatby).not.toHaveBeenCalled();
@@ -257,7 +278,12 @@ describe("la creación y la confirmación", () => {
 
     // Otro pedido suyo registrado después de ese «sí», aunque ya esté en otra etapa: pudo ser el de aquel.
     const other = (at: string, over: Row = {}) => ({ order_id: "o2", store_id: "s2", order_name: "#AUR900111", macro_stage: "preparacion", customer_phone: "51900000001", order_created_at: at, ...over });
-    const with2 = (extra: Row) => preview(memoryDb(seed({ master: { sales_channel: "chatbot" }, extra: [extra] })), input);
+    const with2 = (extra: Row) => {
+      const tables = seed({ master: { sales_channel: "chatbot" }, extra: [extra] });
+      tables.orders![0]!.line_items = [{ sku: "CREMA-100G", quantity: 1 }];
+      tables.orders!.push({ id: "o2", line_items: [{ sku: "OTRO-1", quantity: 1 }] });
+      return preview(memoryDb(tables), input);
+    };
     expect(await with2(other("2026-12-26T14:59:00Z"))).toMatchObject({ ok: false, code: "varios_pedidos" });
     expect(await with2(other("2026-12-26T14:50:00Z"))).toMatchObject({ ok: true });
     expect(await with2(other("2026-12-26T14:59:00Z", { store_id: "ajena" }))).toMatchObject({ ok: true });

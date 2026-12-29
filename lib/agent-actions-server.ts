@@ -37,6 +37,7 @@ import {
 import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { autoTransport } from "@/lib/aliclik-scheduled";
 import { AGENT_EVENT_SOURCE, AGENT_GUIDE_ORIGIN_KIND } from "@/lib/agent-actions";
+import { duplicateItems, sharesDuplicateItem } from "@/lib/aliclik-duplicate";
 import { AGENT_CHAT_SALE_MAX_HOURS, agentChatMessages, isChatSale, type AgentConfirmation, type AgentGuideFacts } from "@/lib/agent-guide-confirmation";
 import {
   createAgentActions,
@@ -200,6 +201,33 @@ const FACTS_MASTER_COLUMNS =
   "order_id,store_id,macro_stage,macro_substage,shipping_mode,coverage,region,province,district,address,reference,payment_state,customer_phone," +
   "latitude,longitude,geo_source,dispatch_scheduled_on,sales_channel";
 
+/** Las etapas en que un pedido todavía va a llegarle a la clienta. */
+const ON_ITS_WAY_STAGES = ["preparacion", "por_despachar", "en_curso"];
+
+/**
+ * El otro pedido de la clienta que ya se prepara o va en camino con alguno de los
+ * mismos productos, o null; `undefined` si no se pudo leer. El freno de §8.3 solo
+ * mira paquetes que ya salieron: a #KP217406 le creó la guía con la de #KP216615,
+ * igual, creada y sin despachar (28-12-2026). Si los productos no se pueden
+ * comparar, cuenta como repetido: lo ve una persona.
+ */
+async function findRepeatedOrder(
+  admin: SupabaseClient,
+  order: AgentOrderRef,
+  others: readonly { order_id: string; order_name: string | null; store_id: string }[],
+): Promise<string | null | undefined> {
+  if (!others.length) return null;
+  const { data: rows, error: itemsError } = await admin.from("orders").select("id,line_items").in("id", [order.orderId, ...others.map((o) => o.order_id)]);
+  if (itemsError || !rows) return undefined;
+  const items = new Map((rows as { id: string; line_items: unknown }[]).map((r) => [r.id, duplicateItems(r.line_items)]));
+  const mine = items.get(order.orderId);
+  const same = others.find((o) => {
+    const hers = items.get(o.order_id);
+    return !mine || !hers || sharesDuplicateItem(mine, hers, o.store_id === order.storeId) !== false;
+  });
+  return same ? (same.order_name ?? "sin número") : null;
+}
+
 /** El pedido y los dos chats, para decidir la guía. */
 async function guideFacts(
   admin: SupabaseClient,
@@ -231,6 +259,7 @@ async function guideFacts(
   let messages: AgentGuideFacts["messages"] = [];
   let otherOrders: string[] = [];
   let previousOrdersAt: string[] = [];
+  let repeatedOrder: string | null = null;
   if (phone && !(opts.onlyForPoint && hasCoordinate)) {
     const read = await readChats(admin, order, phone, saleRow.created_at);
     if (!read) return CHAT_UNREADABLE;
@@ -253,6 +282,11 @@ async function guideFacts(
     const { data: others, error: othersError } = await theirs("order_name").eq("macro_stage", "por_confirmar").limit(20);
     if (othersError) return FACTS_UNREADABLE;
     otherOrders = ((others ?? []) as unknown as { order_name: string | null }[]).map((o) => o.order_name ?? "sin número");
+    const { data: onTheWay, error: onTheWayError } = await theirs("order_id,order_name,store_id").in("macro_stage", ON_ITS_WAY_STAGES).limit(50);
+    if (onTheWayError) return FACTS_UNREADABLE;
+    const repeated = await findRepeatedOrder(admin, order, (onTheWay ?? []) as unknown as { order_id: string; order_name: string | null; store_id: string }[]);
+    if (repeated === undefined) return FACTS_UNREADABLE;
+    repeatedOrder = repeated;
     // En una venta por chat el «sí» es de antes del pedido: si en esas horas se
     // registró otro, en la etapa que esté, pudo ser el de aquel.
     if (isChatSale(row.sales_channel)) {
@@ -278,6 +312,7 @@ async function guideFacts(
       otherOrders,
       salesChannel: row.sales_channel,
       previousOrdersAt,
+      repeatedOrder,
       messages,
     },
   };

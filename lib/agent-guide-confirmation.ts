@@ -217,7 +217,15 @@ export function isChatSale(channel: string | null | undefined): boolean {
 export const AGENT_CHAT_SALE_MAX_HOURS = 24;
 
 /** «¿Confirmamos tu pedido?», «¿Confirmas la compra?». Confirmar la dirección, la talla o «si eres de Puno» es otra cosa. */
-const CIERRA_LA_VENTA = /\bconfirm(?:a|as|ar|amos|emos|e|es|en|o)\s+(?:(?:con\s+)?(?:tu|su|el|la|este|esta)\s+)?(?:pedido|compra|orden|reserva|envio)\b/;
+const CIERRA_LA_VENTA = /\bconfirm(?:a|as|ar|amos|emos|e|es|en|o)\s+(?:entonces\s+)?(?:(?:con\s+)?(?:tu|su|el|la|este|esta)\s+)?(?:pedido|compra|orden|reserva|envio)\b/;
+/**
+ * «¿Confirmas y registro tu pedido?», «¿Me confirmas si deseas continuar con tu
+ * pedido?», «¿Todo correcto para registrarlo?»: las de verdad del bot de Kapso y de
+ * las asesoras (29-12-2026). Entre confirmar y registrar no puede pedir un dato:
+ * «¿me confirmas tu distrito para registrarlo?» no es la compra.
+ */
+const CONFIRMA_Y_REGISTRA =
+  /\b(?:confirm(?:a|as|amos)|correcto|conforme)\s+(?:(?:y|para|que|si|entonces|lo|la|te|el|resumen|deseas?|quieres?|dejar(?:te)?l[oa])\s+)*(?:registr(?:o|ar|arl[oa]|amos|ad[oa])|(?:continu(?:ar|amos)|proced(?:er|emos)|avanz(?:ar|amos)|program(?:ar|amos))\s+(?:con\s+)?(?:tu|su|el|la|este|esta)\s+(?:pedido|compra|orden))\b/;
 /** «¿Confirmas?», «¿Lo confirmamos?», «¿Todo correcto, confirmas?». */
 const SOLO_CONFIRMAS = /^(?:(?:entonces|todo|esta|bien|correcto|conforme|y|me|nos|lo|la|te|deseas?|quieres?|podemos)\s+)*confirm(?:a|as|ar|arlo|amos|o)(?:\s+(?:entonces|por\s+favor|porfavor))?$/;
 /** «Responde SÍ para confirmar tu pedido». */
@@ -236,7 +244,9 @@ export function asksToCloseSale(text: string): boolean {
   const open = text.lastIndexOf("¿", end);
   // Sin «¿», la pregunta empieza donde termina la frase anterior. El punto de «129.00» no termina nada.
   const question = open > previous ? text.slice(open + 1, end) : text.slice(previous + 1, end).split(/[.!:]\s|\n/).at(-1)!;
-  return CIERRA_LA_VENTA.test(sinTildes(question)) || SOLO_CONFIRMAS.test(plainWords(question));
+  // Sin signos: el bot escribe «¿Confirmas *tu pedido*?».
+  const words = plainWords(question);
+  return CIERRA_LA_VENTA.test(words) || CONFIRMA_Y_REGISTRA.test(words) || SOLO_CONFIRMAS.test(words);
 }
 
 const DUDA = /\b(?:pens(?:ar|arlo|arla|are|ando)|pienso|consult(?:o|ar|arlo|are|ando)|no\s+se|no\s+estoy\s+segur[oa]|todavia\s+no|aun\s+no)\b/;
@@ -526,13 +536,15 @@ export interface AgentGuideFacts {
   /** Por dónde se generó el pedido y, si fue por chat, cuándo se registraron los anteriores de la clienta. */
   salesChannel?: string | null;
   previousOrdersAt?: string[];
+  /** Otro pedido de la clienta que ya se prepara o va en camino con alguno de los mismos productos. */
+  repeatedOrder?: string | null;
   messages: AgentChatMessage[];
 }
 
 /** Un pedido más viejo que esto lo revisa una persona, aunque la clienta haya escrito hoy. */
 export const AGENT_GUIDE_WINDOW_DAYS = 30;
 
-export type AgentOrderProblem = ChatbyOrderSkip | "shalom" | "programado";
+export type AgentOrderProblem = ChatbyOrderSkip | "shalom" | "programado" | "pedido_repetido";
 
 export const AGENT_ORDER_PROBLEMS: Record<AgentOrderProblem, string> = {
   etapa: "Por tu cuenta solo se crea la guía de un pedido en Por confirmar (Sin llamar o Por confirmar). Este ya no está ahí, o una persona ya acordó algo con la clienta.",
@@ -545,15 +557,18 @@ export const AGENT_ORDER_PROBLEMS: Record<AgentOrderProblem, string> = {
   rechazo_registrado: "En las notas del pedido consta un rechazo de la clienta: lo decide una persona.",
   shalom: "Tiene «DNI y agencia Shalom» guardado: la salida la decide una persona.",
   programado: "Tiene envío programado: su guía sale el día programado.",
+  pedido_repetido: "La clienta ya tiene otro pedido con el mismo producto en preparación o en camino: una persona le pregunta si quiere los dos.",
 };
 
 /** Por qué el agente no puede crear POR SU CUENTA la guía de este pedido, o null. Lo que decide la base, sin mirar el chat. PURA. */
-export function agentOrderBlock(facts: Pick<AgentGuideFacts, "candidate" | "scheduledOn" | "hasShalomDraft">, now: Date): { code: AgentOrderProblem; message: string } | null {
+export function agentOrderBlock(facts: Pick<AgentGuideFacts, "candidate" | "scheduledOn" | "hasShalomDraft" | "repeatedOrder">, now: Date): { code: AgentOrderProblem; message: string } | null {
   const code: AgentOrderProblem | null =
     chatbyOrderSkip(facts.candidate, { window_hours: AGENT_GUIDE_WINDOW_DAYS * 24 }, now) ??
     chatbyGuideBlock({ dispatch_scheduled_on: facts.scheduledOn }) ??
-    (facts.hasShalomDraft ? "shalom" : null);
-  return code ? { code, message: AGENT_ORDER_PROBLEMS[code] } : null;
+    (facts.hasShalomDraft ? "shalom" : null) ??
+    (facts.repeatedOrder ? "pedido_repetido" : null);
+  if (!code) return null;
+  return { code, message: code === "pedido_repetido" ? `${AGENT_ORDER_PROBLEMS[code]} Es el ${facts.repeatedOrder}.` : AGENT_ORDER_PROBLEMS[code] };
 }
 
 export type AgentGuidePoint =
