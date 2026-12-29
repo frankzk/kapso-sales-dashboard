@@ -649,6 +649,15 @@ Reglas:
   - No mira la cobertura. La evidencia de que el envío va a agencia es el
     borrador con su terminal elegida, no la etiqueta del clasificador: un pedido
     puede estar clasificado `provincia_cod` e irse por Shalom.
+  - **Se pregunta por las tres puertas por las que puede llegar la pieza que
+    falta**, para que no dependa del orden en que se hicieron las cosas: al
+    validar un pago (a mano, por Flow o por el estado de cuenta de Yape), al
+    guardar el documento y la sucursal, y al **mover un pago ya validado desde
+    otro pedido** («Está en el pedido equivocado») o corregir su estado. En la
+    tercera se pregunta por el pedido donde el dinero queda, no por el de
+    origen. Hasta el 29-12-2026 la tercera no preguntaba: #AUR904174 tenía el
+    DNI, la sucursal de Abancay y S/ 30 validados que le llegaron desde
+    #AUR904173, y seguía en Por confirmar · Sin llamar.
   - Por qué: ninguna de las tres se consigue sin el cliente al teléfono, y la
     del pago no se consigue sin que además mande dinero. Medido sobre los 702
     pedidos que llegaron a tener las tres, 427 se entregaron, 198 iban en

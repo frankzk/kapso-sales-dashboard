@@ -22,6 +22,7 @@ import { getMasterPermissions, hasOrgPermission } from "@/lib/permissions-access
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import { closeAlertsResolvedBy } from "@/lib/collection-alerts-access";
 import { adjustCourierLiquidation, applyPaymentValidation } from "@/lib/payment-validation";
+import { registrarConfirmacionExpresaDeAgencia } from "@/lib/confirmacion-agencia-access";
 import {
   analyzeYapeVoucherFromEnv,
   extractYapeVoucherFromEnv,
@@ -1886,12 +1887,30 @@ export async function overridePaymentValidation(
         : `Estado del pago corregido por un administrador (excepción).`,
     });
   }
+  // LA TERCERA PUERTA de la confirmación expresa (MOM §6.1), al lado de validar
+  // un pago y de guardar el DNI con la agencia. Un pago ya validado que se MUEVE
+  // también puede ser la pieza que faltaba, y por aquí nadie preguntaba:
+  // #AUR904174 se quedó en «Por confirmar · Sin llamar» con el DNI, la sucursal
+  // y S/ 30 validados, porque el abono le llegó desde #AUR904173.
+  //
+  // Se pregunta por el pedido donde el dinero QUEDA, y antes de recalcular: la
+  // macroetapa se resuelve ya con el hecho escrito.
+  const confirmado = await registrarConfirmacionExpresaDeAgencia(
+    admin,
+    targetOrderId ?? payment.order_id,
+    ctx.storeId,
+    ctx.userId,
+  );
   await recomputeOrderMasterSafe(admin, affected.map((a) => a.orderId));
   revalidatePath(MASTER_PATH);
   revalidatePath(PAYMENT_REVIEW_PATH);
+  const confirmadoNota = confirmado
+    ? ` Con el documento y la agencia ya apuntados, ${targetOrderId ? wantedName : "el pedido"} queda confirmado y pasa a Preparación.`
+    : "";
   return {
-    notice: targetOrderId
-      ? `Pago reasignado a ${wantedName}. Queda en el historial de los dos pedidos.`
-      : "Corrección registrada.",
+    notice:
+      (targetOrderId
+        ? `Pago reasignado a ${wantedName}. Queda en el historial de los dos pedidos.`
+        : "Corrección registrada.") + confirmadoNota,
   };
 }

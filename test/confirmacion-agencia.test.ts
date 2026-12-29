@@ -184,7 +184,7 @@ describe("la línea de tiempo dice POR QUÉ", () => {
 describe("las piezas en el código", () => {
   const read = (...p: string[]) => readFileSync(resolve(process.cwd(), ...p), "utf8");
 
-  it("las DOS puertas preguntan lo mismo", () => {
+  it("las TRES puertas preguntan lo mismo", () => {
     // El pago suele llegar último, pero no siempre: a veces lo validado está y
     // lo que falta es el DNI. Si solo una puerta preguntara, la confirmación
     // dependería del orden en que se hicieron las cosas.
@@ -193,6 +193,11 @@ describe("las piezas en el código", () => {
     expect(read("app/dashboard/pedidos/payment-actions.ts")).toContain("applyPaymentValidation(");
     expect(read("lib/payment-validation.ts")).toContain("registrarConfirmacionExpresaDeAgencia(");
     expect(read("app/dashboard/pedidos/shalom-actions.ts")).toContain(
+      "registrarConfirmacionExpresaDeAgencia(",
+    );
+    // La tercera, mover un pago ya validado (#AUR904174), se prueba andando en
+    // test/payment-reassign-confirma.test.ts.
+    expect(read("app/dashboard/pedidos/payment-actions.ts")).toContain(
       "registrarConfirmacionExpresaDeAgencia(",
     );
   });
@@ -233,5 +238,6 @@ describe("las piezas en el código", () => {
     const mom = read("docs/mom/master-pedidos-v1.md");
     expect(mom).toContain("Confirmación expresa de agencia");
     expect(mom).toContain("el dinero es lo que convierte la conversación en compromiso");
+    expect(mom).toContain("mover un pago ya validado desde");
   });
 });
