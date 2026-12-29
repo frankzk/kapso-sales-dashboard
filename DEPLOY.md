@@ -85,6 +85,22 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 29-12-2026 · Ingreso: Google primero y el enlace por correo como segunda opción (sin migración)
+
+Supabase avisó que podía cortar sus correos por rebotes. Son los de acceso a Kapta (enlace para entrar e
+invitaciones), no los de Resend. En los 7 días anteriores salieron 5, todos a una misma cuenta que siempre entra con
+Google.
+
+- `/login` y `/signup` muestran solo el botón de Google. Debajo, «Entrar con un enlace por correo» (o «Crear cuenta con
+  otro correo») y «Entrar con usuario y contraseña» abren su formulario.
+- En `/login` el enlace ya no crea cuentas (`shouldCreateUser: false`): un correo mal escrito recibe el aviso «No
+  encontramos una cuenta con ese correo» y no sale ningún mensaje. `/signup` sigue creando cuentas.
+- Nunca sale un enlace al correo interno de un motorizado (`@motorizados.kapta.local`): no existe y siempre rebota.
+- Si una invitación al equipo no sale, el aviso ahora dice que la persona entre con Google usando ese correo.
+
+Sin variables ni pasos manuales. Verificar: en `/login`, el enlace con un correo sin cuenta muestra el aviso; Google y
+usuario con contraseña entran igual que antes. Reglas en `lib/auth-login.ts` (`test/auth-login.test.ts`).
+
 ### 28-12-2026 · Guías del agente: en una venta por chat vale el «sí» que la cerró (sin migración, MOM §42.15)
 
 **Sin migración.** Sin variables, crones ni permisos nuevos. Solo cambia la guía que el agente pide por su cuenta en Provincia
@@ -5267,8 +5283,13 @@ roles and the `auth` schema, so it just works.
   - `http://localhost:3000/auth/callback` (for local dev)
 
 > SMTP note: if you don't configure SMTP, the team "invite by email" flow falls
-> back to creating the user without sending mail — they can still sign in with a
-> magic link. Configure SMTP to actually send invites.
+> back to creating the user without sending mail — they can still sign in with
+> Google using that same address. Configure SMTP to actually send invites.
+>
+> Supabase's built-in mail service is meant for testing and can be cut off if
+> too many messages bounce (it warned us on 29-12-2026). If you use a Resend
+> domain for SMTP, turn **click tracking off** for it: rewritten links can break
+> one-time sign-in links, so use a separate subdomain from the marketing one.
 
 ## 4. Deploy to Vercel
 
@@ -5443,7 +5464,7 @@ disparan solas. Se llaman cuando hace falta.
 
 ## 5. First login + connect a store
 
-1. Open the site → **Login** (Google or magic link).
+1. Open the site → **Login** (Google, or «Entrar con un enlace por correo»).
 2. You'll be prompted to **create an organization** (you become its owner).
 3. **Conectar tienda**, providing the per-store credentials (encrypted at rest,
    never stored in the repo or env):
