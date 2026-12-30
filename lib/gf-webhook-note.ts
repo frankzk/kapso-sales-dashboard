@@ -4,6 +4,7 @@
 //   - order.delivery_date_changed con motivo: «No respondió antes de salir (1 de 2)» → nueva fecha de salida.
 //   - order.status_changed con motivo: el de la anulación («No respondió 3 veces antes de salir: guía anulada»).
 //   - order.status_changed con una visita nueva: la observación del motorizado u oficina (gfWebhookVisit, 09-12-2026).
+//   - order.note_changed: la nota de la oficina de GF, con su propio tipo `courier_note` (gfOfficeNote, 30-12-2026).
 // Sin motivo no hay línea: el cambio de estado ya deja la suya (`courier_status`).
 
 export interface GfWebhookLike {
@@ -88,6 +89,27 @@ function gfVisitLine(envelope: GfWebhookLike, visit: GfVisit): string {
   const prefix = data.correction ? "resultado corregido · " : status === "DELIVERED" ? "entregada · " : "";
   const text = `GF Courier: ${prefix}${reason}${extras ? ` (${extras})` : ""}`;
   return /[?!…]$/.test(text) ? text : `${text}.`;
+}
+
+// LA NOTA DE LA OFICINA DE GF (owner, 30-12-2026: «que se refleje la nota en el historial del pedido en Kapta»). La
+// oficina de GF anota lo que indicó la clienta al llamarla; sale en la guía, en la app del motorizado y en el punto, y GF
+// avisa cada cambio con `order.note_changed`. No es la nota de la tienda (`observations`): esa la escribe Kapta y no deja
+// línea (MOM, «La nota del pedido en el rótulo de GF»). Va con su propio tipo, `courier_note`: no es un resultado de visita
+// ni el motivo de un estado, así que ni se une a otra línea ni cuenta como «No contestó» aunque la nota lo diga.
+export const GF_NOTE_EVENT_KIND = "courier_note";
+
+export function gfOfficeNote(envelope: GfWebhookLike): { text: string; occurredAt: string | null } | null {
+  if (envelope.type !== "order.note_changed") return null;
+  const data = envelope.data ?? {};
+  const clean = (value: unknown) => {
+    const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+    return text.length > REASON_MAX ? `${text.slice(0, REASON_MAX - 1).trimEnd()}…` : text;
+  };
+  const note = clean(data.note), previous = clean(data.previous_note), who = gfPerformedBy(data);
+  if (note === previous) return null;
+  const said = !note ? `Borró la nota: «${previous}»` : previous ? `«${note}» (antes: «${previous}»)` : `«${note}»`;
+  const at = typeof data.occurred_at === "string" ? Date.parse(data.occurred_at) : NaN;
+  return { text: `${said}${who ? ` — por ${who}` : ""}.`, occurredAt: Number.isFinite(at) ? new Date(at).toISOString() : null };
 }
 
 export function gfWebhookNote(envelope: GfWebhookLike, opts: { visitIsNew?: boolean } = {}): string | null {

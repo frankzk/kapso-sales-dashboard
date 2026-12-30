@@ -24139,7 +24139,8 @@ la guía**, desarma la caja y el producto vuelve a su stock.
   cualquier guía anulada (y el pedido sigue el camino de siempre hacia Repro Lima), y el motivo queda también como
   `courier_report`. Después se puede crear la siguiente guía (`-S2`).
 - Solo la primera entrega de cada evento escribe la línea: un reenvío choca con el `X-GF-Event-Id` único.
-- Las líneas las arma `lib/gf-webhook-note.ts` (pura, con prueba); sin motivo no hay línea.
+- Las líneas las arma `lib/gf-webhook-note.ts` (pura, con prueba); sin motivo no hay línea. La nota de la oficina de GF
+  (`order.note_changed`) deja la suya, `courier_note`: ver «La nota del pedido en el rótulo de GF».
 - En la Actividad de la ficha el motivo va **junto a su cambio de estado** (owner, 19-11-2026: «¿estas dos no deberían
   ir juntas?»): «Estado informado por GF Courier → Anulado / GF Courier: anulado · Anulada. / GF Courier: sin
   cobertura — por Frankz Kastner (GF).». Se une el `courier_report` de GF al `courier_status` de la misma guía a 2
@@ -24460,14 +24461,26 @@ tenían nota). La nota es la misma que imprime el rótulo de Kapta (`shopify_not
   lectura de cada guía viva y, si no es la misma, la manda con `POST /v1/orders/{tracking}/notes` (`syncGfNoteFor`). Sin
   nota en Kapta, la borra en GF. Hasta 120 notas por pasada. No deja hecho en el pedido: es la misma nota que ya está en
   Kapta.
+- **La nota de la oficina de GF va aparte (owner, 30-12-2026).** Owner: «al momento de llamar, si el cliente me indica
+  algo, que se refleje en el punto», «que la nota vaya impresa en la guía, se le muestre al motorizado en su app y se
+  incluya en el copia y pega del punto» y «que se refleje la nota en el historial del pedido en Kapta».
+  - La escribe la oficina de GF en su portal, sobre todo al llamar («Por llamar»). GF la guarda separada de
+    `observations`, así que `syncGfNoteFor` no la compara ni la borra, y la imprime junto con la de la tienda.
+  - Cada vez que la escribe, la cambia o la borra, GF manda `order.note_changed` (`note`, `previous_note`, `occurred_at`,
+    `performed_by`), solo a Kapta. Kapta deja **un hecho propio**, `courier_note`, en la Actividad del pedido: «Nota de
+    GF Courier: «Tocar el timbre 2» — por Akemi (GF).», con la hora en que se escribió en GF.
+  - Es solo un registro: no mueve la salida ni el pedido, no cuenta como intento ni como «No contestó», no cambia la nota
+    del pedido (`shopify_note`) y no se une al estado de al lado (`mergeGfStatusReasons` solo une `courier_report`).
 - **El rótulo ya pegado no cambia.** Si GF imprimió el rótulo antes de la nota nueva, el motorizado la ve en su app y en la
   hoja de ruta; reimprimirlo en GF la trae.
 
 Lo que manda la tienda en otro campo (`notes`, `note`) GF no lo guarda: la nota va en `observations`.
 
 Código: `lib/gf-courier-order.ts` (`gfOrderNote`, `gfNotesInSync`), `lib/gf-courier.ts` (`updateNotes`),
-`lib/gf-courier-guide.ts` (`syncGfNoteFor`) y `app/api/cron/gf-reconcile/route.ts`.
-Pruebas: `test/gf-courier-order.test.ts` y `test/gf-notes-sync.test.ts`.
+`lib/gf-courier-guide.ts` (`syncGfNoteFor`) y `app/api/cron/gf-reconcile/route.ts`. La de la oficina de GF: `gfOfficeNote`
+en `lib/gf-webhook-note.ts` y `app/api/webhooks/gf/[storeId]/route.ts`.
+Pruebas: `test/gf-courier-order.test.ts`, `test/gf-notes-sync.test.ts`, `test/gf-webhook-note.test.ts` y
+`test/gf-courier-webhook.test.ts`.
 
 #### GF Courier en los acuerdos de Repro Lima (owner, 15-11-2026)
 

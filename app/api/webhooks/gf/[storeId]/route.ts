@@ -3,7 +3,7 @@ import { createAdminSupabase } from "@/lib/db";
 import { gfCourier, verifyGfWebhook, type GfWebhookEnvelope } from "@/lib/gf-courier";
 import { closeGhostGfGuide, loadGfStore } from "@/lib/gf-courier-guide";
 import { applyGfSnapshot } from "@/lib/gf-courier-track";
-import { gfVisitKey, gfWebhookNote, gfWebhookVisit } from "@/lib/gf-webhook-note";
+import { GF_NOTE_EVENT_KIND, gfOfficeNote, gfVisitKey, gfWebhookNote, gfWebhookVisit } from "@/lib/gf-webhook-note";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,11 +61,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ storeId: s
       .eq("payload->>gf_visit", visitKey).limit(1).maybeSingle();
     visitIsNew = !seen.error && !seen.data;
   }
-  const note = gfWebhookNote(envelope, { visitIsNew });
+  // La nota de la oficina de GF para el motorizado (30-12-2026) va con su tipo y con la hora en que se escribió en GF.
+  const office = gfOfficeNote(envelope);
+  const note = office?.text ?? gfWebhookNote(envelope, { visitIsNew });
   if (note && !error && applied.orderId) {
     const order = await admin.from("orders").select("store_id").eq("id", applied.orderId).maybeSingle();
-    await admin.from("order_events").insert({ store_id: order.data?.store_id ?? storeId, order_id: applied.orderId, kind: "courier_report",
-      occurred_at: new Date().toISOString(), actor: null, source: "gf_courier", courier: "gf_courier", guide_code: tracking, note,
+    await admin.from("order_events").insert({ store_id: order.data?.store_id ?? storeId, order_id: applied.orderId,
+      kind: office ? GF_NOTE_EVENT_KIND : "courier_report", occurred_at: office?.occurredAt ?? new Date().toISOString(),
+      actor: null, source: "gf_courier", courier: "gf_courier", guide_code: tracking, note,
       ...(visitIsNew ? { payload: { gf_visit: visitKey } } : {}) });
   }
   // La caja volvió al almacén de GF y el pedido ya salió con otro courier por decisión de una persona (owner,
