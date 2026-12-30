@@ -68,6 +68,7 @@ vi.mock("@/lib/db", () => {
 
 import { decrypt, encrypt, generateEncryptionKey } from "@/lib/crypto";
 import { GET, POST, dynamic, maxDuration, runtime } from "@/app/api/cron/shopify-own-app-tokens/route";
+import { EVERY_MINUTE_CRON } from "./helpers/crons";
 
 process.env.ENCRYPTION_KEY = generateEncryptionKey();
 
@@ -293,7 +294,7 @@ describe("vercel.json: la renovación de las apps propias", () => {
       }
       return minute!.split(",").map(Number);
     };
-    for (const c of crons.filter((x) => x.path !== "/api/cron/shopify-own-app-tokens")) {
+    for (const c of crons.filter((x) => x.path !== "/api/cron/shopify-own-app-tokens" && x.path !== EVERY_MINUTE_CRON)) {
       expect(minutesOf(c.schedule), c.path).not.toContain(23);
     }
   });

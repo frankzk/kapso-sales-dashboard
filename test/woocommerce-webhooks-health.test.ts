@@ -53,6 +53,7 @@ import {
   type WooWebhooksCheck,
 } from "@/lib/woocommerce-webhooks-health";
 import { WOO_LAST_ERROR_MAX, wooSyncStateRow, wooWebhooksLastErrorText, wooWebhooksView } from "@/lib/woocommerce-webhooks-view";
+import { EVERY_MINUTE_CRON } from "./helpers/crons";
 
 const route = await import("@/app/api/cron/woo-webhooks/route");
 
@@ -770,7 +771,7 @@ describe("vercel.json: la revisión de los webhooks", () => {
       }
       return out;
     };
-    for (const c of crons.filter((x) => x.path !== "/api/cron/woo-webhooks")) {
+    for (const c of crons.filter((x) => x.path !== "/api/cron/woo-webhooks" && x.path !== EVERY_MINUTE_CRON)) {
       expect(minutesOf(c.schedule), c.path).not.toContain(34);
     }
   });

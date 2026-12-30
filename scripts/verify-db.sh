@@ -436,4 +436,7 @@ echo "  ✅ lo de antes es importación IMP- en USD, LOC- solo en compra local, 
 echo "▶ Flujos de correo (0392 y 0393, MOM §46.8): nacen apagados, casilla y correo usable, el pedido los saca por celular o por correo, un correo por paso"
 $PSQL -f "$ROOT/scripts/sql/email_flows_smoke.sql"
 echo "  ✅ apagado no inscribe; sin casilla, dominio mal escrito, baja, pedido de hoy o cancelado no entran; dos veces es una; solo el servidor"
+echo "▶ Publicar en Meta por lotes (0394 y 0395, MOM §17.9 y §42.17): lo de antes sigue igual, un pedido abierto una sola vez, ritmo por cuenta y permiso del agente"
+$PSQL -f "$ROOT/scripts/sql/meta_publish_lotes_smoke.sql"
+echo "  ✅ tanda de una parte y de video por defecto; el mismo pedido abierto no se repite; presupuesto y tope nunca juntos; el ritmo se escribe solo sobre la versión leída y es del servidor; anuncios.publicar entra y uno para activar no"
 echo "✅ DB verification passed."

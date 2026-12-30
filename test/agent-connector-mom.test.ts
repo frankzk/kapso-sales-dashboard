@@ -52,8 +52,8 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
 const MOM = read("docs/mom/master-pedidos-v1.md");
 const DEPLOY = read("DEPLOY.md");
 const MIGRATION = read("db/migrations/0314_agent_tokens.sql");
-// Los permisos que acepta la base: los del último check (0391 suma los de anuncios, 27-12-2026).
-const SCOPES_MIGRATION = read("db/migrations/0391_agent_presupuesto_meta.sql");
+// Los permisos que acepta la base: los del último check (0395 suma el de publicar anuncios, 30-12-2026).
+const SCOPES_MIGRATION = read("db/migrations/0395_agent_anuncios_publicar.sql");
 const ROUTE = read("app/api/mcp/route.ts");
 const POLICIES_MIGRATION = read("db/migrations/0315_store_policies.sql");
 
@@ -78,14 +78,18 @@ describe("§42 Conector para agentes de IA", () => {
     // Las de escritura son esos tres cambios; la ubicación propuesta (§42.11, 06-12-2026) es otra forma de nota,
     // y guardar la ubicación del pedido desde el chat (§42.14, 09-12-2026, 0378) es la cuarta.
     // La quinta no es de un pedido: el presupuesto de Meta (§42.16, 27-12-2026, 0391).
-    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => t.name)).toEqual(["agregar_nota", "proponer_ubicacion", "guardar_ubicacion", "enviar_whatsapp", "crear_guia_aliclik", "cambiar_presupuesto"]);
+    // Las dos últimas, tampoco: los anuncios que sube en pausa (§42.17, 30-12-2026, 0395).
+    expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write && !t.readOnly).map((t) => t.name)).toEqual([
+      "agregar_nota", "proponer_ubicacion", "guardar_ubicacion", "enviar_whatsapp", "crear_guia_aliclik", "cambiar_presupuesto",
+      "crear_tanda_anuncios", "reintentar_tanda_fallidos",
+    ]);
   });
 
   it("las herramientas y sus permisos son los del código", () => {
     const s423 = section("### 42.3 Las herramientas de lectura");
     const s429 = section("### 42.9 Lo que el agente puede hacer: notas, WhatsApp y guía de Aliclik (parte 3, 08-11-2026; 0323)");
     for (const tool of AGENT_TOOLS) {
-      expect(AGENT_SCOPES[tool.scope].write ? s429 : s423).toContain(`| \`${tool.name}\` | \`${tool.scope}\` |`);
+      expect(AGENT_SCOPES[tool.scope].write && !tool.readOnly ? s429 : s423).toContain(`| \`${tool.name}\` | \`${tool.scope}\` |`);
     }
     expect(AGENT_TOOLS.map((t) => t.name)).toEqual([
       "buscar_pedidos",
@@ -102,6 +106,10 @@ describe("§42 Conector para agentes de IA", () => {
       "crear_guia_aliclik",
       "ver_presupuestos",
       "cambiar_presupuesto",
+      "listar_recursos_publicador",
+      "crear_tanda_anuncios",
+      "estado_tanda_anuncios",
+      "reintentar_tanda_fallidos",
     ]);
     expect(s423).toContain("Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby");
     expect(s423).toContain(`(${ADELANTO_MINIMO_LABEL}, \`lib/adelanto-minimo.ts\`)`);

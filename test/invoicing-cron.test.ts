@@ -40,6 +40,7 @@ vi.mock("@/lib/invoicing/server", async (importOriginal) => {
 
 import { GET, POST, dynamic, maxDuration, runtime } from "@/app/api/cron/invoices/route";
 import { runInvoiceSweep } from "@/lib/invoicing/server";
+import { EVERY_MINUTE_CRON } from "./helpers/crons";
 
 const STORE = "6f1c2a3b-9d8e-4f00-a1b2-c3d4e5f60718";
 
@@ -459,7 +460,7 @@ describe("vercel.json: el barrido de comprobantes", () => {
     expect(minutesOf("*/5 * * * *")).toEqual([0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]);
     expect(minutesOf("4,14 * * * *")).toEqual([4, 14]);
     const mine = new Set(minutesOf("6,16,26,36,46,56 * * * *"));
-    for (const c of crons.filter((x) => x.path !== "/api/cron/invoices")) {
+    for (const c of crons.filter((x) => x.path !== "/api/cron/invoices" && x.path !== EVERY_MINUTE_CRON)) {
       for (const m of minutesOf(c.schedule)) expect(mine.has(m), `${c.path} en el minuto ${m}`).toBe(false);
     }
   });

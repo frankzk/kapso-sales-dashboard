@@ -144,7 +144,7 @@ describe("el token", () => {
 
   it("los permisos de escritura existen, marcados, y cada uno tiene su herramienta que dice que hace cambios", () => {
     const write = Object.entries(AGENT_SCOPES).filter(([, s]) => s.write).map(([k]) => k);
-    expect(write).toEqual(["pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion", "anuncios.presupuesto"]);
+    expect(write).toEqual(["pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion", "anuncios.presupuesto", "anuncios.publicar"]);
     expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => [t.name, t.scope])).toEqual([
       ["agregar_nota", "pedidos.nota"],
       ["proponer_ubicacion", "pedidos.nota"],
@@ -152,9 +152,15 @@ describe("el token", () => {
       ["enviar_whatsapp", "whatsapp.enviar"],
       ["crear_guia_aliclik", "aliclik.crear_guia"],
       ["cambiar_presupuesto", "anuncios.presupuesto"],
+      ["listar_recursos_publicador", "anuncios.publicar"],
+      ["crear_tanda_anuncios", "anuncios.publicar"],
+      ["estado_tanda_anuncios", "anuncios.publicar"],
+      ["reintentar_tanda_fallidos", "anuncios.publicar"],
     ]);
+    // Dos de las de publicar solo leen: el permiso es de escritura, la herramienta no.
+    expect(AGENT_TOOLS.filter((t) => t.readOnly).map((t) => t.name)).toEqual(["listar_recursos_publicador", "estado_tanda_anuncios"]);
     for (const t of AGENT_TOOLS) {
-      expect(agentToolDescriptor(t).annotations.readOnlyHint).toBe(!AGENT_SCOPES[t.scope].write);
+      expect(agentToolDescriptor(t).annotations.readOnlyHint).toBe(!AGENT_SCOPES[t.scope].write || t.readOnly === true);
       expect(agentToolDescriptor(t).annotations.destructiveHint).toBe(false);
     }
   });
@@ -678,6 +684,7 @@ vi.mock("@/lib/ingest", () => ({ getStoreCreds: async () => null }));
 // Las acciones de escritura cargan Aliclik; aquí no se usan.
 vi.mock("@/lib/agent-actions-server", () => ({ agentActionsFor: () => undefined }));
 vi.mock("@/lib/agent-budget-server", () => ({ agentBudgetFor: () => undefined }));
+vi.mock("@/lib/agent-publish-server", () => ({ agentPublishFor: () => undefined }));
 
 describe("POST /api/mcp", () => {
   const token = "kagt_" + "B".repeat(43);
