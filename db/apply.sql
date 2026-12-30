@@ -787,4 +787,8 @@
 \ir migrations/0392_email_flows.sql
 \echo 'Applying 0393_email_flows_late.sql'
 \ir migrations/0393_email_flows_late.sql
+\echo 'Applying 0394_meta_publish_lotes.sql'
+\ir migrations/0394_meta_publish_lotes.sql
+\echo 'Applying 0395_agent_anuncios_publicar.sql'
+\ir migrations/0395_agent_anuncios_publicar.sql
 \echo 'Done.'

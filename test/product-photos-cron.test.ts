@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProductPhotoCopyReport } from "@/lib/product-photos-copy";
+import { EVERY_MINUTE_CRON } from "./helpers/crons";
 
 const KENKU = "4c6522f9-c775-4be3-95b0-160a3c16d27a";
 
@@ -166,7 +167,7 @@ describe("vercel.json: la copia de las fotos de producto", () => {
       }
       return out;
     };
-    for (const c of crons.filter((x) => x.path !== "/api/cron/product-photos")) {
+    for (const c of crons.filter((x) => x.path !== "/api/cron/product-photos" && x.path !== EVERY_MINUTE_CRON)) {
       expect(minutesOf(c.schedule), c.path).not.toContain(48);
     }
   });

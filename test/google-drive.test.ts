@@ -136,6 +136,54 @@ describe("readDriveFolder", () => {
     expect(decodeURIComponent(seen[1]!.url)).toContain("videoMediaMetadata(width,height,durationMillis)");
   });
 
+  it("lista videos e imágenes juntos, cada uno con su tipo", async () => {
+    const { impl, seen } = fakeFetch([
+      { json: { id: FOLDER, name: "Carpeta", mimeType: "application/vnd.google-apps.folder" } },
+      {
+        json: {
+          files: [
+            { id: "v", name: "3.mp4", mimeType: "video/mp4", size: "10" },
+            { id: "jpg", name: "1.jpg", mimeType: "image/jpeg", size: "10", imageMediaMetadata: { width: 1080, height: 1350 } },
+            { id: "png", name: "2.PNG", mimeType: "application/octet-stream", size: "10" },
+            { id: "webp", name: "4.webp", mimeType: "image/webp", size: "10" },
+            { id: "gif", name: "5.gif", mimeType: "image/gif", size: "10" },
+            { id: "heic", name: "6.heic", mimeType: "image/heif", size: "10" },
+          ],
+        },
+      },
+    ]);
+    const folder = await readDriveFolder(FOLDER, "GTOKEN", { fetchImpl: impl });
+    expect(folder.files.map((f) => [f.id, f.mediaType, f.mimeType])).toEqual([
+      ["jpg", "image", "image/jpeg"],
+      ["png", "image", "image/png"],
+      ["v", "video", "video/mp4"],
+      ["webp", "image", "image/webp"],
+    ]);
+    expect(folder.files[0]).toMatchObject({ width: 1080, height: 1350, durationMs: null });
+    expect(folder.videos.map((v) => v.id)).toEqual(["v"]);
+    expect(folder).toMatchObject({ skipped: 2, missing: [], truncated: false });
+    expect(decodeURIComponent(seen[1]!.url)).toContain("imageMediaMetadata(width,height)");
+  });
+
+  it("con una lista de archivos trae solo esos, y dice cuáles no están", async () => {
+    const { impl } = fakeFetch([
+      { json: { id: FOLDER, name: "Carpeta", mimeType: "application/vnd.google-apps.folder" } },
+      {
+        json: {
+          files: [
+            { id: "a", name: "a.mp4", mimeType: "video/mp4", size: "10" },
+            { id: "b", name: "b.jpg", mimeType: "image/jpeg", size: "10" },
+            { id: "c", name: "c.pdf", mimeType: "application/pdf", size: "10" },
+          ],
+        },
+      },
+    ]);
+    const folder = await readDriveFolder(FOLDER, "GTOKEN", { fetchImpl: impl, fileIds: ["b", "c", "z"] });
+    expect(folder.files.map((f) => f.id)).toEqual(["b"]);
+    expect(folder.missing).toEqual(["c", "z"]);
+    expect(folder.skipped).toBe(0);
+  });
+
   it("sigue las páginas de una carpeta grande", async () => {
     const { impl, seen } = fakeFetch([
       { json: { id: FOLDER, name: "Carpeta", mimeType: "application/vnd.google-apps.folder" } },

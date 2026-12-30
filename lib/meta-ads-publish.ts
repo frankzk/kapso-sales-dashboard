@@ -1,4 +1,4 @@
-// Publicar videos como anuncios en una campaña de Meta (MOM §17.9).
+// Publicar videos e imágenes como anuncios en una campaña de Meta (MOM §17.9).
 //
 // La otra mitad de `lib/meta-marketing.ts`, que solo lee: aquí están las
 // escrituras de la Marketing API que usa «Publicar videos» y las lecturas que
@@ -10,8 +10,10 @@
 //      persona, en Ads Manager.
 //   2. El conjunto nuevo es una COPIA del conjunto de modelo (`/copies`): Meta
 //      copia público, píxel, optimización y ubicaciones; Kapta no los rearma.
-//   3. El creativo nuevo es el del anuncio de modelo con el video cambiado
-//      (`buildVideoCreative`): mismos textos, página, Instagram, botón y URL.
+//   3. El creativo nuevo es el del anuncio de modelo con el video o la imagen
+//      cambiados (`buildVideoCreative`, `buildImageCreative`): misma página,
+//      Instagram, botón, textos y URL, salvo los que se pidieron distintos
+//      (`applyCopyOverrides`).
 //
 // Ninguna función lanza: devuelven `{ ok: false, error }` con lo que dijo Meta.
 
@@ -26,6 +28,16 @@ export interface MetaWriteOpts {
   baseUrl?: string;
   videoBaseUrl?: string;
   timeoutMs?: number;
+  /** El uso que Meta reporta en cada respuesta, también en las que fallan. */
+  onUsage?: (usage: MetaUsage) => void;
+}
+
+/** Cuánto de su límite de llamadas lleva la cuenta, según Meta. */
+export interface MetaUsage {
+  /** El más alto de los que mandó, en %. */
+  pct: number;
+  /** Cuánto falta para que Meta la libere; 0 si no la tiene frenada. */
+  regainMs: number;
 }
 
 export type MetaFail = {
@@ -33,13 +45,51 @@ export type MetaFail = {
   error: string;
   /** Código de error de Meta, si lo dio. */
   code?: number;
+  subcode?: number;
+  /** El estado HTTP, si hubo respuesta. */
+  status?: number;
   /** true: vale la pena reintentar tal cual (límite de llamadas, fallo temporal). */
   transient?: boolean;
 };
 export type MetaResult<T> = ({ ok: true } & T) | MetaFail;
 
-/** Códigos de Meta que son «espera y vuelve a intentar». */
-const TRANSIENT_CODES = new Set([1, 2, 4, 17, 32, 341, 368, 613, 80000, 80004]);
+/** Códigos de Meta que son «espera y vuelve a intentar». Los 80000–80014 son sus límites por producto. */
+const TRANSIENT_CODES = new Set([1, 2, 4, 17, 32, 341, 368, 613, ...Array.from({ length: 15 }, (_, i) => 80000 + i)]);
+
+const percent = (v: unknown): number => (Number.isFinite(Number(v)) && v != null && v !== "" ? Math.max(0, Number(v)) : 0);
+
+/**
+ * El uso de la cuenta en las cabeceras de una respuesta: el de anuncios de
+ * `x-business-use-case-usage` (los de reportes o audiencias no frenan la
+ * creación) y el de `x-ad-account-usage`. null si Meta no mandó ninguno. PURA.
+ */
+export function metaUsageFrom(headers: { get(name: string): string | null } | null | undefined): MetaUsage | null {
+  const read = (name: string): any => {
+    try {
+      return JSON.parse(headers?.get?.(name) ?? "null");
+    } catch {
+      return null;
+    }
+  };
+  let pct = 0;
+  let regainMs = 0;
+  let found = false;
+  const cases = read("x-business-use-case-usage");
+  if (cases && typeof cases === "object") {
+    for (const row of Object.values(cases).flatMap((v) => (Array.isArray(v) ? v : []))) {
+      if (!row || typeof row !== "object" || (row.type != null && row.type !== "ads_management")) continue;
+      found = true;
+      pct = Math.max(pct, percent(row.call_count), percent(row.total_cputime), percent(row.total_time));
+      regainMs = Math.max(regainMs, percent(row.estimated_time_to_regain_access) * 60_000);
+    }
+  }
+  const account = read("x-ad-account-usage");
+  if (account && typeof account === "object" && account.acc_id_util_pct != null) {
+    found = true;
+    pct = Math.max(pct, percent(account.acc_id_util_pct));
+  }
+  return found ? { pct, regainMs } : null;
+}
 
 /** Lo que Meta dijo, en una línea. Nunca incluye la URL (lleva el token). PURA. */
 export function metaErrorText(json: any, status: number): string {
@@ -54,10 +104,13 @@ export function metaErrorText(json: any, status: number): string {
 
 function failFrom(json: any, status: number): MetaFail {
   const code = typeof json?.error?.code === "number" ? json.error.code : undefined;
+  const subcode = typeof json?.error?.error_subcode === "number" ? json.error.error_subcode : undefined;
   return {
     ok: false,
     error: metaErrorText(json, status),
     code,
+    ...(subcode != null ? { subcode } : {}),
+    status,
     transient: json?.error?.is_transient === true || (code != null && TRANSIENT_CODES.has(code)) || status >= 500 || status === 429,
   };
 }
@@ -74,6 +127,12 @@ type Call = {
   video?: boolean;
   timeoutMs?: number;
 };
+
+function reportUsage(res: Response, opts?: MetaWriteOpts): void {
+  if (!opts?.onUsage) return;
+  const usage = metaUsageFrom(res.headers);
+  if (usage) opts.onUsage(usage);
+}
 
 export async function graph(call: Call, opts?: MetaWriteOpts): Promise<MetaResult<{ data: any }>> {
   const token = call.token?.trim();
@@ -110,6 +169,7 @@ export async function graph(call: Call, opts?: MetaWriteOpts): Promise<MetaResul
     const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
     return { ok: false, error: timedOut ? "Meta tardó demasiado en responder." : "No se pudo conectar con Meta.", transient: true };
   }
+  reportUsage(res, opts);
   const json: any = await res.json().catch(() => null);
   if (!res.ok || json?.error) return failFrom(json, res.status);
   return { ok: true, data: json };
@@ -129,6 +189,7 @@ export async function graphList(call: Call, opts: MetaWriteOpts | undefined, max
     } catch {
       return { ok: false, error: "No se pudo conectar con Meta.", transient: true };
     }
+    reportUsage(res, opts);
     const json: any = await res.json().catch(() => null);
     if (!res.ok || json?.error) return failFrom(json, res.status);
     rows.push(...(json?.data ?? []));
@@ -355,6 +416,10 @@ export interface PublishAdSetDetail {
   /** true: el presupuesto es de la campaña (CBO). */
   campaignBudget: boolean;
   dynamicCreative: boolean;
+  /** El presupuesto diario propio del conjunto (ABO). null: lo lleva la campaña, o es total. */
+  dailyBudget: number | null;
+  /** true: el conjunto tiene un presupuesto total, no diario. */
+  lifetimeBudget: boolean;
 }
 
 /** El conjunto de modelo, con su campaña y su cuenta. */
@@ -364,7 +429,7 @@ export async function readPublishAdSet(token: string, adsetId: string, opts?: Me
       method: "GET",
       path: adsetId,
       token,
-      query: { fields: "id,name,account_id,is_dynamic_creative,campaign{id,name,daily_budget,lifetime_budget}" },
+      query: { fields: "id,name,account_id,is_dynamic_creative,daily_budget,lifetime_budget,campaign{id,name,daily_budget,lifetime_budget}" },
     },
     opts,
   );
@@ -380,6 +445,8 @@ export async function readPublishAdSet(token: string, adsetId: string, opts?: Me
       campaignName: str(d.campaign?.name),
       campaignBudget: d.campaign?.daily_budget != null || d.campaign?.lifetime_budget != null,
       dynamicCreative: d.is_dynamic_creative === true,
+      dailyBudget: minorToMajor(d.daily_budget) || null,
+      lifetimeBudget: Number(d.lifetime_budget) > 0,
     },
   };
 }
@@ -463,32 +530,16 @@ const stripLabels = (rows: unknown): unknown =>
 export function buildVideoCreative(template: TemplateCreative, video: NewVideo): CreativeBuild {
   if (!/^\d+$/.test(video.videoId)) return { ok: false, error: "Video inválido." };
   if (!/^https:\/\//.test(video.thumbnailUrl)) return { ok: false, error: "El video todavía no tiene miniatura." };
-  const oss = clone(template.object_story_spec);
-  if (!oss || !str(oss.page_id)) {
-    return { ok: false, error: "Usa una publicación ya hecha o no tiene página: elige otro anuncio de modelo." };
-  }
-  if (oss.template_data) return { ok: false, error: "Es un anuncio de catálogo: elige otro anuncio de modelo." };
-  if (oss.photo_data || oss.text_data) return { ok: false, error: "Es una publicación de foto o texto: elige otro anuncio de modelo." };
-  const afs = clone(template.asset_feed_spec);
-  if (afs && Array.isArray(afs.asset_customization_rules) && afs.asset_customization_rules.length) {
-    return { ok: false, error: "Cambia de creativo según la ubicación: elige otro anuncio de modelo." };
-  }
-  const ld = oss.link_data;
-  if (ld && Array.isArray(ld.child_attachments) && ld.child_attachments.length) {
-    return { ok: false, error: "Es un carrusel: elige otro anuncio de modelo." };
-  }
+  const base = templateParts(template);
+  if (!base.ok) return base;
+  const { oss, afs, ld, feedHasMedia } = base;
 
-  const feedHasMedia = Boolean(afs && ((Array.isArray(afs.videos) && afs.videos.length) || (Array.isArray(afs.images) && afs.images.length)));
   if (afs) {
-    for (const key of ["bodies", "titles", "descriptions", "link_urls"]) if (key in afs) afs[key] = stripLabels(afs[key]);
     if (feedHasMedia) {
       afs.videos = [{ video_id: video.videoId, thumbnail_url: video.thumbnailUrl }];
       delete afs.images;
     }
-    if (Array.isArray(afs.ad_formats)) {
-      const formats = afs.ad_formats.map((f: unknown) => (f === "SINGLE_IMAGE" ? "SINGLE_VIDEO" : f));
-      afs.ad_formats = [...new Set(formats)];
-    }
+    swapFormats(afs, "SINGLE_IMAGE", "SINGLE_VIDEO");
   }
 
   if (oss.video_data && typeof oss.video_data === "object") {
@@ -521,10 +572,170 @@ export function buildVideoCreative(template: TemplateCreative, video: NewVideo):
     return { ok: false, error: "Meta no devolvió de qué está hecho: elige otro anuncio de modelo." };
   }
 
-  const params: Record<string, unknown> = { name: video.name.slice(0, 250), object_story_spec: oss };
+  return { ok: true, params: creativeParams(template, video.name, oss, afs) };
+}
+
+export interface NewImage {
+  imageHash: string;
+  name: string;
+}
+
+/**
+ * El creativo del anuncio de modelo con una imagen. PURA. Las mismas tres
+ * formas que con un video: una imagen o enlace cambia de imagen, un video pasa
+ * a imagen con el mismo texto, título, botón y URL, y los textos que Meta rota
+ * se conservan todos.
+ */
+export function buildImageCreative(template: TemplateCreative, image: NewImage): CreativeBuild {
+  if (!/^[A-Za-z0-9_-]{8,}$/.test(image.imageHash)) return { ok: false, error: "Imagen inválida." };
+  const base = templateParts(template);
+  if (!base.ok) return base;
+  const { oss, afs, ld, feedHasMedia } = base;
+  const vd = oss.video_data && typeof oss.video_data === "object" ? oss.video_data : null;
+
+  if (afs) {
+    if (feedHasMedia) {
+      afs.images = [{ hash: image.imageHash }];
+      delete afs.videos;
+    }
+    swapFormats(afs, "SINGLE_VIDEO", "SINGLE_IMAGE");
+  }
+
+  const feedHasLink = Boolean(afs && Array.isArray(afs.link_urls) && afs.link_urls.length);
+  if (feedHasMedia && feedHasLink) {
+    // La imagen y la URL van en `asset_feed_spec`: aquí solo quedan la página y el Instagram.
+    delete oss.video_data;
+    delete oss.link_data;
+  } else if (ld && typeof ld === "object") {
+    ld.image_hash = image.imageHash;
+    // Los recortes y la imagen por dirección son de la imagen vieja.
+    delete ld.picture;
+    delete ld.image_crops;
+  } else if (vd) {
+    const link = str(vd.call_to_action?.value?.link);
+    if (!link) return { ok: false, error: "No tiene URL de destino, y un anuncio de imagen la necesita: elige otro anuncio de modelo." };
+    const linkData: Record<string, unknown> = { image_hash: image.imageHash, link, call_to_action: vd.call_to_action };
+    if (str(vd.message)) linkData.message = vd.message;
+    if (str(vd.title)) linkData.name = vd.title;
+    if (str(vd.link_description)) linkData.description = vd.link_description;
+    if (vd.page_welcome_message != null) linkData.page_welcome_message = vd.page_welcome_message;
+    oss.link_data = linkData;
+    delete oss.video_data;
+  } else if (!feedHasMedia) {
+    return { ok: false, error: "Meta no devolvió de qué está hecho: elige otro anuncio de modelo." };
+  }
+  return { ok: true, params: creativeParams(template, image.name, oss, afs) };
+}
+
+type TemplateParts =
+  | { ok: true; oss: Record<string, any>; afs: Record<string, any> | null; ld: Record<string, any> | null; feedHasMedia: boolean }
+  | { ok: false; error: string };
+
+/** El creativo de modelo copiado y limpio, o por qué no se puede rearmar con otro archivo. PURA. */
+function templateParts(template: TemplateCreative): TemplateParts {
+  const oss = clone(template.object_story_spec);
+  if (!oss || !str(oss.page_id)) {
+    return { ok: false, error: "Usa una publicación ya hecha o no tiene página: elige otro anuncio de modelo." };
+  }
+  if (oss.template_data) return { ok: false, error: "Es un anuncio de catálogo: elige otro anuncio de modelo." };
+  if (oss.photo_data || oss.text_data) return { ok: false, error: "Es una publicación de foto o texto: elige otro anuncio de modelo." };
+  const afs = clone(template.asset_feed_spec);
+  if (afs && Array.isArray(afs.asset_customization_rules) && afs.asset_customization_rules.length) {
+    return { ok: false, error: "Cambia de creativo según la ubicación: elige otro anuncio de modelo." };
+  }
+  const ld = oss.link_data ?? null;
+  if (ld && Array.isArray(ld.child_attachments) && ld.child_attachments.length) {
+    return { ok: false, error: "Es un carrusel: elige otro anuncio de modelo." };
+  }
+  if (afs) for (const key of ["bodies", "titles", "descriptions", "link_urls"]) if (key in afs) afs[key] = stripLabels(afs[key]);
+  const feedHasMedia = Boolean(afs && ((Array.isArray(afs.videos) && afs.videos.length) || (Array.isArray(afs.images) && afs.images.length)));
+  return { ok: true, oss, afs, ld, feedHasMedia };
+}
+
+function swapFormats(afs: Record<string, any>, from: string, to: string): void {
+  if (Array.isArray(afs.ad_formats)) afs.ad_formats = [...new Set(afs.ad_formats.map((f: unknown) => (f === from ? to : f)))];
+}
+
+function creativeParams(template: TemplateCreative, name: string, oss: Record<string, any>, afs: Record<string, any> | null): Record<string, unknown> {
+  const params: Record<string, unknown> = { name: name.slice(0, 250), object_story_spec: oss };
   if (afs && Object.keys(afs).length) params.asset_feed_spec = afs;
   if (template.url_tags) params.url_tags = template.url_tags;
-  return { ok: true, params };
+  return params;
+}
+
+// ── Textos y enlace distintos de los del modelo ────────────────────────────
+
+/** Lo que se pidió distinto del anuncio de modelo. Lo que no está, se hereda. */
+export interface CopyOverrides {
+  primary_text?: string;
+  headline?: string;
+  description?: string;
+  link_url?: string;
+}
+
+/** Los topes de Meta para lo que se escribe; lo que recorta en pantalla es menos. */
+export const COPY_LIMITS = { primary_text: 5_000, headline: 255, description: 255, link_url: 2_000 } as const;
+
+/**
+ * El creativo de modelo con los textos o el enlace pedidos. PURA. Si el modelo
+ * rota varios textos, el pedido reemplaza a todos: se pidió uno. Un anuncio
+ * que abre un chat no lleva a una página, así que su enlace no se cambia.
+ */
+export function applyCopyOverrides(
+  template: TemplateCreative,
+  copy: CopyOverrides | null | undefined,
+): { ok: true; template: TemplateCreative } | { ok: false; error: string } {
+  if (!copy || !Object.values(copy).some(Boolean)) return { ok: true, template };
+  const next = clone(template);
+  const oss = next.object_story_spec ?? {};
+  const afs = next.asset_feed_spec;
+  const vd = oss.video_data && typeof oss.video_data === "object" ? oss.video_data : null;
+  const ld = oss.link_data && typeof oss.link_data === "object" ? oss.link_data : null;
+  const feed = (key: string, text: string) => {
+    if (afs && Array.isArray(afs[key]) && afs[key].length) afs[key] = [{ text }];
+  };
+  /** Sin textos sueltos ni en el feed, el pedido no tendría dónde ir. */
+  const inFeed = (key: string) => Boolean(afs && Array.isArray(afs[key]) && afs[key].length);
+  const put = (key: string, inVideo: string, inLink: string, text: string) => {
+    feed(key, text);
+    if (vd && (!inFeed(key) || vd[inVideo] != null)) vd[inVideo] = text;
+    if (ld && (!inFeed(key) || ld[inLink] != null)) ld[inLink] = text;
+    if (!vd && !ld && afs && !inFeed(key)) afs[key] = [{ text }];
+  };
+  if (copy.primary_text) put("bodies", "message", "message", copy.primary_text);
+  if (copy.headline) put("titles", "title", "name", copy.headline);
+  if (copy.description) put("descriptions", "link_description", "description", copy.description);
+
+  if (copy.link_url) {
+    const url = copy.link_url;
+    const cta = vd?.call_to_action ?? ld?.call_to_action ?? null;
+    const opensChat = cta?.value?.app_destination != null || /MESSAGE|WHATSAPP/.test(str(cta?.type) ?? str(afs?.call_to_action_types?.[0]) ?? "");
+    if (opensChat) return { ok: false, error: "El anuncio de modelo abre un chat, no una página: su enlace no se puede cambiar. Elige otro anuncio de modelo o quita el enlace." };
+    if (vd) vd.call_to_action = { ...(vd.call_to_action ?? { type: "LEARN_MORE" }), value: { ...(vd.call_to_action?.value ?? {}), link: url } };
+    if (ld) {
+      ld.link = url;
+      // El enlace que se enseña debajo del anuncio era el de la página vieja.
+      delete ld.caption;
+      if (ld.call_to_action?.value?.link != null) ld.call_to_action = { ...ld.call_to_action, value: { ...ld.call_to_action.value, link: url } };
+    }
+    if (afs && Array.isArray(afs.link_urls) && afs.link_urls.length) {
+      const { display_url: _display, ...first } = afs.link_urls[0] ?? {};
+      afs.link_urls = [{ ...first, website_url: url }];
+    } else if (!vd && !ld && afs) {
+      afs.link_urls = [{ website_url: url }];
+    }
+  }
+  return { ok: true, template: next };
+}
+
+/** El dominio de un enlace, sin `www.`; null si no es una dirección https. PURA. */
+export function linkDomain(url: string | null | undefined): string | null {
+  try {
+    const parsed = new URL(String(url ?? ""));
+    return parsed.protocol === "https:" ? parsed.hostname.toLowerCase().replace(/^www\./, "") : null;
+  } catch {
+    return null;
+  }
 }
 
 /** El nombre del anuncio: el del archivo, sin la extensión. PURA. */
@@ -618,6 +829,25 @@ export function videoSpecUnknown(v: VideoSpec): boolean {
   return !(v.width && v.height && v.durationMs);
 }
 
+/** Lo que se avisa de una imagen. Comparte proporción y ancho con los videos. */
+export const IMAGE_LIMITS = { maxBytes: 30 * 1024 ** 2, minRatio: VIDEO_LIMITS.minRatio, maxRatio: VIDEO_LIMITS.maxRatio, minWidth: VIDEO_LIMITS.minWidth } as const;
+
+/** Qué no encaja de una imagen con los límites de Meta. Avisa, no frena. PURA. */
+export function imageSpecWarnings(v: Omit<VideoSpec, "durationMs">): string[] {
+  const out: string[] = [];
+  const L = IMAGE_LIMITS;
+  if (Number.isFinite(v.size) && v.size > L.maxBytes) out.push(`Pesa ${Math.round(v.size / 1024 ** 2)} MB: Meta admite imágenes de hasta 30 MB.`);
+  const { width: w, height: h } = v;
+  if (w != null && h != null && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+    const ratio = w / h;
+    const size = `${Math.round(w)} × ${Math.round(h)}`;
+    if (ratio < L.minRatio * (1 - RATIO_SLACK)) out.push(`Mide ${size}: es más vertical que 9:16, el formato de Stories y Reels.`);
+    else if (ratio > L.maxRatio * (1 + RATIO_SLACK)) out.push(`Mide ${size}: es más horizontal que 1.91:1, el más ancho que admite el feed.`);
+    if (w < L.minWidth) out.push(`Tiene ${Math.round(w)} px de ancho: las ubicaciones de Meta piden al menos 600.`);
+  }
+  return out;
+}
+
 // ── Escrituras ─────────────────────────────────────────────────────────────
 
 /**
@@ -645,17 +875,49 @@ export async function copyAdSetPaused(
   return id ? { ok: true, adsetId: id } : { ok: false, error: "Meta no devolvió el conjunto copiado." };
 }
 
-/** Pone el nombre del conjunto nuevo y, si se pidió, su tope de gasto diario. */
+/** Pone el nombre del conjunto nuevo y, si se pidió, su tope de gasto (CBO) o su presupuesto diario (ABO). */
 export async function nameAdSet(
   token: string,
   adsetId: string,
-  input: { name: string; dailySpendCap?: number | null },
+  input: { name: string; dailySpendCap?: number | null; dailyBudget?: number | null },
   opts?: MetaWriteOpts,
 ): Promise<MetaResult<object>> {
   const form: Record<string, unknown> = { name: input.name.slice(0, 250) };
   if (input.dailySpendCap != null && input.dailySpendCap > 0) form.daily_spend_cap = Math.round(input.dailySpendCap * 100);
+  if (input.dailyBudget != null && input.dailyBudget > 0) form.daily_budget = Math.round(input.dailyBudget * 100);
   const res = await graph({ method: "POST", path: adsetId, token, form }, opts);
   return res.ok ? { ok: true } : res;
+}
+
+/**
+ * Sube una imagen a la cuenta (`/adimages`) y devuelve su `image_hash`. Meta
+ * exige un nombre con extensión; la misma imagen dos veces da el mismo hash.
+ */
+export async function uploadImageToMeta(
+  token: string,
+  accountId: string,
+  input: { bytes: Uint8Array; fileName: string; mimeType: string },
+  opts?: MetaWriteOpts,
+): Promise<MetaResult<{ imageHash: string }>> {
+  const multipart = new FormData();
+  multipart.set("filename", new Blob([input.bytes as BlobPart], { type: input.mimeType }), imageFileName(input.fileName, input.mimeType));
+  const res = await graph({ method: "POST", path: `${act(accountId)}/adimages`, token, multipart, timeoutMs: 60_000 }, opts);
+  if (!res.ok) return res;
+  const images = res.data?.images;
+  const hash = images && typeof images === "object" ? str((Object.values(images)[0] as any)?.hash) : null;
+  return hash ? { ok: true, imageHash: hash } : { ok: false, error: "Meta no devolvió la imagen subida." };
+}
+
+/** Un nombre de archivo sin acentos ni símbolos y con su extensión. PURA. */
+export function imageFileName(name: string, mimeType: string): string {
+  const ext = mimeType === "image/png" ? "png" : "jpg";
+  const base = name
+    .replace(/\.[A-Za-z0-9]{2,5}$/, "")
+    .normalize("NFD")
+    .replace(/[^A-Za-z0-9 _-]/g, "")
+    .trim()
+    .slice(0, 100);
+  return `${base || "imagen"}.${ext}`;
 }
 
 export interface UploadWindow {

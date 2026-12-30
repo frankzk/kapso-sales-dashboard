@@ -28,7 +28,8 @@ export const MCP_INSTRUCTIONS =
   "primero la vista previa (no hace nada y devuelve un código) y después la confirmación con ese código. Declara el `origen` " +
   "con la verdad: «chat» solo si quien conversa contigo lo pidió y aprobó la vista previa; si no, «rutina». No puedes cambiar " +
   "estados ni anular guías. Con el permiso de anuncios, ver_presupuestos lista los presupuestos de Meta con la decisión de «CPA por " +
-  "producto» y cambiar_presupuesto los sube o baja, también en dos pasos: es dinero real. Un dato null es desconocido: no lo completes por suposición, y si ninguna política cubre lo que se " +
+  "producto» y cambiar_presupuesto los sube o baja, también en dos pasos: es dinero real. Con el permiso de publicar, " +
+  "crear_tanda_anuncios sube los videos e imágenes de una carpeta de Drive como anuncios nuevos, siempre EN PAUSA (activarlos es de una persona, en Ads Manager), y estado_tanda_anuncios dice cómo van. Un dato null es desconocido: no lo completes por suposición, y si ninguna política cubre lo que se " +
   "pregunta, no la inventes. Para una etapa entera (por ejemplo los de «Por confirmar» que confirmaron por Chatby) usa " +
   "listar_pedidos, por páginas; «confirmación expresa» es el mensaje completo de la clienta (chatby = confirmo_con_mensaje), " +
   "no el botón solo. Para crear guías por tu cuenta (origen «rutina») empieza por pedidos_para_guia: solo Provincia contraentrega, y cada una " +

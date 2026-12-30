@@ -12,6 +12,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeDb, type FakeDb } from "./helpers/anura-fake-db";
 import type { AnuraMaintenanceReport } from "@/lib/anura/maintenance";
+import { EVERY_MINUTE_CRON } from "./helpers/crons";
 
 const mocks = vi.hoisted(() => ({
   admin: null as unknown,
@@ -467,7 +468,7 @@ describe("vercel.json: el cron de Anura", () => {
     expect(crons.find((c) => c.path === "/api/cron/invoice-snapshots")).toBeUndefined();
     const mine = minutesOf("1,11,21,31,41,51 * * * *");
     expect(mine).not.toContain(23);
-    for (const c of crons.filter((x) => x.path !== "/api/cron/anura-recordings")) {
+    for (const c of crons.filter((x) => x.path !== "/api/cron/anura-recordings" && x.path !== EVERY_MINUTE_CRON)) {
       const theirs = minutesOf(c.schedule);
       expect(mine.filter((m) => theirs.includes(m)), c.path).toEqual(c.path === "/api/cron/prepay-list" ? [11] : []);
     }

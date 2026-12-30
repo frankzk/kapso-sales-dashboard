@@ -1,8 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { downloadDriveRange, driveAccessToken } from "@/lib/google-drive";
-import * as metaApi from "@/lib/meta-ads-publish";
 import { publishJobView, runPublishStep } from "@/lib/meta-publish-job";
-import { publishContext, publishCreds } from "@/lib/meta-publish-server";
+import { publishContext, publishCreds, publishDeps } from "@/lib/meta-publish-server";
 import { supabasePublishStore } from "@/lib/meta-publish-store";
 
 export const runtime = "nodejs";
@@ -22,7 +20,8 @@ const UUID = /^[0-9a-f-]{36}$/i;
  * La pantalla llama esto en bucle (varias veces a la vez: cada llamada toma un
  * video distinto) hasta que `next` es "stop". Es una ruta y no una acción del
  * servidor porque las acciones de una misma pestaña van en fila, y aquí hacen
- * falta varias subidas en paralelo.
+ * falta varias subidas en paralelo. Si nadie la tiene abierta, la tanda avanza
+ * igual con `/api/cron/meta-publish-step`.
  *
  * Solo quien administra la tienda. Todo lo que crea en Meta nace en pausa.
  */
@@ -43,16 +42,7 @@ export async function POST(req: NextRequest) {
     const creds = await publishCreds(storeId, ctx.admin);
     if (!creds) return NextResponse.json({ error: "Esta tienda no tiene access token de Meta." }, { status: 409 });
 
-    const { next } = await runPublishStep(
-      {
-        store,
-        token: creds.token,
-        meta: metaApi,
-        driveRange: async (fileId, start, end) => downloadDriveRange(fileId, start, end, await driveAccessToken()),
-      },
-      jobId,
-      STEP_BUDGET_MS,
-    );
+    const { next } = await runPublishStep(publishDeps(ctx.admin, creds, job.account_id), jobId, STEP_BUDGET_MS);
     const fresh = (await store.getJob(jobId)) ?? job;
     return NextResponse.json({ next, job: publishJobView(fresh, await store.listItems(jobId)) });
   } catch (e) {

@@ -14,7 +14,7 @@ import { MetaPublish, type MetaPublishData, type PublishJobSummary } from "@/com
 export const dynamic = "force-dynamic";
 
 /**
- * «Publicar videos en una campaña» (MOM §17.9): videos de una carpeta de Drive
+ * «Publicar videos en una campaña» (MOM §17.9): videos e imágenes de una carpeta de Drive
  * que pasan a ser anuncios EN PAUSA dentro de un conjunto nuevo de una campaña
  * de Meta que ya existe. Solo quien administra la tienda.
  */
@@ -48,10 +48,12 @@ export default async function PublishAdsPage({
     publishCreds(storeId, admin),
     admin
       .from("meta_publish_jobs")
-      .select("id, adset_name, campaign_name, status, created_at")
+      .select("id, adset_name, campaign_name, status, created_at, part, agent_token_id")
       .eq("store_id", storeId)
       .order("created_at", { ascending: false })
-      .limit(8),
+      .order("part")
+      // Un lote de 200 archivos son cuatro.
+      .limit(12),
   ]);
   const tablesMissing = isPublishMigrationMissing(jobs.error);
 
@@ -59,7 +61,7 @@ export default async function PublishAdsPage({
   // nada; sin los de página se ofrece, con un aviso.
   const permissions = creds ? await metaTokenPermissions(creds.token) : null;
 
-  const jobRows = (jobs.data ?? []) as { id: string; adset_name: string; campaign_name: string | null; status: PublishJobView["status"]; created_at: string }[];
+  const jobRows = (jobs.data ?? []) as { id: string; adset_name: string; campaign_name: string | null; status: PublishJobView["status"]; created_at: string; agent_token_id: string | null }[];
   const counts = new Map<string, { total: number; done: number; failed: number }>();
   if (jobRows.length) {
     const { data: items } = await admin
@@ -79,6 +81,7 @@ export default async function PublishAdsPage({
     adsetName: j.adset_name,
     campaignName: j.campaign_name,
     status: j.status,
+    byAgent: Boolean(j.agent_token_id),
     createdAt: j.created_at,
     ...(counts.get(j.id) ?? { total: 0, done: 0, failed: 0 }),
   }));

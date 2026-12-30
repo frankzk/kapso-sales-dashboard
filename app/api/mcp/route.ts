@@ -18,6 +18,7 @@ import { fetchChatbyConversation } from "@/lib/chatby-api";
 import { env } from "@/lib/env";
 import { agentActionsFor } from "@/lib/agent-actions-server";
 import { agentBudgetFor } from "@/lib/agent-budget-server";
+import { agentPublishFor } from "@/lib/agent-publish-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -86,6 +87,8 @@ export async function POST(req: NextRequest) {
     actions: agentActionsFor(admin),
     // El presupuesto de Meta (MOM §42.16).
     budget: agentBudgetFor(admin),
+    // Subir videos e imágenes a Meta, en pausa (MOM §42.17).
+    publish: agentPublishFor(admin),
     rateLimited: () => agentRateLimited(admin, ctx.tokenId),
     // Para que los agentes no dejen al equipo sin Chatby (MOM §42.2).
     chatStop: () => agentChatStop(admin),
