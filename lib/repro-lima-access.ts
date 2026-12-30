@@ -36,7 +36,7 @@ import {
 } from "@/lib/lima-retry-chain";
 import { retryHistoryVariantOf, retryVariantOf, type RetryHistoryVariant } from "@/lib/lima-retry-auto";
 import type { RetryHistory } from "@/lib/lima-retry-history";
-import { loadRetryHistory } from "@/lib/lima-retry-history-access";
+import { loadRecentRetryHistory } from "@/lib/lima-retry-history-access";
 import type { AgentLocationSuggestion } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
 import { gfIncidentOrderIds } from "@/lib/gf-incident-orders";
@@ -698,7 +698,7 @@ export async function loadReproLima(
   // El historial de los reintentos (06-12-2026) se lee mientras tanto: dos
   // lecturas cortas que no dependen de los hechos. Si falla, no hay chapa.
   const historyRead: Promise<RetryHistory | null> = rows.length || retryOnlyRows.length
-    ? loadRetryHistory(admin, storeIds, now).catch(() => null)
+    ? loadRecentRetryHistory(admin, storeIds, now).catch(() => null)
     : Promise.resolve(null);
 
   // Oleadas 2 y 3: los hechos de cada pedido.

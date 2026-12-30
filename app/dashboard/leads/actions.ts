@@ -65,7 +65,8 @@ import type { PackedRows } from "@/lib/packed-rows";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import { insertOrderIfAbsent, recomputeRollupsForLocalDay, recordOrderSale } from "@/lib/order-sale";
 import { getMasterPermissions, hasOrgPermission } from "@/lib/permissions-access";
-import { getStoreCreds } from "@/lib/ingest";
+import { getRecentStoreCreds, getStoreCreds } from "@/lib/ingest";
+import { openLeadAccess, type AuthorizedLeadContext } from "@/lib/open-lead-access";
 import {
   completeDraftOrder,
   createDraftOrder,
@@ -590,7 +591,8 @@ async function loadLeadCustomerHistoryTimed(leadId: string, timing: LeadReadTimi
 export async function pollLeadState(
   leadId: string,
 ): Promise<{ hasOrder: boolean; status: string | null; category: string | null; claimLost?: true; claimError?: string } | { error: string }> {
-  const ctx = await authorizeLead(leadId);
+  // El estado y quién lo atiende se leen siempre frescos, con la sesión de quien mira (RLS).
+  const ctx = await authorizeOpenLead(leadId);
   if (!ctx) return { error: "Sin acceso a este lead." };
   const sb = await createServerSupabase();
   const { data, error } = await sb.from("leads").select("has_order, status, category, claimed_by, claimed_at").eq("id", leadId).maybeSingle();
@@ -677,17 +679,6 @@ function revalidateAfterResponse(...paths: string[]) {
   });
 }
 
-type AuthorizedLeadContext = {
-  userId: string;
-  storeId: string;
-  phone: string | null;
-  kapsoConversationId: string | null;
-  waPhoneNumberId: string | null;
-  /** Lead routing (blocks) is on for this caller in the lead's store: the same
-   *  single-lead scope read that authorized the lead, reused by claimLead. */
-  routingEnabled: boolean;
-};
-
 /** Authorize: the caller must be able to SEE the lead under RLS. Returns the
  * small core fields reused by chat/window/send actions, avoiding a duplicate
  * read of the same lead immediately after authorization. */
@@ -715,6 +706,16 @@ async function authorizeLead(leadId: string): Promise<AuthorizedLeadContext | nu
     waPhoneNumberId: (data.wa_phone_number_id as string | null) ?? null,
     routingEnabled: routing.enabled,
   };
+}
+
+/**
+ * El mismo permiso, de hace 30 segundos como mucho: SOLO para lo que una ficha
+ * ABIERTA relee sola (lib/open-lead-access.ts). Lo demás usa `authorizeLead`.
+ */
+async function authorizeOpenLead(leadId: string): Promise<AuthorizedLeadContext | null> {
+  const user = await getCurrentUser();
+  if (!user) return authorizeLead(leadId);
+  return openLeadAccess(user.id, leadId, () => authorizeLead(leadId));
 }
 
 /** Claim a lead (one at a time). Succeeds if free, stale, or already mine. */
@@ -1828,11 +1829,14 @@ async function loadLeadConversationTimed(
     activePhoneNumberId: null,
     reason,
   });
-  const ctx = await timing.time("authorize", () => authorizeLead(leadId));
+  // La ficha abierta que se relee sola recuerda el permiso y las credenciales
+  // 30 segundos; abrirla o cambiar de conversación pregunta siempre.
+  const live = refreshActiveOnly && !includeOlder;
+  const ctx = await timing.time("authorize", () => (live ? authorizeOpenLead(leadId) : authorizeLead(leadId)));
   if (!ctx) return empty("Sin acceso a este lead.");
   const outboxPromise = timing.time("db.outbox", () => listLeadWhatsappOutbox(createAdminSupabase(), ctx.storeId, leadId)).catch(() => []);
 
-  const creds = await timing.time("db.credentials", () => getStoreCreds(ctx.storeId));
+  const creds = await timing.time("db.credentials", () => (live ? getRecentStoreCreds(ctx.storeId) : getStoreCreds(ctx.storeId)));
   const lead = {
     kapso_conversation_id: ctx.kapsoConversationId,
     phone: ctx.phone,

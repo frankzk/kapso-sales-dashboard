@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createAdminSupabase } from "@/lib/db";
 import { getStoreCreds } from "@/lib/ingest";
-import { loadSkuCatalogSource, syncAliclikCatalog } from "@/lib/aliclik-catalog";
+import { catalogOrderDays, loadSkuCatalogSource, syncAliclikCatalog } from "@/lib/aliclik-catalog";
 import { env } from "@/lib/env";
 
 export const runtime = "nodejs";
@@ -66,6 +66,7 @@ async function run(req: NextRequest) {
         admin,
         // Shopify o WooCommerce, según `stores.platform` (MOM §38.12).
         await loadSkuCatalogSource(admin, storeId, creds),
+        { orderDays: catalogOrderDays(new Date()) },
       );
       reports.push({ storeId, ...report });
     } catch (e) {

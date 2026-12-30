@@ -8,6 +8,7 @@
 
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { chunk } from "@/lib/access";
+import { BaseUnavailableError, insideServerRender, isTemporaryAuthError, readAccess } from "@/lib/base-unavailable";
 import { SUBETAPAS_ASIGNABLES_A_RUTA } from "@/lib/order-macro-stage";
 import type { RouteStop } from "@/lib/routes";
 import type { CostTariff } from "@/lib/costs";
@@ -86,26 +87,28 @@ const STOP_COLUMNS =
 /** La ficha del motorizado que corresponde al usuario de la petición, si la hay. */
 export async function getMyRider(): Promise<{ id: string; full_name: string } | null> {
   const sb = await createServerSupabase();
-  const { data: user } = await sb.auth.getUser();
+  const { data: user, error } = await sb.auth.getUser();
   const uid = user?.user?.id;
-  if (!uid) return null;
-  const { data } = await sb
+  if (!uid) {
+    // Sin respuesta no es «sin ficha»: la pantalla le pedía vincularla (lib/base-unavailable.ts).
+    if (isTemporaryAuthError(error) && insideServerRender()) throw new BaseUnavailableError("tu sesión");
+    return null;
+  }
+  return readAccess<{ id: string; full_name: string }>("tu ficha de motorizado", () => sb
     .from("riders")
     .select("id,full_name")
     .eq("user_id", uid)
-    .maybeSingle();
-  return (data as { id: string; full_name: string } | null) ?? null;
+    .maybeSingle());
 }
 
 /** Rutas visibles. Para el motorizado, RLS las acota a las suyas ya entregadas. */
 export async function getRoutes(opts: { riderId?: string; limit?: number } = {}): Promise<RouteRow[]> {
   const sb = await createServerSupabase();
-  let q = sb.from("delivery_routes").select(ROUTE_COLUMNS);
-  if (opts.riderId) q = q.eq("rider_id", opts.riderId);
-  const { data, error } = await q
-    .order("route_date", { ascending: false })
-    .limit(opts.limit ?? 60);
-  if (error) return [];
+  const data = await readAccess("tus rutas", () => {
+    let q = sb.from("delivery_routes").select(ROUTE_COLUMNS);
+    if (opts.riderId) q = q.eq("rider_id", opts.riderId);
+    return q.order("route_date", { ascending: false }).limit(opts.limit ?? 60);
+  });
   return (data ?? []) as unknown as RouteRow[];
 }
 

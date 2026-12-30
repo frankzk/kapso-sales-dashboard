@@ -179,7 +179,7 @@ describe("las etapas en fila de una lectura", () => {
     const marks = (path: string) => [...read(path).matchAll(/(?:mark|stageTimed)\((?:times, )?"([cp]\.[a-zA-Z.]+)"/g)].map((m) => m[1]);
     expect(marks("lib/repro-lima-access.ts")).toEqual(["c.etapa", "c.filtro", "c.hechos", "c.llamadas"]);
     expect(marks("lib/repro-lima-program.ts")).toEqual(["c.hechos.tablas", "c.hechos.rutas", "c.hechos.armado"]);
-    expect(marks("lib/repro-lima-pending-access.ts")).toEqual(["p.gf.salidas", "p.gf.detalle", "p.gf.cajas", "p.etapa", "p.gf", "p.courier", "p.gestion", "p.lecturas", "p.gfDias"]);
+    expect(marks("lib/repro-lima-pending-access.ts")).toEqual(["p.gf.salidas", "p.gf.detalle", "p.gf.cajas", "p.etapa", "p.salidas", "p.gf", "p.courier", "p.gestion", "p.lecturas", "p.gfDias"]);
     // Solo la pantalla mide: los hechos de un solo pedido no reciben `times`.
     expect(read("lib/repro-lima-program.ts")).toContain("const mark = stageClock(opts.times);");
   });

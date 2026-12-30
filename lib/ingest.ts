@@ -9,6 +9,7 @@ import { env } from "@/lib/env";
 import { decryptOrNull } from "@/lib/crypto";
 import { OWN_APP, ownAppPrevSecretValidUntil, ownAppTokenForUse } from "@/lib/shopify-own-app";
 import { chunk } from "@/lib/access";
+import { sharedCache } from "@/lib/ttl-cache";
 import { recomputeOrderMasterSafe, reconcileOrderMaster } from "@/lib/order-master";
 import { fetchMetaAdMeta, normalizeMetaAdAccounts, type StoreMetaAdAccount } from "@/lib/meta-marketing";
 import {
@@ -307,6 +308,20 @@ function prevSecretOrNull(value: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Las mismas credenciales, de hace 30 segundos como mucho (30-12-2026): SOLO para releer un chat abierto, que las pedía
+ * cada 20 segundos por ficha, unas mil veces por hora. Enviar, los webhooks y los crons siguen con `getStoreCreds`.
+ * Una tienda con app propia no se recuerda (su token se renueva al leerla), ni una lectura que falló.
+ */
+const recentStoreCreds = sharedCache<StoreCreds | null>({
+  ttlMs: 30_000,
+  maxEntries: 50,
+  keep: (creds) => creds !== null && creds.shopify_app !== OWN_APP,
+});
+export function getRecentStoreCreds(storeId: string): Promise<StoreCreds | null> {
+  return recentStoreCreds.get(storeId, () => getStoreCreds(storeId));
 }
 
 /**

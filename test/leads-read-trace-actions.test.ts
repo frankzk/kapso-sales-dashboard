@@ -5,8 +5,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/server", () => ({ after: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("@/lib/agent-names", () => ({ resolveAgentName: mocks.name, resolveAgentNames: vi.fn() }));
-vi.mock("@/lib/ingest", () => ({ getStoreCreds: mocks.creds }));
-vi.mock("@/lib/access", () => ({ getWaNumbers: async () => ({}) }));
+vi.mock("@/lib/ingest", () => ({ getStoreCreds: mocks.creds, getRecentStoreCreds: mocks.creds }));
+vi.mock("@/lib/access", () => ({ getWaNumbers: async () => ({}), getCurrentUser: async () => ({ id: "test-advisor" }) }));
 // `historyAsksShopify` es la real (MOM §38.12, 08-12-2026): sin plataforma leída, se pregunta a Shopify como antes.
 vi.mock("@/lib/leads-access", async (importOriginal) => ({
   historyAsksShopify: (await importOriginal<typeof import("@/lib/leads-access")>()).historyAsksShopify,
@@ -21,8 +21,10 @@ vi.mock("@/lib/db", () => ({
   } }),
 }));
 import { loadLeadConversation, loadLeadCustomerHistory, pollLeadState, renewLeadClaim } from "@/app/dashboard/leads/actions";
+import { forgetOpenLeads } from "@/lib/open-lead-access";
 
 beforeEach(() => {
+  forgetOpenLeads();
   vi.clearAllMocks();
   vi.spyOn(console, "info").mockImplementation(() => {});
   mocks.access.mockResolvedValue({ data: { store_id: "test-store", phone: "51999888777", kapso_conversation_id: "test-thread", wa_phone_number_id: "test-number" } });
@@ -64,6 +66,24 @@ describe("pérdida de reserva confirmada", () => {
     const result = await pollLeadState("lead");
     expect(result).toHaveProperty("error");
     expect(result).not.toHaveProperty("claimLost");
+  });
+  it("la ficha abierta recuerda su permiso 30 segundos, pero el estado y quién la atiende se leen siempre (30-12-2026)", async () => {
+    mocks.access
+      .mockResolvedValueOnce({ data: { store_id: "store" } })
+      .mockResolvedValueOnce({ data: { ...state, claimed_by: null, claimed_at: null } })
+      .mockResolvedValueOnce({ data: { ...state, claimed_by: "tania", claimed_at: fresh() } });
+    expect(await pollLeadState("lead")).not.toHaveProperty("claimLost");
+    expect(await pollLeadState("lead")).toMatchObject({ claimLost: true });
+    // Tres lecturas y no cuatro: la segunda vuelta no repitió el permiso.
+    expect(mocks.access).toHaveBeenCalledTimes(3);
+  });
+  it("un «sin acceso» no se recuerda: la vuelta siguiente vuelve a preguntar", async () => {
+    mocks.access
+      .mockResolvedValueOnce({ data: null })
+      .mockResolvedValueOnce({ data: { store_id: "store" } })
+      .mockResolvedValueOnce({ data: { ...state, claimed_by: null, claimed_at: null } });
+    expect(await pollLeadState("lead")).toEqual({ error: "Sin acceso a este lead." });
+    expect(await pollLeadState("lead")).toMatchObject({ hasOrder: false });
   });
   it("la renovación comunica la pérdida para cerrar la ficha anterior", async () => {
     mocks.lead.mockResolvedValueOnce({ data: null, error: null }).mockResolvedValueOnce({ data: { claimed_by: "tania", claimed_at: fresh() }, error: null });

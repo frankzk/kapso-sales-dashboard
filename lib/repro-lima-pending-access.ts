@@ -41,6 +41,11 @@ interface GfShipmentRow {
   guide_code?: string | null;
   out_for_delivery_at?: string | null;
 }
+/** Una salida con todo lo que Repro Lima mira de ella: se lee una vez por carga (`loadPendingShipments`). */
+interface PendingShipmentRow extends GfShipmentRow {
+  status_category: string | null; aliclik_transport_name: string | null;
+  aliclik_expected_dispatch_date: string | null; aliclik_reported_dispatch_date: string | null;
+}
 interface GfItemRow { shipment_id: string; manifest_id: string; office_checked_at: string | null; pickup_checked_at: string | null }
 interface GfManifestRow { id: string; route_date: string; driver_name: string | null; courier: string | null; kind: string | null; state: string | null }
 interface GfRequestRow { order_id: string; shipment_id: string | null; scheduled_for: string | null; status: string }
@@ -53,6 +58,29 @@ const EXACT = { count: "exact" } as const;
 const GF_OUTPUT_COURIERS = new Set(["por_definir", "propio"]);
 const LIVE_OUTPUT = new Set(["pendiente", "en_ruta"]);
 const GF_SHIPMENT_COLUMNS = "id,order_id,courier,preparation_state,qr_token,delivery_status,created_at,reported_status,swayp_state,dispatched_at,out_for_delivery_at,closed_at,returned_at,updated_at,custody_state,output_number,created_via,custody_transferred_at,guide_code";
+const PENDING_SHIPMENT_COLUMNS = `${GF_SHIPMENT_COLUMNS},status_category,aliclik_transport_name,aliclik_expected_dispatch_date,aliclik_reported_dispatch_date`;
+
+/**
+ * TODAS las salidas de los pedidos pendientes, en UNA lectura por carga (30-12-2026). Antes las mismas filas se leían
+ * seis veces, cada parte con sus columnas: el plan de Grupo GF, las cajas vigentes, el transporte de Aliclik, las guías
+ * por recoger, la gestión y «nunca salieron». Cada parte filtra ahora lo suyo aquí, con las mismas condiciones.
+ * Lotes anchos: con 1.500 pedidos son 4.
+ */
+async function loadPendingShipments(admin: Admin, orderIds: string[]): Promise<PendingShipmentRow[]> {
+  const { data } = await courierRowsByIdsWide<PendingShipmentRow>(orderIds, (chunk) => admin.from("shipments")
+    .select(PENDING_SHIPMENT_COLUMNS, EXACT).in("order_id", chunk) as unknown as Counted<PendingShipmentRow>);
+  return data;
+}
+
+/**
+ * ¿Es una guía viva de Aliclik o GF Courier que todavía no salió? Como en SQL, un estado vacío no cuenta. Pura.
+ */
+export function isWaitingPickup(s: Pick<PendingShipmentRow, "courier" | "status_category" | "delivery_status" | "dispatched_at" | "out_for_delivery_at" | "returned_at">): boolean {
+  return (s.courier === "aliclik" || s.courier === "gf_courier")
+    && s.status_category === "pending"
+    && s.delivery_status != null && s.delivery_status !== "anulado" && s.delivery_status !== "transferido"
+    && !s.dispatched_at && !s.out_for_delivery_at && !s.returned_at;
+}
 const TARIFF_COLUMNS = "id,provider_id,agreement_id,district_key,zone,delivery_amount,rejection_amount,includes_igv,currency,effective_from,effective_to,status";
 const AVAILABILITY_COLUMNS = "id,provider_id,agreement_id,district_key,action,reason,paused_until,created_by,created_at";
 
@@ -68,7 +96,7 @@ function isGfReparto(m: Pick<GfManifestRow, "courier" | "kind" | "state">): bool
  * recibidos (revisión, 07-11-2026). Las cajas van por fecha, no por tienda: la
  * caja es de Grupo GF y los pedidos se cruzan con los nuestros.
  */
-async function ordersInCurrentGfBoxes(admin: Admin, orderIds: ReadonlySet<string>, today: string): Promise<Set<string>> {
+async function ordersInCurrentGfBoxes(admin: Admin, orderIds: ReadonlySet<string>, today: string, pendingShipments: Promise<PendingShipmentRow[]>): Promise<Set<string>> {
   const out = new Set<string>();
   if (!orderIds.size) return out;
   const { data: manifests, error } = await admin.from("dispatch_manifests")
@@ -79,9 +107,8 @@ async function ordersInCurrentGfBoxes(admin: Admin, orderIds: ReadonlySet<string
   // Paginado: una caja por motorizado y carga, hoy y mañana, pasa de mil ítems en un pico.
   const items = await allCourierRows<{ shipment_id: string }>((from, to) => admin.from("dispatch_manifest_items")
     .select("shipment_id").in("manifest_id", ids).is("removed_at", null).order("id").range(from, to) as unknown as Read<{ shipment_id: string }>);
-  const shipments = await courierRowsByIdsWide<{ order_id: string }>([...new Set(items.map((i) => i.shipment_id))], (chunk) => admin.from("shipments")
-    .select("order_id", EXACT).in("id", chunk) as unknown as Counted<{ order_id: string }>);
-  for (const s of shipments.data) if (orderIds.has(s.order_id)) out.add(s.order_id);
+  const inBox = new Set(items.map((i) => i.shipment_id));
+  for (const s of await pendingShipments) if (inBox.has(s.id) && orderIds.has(s.order_id)) out.add(s.order_id);
   return out;
 }
 
@@ -107,7 +134,7 @@ async function ordersInCurrentGfBoxes(admin: Admin, orderIds: ReadonlySet<string
  *   acuerdo o el programa); si el motorizado se la llevó, se dice «por recibir
  *   en oficina».
  */
-async function loadGfPlanFacts(admin: Admin, rows: PendingMasterRow[], storeOrg: ReadonlyMap<string, string>, today: string, times?: Record<string, number>): Promise<{ gf: Map<string, LimaPendingGf>; ops: Map<string, LimaPendingOps>; history: Map<string, string[]> }> {
+async function loadGfPlanFacts(admin: Admin, rows: PendingMasterRow[], storeOrg: ReadonlyMap<string, string>, today: string, pendingShipments: Promise<PendingShipmentRow[]>, times?: Record<string, number>): Promise<{ gf: Map<string, LimaPendingGf>; ops: Map<string, LimaPendingOps>; history: Map<string, string[]> }> {
   const mark = stageClock(times);
   const orgIds = [...new Set(storeOrg.values())];
   const out = new Map<string, LimaPendingGf>();
@@ -116,24 +143,22 @@ async function loadGfPlanFacts(admin: Admin, rows: PendingMasterRow[], storeOrg:
   const isRetry = (r: PendingMasterRow) => r.macro_stage === "en_curso" && r.macro_substage === "por_reprogramar_lima";
   const inCurso = new Set(rows.filter((r) => r.macro_stage === "en_curso" && !isRetry(r)).map((r) => r.order_id));
   // «Lima trabados» (§9.6) mira las salidas de lo que ya pasó Por confirmar:
-  // la misma lectura de `shipments`, por `order_id` (índice), ampliada a lo
-  // En curso que no está en una caja vigente. Nada por fila: lotes de ids.
+  // las mismas salidas, ampliadas a lo En curso que no está en una caja vigente.
+  // Vienen de la lectura única de la carga (`loadPendingShipments`).
   const operational = rows.filter((r) => r.macro_stage === "preparacion" || r.macro_stage === "por_despachar" || r.macro_stage === "en_curso");
   if (!operational.length) return { gf: out, ops, history };
-  const orderIds = operational.map((r) => r.order_id);
   // UNA SOLA ESPERA (25-11-2026): las cajas vigentes de Grupo GF (tres lecturas
   // en fila), el proveedor y las salidas no dependen entre sí. Antes las cajas
   // se esperaban primero y todo lo demás hacía fila detrás.
+  const operationalIds = new Set(operational.map((r) => r.order_id));
   const [boxed, providerRows, shipments] = await Promise.all([
-    ordersInCurrentGfBoxes(admin, inCurso, today),
+    ordersInCurrentGfBoxes(admin, inCurso, today, pendingShipments),
     // El proveedor de la organización de cada tienda, como el resto de Repro Lima.
     orgIds.length
       ? courierRowsByIds<{ id: string; org_id: string }>(orgIds, (chunk) => admin.from("logistics_providers")
         .select("id,org_id").eq("code", "grupo-gf-courier").in("org_id", chunk) as unknown as Read<{ id: string; org_id: string }>)
       : Promise.resolve({ data: [] as Array<{ id: string; org_id: string }> }),
-    // Lotes anchos (25-11-2026): con 1.157 pedidos eran 12 lotes de 100; ahora 3.
-    courierRowsByIdsWide<GfShipmentRow>(orderIds, (chunk) => admin.from("shipments")
-      .select(GF_SHIPMENT_COLUMNS, EXACT).in("order_id", chunk) as unknown as Counted<GfShipmentRow>),
+    pendingShipments.then((all) => ({ data: all.filter((s) => operationalIds.has(s.order_id)) })),
   ]);
   mark("p.gf.salidas");
   const candidates = rows.filter((r) => r.macro_stage === "preparacion" || r.macro_stage === "por_despachar" || isRetry(r) || boxed.has(r.order_id));
@@ -316,18 +341,14 @@ export function aliclikTransportLabel(name: string | null | undefined): string |
  * propia (la de un día posterior gana; en el mismo día, la que sigue activa).
  * Solo lee esos dos couriers; un error se muestra, no se adivina.
  */
-async function loadCourierDetails(admin: Admin, rows: PendingMasterRow[]): Promise<Map<string, string>> {
+async function loadCourierDetails(admin: Admin, rows: PendingMasterRow[], pendingShipments: Promise<PendingShipmentRow[]>): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const ids = rows.filter((r) => r.current_courier === "aliclik" || r.current_courier === "propio").map((r) => r.order_id);
-  if (!ids.length) return out;
-  type DetailShipment = { id: string; order_id: string; courier: string | null; aliclik_transport_name: string | null; output_number: number | null; created_at: string | null };
-  const shipments = await courierRowsByIdsWide<DetailShipment>(ids, (chunk) => admin.from("shipments")
-    .select("id,order_id,courier,aliclik_transport_name,output_number,created_at", EXACT).in("order_id", chunk).in("courier", ["aliclik", "propio"]) as unknown as Counted<DetailShipment>);
-  const courierOf = new Map(rows.map((r) => [r.order_id, r.current_courier]));
+  const courierOf = new Map(rows.filter((r) => r.current_courier === "aliclik" || r.current_courier === "propio").map((r) => [r.order_id, r.current_courier]));
+  if (!courierOf.size) return out;
   // La última salida del courier vigente: el consecutivo más alto, y si no, la más nueva.
-  const latest = new Map<string, DetailShipment>();
-  for (const s of shipments.data) {
-    if (s.courier !== courierOf.get(s.order_id)) continue;
+  const latest = new Map<string, PendingShipmentRow>();
+  for (const s of await pendingShipments) {
+    if (!courierOf.has(s.order_id) || s.courier !== courierOf.get(s.order_id)) continue;
     const seen = latest.get(s.order_id);
     const newer = !seen || (s.output_number ?? 0) > (seen.output_number ?? 0)
       || ((s.output_number ?? 0) === (seen.output_number ?? 0) && (s.created_at ?? "") > (seen.created_at ?? ""));
@@ -362,11 +383,6 @@ async function loadCourierDetails(admin: Admin, rows: PendingMasterRow[]): Promi
   }
   for (const [orderId, b] of best) out.set(orderId, b.rider);
   return out;
-}
-
-interface PendingPickupRow {
-  order_id: string; courier: string | null; guide_code: string | null; delivery_status: string | null;
-  aliclik_expected_dispatch_date: string | null; aliclik_reported_dispatch_date: string | null;
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -536,17 +552,19 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
   const scheduled = new Map(programs.filter((p) => orderStore.get(p.order_id) === p.store_id).map((p) => [p.order_id, p.scheduled_for]));
   const departures = new Map<string, string>();
   const safeIds = [...orderStore.keys()];
+  // Las salidas de todos, una vez para toda la carga (30-12-2026): cada parte de abajo espera esta misma lectura.
+  const pendingShipments = stageTimed(times, "p.salidas", loadPendingShipments(admin, safeIds));
   // UNA SOLA ESPERA para lo que no depende entre sí (owner, 21-11-2026: «anda
   // cargando súper lento»). Las salidas de Grupo GF y las guías por recoger
   // solo necesitan los ids, así que van junto a los hechos del plan, el detalle
   // del courier y la gestión, en vez de esperar a que terminen. Sus lotes de
   // 500 también van a la vez.
-  const [{ gf: gfFacts, ops: stuckFacts, history }, courierDetails, riderSuggestions, management, departureRows, pickupRows] = await Promise.all([
-    stageTimed(times, "p.gf", loadGfPlanFacts(admin, safe, storeOrg, limaClock(now).day, times)),
-    stageTimed(times, "p.courier", loadCourierDetails(admin, safe)),
+  const [{ gf: gfFacts, ops: stuckFacts, history }, courierDetails, riderSuggestions, management, departureRows, shipmentRows] = await Promise.all([
+    stageTimed(times, "p.gf", loadGfPlanFacts(admin, safe, storeOrg, limaClock(now).day, pendingShipments, times)),
+    stageTimed(times, "p.courier", loadCourierDetails(admin, safe, pendingShipments)),
     // Best-effort (17-11-2026): sin la lectura, la fila no sugiere motorizado.
     loadRiderSuggestions(admin).catch(() => new Map<string, string[]>()),
-    stageTimed(times, "p.gestion", loadLimaManagement(admin, safeIds, new Map(safe.map((row) => [row.order_id, row.order_created_at])))),
+    stageTimed(times, "p.gestion", loadLimaManagement(admin, safeIds, new Map(safe.map((row) => [row.order_id, row.order_created_at])), pendingShipments)),
     // La misma fuente de Grupo GF, en lotes de 500: una respuesta jamás puede
     // quedar truncada en 1000 y convertir salidas reales en «Nunca salieron».
     inBatchesOf500(safeIds, async (batch) => {
@@ -554,21 +572,7 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
       if (error) throw new Error(`No pudimos leer el historial de salidas: ${error.message}`);
       return (data ?? []) as Array<{ order_id: string; last_departure_at: string; last_route_at?: string | null }>;
     }),
-    // Las guías Aliclik que esperan su recojo (owner, 07-11-2026): viva, sin
-    // salida, sin reparto y sin retorno. Su día de recojo programa el pedido en
-    // Repro Lima; sin esto caía en «Nunca salieron» como si nadie lo hubiera
-    // gestionado. Un error se muestra, no se adivina. En la misma lectura, las
-    // guías de GF Courier que todavía no salieron (15-11-2026).
-    inBatchesOf500(safeIds, async (batch) => {
-      const { data, error } = await admin.from("shipments")
-        .select("order_id,courier,guide_code,delivery_status,aliclik_expected_dispatch_date,aliclik_reported_dispatch_date")
-        .in("order_id", batch)
-        .in("courier", ["aliclik", "gf_courier"]).eq("status_category", "pending")
-        .not("delivery_status", "in", "(anulado,transferido)")
-        .is("dispatched_at", null).is("out_for_delivery_at", null).is("returned_at", null);
-      if (error) throw new Error(`No pudimos leer las guías de Aliclik y GF Courier: ${error.message}`);
-      return (data ?? []) as PendingPickupRow[];
-    }),
+    pendingShipments,
   ]);
   mark("p.lecturas");
   // La última salida a ruta que reportó el courier (0381, 10-12-2026, #KP209850): la guía que GF vuelve a sacar.
@@ -577,9 +581,14 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
     if (orderStore.has(d.order_id) && d.last_departure_at) departures.set(d.order_id, d.last_departure_at);
     if (orderStore.has(d.order_id) && d.last_route_at) routes.set(d.order_id, d.last_route_at);
   }
+  // Las guías Aliclik que esperan su recojo (owner, 07-11-2026): viva, sin
+  // salida, sin reparto y sin retorno. Su día de recojo programa el pedido en
+  // Repro Lima; sin esto caía en «Nunca salieron» como si nadie lo hubiera
+  // gestionado. Un error se muestra, no se adivina. Y las guías de GF Courier
+  // que todavía no salieron (15-11-2026).
   const pickups = new Map<string, string>();
   const gfGuides = new Map<string, string>();
-  for (const g of pickupRows) {
+  for (const g of shipmentRows.filter(isWaitingPickup)) {
     if (g.courier === "gf_courier") {
       if (g.delivery_status === "pendiente" && g.guide_code && orderStore.has(g.order_id)) gfGuides.set(g.guide_code, g.order_id);
       continue;
@@ -591,8 +600,7 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
   }
   // «Por reprogramar Lima» cuya caja nunca salió (owner, 18-11-2026, #KP206971):
   // el courier anuló la guía antes de recogerla. Solo se miran los que no tienen
-  // ninguna salida ni intento; un error se muestra, no se adivina. Va junto a
-  // los días de las guías de GF Courier: ninguno depende del otro.
+  // ninguna salida ni intento, con las salidas ya leídas.
   const neverLeftCandidates = safe
     .filter((row) => row.macro_stage === "en_curso" && row.macro_substage === "por_reprogramar_lima"
       && !departures.has(row.order_id) && !row.dispatched_at && Number(row.attempt_count ?? 0) === 0)
@@ -605,23 +613,17 @@ export async function loadLimaPending(admin: Admin, scope: ReproScope, now: Date
     const ops = stuckFacts.get(row.order_id);
     if (row.macro_stage === "en_curso" && ops?.gfGuide && isCustomerNovelty(ops.reportedStatus)) incidentGuides.set(ops.gfGuide, row.order_id);
   }
-  const [gfPickups, gfAssigned, neverLeftRows, gfReschedules] = await Promise.all([
+  const [gfPickups, gfAssigned, gfReschedules] = await Promise.all([
     loadGfGuideDays(admin, gfGuides),
     // Best-effort: sin la lectura, la fila no dice el asignado (y sigue sugiriendo). También la guía en novedad que GF
     // vuelve a sacar: el reprogramado asignado hoy a un motorizado (owner, 27-11-2026, #KP208991).
     loadGfAssigned(admin, new Map([...gfGuides, ...incidentGuides])).catch(() => new Map<string, GfAssignedRider>()),
-    inBatchesOf500(neverLeftCandidates, async (batch) => {
-      const { data, error } = await admin.from("shipments")
-        .select("order_id,courier,delivery_status,custody_state,dispatched_at,out_for_delivery_at,returned_at")
-        .in("order_id", batch);
-      if (error) throw new Error(`No pudimos leer las guías de los pedidos que nunca salieron: ${error.message}`);
-      return (data ?? []) as Array<NeverLeftGuide & { order_id: string }>;
-    }),
     // Best-effort: sin la lectura, sigue como novedad del courier (lo de antes).
     loadGfReschedules(admin, incidentGuides).catch(() => new Map<string, string>()),
   ]);
+  const neverLeftIds = new Set(neverLeftCandidates);
   const neverLeftGuides = new Map<string, NeverLeftGuide[]>();
-  for (const g of neverLeftRows) neverLeftGuides.set(g.order_id, [...(neverLeftGuides.get(g.order_id) ?? []), g]);
+  for (const g of shipmentRows) if (neverLeftIds.has(g.order_id)) neverLeftGuides.set(g.order_id, [...(neverLeftGuides.get(g.order_id) ?? []), g as NeverLeftGuide]);
   const neverLeft = new Set(neverLeftCandidates.filter((id) => limaBoxNeverLeft(neverLeftGuides.get(id) ?? [])));
   mark("p.gfDias");
   return safe.map((row) => {

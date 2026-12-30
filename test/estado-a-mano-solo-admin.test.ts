@@ -41,6 +41,7 @@ vi.mock("@/lib/access", () => ({
     const roles = (st.tables.memberships ?? []).filter((m) => m.user_id === st.user).map((m) => String(m.role));
     return { roles, isVendedoraOnly: false, isRiderOnly: false };
   },
+  getOwnFunctionRoles: async () => (st.tables.membership_roles ?? []).filter((m) => m.user_id === st.user),
 }));
 vi.mock("@/lib/db", () => {
   const from = (table: string) => {

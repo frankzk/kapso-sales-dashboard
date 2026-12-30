@@ -10,8 +10,9 @@ type Event = { order_id: string; kind: string; occurred_at: string; payload?: { 
 type Contact = { order_id: string; occurred_at: string; outcome?: string | null };
 const PHONE = new Set(["llamada", "telefono", "voz", "call", "voice"]);
 
-/** Historia del pedido, no del teléfono: evita heredar llamadas de otra compra. */
-export async function loadLimaManagement(admin: Admin, orderIds: string[], createdAtByOrder: ReadonlyMap<string, string | null>): Promise<Map<string, Management>> {
+/** Historia del pedido, no del teléfono: evita heredar llamadas de otra compra. `shipments`: las salidas de esos
+ *  pedidos, que quien llama ya está leyendo (30-12-2026: aquí se leían otra vez). */
+export async function loadLimaManagement(admin: Admin, orderIds: string[], createdAtByOrder: ReadonlyMap<string, string | null>, shipments: PromiseLike<ReadonlyArray<{ id: string; order_id: string }>>): Promise<Map<string, Management>> {
   const out = new Map(orderIds.map((id) => [id, { hasCall: false, lastCallAt: null, lastCallResult: null, movedToLimaAt: null } as Management]));
   const record = (id: string, at: string | null | undefined, result?: string | null) => {
     const fact = out.get(id);
@@ -33,7 +34,7 @@ export async function loadLimaManagement(admin: Admin, orderIds: string[], creat
     read<{ order_id: string; dialed_at: string | null; started_at: string | null; outcome: string | null }>("voice_calls", "order_id,dialed_at,started_at,outcome", "order_id", orderIds, (q) => q.eq("mode", "real")),
     read<{ order_id: string; requested_at: string; started_at: string | null; status: string }>("anura_calls", "order_id,requested_at,started_at,status", "order_id", orderIds, (q) => q.eq("mode", "pedido")),
     read<{ id: string; order_id: string }>("leads", "id,order_id", "order_id", orderIds),
-    read<{ id: string; order_id: string }>("shipments", "id,order_id", "order_id", orderIds),
+    shipments,
   ]);
   for (const event of events) {
     if (event.kind === "coverage_changed") {

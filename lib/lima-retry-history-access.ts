@@ -16,6 +16,7 @@ import type { createAdminSupabase } from "@/lib/db";
 import { allCourierRows, courierRowsByIds } from "@/lib/courier-flow";
 import { CHAIN_EVENT_KINDS, gfCourierChainReason } from "@/lib/lima-retry-chain";
 import { RETRY_HISTORY_DAYS, buildRetryHistory, retryEventVariant, type RetryHistory } from "@/lib/lima-retry-history";
+import { sharedCache } from "@/lib/ttl-cache";
 
 type Admin = ReturnType<typeof createAdminSupabase>;
 
@@ -42,6 +43,21 @@ export function retryGuideStatus(guide: Pick<GuideRow, "courier" | "delivery_sta
 }
 
 const guideKey = (orderId: string, code: string) => `${orderId}|${code.trim().toUpperCase()}`;
+
+/**
+ * El mismo historial, de hace 10 minutos como mucho (30-12-2026). Es una tasa de 90 días: un reintento más no la mueve,
+ * y Repro Lima la calculaba entera en cada carga, diez lecturas de cada ochenta. Es de las tiendas, no de la persona:
+ * la comparten quienes ven las mismas. Un fallo no se recuerda.
+ */
+const RETRY_HISTORY_TTL_MS = 10 * 60_000;
+const recentHistory = sharedCache<RetryHistory>({ ttlMs: RETRY_HISTORY_TTL_MS, maxEntries: 50 });
+export function loadRecentRetryHistory(admin: Admin, storeIds: readonly string[], now: Date = new Date()): Promise<RetryHistory> {
+  return recentHistory.get([...storeIds].sort().join(","), () => loadRetryHistory(admin, storeIds, now), now.getTime());
+}
+/** Solo para las pruebas. */
+export function forgetRetryHistory(): void {
+  recentHistory.clear();
+}
 
 /** El historial por variante de los reintentos de estas tiendas. Lanza si una lectura falla. */
 export async function loadRetryHistory(admin: Admin, storeIds: readonly string[], now: Date = new Date()): Promise<RetryHistory> {

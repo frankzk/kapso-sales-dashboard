@@ -85,6 +85,35 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 30-12-2026 · La base no responde: aviso en vez de «sin permisos», y menos lecturas (sin migración, MOM §9.5 y §16)
+
+La base (Supabase, compute Medium) se reinició once veces ese día por falta de memoria. Dos cosas a la vez:
+
+**El aviso.** Una lectura del rol, los permisos o las tiendas que falla por algo pasajero ya no se toma como «no tiene»:
+se repite y, si sigue igual, la pantalla dice «No pudimos leer tus permisos» y reintenta sola. En los logs queda
+`[acceso] sin respuesta de la base: …`, sin datos de nadie. Una acción sigue rechazando, nunca concede.
+
+**Menos lecturas**, sin cambiar ninguna regla (medido el 30-12, de 15:00 a 16:00 de Lima):
+- el guardia del panel (`proxy.ts`) leía el rol en cada enlace, 11.600 veces por hora; ahora una vez cada 10 minutos por
+  persona y servidor;
+- los roles acumulables se leen una vez por petición, no dos;
+- Repro Lima lee las guías una vez por carga (eran seis), calcula el historial de reintentos cada 10 minutos y, al volver
+  a la pestaña, relee si pasó un minuto (eran 20 segundos);
+- la ficha abierta de un lead recuerda su permiso y las credenciales de la tienda 30 segundos; quién la atiende y el
+  estado se leen siempre;
+- el cron `aliclik-catalog` mira un año de pedidos solo a las 3 a. m. de Lima, y 30 días en las demás horas.
+
+Es alivio, no reemplaza subir el compute mientras la memoria siga al límite.
+
+Verificar, en Supabase → Logs (cuántas lecturas del rol por hora; antes, unas 17.000 en hora punta):
+
+```sql
+select toStartOfHour(timestamp) as hora, count() as lecturas
+  from logs
+ where source = 'edge_logs' and log_attributes['request.path'] = '/rest/v1/memberships'
+ group by hora order by hora desc;
+```
+
 ### 30-12-2026 · Publicar en Meta: imágenes, lotes de 200, ritmo seguro, segundo plano y agente de IA (0394 y 0395, MOM §17.9 y §42.17)
 
 **Migraciones `0394_meta_publish_lotes.sql` y `0395_agent_anuncios_publicar.sql`**, a mano y en ese orden, ANTES del

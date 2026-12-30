@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { maybeSingle, membershipUserEq, membershipOrgEq, permissionOrgEq, permissionUserEq, roleUserEq } = vi.hoisted(() => {
+const { maybeSingle, membershipUserEq, membershipOrgEq, permissionOrgEq, permissionUserEq, ownRoles } = vi.hoisted(() => {
   const maybeSingle = vi.fn(async () => ({ data: { role: "owner" }, error: null }));
   const membershipUserEq = vi.fn(() => ({ maybeSingle }));
   const membershipOrgEq = vi.fn(() => ({ eq: membershipUserEq }));
@@ -8,8 +8,8 @@ const { maybeSingle, membershipUserEq, membershipOrgEq, permissionOrgEq, permiss
   const permissionOrgEq = vi.fn((column: string) => column === "user_id"
     ? Promise.resolve({ data: [], error: null }) : { eq: permissionUserEq });
   // Roles acumulables (0250): una vendedora de Liquidaciones en la org.
-  const roleUserEq = vi.fn(async () => ({ data: [{ org_id: "org-aurela", role: "liquidaciones" }], error: null }));
-  return { maybeSingle, membershipUserEq, membershipOrgEq, permissionOrgEq, permissionUserEq, roleUserEq };
+  const ownRoles = vi.fn(async () => [{ org_id: "org-aurela", role: "liquidaciones" }]);
+  return { maybeSingle, membershipUserEq, membershipOrgEq, permissionOrgEq, permissionUserEq, ownRoles };
 });
 
 vi.mock("@/lib/access", () => ({
@@ -19,6 +19,7 @@ vi.mock("@/lib/access", () => ({
     isVendedoraOnly: false,
     isRiderOnly: false,
   })),
+  getOwnFunctionRoles: ownRoles,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -29,9 +30,6 @@ vi.mock("@/lib/db", () => ({
       }
       if (table === "user_permissions") {
         return { select: () => ({ eq: permissionOrgEq }) };
-      }
-      if (table === "membership_roles") {
-        return { select: () => ({ eq: roleUserEq }) };
       }
       throw new Error(`Tabla inesperada: ${table}`);
     },
@@ -60,13 +58,13 @@ describe("hasOrgPermission", () => {
     expect(permissionUserEq).toHaveBeenCalledWith("user_id", "user-frankz");
   });
 
-  it("los roles acumulables se leen solo los PROPIOS y cuentan en su organización", async () => {
+  it("los roles acumulables cuentan en su organización (la lectura es la de lib/access: solo los PROPIOS)", async () => {
     maybeSingle.mockResolvedValue({ data: { role: "vendedora" }, error: null });
     const { hasOrgPermission } = await import("@/lib/permissions-access");
     // Vendedora con Liquidaciones: cierra liquidaciones, ya no crea pedidos.
     await expect(hasOrgPermission("org-aurela", "settlements.close")).resolves.toBe(true);
     await expect(hasOrgPermission("org-aurela", "orders.create")).resolves.toBe(false);
-    expect(roleUserEq).toHaveBeenCalledWith("user_id", "user-frankz");
+    expect(ownRoles).toHaveBeenCalled();
     maybeSingle.mockResolvedValue({ data: { role: "owner" }, error: null });
   });
 });

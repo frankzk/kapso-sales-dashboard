@@ -5,10 +5,15 @@
 //
 // SERVER-ONLY. Memoizado por petición con React `cache()`, como el resto de
 // lib/access.ts, para que el layout y la página no repitan la consulta.
+//
+// Si la base no responde no se toma como «sin permisos»: `readAccess`
+// (lib/base-unavailable.ts) repite la lectura y, si sigue sin contestar, la
+// pantalla lo dice. En una acción se queda sin permiso, como siempre.
 
 import { cache } from "react";
 import { createServerSupabase } from "@/lib/db";
-import { getCurrentUser, getUserRoleSummary } from "@/lib/access";
+import { getCurrentUser, getOwnFunctionRoles, getUserRoleSummary } from "@/lib/access";
+import { readAccess } from "@/lib/base-unavailable";
 import {
   isReadOnly,
   permissionsFor,
@@ -32,34 +37,15 @@ async function loadGrants(): Promise<PermissionGrant[]> {
   // comportamiento correcto durante la ventana de despliegue.
   // RLS lets org admins read teammates' grants too; never union those into
   // the current actor's permissions.
-  const { data, error } = await sb.from("user_permissions").select("permission,granted").eq("user_id", user.id);
-  if (error) return [];
+  const data = await readAccess("tus permisos", () => sb.from("user_permissions").select("permission,granted").eq("user_id", user.id));
   return ((data ?? []) as { permission: string; granted: boolean | null }[]).map((r) => ({
     permission: r.permission,
     granted: r.granted ?? true,
   }));
 }
 
-/**
- * Los roles acumulables de la persona, de todas sus organizaciones. Antes de la
- * 0244 la tabla no existe y la consulta falla: sin roles, que es exactamente lo
- * que había.
- */
-async function loadFunctionalRoles(): Promise<{ org_id: string; role: string }[]> {
-  const sb = await createServerSupabase();
-  const user = await getCurrentUser();
-  if (!user) return [];
-  // Como con los permisos: RLS deja a un admin leer las filas de su equipo, y
-  // esas nunca se suman a las de quien pide.
-  const { data, error } = await sb.from("membership_roles").select("org_id,role").eq("user_id", user.id);
-  if (error) return [];
-  return (data ?? []) as { org_id: string; role: string }[];
-}
-
-const getFunctionalRoles = cache(loadFunctionalRoles);
-
 async function loadUncached(): Promise<MasterPermissions> {
-  const [{ roles }, grants, functionRows] = await Promise.all([getUserRoleSummary(), loadGrants(), getFunctionalRoles()]);
+  const [{ roles }, grants, functionRows] = await Promise.all([getUserRoleSummary(), loadGrants(), getOwnFunctionRoles()]);
   const functions = [...new Set(functionRows.map((row) => row.role))];
   const permissions = permissionsFor(roles, grants, functions);
   return {
@@ -81,15 +67,15 @@ const loadOrgPermissions = cache(async (orgId: string): Promise<Set<Permission>>
   const sb = await createServerSupabase();
   const user = await getCurrentUser();
   if (!user) return new Set<Permission>();
-  const [{ data: membership }, { data: grantRows }, functionRows] = await Promise.all([
-    sb
+  const [membership, grantRows, functionRows] = await Promise.all([
+    readAccess<{ role: string }>("tu rol", () => sb
       .from("memberships")
       .select("role")
       .eq("org_id", orgId)
       .eq("user_id", user.id)
-      .maybeSingle(),
-    sb.from("user_permissions").select("permission,granted").eq("org_id", orgId).eq("user_id", user.id),
-    getFunctionalRoles(),
+      .maybeSingle()),
+    readAccess("tus permisos", () => sb.from("user_permissions").select("permission,granted").eq("org_id", orgId).eq("user_id", user.id)),
+    getOwnFunctionRoles(),
   ]);
   if (!membership) return new Set<Permission>();
   return permissionsFor(
@@ -111,7 +97,7 @@ export async function orgsWithPermission(permission: Permission): Promise<{ org_
   const sb = await createServerSupabase();
   const user = await getCurrentUser();
   if (!user) return [];
-  const { data } = await sb.from("memberships").select("org_id,role").eq("user_id", user.id);
+  const data = await readAccess("tus organizaciones", () => sb.from("memberships").select("org_id,role").eq("user_id", user.id));
   const memberships = (data ?? []) as { org_id: string; role: string }[];
   const allowed = await Promise.all(memberships.map((m) => hasOrgPermission(m.org_id, permission)));
   return memberships.filter((_, i) => allowed[i]);

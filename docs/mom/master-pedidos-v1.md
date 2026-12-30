@@ -6400,6 +6400,8 @@ en 37–50 %. Propuesta y datos: «Propuesta: reintentos automáticos en Lima».
     lista, «Historial de entrega» filtra por clase, con su cifra; «Aprobar
     todos los listos» aprueba solo lo que el filtro deja a la vista. Si el
     historial no se pudo leer, la bandeja sigue igual, sin chapa ni filtro.
+    El porcentaje se calcula cada 10 minutos (30-12-2026): son 90 días de
+    guías, y una más no lo mueve.
   - **No decide nada.** No bloquea «Aprobar» ni cambia lo que hace la pasada
     automática: qué variante corre sola lo enciende el owner en
     Automatizaciones (§40).
@@ -6840,8 +6842,10 @@ pedía tres veces. Desde entonces:
   llamada de la hoja, «Programar» de la fila, «No se entregó» y la guía rápida.
   La ficha y el tablero no la piden otra vez; «Guardar y pasar al siguiente»
   tampoco al tomar el siguiente.
-- **Al volver a la pestaña** se relee si pasaron 20 segundos desde la última
-  lectura, venga de donde venga.
+- **Al volver a la pestaña** se relee si pasó un minuto desde la última
+  lectura, venga de donde venga (eran 20 segundos hasta el 30-12-2026). Lo que
+  guarda la propia persona se ve al instante, como siempre: lo trae el
+  guardado.
 - Los lotes («Aprobar elegidos», «Programar» elegidos) la releen al terminar.
 - No cambia ninguna regla: ni el candado, ni el episodio, ni qué se puede
   atender. Solo cuándo se lee.
@@ -6888,6 +6892,15 @@ entonces:
   una sola espera, y el historial de rutas reportadas ya no hace fila al final.
 - No cambia qué se lee ni ninguna regla: la lista, los conteos y lo que se
   puede hacer con cada pedido son los mismos.
+
+**Las guías de los pedidos se leen una vez por carga (30-12-2026).** Ese día
+la base se quedó sin memoria y se reinició once veces; Repro Lima sola era el
+40 % de su trabajo en la hora medida. Cada carga leía las guías de los mismos
+pedidos seis veces, cada parte con sus columnas: el plan de Grupo GF, las cajas
+vigentes, el transporte de Aliclik, las guías por recoger, la gestión y «nunca
+salieron». Ahora es una lectura y cada parte filtra lo suyo, con las mismas
+condiciones. El historial de los reintentos se calcula cada 10 minutos, y al
+volver a la pestaña se relee si pasó un minuto. Ninguna regla cambia.
 
 **Cuatro listas: etiquetas de pantalla, no subetapas.** «Por decidir»,
 «Llamar después», «Programados» y «Cerrados» se derivan del caso, del Master y
@@ -16385,6 +16398,24 @@ registra en cada evento.
 
 ## 16. Permisos de alto riesgo
 
+- **Que la base no responda no es no tener permisos (30-12-2026).** Ese día la
+  base se reinició once veces y, en cada corte, a la gente «se le quitaban los
+  permisos por momentos»: la lectura del rol, de los permisos o de las tiendas
+  fallaba y Kapta la tomaba como una lista vacía. El menú se vaciaba y las
+  pantallas decían «Acceso restringido» o «Pide que te asignen una tienda».
+  Desde entonces (`lib/base-unavailable.ts`):
+  - la lectura que falla por algo pasajero se repite una vez;
+  - si sigue sin respuesta, la pantalla dice **«No pudimos leer tus permisos»**,
+    que el acceso sigue igual, y reintenta sola (a los 6, 12, 25 y 45 segundos,
+    con algo de azar para que no vuelvan todos a la vez). Vale para el panel y
+    para `/reparto`, que le pedía al motorizado vincular una ficha que sí tenía;
+  - si lo que no responde es el ingreso (Auth), el guardia avisa y reintenta en
+    vez de mandar a iniciar sesión;
+  - **un fallo nunca concede nada**: una acción o una descarga sin respuesta
+    de la base se rechaza, como siempre, y no se guarda ni se usa el último
+    permiso conocido;
+  - una tabla que todavía no existe no es un fallo pasajero: sigue contando
+    como «sin esas filas».
 - Reembolso: solo Frankz.
 - Reapertura: Frankz o Yohalis.
 - Validar pagos: autorización individual `payments.validate`, administrada con
@@ -29489,7 +29520,11 @@ avisos decían «sin SKU en Shopify».
 en `orders` del último año (de las dos plataformas): si WooCommerce falla, la
 lista sale entera del historial; si se lee a medias, el historial completa.
 Un producto que nunca se vendió y que WooCommerce no llegó a entregar es lo
-único que falta.
+único que falta. Desde el 30-12-2026 el cron de cada hora mira el último año
+una vez al día, a las 3 a. m. de Lima, y los últimos 30 días en las demás
+pasadas (`catalogOrderDays`): eran 56 páginas de mil pedidos por hora para
+códigos que casi siempre ya estaban. La pantalla y el botón de sincronizar
+siguen mirando el año.
 
 **Las asociaciones no se tocan.** `aliclik_sku_map` y `swayp_sku_map` van por
 SKU (normalizado, `normalizeSku`) y WooCommerce usa los mismos SKU que Shopify:

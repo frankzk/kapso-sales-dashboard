@@ -16,6 +16,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { getCurrentUser } from "@/lib/access";
+import { readAccess } from "@/lib/base-unavailable";
 import { hasOrgPermission } from "@/lib/permissions-access";
 import { resolveAgentNames } from "@/lib/agent-names";
 import { formatLimaDateTime } from "@/lib/automations-catalog";
@@ -90,7 +91,7 @@ export async function loadPrepayListPage(): Promise<PrepayPageData> {
   const user = await getCurrentUser();
   if (!user) return { denied: true };
   const sb = await createServerSupabase();
-  const { data: memberships } = await sb.from("memberships").select("org_id,role").eq("user_id", user.id);
+  const memberships = await readAccess("tus organizaciones", () => sb.from("memberships").select("org_id,role").eq("user_id", user.id));
   const orgIds = [...new Set(((memberships ?? []) as { org_id: string; role: string }[]).filter((m) => m.role !== "motorizado").map((m) => m.org_id))];
   if (!orgIds.length) return { denied: true };
 

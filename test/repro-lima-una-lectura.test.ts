@@ -175,10 +175,10 @@ describe("MOM §9.5 lo cuenta", () => {
       "**Tomar y soltar el caso no vuelven a pedir la lista.**",
       "La fila dice «Lo atiendes tú» por lo que la ficha de esa pestaña tiene tomado, no por la última lectura",
       "**Guardar la trae una sola vez**, en la misma respuesta del guardado",
-      "**Al volver a la pestaña** se relee si pasaron 20 segundos desde la última lectura",
+      "**Al volver a la pestaña** se relee si pasó un minuto desde la última lectura",
       "No cambia ninguna regla: ni el candado, ni el episodio, ni qué se puede atender. Solo cuándo se lee.",
     ]) expect(mom).toContain(text);
-    // Los 20 segundos del MOM son los del tablero.
-    expect(board).toContain("const FOCUS_REFRESH_MS = 20_000;");
+    // El minuto del MOM es el del tablero (30-12-2026; eran 20 segundos).
+    expect(board).toContain("const FOCUS_REFRESH_MS = 60_000;");
   });
 });

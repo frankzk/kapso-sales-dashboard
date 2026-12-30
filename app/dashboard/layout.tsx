@@ -4,23 +4,39 @@ import { signOut } from "./actions";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { OrderDrawerHost } from "@/components/order-drawer-host";
 import { AnuraPhoneProvider } from "@/components/anura-phone";
+import { BaseUnavailableScreen } from "@/components/base-unavailable-notice";
 import { NewVersionNotice } from "@/components/new-version-notice";
 import { canValidatePaymentsAnywhere } from "@/lib/payment-review-access";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { createAdminSupabase } from "@/lib/db";
 import { countOlvaCotejoPending } from "@/lib/olva/cotejo-pending";
 import { countPorRetornar } from "@/lib/pago-diferencia-access";
+import { isBaseUnavailable } from "@/lib/base-unavailable";
 
 export const dynamic = "force-dynamic";
 
+/** Quién es y qué puede. `null` = la base no respondió: no se sabe, y no es lo mismo que «no puede nada». */
+async function loadAccess() {
+  try {
+    return await Promise.all([
+      getUserRoleSummary(),
+      getCurrentUser(),
+      canValidatePaymentsAnywhere(),
+      getMasterPermissions(),
+      getAccessibleStores(),
+    ]);
+  } catch (error) {
+    if (isBaseUnavailable(error)) return null;
+    throw error;
+  }
+}
+
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const [{ isVendedoraOnly, isRiderOnly, roles }, user, canValidatePayments, permissions, stores] = await Promise.all([
-    getUserRoleSummary(),
-    getCurrentUser(),
-    canValidatePaymentsAnywhere(),
-    getMasterPermissions(),
-    getAccessibleStores(),
-  ]);
+  const access = await loadAccess();
+  // Sin menú a medias: el aviso ocupa la pantalla y reintenta solo (30-12-2026).
+  // `error.tsx` no sirve aquí: no atrapa lo que falla en su propio layout.
+  if (!access) return <BaseUnavailableScreen />;
+  const [{ isVendedoraOnly, isRiderOnly, roles }, user, canValidatePayments, permissions, stores] = access;
   // El motorizado entra al panel por costumbre o por un enlace viejo: se le
   // manda a su ruta en vez de enseñarle un panel al que RLS le vaciaría entero.
   // Solo motorizado: su módulo es /reparto, la ruta del día con el vocabulario

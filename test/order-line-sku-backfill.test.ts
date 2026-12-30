@@ -111,7 +111,7 @@ describe("dónde corre", () => {
 
   it("la sincronización del catálogo lo hace con el catálogo recién leído, sin cortarse si falla", () => {
     const src = read("lib/aliclik-catalog.ts");
-    const load = src.indexOf("const storeDetails = await loadShopifySkuDetails(storeId, admin, 365, skuSource, {");
+    const load = src.indexOf("const storeDetails = await loadShopifySkuDetails(storeId, admin, sync.orderDays ?? CATALOG_ORDER_DAYS_FULL, skuSource, {");
     const fill = src.indexOf("const filled = await backfillOpenOrderLineSkus(");
     expect(load).toBeGreaterThan(0);
     expect(fill).toBeGreaterThan(load);

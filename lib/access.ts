@@ -6,6 +6,7 @@ import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { permissionsFor } from "@/lib/permissions";
 import { env } from "@/lib/env";
 import { cache } from "react";
+import { BaseUnavailableError, insideServerRender, isTemporaryAuthError, readAccess } from "@/lib/base-unavailable";
 import { decryptOrNull } from "@/lib/crypto";
 import { fetchMetaSpend, normalizeMetaAdAccounts } from "@/lib/meta-marketing";
 import { summarizeConversations, tzParts, type ConversationSummary } from "@/lib/metrics";
@@ -100,9 +101,13 @@ export function previousRange(r: DateRange): DateRange {
 
 async function getCurrentUserUncached(): Promise<{ id: string; email: string | null } | null> {
   const sb = await createServerSupabase();
-  const { data } = await sb.auth.getClaims();
+  const { data, error } = await sb.auth.getClaims();
   const claims = data?.claims;
-  if (!claims?.sub) return null;
+  if (!claims?.sub) {
+    // Auth no respondió: no es que no haya sesión (lib/base-unavailable.ts).
+    if (isTemporaryAuthError(error) && insideServerRender()) throw new BaseUnavailableError("tu sesión");
+    return null;
+  }
   return {
     id: claims.sub,
     email: typeof claims.email === "string" ? claims.email : null,
@@ -120,10 +125,11 @@ async function getAccessibleStoresUncached(): Promise<StoreSummary[]> {
   const read = (columns: string) => sb.from("stores").select(columns).order("name");
   // `woo_site_url` (0274) para el enlace a un pedido de WooCommerce (MOM §38.12).
   // Antes de la 0274 la columna no existe y la lectura falla: se repite sin
-  // ella, porque sin tiendas el panel entero se queda vacío.
-  let res = await read(`${STORE_SUMMARY_COLUMNS},woo_site_url`);
-  if (res.error) res = await read(STORE_SUMMARY_COLUMNS);
-  return (res.data as unknown as StoreSummary[]) ?? [];
+  // ella, porque sin tiendas el panel entero se queda vacío. Si la base no
+  // responde no se vacía: `readAccess` avisa.
+  const rows = (await readAccess("tus tiendas", () => read(`${STORE_SUMMARY_COLUMNS},woo_site_url`)))
+    ?? (await readAccess("tus tiendas", () => read(STORE_SUMMARY_COLUMNS)));
+  return (rows as unknown as StoreSummary[] | null) ?? [];
 }
 
 export const getAccessibleStores = cache(getAccessibleStoresUncached);
@@ -131,9 +137,23 @@ export const getAccessibleStores = cache(getAccessibleStoresUncached);
 /** Whether the user is owner/admin of at least one organization. */
 export async function getAdminOrgs(): Promise<{ org_id: string; role: string }[]> {
   const sb = await createServerSupabase();
-  const { data } = await sb.from("memberships").select("org_id,role");
-  return (data as { org_id: string; role: string }[]) ?? [];
+  const data = await readAccess("tus organizaciones", () => sb.from("memberships").select("org_id,role"));
+  return (data as { org_id: string; role: string }[] | null) ?? [];
 }
+
+/**
+ * Los roles acumulables de la persona (0244, MOM §16), con su organización. UNA lectura por petición: la usan el
+ * resumen de roles de aquí y los permisos (lib/permissions-access.ts), que antes leían la misma tabla cada uno.
+ * Solo los PROPIOS: RLS deja a un admin leer las filas de su equipo y esas nunca se suman a las de quien pide.
+ * Antes de la 0244 la tabla no existe: ningún rol.
+ */
+export const getOwnFunctionRoles = cache(async (): Promise<{ org_id: string; role: string }[]> => {
+  const sb = await createServerSupabase();
+  const user = await getCurrentUser();
+  if (!user) return [];
+  const rows = await readAccess("tus roles", () => sb.from("membership_roles").select("org_id,role").eq("user_id", user.id));
+  return (rows as { org_id: string; role: string }[] | null) ?? [];
+});
 
 /**
  * The caller's membership roles (across orgs) plus whether they are *only* a
@@ -146,20 +166,19 @@ async function getUserRoleSummaryUncached(): Promise<{
   isRiderOnly: boolean;
 }> {
   const sb = await createServerSupabase();
-  const user = await getCurrentUser();
   // `memberships` sin filtrar, como siempre: RLS le deja a un admin leer las
   // filas de su equipo y hoy de eso dependen cosas (las alertas de Yape). Los
   // roles acumulables, en cambio, solo los PROPIOS.
-  const [{ data }, { data: functionRows, error: functionError }] = await Promise.all([
-    sb.from("memberships").select("role"),
-    sb.from("membership_roles").select("role").eq("user_id", user?.id ?? ""),
+  const [data, functionRows] = await Promise.all([
+    readAccess("tu rol", () => sb.from("memberships").select("role")),
+    getOwnFunctionRoles(),
   ]);
-  const roles = ((data as { role: string }[]) ?? []).map((m) => m.role);
+  const roles = ((data as { role: string }[] | null) ?? []).map((m) => m.role);
   // Roles acumulables (0250, MOM §16): una vendedora con un rol que ve los
   // reportes del negocio (Supervisión, Administración) deja de ser «solo
   // vendedora» y entra al panel completo; lo que cada pantalla deja hacer lo
   // sigue decidiendo su permiso. Sin la tabla todavía, ningún rol.
-  const functions = functionError ? [] : ((functionRows as { role: string }[]) ?? []).map((r) => r.role);
+  const functions = functionRows.map((r) => r.role);
   const isVendedoraOnly =
     roles.length > 0 &&
     roles.every((r) => r === "vendedora") &&

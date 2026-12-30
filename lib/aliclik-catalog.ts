@@ -613,6 +613,21 @@ export interface CatalogSyncResult {
   errors: string[];
 }
 
+/** Cuánto historial de pedidos mira la sincronización como respaldo del catálogo de la tienda. */
+export const CATALOG_ORDER_DAYS_FULL = 365;
+const CATALOG_ORDER_DAYS_RECENT = 30;
+const CATALOG_FULL_HOUR_LIMA = 3;
+
+/**
+ * El cron de cada hora mira el año entero una vez al día, a las 3 a. m. de Lima, y los últimos 30 días en las demás
+ * (30-12-2026). Leer un año son 56 páginas de mil pedidos con su contenido completo, cada hora, para sembrar códigos
+ * que casi siempre ya estaban. El botón de sincronizar sigue mirando el año. Pura.
+ */
+export function catalogOrderDays(now: Date): number {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Lima", hour: "2-digit", hourCycle: "h23" }).format(now));
+  return hour === CATALOG_FULL_HOUR_LIMA ? CATALOG_ORDER_DAYS_FULL : CATALOG_ORDER_DAYS_RECENT;
+}
+
 /**
  * Refresca el espejo del catálogo de una tienda.
  *
@@ -628,6 +643,7 @@ export async function syncAliclikCatalog(
   opts: AliclikClientOpts,
   admin: SupabaseClient = createAdminSupabase(),
   source?: ShopifyClientOpts | SkuCatalogSource,
+  sync: { orderDays?: number } = {},
 ): Promise<CatalogSyncResult> {
   const skuSource = toSkuSource(source);
   const out: CatalogSyncResult = {
@@ -695,7 +711,7 @@ export async function syncAliclikCatalog(
   // WooCommerce (MOM §38.12). Los productos observados en pedidos quedan como
   // respaldo histórico. La sincronización lee WooCommerce de nuevo (`fresh`):
   // quien acaba de poner un SKU allí y sincroniza tiene que verlo.
-  const storeDetails = await loadShopifySkuDetails(storeId, admin, 365, skuSource, {
+  const storeDetails = await loadShopifySkuDetails(storeId, admin, sync.orderDays ?? CATALOG_ORDER_DAYS_FULL, skuSource, {
     fresh: true,
     onSourceError: (detail) => out.errors.push(skuSourceErrorText(skuSource.platform, detail)),
   });

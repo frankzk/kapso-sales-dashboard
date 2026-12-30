@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { isTemporaryAuthError } from "@/lib/base-unavailable";
+import { isKnownPanelUser, sendToReparto } from "@/lib/panel-role-memory";
+import { SESSION_RETRY_SECONDS, sessionUnavailableHtml } from "@/lib/session-unavailable-page";
 
 const OAUTH_AUTHORIZE_PATH = "/oauth/authorize";
 const OAUTH_RETURN_COOKIE = "kapta_oauth_return";
@@ -34,10 +37,20 @@ export async function proxy(request: NextRequest) {
   // before Next could even start rendering the destination. `getClaims()` is
   // the Supabase-recommended SSR guard: it validates asymmetric JWTs locally
   // with the cached JWKS (and still falls back safely for symmetric projects).
-  const { data: claimsData } = await supabase.auth.getClaims();
-  const isAuthenticated = !!claimsData?.claims?.sub;
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+  const userId = claimsData?.claims?.sub ?? null;
+  const isAuthenticated = !!userId;
 
   const path = request.nextUrl.pathname;
+
+  // Auth no respondió: no se sabe si hay sesión. Ni se deja pasar ni se manda
+  // al ingreso, que se veía como «Kapta me sacó»: se avisa y se reintenta.
+  if (!isAuthenticated && isTemporaryAuthError(claimsError) && (path.startsWith("/dashboard") || path === OAUTH_AUTHORIZE_PATH)) {
+    return new NextResponse(sessionUnavailableHtml(), {
+      status: 503,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(SESSION_RETRY_SECONDS) },
+    });
+  }
 
   // OAuth de agentes de IA (MOM §42.8): la página de permiso necesita sesión.
   // Sin ella va al login, y la página con su query se guarda en una cookie
@@ -73,11 +86,12 @@ export async function proxy(request: NextRequest) {
   }
   // Un usuario cuyo único rol es motorizado no tiene panel: su módulo es
   // /reparto. El layout del dashboard también lo redirige; esto lo corta antes
-  // de renderizar nada. Una consulta pequeña a memberships bajo RLS.
-  if (path.startsWith("/dashboard") && isAuthenticated) {
+  // de renderizar nada. Una consulta pequeña a memberships bajo RLS, y a quien
+  // no es motorizado no se le repite en 10 minutos (lib/panel-role-memory.ts).
+  if (path.startsWith("/dashboard") && userId && !isKnownPanelUser(userId)) {
     const { data: memberships } = await supabase.from("memberships").select("role");
     const roles = ((memberships as { role: string }[] | null) ?? []).map((m) => m.role);
-    if (roles.length > 0 && roles.every((r) => r === "motorizado")) {
+    if (sendToReparto(userId, roles)) {
       const url = request.nextUrl.clone();
       url.pathname = "/reparto";
       url.search = "";

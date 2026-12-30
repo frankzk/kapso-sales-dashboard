@@ -354,8 +354,7 @@ describe("cada enlace a un pedido pasa por orderAdminLink (fuente)", () => {
     expect(read("components/order-drawer-host.tsx")).toContain("storeWooSite={storeWooSite}");
     expect(flat(read("app/dashboard/layout.tsx"))).toContain("woo_site_url: s.woo_site_url ?? null,");
     const access = flat(read("lib/access.ts"));
-    expect(access).toContain("let res = await read(`${STORE_SUMMARY_COLUMNS},woo_site_url`);");
-    expect(access).toContain("if (res.error) res = await read(STORE_SUMMARY_COLUMNS);");
+    expect(access).toContain('const rows = (await readAccess("tus tiendas", () => read(`${STORE_SUMMARY_COLUMNS},woo_site_url`))) ?? (await readAccess("tus tiendas", () => read(STORE_SUMMARY_COLUMNS)));');
   });
 
   it("Leads: la lista local con orderAdminLink, el sitio desde las credenciales y la flechita con su tienda", () => {

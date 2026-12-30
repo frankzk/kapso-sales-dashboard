@@ -76,7 +76,7 @@ import { RESCHEDULE_MAX_DAYS } from "@/lib/gf-dispatch-program";
 import { LIMA_SORT_OPTIONS, limaSortLabel, limaSortMissingNote, readLimaSort, sortLimaRows, writeLimaSort, type LimaSort } from "@/lib/repro-lima-sort";
 import { createdPresets, emptyRowFilters, groupApprovalFailures, pendingKey, pendingMatches, readRowFilters, retryApprovalTargets, rowFilterOptions, rowFiltersParam, rowFiltersActive, rowFiltersMatch, togglePendingKeys, writeRowFilters, type LimaPendingOrder, type LimaRowFilters } from "@/lib/repro-lima-pending";
 
-const FOCUS_REFRESH_MS = 20_000;
+const FOCUS_REFRESH_MS = 60_000;
 /** Sin ficha tomada (y en el servidor): el mismo objeto siempre, para `useSyncExternalStore`. */
 const NO_CLAIMS: ReadonlySet<string> = new Set();
 /** Los trabados que se ven en Repro Lima; los de Grupo GF, en Despacho del día. */

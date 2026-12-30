@@ -246,7 +246,7 @@ describe("la bandeja y la pasada lo usan", () => {
   it("cada fila lleva su variante y la pantalla el historial, solo si hay reintentos", () => {
     const access = read("lib/repro-lima-access.ts");
     expect(access).toContain("variant: retryVariantOf(chain),");
-    expect(access).toContain("loadRetryHistory(admin, storeIds, now).catch(() => null)");
+    expect(access).toContain("loadRecentRetryHistory(admin, storeIds, now).catch(() => null)");
     expect(access).toContain("...(built.some((row) => row.retryChain) || withRetryOnly ? { retryHistory } : {}),");
   });
 

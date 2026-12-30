@@ -14,10 +14,12 @@ describe("Repro Lima carga sin esperas en fila", () => {
   const body = src.slice(src.indexOf("export async function loadLimaPending("));
 
   it("las salidas de Grupo GF y las guías por recoger van junto a las demás lecturas", () => {
-    const wave = body.slice(body.indexOf("departureRows, pickupRows] = await Promise.all(["), body.indexOf("for (const d of departureRows)"));
+    const wave = body.slice(body.indexOf("departureRows, shipmentRows] = await Promise.all(["), body.indexOf("for (const d of departureRows)"));
     expect(wave).toContain("loadGfPlanFacts(");
     expect(wave).toContain('admin.rpc("gf_order_departures", { p_order_ids: batch })');
-    expect(wave).toContain('.in("courier", ["aliclik", "gf_courier"])');
+    // Las guías por recoger salen de la lectura única de salidas (30-12-2026), en la misma espera.
+    expect(wave).toContain("    pendingShipments,\n  ]);");
+    expect(body).toContain("for (const g of shipmentRows.filter(isWaitingPickup)) {");
   });
 
   it("ningún lote se espera dentro de un bucle", () => {
@@ -25,11 +27,12 @@ describe("Repro Lima carga sin esperas en fila", () => {
     expect(src).toContain("return (await Promise.all(batches.map(read))).flat();");
   });
 
-  it("los que nunca salieron y los reprogramados por GF se leen junto a los días de GF Courier", () => {
-    const start = body.indexOf("const [gfPickups, gfAssigned, neverLeftRows, gfReschedules] = await Promise.all([");
+  it("los reprogramados por GF se leen junto a los días de GF Courier, y los que nunca salieron ya no se leen aparte", () => {
+    const start = body.indexOf("const [gfPickups, gfAssigned, gfReschedules] = await Promise.all([");
     expect(start).toBeGreaterThan(-1);
     const last = body.slice(start, body.indexOf("]);", start));
-    expect(last).toContain("inBatchesOf500(neverLeftCandidates,");
+    expect(body).not.toContain("inBatchesOf500(neverLeftCandidates,");
+    expect(body).toContain("for (const g of shipmentRows) if (neverLeftIds.has(g.order_id))");
     // Reprogramado por GF tras la novedad (21-11-2026, #KP207270): en la misma espera, sin una más.
     expect(last).toContain("loadGfReschedules(admin, incidentGuides).catch(() => new Map<string, string>())");
   });
@@ -65,7 +68,7 @@ describe("Repro Lima lee cada tabla en la cuarta parte de las consultas", () => 
     const wideReads = (src: string) => [...src.matchAll(/courierRowsByIdsWide(?:<[^(]*>)?\([^]*?\.in\(/g)]
       .map((match) => match[0]).filter((call) => call.includes("admin.from("));
     // En los hechos son dos: el envoltorio `byIds` (hasta su primera lectura) y las rutas.
-    for (const [name, src, count] of [["pendientes", pending, 8], ["hechos", program, 2]] as const) {
+    for (const [name, src, count] of [["pendientes", pending, 6], ["hechos", program, 2]] as const) {
       const reads = wideReads(src);
       expect(reads.length, name).toBe(count);
       for (const call of reads) expect(call, name).toContain(", EXACT)");
@@ -104,7 +107,7 @@ describe("Repro Lima lee cada tabla en la cuarta parte de las consultas", () => 
   it("las cajas vigentes de Grupo GF, el proveedor y las salidas van en una sola espera", () => {
     const plan = pending.slice(pending.indexOf("async function loadGfPlanFacts("), pending.indexOf("async function loadCourierDetails("));
     const first = plan.slice(plan.indexOf("const [boxed, providerRows, shipments] = await Promise.all(["));
-    expect(first.indexOf("ordersInCurrentGfBoxes(admin, inCurso, today),")).toBeGreaterThan(-1);
+    expect(first.indexOf("ordersInCurrentGfBoxes(admin, inCurso, today, pendingShipments),")).toBeGreaterThan(-1);
     // Sin candidatos el proveedor no cuenta, igual que cuando no se leía.
     expect(plan).toContain("const providers = { data: candidates.length ? providerRows.data : [] };");
     // El historial de rutas reportadas ya no hace fila al final.
