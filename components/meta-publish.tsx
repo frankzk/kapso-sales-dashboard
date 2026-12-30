@@ -2,8 +2,9 @@
 
 // «Publicar videos en una campaña» (MOM §17.9). Tres momentos en una página:
 // elegir (campaña, modelo, carpeta), revisar lo que se va a crear, y ver cómo
-// sube cada video. Nada se crea hasta «Crear todo en pausa», y lo que se crea
-// nace en pausa: activar es de una persona, en Ads Manager.
+// sube cada archivo. Nada se crea hasta «Crear todo en pausa», y lo que se crea
+// nace en pausa: activar es de una persona, en Ads Manager. La tanda avanza
+// también sin esta pantalla (`/api/cron/meta-publish-step`).
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -19,10 +20,13 @@ import {
   loadPublishAds,
   loadPublishCampaigns,
   loadPublishJob,
+  loadPublishParts,
   loadPublishReview,
   previewPublish,
+  resumePublish,
   retryPublish,
   type PublishAdOption,
+  type PublishPart,
   type PublishReview,
 } from "@/app/dashboard/[storeId]/publicar-anuncios/actions";
 
@@ -34,6 +38,8 @@ export interface PublishJobSummary {
   total: number;
   done: number;
   failed: number;
+  /** true: la pidió el agente de IA. */
+  byAgent: boolean;
   createdAt: string;
 }
 
@@ -45,14 +51,18 @@ export interface MetaPublishData {
   /** Qué permisos tiene el token guardado; `error` si Meta no lo dejó leer. null sin token. */
   permissions: { canPublish: boolean; granted: string[]; missingPage: string[] } | { error: string } | null;
   drive: { configured: boolean; shareEmail: string | null };
-  /** true: la base todavía no tiene las tablas de 0382. */
+  /** true: a la base le faltan las tablas de 0382 o las columnas de 0394. */
   tablesMissing: boolean;
   recent: PublishJobSummary[];
   initialJob: PublishJobView | null;
 }
 
-/** Cuántas subidas van a la vez. Cada una toma un video distinto. */
+/** Cuántas subidas van a la vez. Cada una toma un archivo distinto. */
 const WORKERS = 3;
+/** Cada cuánto se vuelve a mirar mientras la cuenta espera su turno. */
+const WAIT_POLL_MS = { min: 3_000, max: 30_000 };
+/** Meta frenó la cuenta o el token: de nada sirve insistir con la pantalla abierta. */
+const needsPerson = (job: PublishJobView) => job.wait?.kind === "hold" || job.wait?.kind === "token";
 
 const CTA_LABEL: Record<string, string> = {
   SHOP_NOW: "Comprar",
@@ -74,7 +84,7 @@ function megabytes(bytes: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
 }
 
-/** «0:42 · 1080 × 1920 · 31 MB»: lo que Drive sabe del video; lo que no sabe, no sale. */
+/** «0:42 · 1080 × 1920 · 31 MB»: lo que Drive sabe del archivo; lo que no sabe, no sale. */
 function videoFacts(video: PreviewVideo): string {
   const parts: string[] = [];
   if (video.durationMs) {
@@ -98,6 +108,8 @@ function money(amount: number, currency: string | null): string {
 function when(iso: string): string {
   return new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 }
+
+const clock = (iso: string) => new Intl.DateTimeFormat("es-PE", { timeZone: "America/Lima", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 
 const LABEL = "block text-[13px] font-medium text-ink-700";
 
@@ -146,8 +158,8 @@ export function MetaPublish({ data }: { data: MetaPublishData }) {
   const blockers: ReactNode[] = [];
   if (data.tablesMissing) {
     blockers.push(
-      <Banner key="tables" tone="crit" title="Falta aplicar la migración 0382">
-        La base de datos todavía no tiene las tablas de esta función. Hasta entonces no se puede abrir una tanda.
+      <Banner key="tables" tone="crit" title="Faltan aplicar las migraciones 0382 y 0394">
+        La base de datos todavía no tiene lo que usa esta función. Hasta entonces no se puede abrir una tanda.
       </Banner>,
     );
   }
@@ -235,8 +247,8 @@ export function MetaPublish({ data }: { data: MetaPublishData }) {
         </Link>
         <h1 className="mt-2 text-xl font-semibold tracking-tight text-ink-900">Publicar videos en una campaña</h1>
         <p className="mt-1 max-w-[68ch] text-sm leading-6 text-ink-600">
-          Sube los videos de una carpeta de Drive como anuncios nuevos dentro de un conjunto nuevo de una campaña de testeo que ya existe. El
-          conjunto copia el público de uno que ya funciona y cada anuncio reutiliza su texto, su página y su URL. Todo se crea{" "}
+          Sube los videos y las imágenes de una carpeta de Drive como anuncios nuevos dentro de un conjunto nuevo de una campaña de testeo que
+          ya existe. El conjunto copia el público de uno que ya funciona y cada anuncio reutiliza su texto, su página y su URL. Todo se crea{" "}
           <strong className="font-semibold text-ink-900">en pausa</strong>: tú lo activas en Ads Manager.
         </p>
       </header>
@@ -250,8 +262,8 @@ export function MetaPublish({ data }: { data: MetaPublishData }) {
           storeId={data.storeId}
           job={job}
           onJob={setJob}
+          onOpen={openJob}
           onClose={() => openJob(null)}
-          autoStart={job.id !== data.initialJob?.id && (job.status === "pending" || job.status === "running")}
         />
       ) : (
         <>
@@ -459,7 +471,12 @@ function PublishForm({ data, disabled, onCreated }: { data: MetaPublishData; dis
           {ad && !ad.blocked && ad.summary && <Reused summary={ad.summary} thumbnailUrl={ad.thumbnailUrl} />}
         </Step>
 
-        <Step n={3} title="Los videos" done={Boolean(folderLink.trim())} help="Un anuncio por cada video de la carpeta, con el nombre del archivo.">
+        <Step
+          n={3}
+          title="Los videos y las imágenes"
+          done={Boolean(folderLink.trim())}
+          help="Un anuncio por cada video o imagen de la carpeta, con el nombre del archivo. Hasta 200; con más de 50 se reparten en varios conjuntos."
+        >
           <Field
             label="Enlace de la carpeta de Drive"
             htmlFor="publish-folder"
@@ -654,6 +671,10 @@ function Review({ preview, currency }: { preview: PublishPreview; currency: stri
 
   // Lo que conviene saber antes de crear. Ninguno frena: avisan.
   const notes: [string, ReactNode][] = [];
+  const parts = preview.partNames.length;
+  const images = preview.videos.filter((v) => v.mediaType === "image").length;
+  const videos = count - images;
+  const media = !images ? "los videos" : !videos ? "las imágenes" : `${plural(videos, "video", "videos")} y ${plural(images, "imagen", "imágenes")}`;
   if (preview.capIgnored) {
     notes.push([
       "cap",
@@ -672,7 +693,7 @@ function Review({ preview, currency }: { preview: PublishPreview; currency: stri
   if (preview.warnedVideos) {
     notes.push([
       "videos",
-      `${preview.warnedVideos === 1 ? "1 video no encaja" : `${preview.warnedVideos} videos no encajan`} del todo con los requisitos de Meta: ${
+      `${plural(preview.warnedVideos, images ? "archivo no encaja" : "video no encaja", images ? "archivos no encajan" : "videos no encajan")} del todo con los requisitos de Meta: ${
         preview.warnedVideos === 1 ? "está marcado" : "están marcados"
       } abajo. No frena la tanda; depende de las ubicaciones del conjunto y la última palabra la tiene Meta al revisar cada anuncio.`,
     ]);
@@ -681,7 +702,11 @@ function Review({ preview, currency }: { preview: PublishPreview; currency: stri
   // Lo demás que se leyó, en voz baja.
   const facts: string[] = [];
   if (preview.skipped) {
-    facts.push(preview.skipped === 1 ? "1 archivo de la carpeta no es un video y se deja fuera." : `${preview.skipped} archivos de la carpeta no son videos y se dejan fuera.`);
+    facts.push(
+      preview.skipped === 1
+        ? "1 archivo de la carpeta no es un video ni una imagen y se deja fuera."
+        : `${preview.skipped} archivos de la carpeta no son videos ni imágenes y se dejan fuera.`,
+    );
   }
   if (preview.uncheckedVideos) {
     facts.push(
@@ -690,7 +715,7 @@ function Review({ preview, currency }: { preview: PublishPreview; currency: stri
         : `Drive todavía no da la duración o las medidas de ${preview.uncheckedVideos} videos: esos no se pudieron comparar con los límites de Meta.`,
     );
   } else if (!preview.warnedVideos) {
-    facts.push("Peso, formato, duración y medidas de los videos están dentro de los límites que publica Meta.");
+    facts.push(`Peso, formato, duración y medidas de los ${images ? "archivos" : "videos"} están dentro de los límites que publica Meta.`);
   }
   facts.push("Duración y medidas, según Google Drive.");
   return (
@@ -698,11 +723,14 @@ function Review({ preview, currency }: { preview: PublishPreview; currency: stri
       <div>
         <h4 className="text-sm font-semibold text-ink-900">Esto es lo que se va a crear</h4>
         <p className="mt-1 max-w-[68ch] text-sm leading-6 text-ink-700">
-          En la campaña <strong className="font-semibold text-ink-900">{preview.campaignName ?? "elegida"}</strong>, un conjunto nuevo{" "}
-          <strong className="font-semibold text-ink-900">«{preview.adsetName}»</strong> copiado de «{preview.modelAdsetName}», con{" "}
-          {count === 1 ? "1 anuncio" : `${count} anuncios`} hechos con el anuncio «{preview.modelAdName}» y los videos de la carpeta «
-          {preview.folderName}» ({megabytes(preview.totalBytes)}).{" "}
-          {preview.dailySpendCap != null ? `Tope de gasto diario: ${money(preview.dailySpendCap, currency)}. ` : ""}
+          En la campaña <strong className="font-semibold text-ink-900">{preview.campaignName ?? "elegida"}</strong>,{" "}
+          {parts > 1 ? `${parts} conjuntos nuevos, ` : "un conjunto nuevo "}
+          <strong className="font-semibold text-ink-900">«{parts > 1 ? `${preview.partNames[0]}» a «Parte ${parts}` : preview.adsetName}»</strong>
+          {parts > 1 ? ", copiados " : " copiado "}de «{preview.modelAdsetName}», con {plural(count, "anuncio", "anuncios")}{" "}
+          {count === 1 ? "hecho" : "hechos"} con el anuncio «{preview.modelAdName}» y {media} de la carpeta «{preview.folderName}» (
+          {megabytes(preview.totalBytes)}).{" "}
+          {parts > 1 ? "Meta admite 50 anuncios por conjunto. " : ""}
+          {preview.dailySpendCap != null ? `Tope de gasto diario${parts > 1 ? " de cada conjunto" : ""}: ${money(preview.dailySpendCap, currency)}. ` : ""}
           Todo en pausa.
         </p>
       </div>
@@ -755,14 +783,14 @@ function JobPanel({
   storeId,
   job,
   onJob,
+  onOpen,
   onClose,
-  autoStart,
 }: {
   storeId: string;
   job: PublishJobView;
   onJob: (job: PublishJobView) => void;
+  onOpen: (job: PublishJobView) => void;
   onClose: () => void;
-  autoStart: boolean;
 }) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -808,13 +836,16 @@ function JobPanel({
           if (!res.ok || !body?.job) throw new Error(body?.error ?? "sin respuesta");
           failures = 0;
           onJob(body.job);
-          if (body.next === "stop") stop.current = true;
-          else if (body.next === "wait") await sleep(3000);
+          if (body.next === "stop" || needsPerson(body.job)) stop.current = true;
+          else if (body.next === "wait") {
+            const left = body.job.wait ? Date.parse(body.job.wait.until) - Date.now() : 0;
+            await sleep(Math.min(WAIT_POLL_MS.max, Math.max(WAIT_POLL_MS.min, left)));
+          }
         } catch {
           failures += 1;
           if (failures >= 5) {
             stop.current = true;
-            setError("Se perdió la conexión con Kapta. Lo que ya subió está guardado: pulsa «Continuar» para seguir.");
+            setError("Se perdió la conexión con Kapta. La tanda sigue en segundo plano: pulsa «Continuar» para ver el avance aquí.");
             return;
           }
           await sleep(2000 * failures);
@@ -828,8 +859,8 @@ function JobPanel({
     setRunning(false);
   }, [storeId, job.id, onJob]);
 
-  // Una tanda recién abierta arranca sola; una que se reabre espera a «Continuar».
-  const startOnMount = useRef(autoStart);
+  // Una tanda sin terminar avanza sola al abrirla, salvo que Meta espere a una persona.
+  const startOnMount = useRef((job.status === "pending" || job.status === "running") && !needsPerson(job));
   useEffect(() => {
     stop.current = false;
     if (startOnMount.current) {
@@ -851,6 +882,16 @@ function JobPanel({
     void run();
   };
 
+  const resume = async () => {
+    setRetrying(true);
+    setError(null);
+    const res = await resumePublish(storeId, job.id);
+    setRetrying(false);
+    if ("error" in res) return setError(res.error);
+    onJob(res.job);
+    void run();
+  };
+
   const { counts } = job;
   const reviewable = Boolean(job.newAdsetId) && counts.done > 0;
   useEffect(() => {
@@ -864,14 +905,16 @@ function JobPanel({
 
   const badge: { tone: BadgeTone; label: string } =
     job.status === "failed"
-      ? { tone: "crit", label: "No se pudo crear el conjunto" }
+      ? { tone: "crit", label: job.newAdsetId ? `Detenida · ${counts.done} de ${counts.total}` : "No se pudo crear el conjunto" }
       : job.status === "done"
         ? counts.failed
           ? { tone: "warn", label: `Terminó con ${counts.failed === 1 ? "1 fallo" : `${counts.failed} fallos`}` }
           : { tone: "ok", label: "Listo, en pausa" }
-        : !job.newAdsetId
-          ? { tone: "info", label: running ? "Creando el conjunto" : "Sin empezar" }
-          : { tone: running ? "info" : "warn", label: running ? `Subiendo · ${counts.done} de ${counts.total}` : `En pausa a medias · ${counts.done} de ${counts.total}` };
+        : needsPerson(job)
+          ? { tone: "crit", label: `Detenida · ${counts.done} de ${counts.total}` }
+          : !job.newAdsetId
+            ? { tone: "info", label: running ? "Creando el conjunto" : "Sin empezar" }
+            : { tone: "info", label: running ? `Subiendo · ${counts.done} de ${counts.total}` : `En segundo plano · ${counts.done} de ${counts.total}` };
 
   return (
     <section className={SECTION_CARD} aria-labelledby="publish-job">
@@ -883,6 +926,8 @@ function JobPanel({
           <>
             Campaña {job.campaignName ?? "—"} · carpeta «{job.folderName ?? "—"}» · modelo «{job.modelAdName ?? "—"}»
             {job.dailySpendCap != null && !job.warning ? ` · tope de gasto diario ${job.dailySpendCap.toLocaleString("es-PE")}` : ""}
+            {job.dailyBudget != null && !job.warning ? ` · presupuesto diario ${job.dailyBudget.toLocaleString("es-PE")}` : ""}
+            {job.byAgent ? " · la pidió el agente de IA" : ""}
           </>
         }
         aside={
@@ -895,18 +940,20 @@ function JobPanel({
       />
 
       <div className="mt-4 space-y-3">
-        {running && (
+        {job.parts > 1 && <BatchParts storeId={storeId} job={job} onOpen={onOpen} />}
+        {unfinished && !needsPerson(job) && (
           <Banner tone="info" role="status">
-            Deja esta pestaña abierta hasta que termine. Si se cierra, vuelve aquí y pulsa «Continuar»: no se sube nada dos veces.
+            Avanza también en segundo plano: puedes cerrar esta pestaña. No se sube nada dos veces.
           </Banner>
         )}
+        {unfinished && job.wait && <WaitNotice storeId={storeId} wait={job.wait} busy={retrying} onResume={() => void resume()} />}
         {error && (
           <Banner tone="crit" role="alert">
             {error}
           </Banner>
         )}
         {job.status === "failed" && job.error && (
-          <Banner tone="crit" title="Meta no dejó crear el conjunto nuevo" role="alert">
+          <Banner tone="crit" title={job.newAdsetId ? "La tanda se detuvo" : "Meta no dejó crear el conjunto nuevo"} role="alert">
             {job.error}
           </Banner>
         )}
@@ -936,13 +983,13 @@ function JobPanel({
 
       <ul className={cn(CARD_ZONE, "mt-4 divide-y divide-line !pt-0")}>
         {job.items.map((item) => (
-          <ItemRow key={item.id} item={item} review={item.adId ? review?.ads[item.adId] : undefined} />
+          <ItemRow key={item.id} item={item} waiting={job.wait != null} review={item.adId ? review?.ads[item.adId] : undefined} />
         ))}
       </ul>
 
       {!running && (
         <div className={cn(CARD_ZONE, "mt-0 flex flex-wrap items-center gap-2")}>
-          {unfinished && (
+          {unfinished && !needsPerson(job) && (
             <OpsButton variant="primary" onClick={() => void run()}>
               {job.newAdsetId || counts.done ? "Continuar" : "Empezar"}
             </OpsButton>
@@ -961,6 +1008,100 @@ function JobPanel({
         </div>
       )}
     </section>
+  );
+}
+
+/** Por qué no avanza ahora y cuándo sigue. Lo que pide una persona lleva su botón. */
+function WaitNotice({ storeId, wait, busy, onResume }: { storeId: string; wait: NonNullable<PublishJobView["wait"]>; busy: boolean; onResume: () => void }) {
+  if (wait.kind === "pace") {
+    return (
+      <p className="max-w-[68ch] text-[13px] leading-5 text-ink-500">
+        {wait.reason} Sigue a las {clock(wait.until)}
+      </p>
+    );
+  }
+  const person = wait.kind === "hold" || wait.kind === "token";
+  const title =
+    wait.kind === "hold" ? "Meta frenó la creación de anuncios en esta cuenta" : wait.kind === "token" ? "Meta no acepta el token de la tienda" : "Meta pidió ir más despacio";
+  return (
+    <Banner tone={person ? "crit" : "warn"} title={title} role={person ? "alert" : "status"}>
+      <p>{wait.reason.replace(`${title}. `, "")}</p>
+      <p className="mt-1">Próximo intento de Kapta: {when(wait.until)}</p>
+      {person && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <OpsButton size="sm" onClick={onResume} disabled={busy}>
+            {busy ? "Reabriendo…" : "Ya lo resolví: continuar"}
+          </OpsButton>
+          {wait.kind === "token" && (
+            <Link href={`/dashboard/${storeId}/settings#meta`} className="text-[13px] font-medium text-brand-700 hover:underline">
+              Ajustes › Meta Ads
+            </Link>
+          )}
+        </div>
+      )}
+    </Banner>
+  );
+}
+
+/** Las partes de un lote de más de 50 archivos: cómo va cada una, y saltar a otra. */
+function BatchParts({ storeId, job, onOpen }: { storeId: string; job: PublishJobView; onOpen: (job: PublishJobView) => void }) {
+  const [parts, setParts] = useState<PublishPart[]>([]);
+  const [opening, setOpening] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const res = await loadPublishParts(storeId, job.id).catch(() => null);
+      if (!alive) return;
+      const rows = res && "parts" in res ? res.parts : null;
+      if (rows) setParts(rows);
+      // Las otras partes avanzan en segundo plano: se vuelve a mirar mientras quede alguna abierta.
+      if (!rows || rows.some((p) => p.status === "pending" || p.status === "running")) timer = setTimeout(load, 20_000);
+    };
+    void load();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [storeId, job.id]);
+
+  const open = async (id: string) => {
+    setOpening(id);
+    const res = await loadPublishJob(storeId, id).catch(() => null);
+    setOpening(null);
+    if (res && "job" in res) onOpen(res.job);
+  };
+
+  return (
+    <nav aria-label="Partes del lote" className="space-y-1.5">
+      <p className="text-[13px] text-ink-500">
+        Parte {job.part} de {job.parts}. Meta admite 50 anuncios por conjunto.
+      </p>
+      <ul className="flex flex-wrap gap-2">
+        {parts.map((p) => {
+          const current = p.id === job.id;
+          const counts = current ? job.counts : p.counts;
+          return (
+            <li key={p.id}>
+              <button
+                type="button"
+                onClick={() => void open(p.id)}
+                disabled={current || opening !== null}
+                aria-current={current ? "true" : undefined}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-left text-[13px] ring-1 transition-colors",
+                  current ? "bg-brand-50 font-medium text-ink-900 ring-brand-600" : "text-ink-700 ring-line hover:bg-wash",
+                )}
+              >
+                Parte {p.part} <span className="tabular-nums text-ink-500">· {counts.done} de {counts.total}</span>
+                {counts.failed || p.status === "failed" ? <span className="text-crit-fg"> · con fallos</span> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
 
@@ -1026,8 +1167,10 @@ function ReviewSummary({ review, error, loading }: { review: PublishReview | nul
   );
 }
 
-function ItemRow({ item, review }: { item: PublishItemView; review?: AdReview }) {
-  const badge = ITEM_BADGE[item.status];
+function ItemRow({ item, waiting, review }: { item: PublishItemView; waiting: boolean; review?: AdReview }) {
+  // Ya está en Meta y solo falta crear su anuncio: Meta no lo está procesando.
+  const inLine = item.status === "processing" && (item.mediaType === "image" || waiting);
+  const badge = inLine ? { tone: "neutral" as const, label: "Espera su turno" } : ITEM_BADGE[item.status];
   const reviewBadge = item.status === "done" && review ? REVIEW_BADGE[review.state] : undefined;
   const percent = Math.round(item.uploaded * 100);
   return (
@@ -1090,12 +1233,12 @@ function RecentJobs({ storeId, recent, onOpen }: { storeId: string; recent: Publ
       <ul className="mt-1 divide-y divide-line">
         {recent.map((job) => {
           const unfinished = job.status === "pending" || job.status === "running";
-          const tone: BadgeTone = job.status === "failed" ? "crit" : unfinished ? "warn" : job.failed ? "warn" : "ok";
+          const tone: BadgeTone = job.status === "failed" ? "crit" : unfinished ? "info" : job.failed ? "warn" : "ok";
           const label =
             job.status === "failed"
               ? "No se creó el conjunto"
               : unfinished
-                ? `A medias · ${job.done} de ${job.total}`
+                ? `En marcha · ${job.done} de ${job.total}`
                 : job.failed
                   ? `${job.done} de ${job.total} · ${job.failed === 1 ? "1 fallo" : `${job.failed} fallos`}`
                   : `${job.done} ${job.done === 1 ? "anuncio" : "anuncios"}`;
@@ -1105,12 +1248,13 @@ function RecentJobs({ storeId, recent, onOpen }: { storeId: string; recent: Publ
                 <p className="break-words text-sm font-medium text-ink-900">{job.adsetName}</p>
                 <p className="text-[13px] text-ink-500">
                   {job.campaignName ?? "Campaña"} · {when(job.createdAt)}
+                  {job.byAgent ? " · agente de IA" : ""}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <Badge tone={tone}>{label}</Badge>
                 <OpsButton size="sm" onClick={() => void open(job.id)} disabled={opening !== null}>
-                  {opening === job.id ? "Abriendo…" : unfinished ? "Continuar" : "Ver"}
+                  {opening === job.id ? "Abriendo…" : unfinished ? "Ver avance" : "Ver"}
                 </OpsButton>
               </div>
             </li>

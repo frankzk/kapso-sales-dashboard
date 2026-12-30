@@ -1,13 +1,19 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildVideoCreative, PAGE_PERMISSIONS, VIDEO_LIMITS, type MetaFail, type TemplateCreative } from "@/lib/meta-ads-publish";
+import { createAccountPacer, META_PACE } from "@/lib/meta-pacing";
+import { memoryPacing } from "./helpers/meta-pacing-store";
+import { buildImageCreative, buildVideoCreative, PAGE_PERMISSIONS, VIDEO_LIMITS, type MetaFail, type TemplateCreative } from "@/lib/meta-ads-publish";
 import {
+  PUBLISH_MAX_FILES,
   PUBLISH_MAX_UPLOAD_STARTS,
+  PUBLISH_MAX_VIDEOS,
   itemIsDue,
   nextItems,
+  partAdSetName,
   publishJobView,
   retryPublishJob,
   runPublishStep,
+  splitIntoParts,
   uniqueAdNames,
   type PublishDeps,
   type PublishItem,
@@ -40,6 +46,9 @@ function job(patch: Partial<PublishJob> = {}): PublishJob {
   return {
     id: "job1",
     store_id: "store1",
+    batch_group_id: "group1",
+    part: 1,
+    parts: 1,
     account_id: "251738230603809",
     campaign_id: "CAMP",
     campaign_name: "CBO R-alpha",
@@ -53,6 +62,8 @@ function job(patch: Partial<PublishJob> = {}): PublishJob {
     drive_folder_name: "Videos Sebastian",
     adset_name: "r-alpha | Sebastian dic",
     daily_spend_cap: 20,
+    daily_budget: null,
+    copy_overrides: null,
     new_adset_id: null,
     adset_ready: false,
     status: "pending",
@@ -60,6 +71,10 @@ function job(patch: Partial<PublishJob> = {}): PublishJob {
     warning: null,
     attempts: 0,
     locked_until: null,
+    next_retry_at: null,
+    wait_kind: null,
+    wait_reason: null,
+    agent_token_id: null,
     created_at: "2026-12-15T15:00:00.000Z",
     ...patch,
   };
@@ -73,10 +88,13 @@ function item(position: number, size: number, patch: Partial<PublishItem> = {}):
     drive_file_id: `file${position}`,
     file_name: `SBD_${position}.mp4`,
     file_size: size,
+    media_type: "video",
+    mime_type: "video/mp4",
     ad_name: `SBD_${position}`,
     status: "pending",
     upload_session_id: null,
     video_id: null,
+    image_hash: null,
     next_start: null,
     next_end: null,
     uploaded_at: null,
@@ -127,6 +145,7 @@ const driveByte = (fileId: string, index: number) => (index * 7 + fileId.length 
 
 interface World {
   deps: PublishDeps;
+  pacing: ReturnType<typeof memoryPacing>;
   calls: string[];
   /** Lo que Meta recibió, por video. */
   received: Map<string, number[]>;
@@ -140,7 +159,12 @@ interface World {
     transfer?: (start: number, session: string) => MetaFail | null;
     creative?: (params: Record<string, unknown>) => MetaFail | null;
     ad?: MetaFail;
+    image?: MetaFail;
   };
+  /** Las imágenes que recibió Meta, por nombre de archivo. */
+  images: { name: string; mimeType: string; bytes: number[] }[];
+  /** Cuándo aceptó Meta cada conjunto, creativo o anuncio. */
+  created: number[];
   /** Cuántas veces responde «procesando» antes de «listo», por video. */
   pollsBeforeReady: number;
   videoError: Set<string>;
@@ -154,8 +178,12 @@ function world(store: PublishStore, opts: { window?: number } = {}): World {
   const sessions = new Map<string, { size: number; videoId: string }>();
   const polls = new Map<string, number>();
   let seq = 0;
+  const pacing = memoryPacing();
   const w: World = {
     deps: null as unknown as PublishDeps,
+    pacing,
+    images: [],
+    created: [],
     calls: [],
     received: new Map(),
     driveReads: [],
@@ -175,12 +203,21 @@ function world(store: PublishStore, opts: { window?: number } = {}): World {
     async copyAdSetPaused(_token, adsetId, campaignId) {
       tick(w.cost.other);
       w.calls.push(`copy:${adsetId}:${campaignId}`);
-      return w.fail.copy ?? { ok: true, adsetId: "NEWSET" };
+      if (w.fail.copy) return w.fail.copy;
+      w.created.push(clock.t);
+      return { ok: true, adsetId: "NEWSET" };
     },
     async nameAdSet(_token, adsetId, input) {
       tick(w.cost.other);
-      w.calls.push(`name:${adsetId}:${input.name}:${input.dailySpendCap ?? "-"}`);
-      return w.fail.name?.(input.dailySpendCap) ?? { ok: true };
+      w.calls.push(`name:${adsetId}:${input.name}:${input.dailySpendCap ?? "-"}${input.dailyBudget ? `:presupuesto ${input.dailyBudget}` : ""}`);
+      return w.fail.name?.(input.dailySpendCap ?? input.dailyBudget) ?? { ok: true };
+    },
+    async uploadImageToMeta(_token, accountId, input) {
+      tick(w.cost.other);
+      w.calls.push(`image:${accountId}:${input.fileName}`);
+      if (w.fail.image) return w.fail.image;
+      w.images.push({ name: input.fileName, mimeType: input.mimeType, bytes: [...input.bytes] });
+      return { ok: true, imageHash: `hash000${w.images.length}` };
     },
     async startVideoUpload(_token, accountId, fileSize) {
       tick(w.cost.other);
@@ -221,16 +258,19 @@ function world(store: PublishStore, opts: { window?: number } = {}): World {
       return { ok: true, url: `https://cdn.test/${videoId}.jpg` };
     },
     buildVideoCreative,
+    buildImageCreative,
     async createAdCreative(_token, _accountId, params) {
       tick(w.cost.other);
       const failure = w.fail.creative?.(params);
       if (failure) return failure;
       w.creatives.push(params);
+      w.created.push(clock.t);
       return { ok: true, id: `CR${w.creatives.length}` };
     },
     async createPausedAd(_token, _accountId, input) {
       tick(w.cost.other);
       if (w.fail.ad) return w.fail.ad;
+      w.created.push(clock.t);
       w.ads.push({ name: input.name, adsetId: input.adsetId, creativeId: input.creativeId, status: "PAUSED", conversionDomain: input.conversionDomain });
       return { ok: true, id: `AD${w.ads.length}` };
     },
@@ -248,17 +288,21 @@ function world(store: PublishStore, opts: { window?: number } = {}): World {
       w.driveReads.push(`${fileId}:${start}-${end}`);
       return Uint8Array.from({ length: end - start }, (_, i) => driveByte(fileId, start + i));
     },
+    pacer: createAccountPacer(pacing, { now: () => clock.t }),
     now: () => clock.t,
+    async sleep(ms) {
+      tick(ms);
+    },
   };
   return w;
 }
 
 /** Llama pasos hasta que la tanda para, esperando como lo haría la pantalla. */
 async function drain(w: World, budgetMs = 50_000): Promise<number> {
-  for (let steps = 1; steps <= 60; steps++) {
-    const { next } = await runPublishStep(w.deps, "job1", budgetMs);
+  for (let steps = 1; steps <= 400; steps++) {
+    const { next, until } = await runPublishStep(w.deps, "job1", budgetMs);
     if (next === "stop") return steps;
-    if (next === "wait") w.clock.t += 6_000;
+    if (next === "wait") w.clock.t = Math.max(w.clock.t + 6_000, until ?? 0);
   }
   throw new Error("la tanda no terminó");
 }
@@ -338,7 +382,7 @@ describe("runPublishStep — de la carpeta a los anuncios en pausa", () => {
   it("un fallo temporal al copiar se reintenta sin dar la tanda por perdida", async () => {
     const { state, store } = memory(job(), [item(1, 4)]);
     const w = world(store);
-    w.fail.copy = { ok: false, error: "Límite de llamadas (código 17)", code: 17, transient: true };
+    w.fail.copy = { ok: false, error: "Servicio no disponible (código 2)", code: 2, transient: true };
     expect((await runPublishStep(w.deps, "job1", 50_000)).next).toBe("wait");
     expect(state.job.status).toBe("pending");
     expect(state.job.locked_until).toBeNull();
@@ -552,7 +596,212 @@ describe("retryPublishJob", () => {
   });
 });
 
+// ── Imágenes ───────────────────────────────────────────────────────────────
+
+const image = (position: number, size: number, patch: Partial<PublishItem> = {}) =>
+  item(position, size, { media_type: "image", mime_type: "image/png", file_name: `IMG_${position}.png`, ad_name: `IMG_${position}`, ...patch });
+
+describe("imágenes estáticas", () => {
+  it("una carpeta con videos e imágenes crea un anuncio en pausa por cada uno", async () => {
+    const { state, store } = memory(job(), [item(1, 10), image(2, 6)]);
+    const w = world(store);
+    await drain(w);
+
+    expect(state.job.status).toBe("done");
+    expect(state.items.map((i) => [i.status, i.media_type, i.video_id, i.image_hash])).toEqual([
+      ["done", "video", "9001", null],
+      ["done", "image", null, "hash0001"],
+    ]);
+    expect(w.ads.map((a) => [a.name, a.status]).sort()).toEqual([["IMG_2", "PAUSED"], ["SBD_1", "PAUSED"]]);
+    // La imagen llega entera a Meta y su creativo es el del modelo, ahora con la imagen.
+    expect(w.images).toEqual([{ name: "IMG_2.png", mimeType: "image/png", bytes: Array.from({ length: 6 }, (_, i) => driveByte("file2", i)) }]);
+    const spec = w.creatives.map((c) => c.object_story_spec as Record<string, any>).find((s) => s.link_data)!;
+    expect(spec.video_data).toBeUndefined();
+    expect(spec.link_data).toMatchObject({ image_hash: "hash0001", message: "Texto que ya vende", name: "Ácido alfa lipoico", link: "https://kenku.pe/r-alpha" });
+  });
+
+  it("reintentar una imagen ya subida no la sube otra vez", async () => {
+    const { state, store } = memory(job(), [image(1, 6)]);
+    const w = world(store);
+    w.fail.ad = { ok: false, error: "Método de pago rechazado (código 1359188)", code: 1359188 };
+    await drain(w);
+    expect(state.items[0]).toMatchObject({ status: "failed", image_hash: "hash0001", creative_id: "CR1" });
+    w.fail.ad = undefined;
+    await retryPublishJob(store, "job1");
+    expect(state.items[0]!.status).toBe("processing");
+    await drain(w);
+    expect(w.calls.filter((c) => c.startsWith("image:"))).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ status: "done", ad_id: "AD1" });
+  });
+
+  it("una imagen de más de 30 MB falla sin bajarla de Drive", async () => {
+    const { state, store } = memory(job(), [image(1, 31 * 1024 ** 2)]);
+    const w = world(store);
+    await drain(w);
+    expect(state.items[0]!.error).toContain("hasta 30 MB");
+    expect(w.driveReads).toEqual([]);
+  });
+});
+
+// ── Presupuesto y textos propios ───────────────────────────────────────────
+
+describe("presupuesto ABO y textos propios", () => {
+  it("el presupuesto pedido va al conjunto nuevo junto con su nombre", async () => {
+    const { store } = memory(job({ daily_spend_cap: null, daily_budget: 35 }), [item(1, 4)]);
+    const w = world(store);
+    await drain(w);
+    expect(w.calls).toContain("name:NEWSET:r-alpha | Sebastian dic:-:presupuesto 35");
+  });
+
+  it("si Meta rechaza el presupuesto, avisa que quedó el del modelo", async () => {
+    const { state, store } = memory(job({ daily_spend_cap: null, daily_budget: 1 }), [item(1, 4)]);
+    const w = world(store);
+    w.fail.name = (amount) => (amount ? { ok: false, error: "Presupuesto muy bajo (código 100/1885272)", code: 100 } : null);
+    await drain(w);
+    expect(state.job.status).toBe("done");
+    expect(state.job.warning).toContain("Presupuesto muy bajo");
+    expect(state.job.warning).toContain("cámbialo en Ads Manager antes de activarlo");
+  });
+
+  it("los textos pedidos reemplazan los del modelo y lo demás se hereda", async () => {
+    const { store } = memory(job({ copy_overrides: { primary_text: "Texto nuevo", link_url: "https://kenku.pe/oferta" } }), [item(1, 4)]);
+    const w = world(store);
+    await drain(w);
+    const video = (w.creatives[0]!.object_story_spec as Record<string, any>).video_data;
+    expect(video).toMatchObject({ message: "Texto nuevo", title: "Ácido alfa lipoico", call_to_action: { type: "SHOP_NOW", value: { link: "https://kenku.pe/oferta" } } });
+  });
+});
+
+// ── El ritmo de la cuenta ──────────────────────────────────────────────────
+
+const HOLD: MetaFail = { ok: false, error: "Autentica tu cuenta (código 31/3858385)", code: 31, subcode: 3858385, status: 400 };
+
+/** La mayor cantidad de creaciones en cualquier ventana de 5 minutos. */
+function busiest(times: number[]): number {
+  return Math.max(...times.map((t) => times.filter((u) => u >= t && u < t + META_PACE.windowMs).length));
+}
+
+describe("el ritmo seguro", () => {
+  it("50 archivos con tres pasos a la vez: nunca más de 28 creaciones en 5 minutos ni dos juntas", async () => {
+    const { state, store } = memory(job(), Array.from({ length: 50 }, (_, i) => (i % 2 ? image(i + 1, 4) : item(i + 1, 4))));
+    const w = world(store);
+    for (let round = 0; state.job.status !== "done"; round++) {
+      expect(round).toBeLessThan(400);
+      const steps = await Promise.all([1, 2, 3].map(() => runPublishStep(w.deps, "job1", 50_000)));
+      if (steps.every((s) => s.next === "wait")) w.clock.t = Math.max(w.clock.t + 3_000, Math.min(...steps.map((s) => s.until ?? 0)));
+    }
+    expect(w.ads).toHaveLength(50);
+    expect(new Set(w.ads.map((a) => a.name)).size).toBe(50);
+    expect(w.created).toHaveLength(101);
+    const times = [...w.created].sort((a, b) => a - b);
+    // El owner pidió 25 a 30: se cuentan 28 al pedir turno, y lo que tarda cada llamada cabe en el margen.
+    // (Los tres pasos mueven el mismo reloj de mentira: de ahí la holgura en la separación.)
+    expect(META_PACE.maxCreations).toBe(28);
+    expect(busiest(times)).toBeLessThanOrEqual(30);
+    expect(Math.min(...times.slice(1).map((t, i) => t - times[i]!))).toBeGreaterThan(META_PACE.gapMs / 2);
+    // Sin ritmo se crearían en segundos: aquí tardan lo que tarda la ventana.
+    expect(times[100]! - times[0]!).toBeGreaterThan(3 * META_PACE.windowMs * 0.9);
+  });
+
+  it("la tanda dice por qué espera y cuándo sigue, y lo borra cuando avanza", async () => {
+    const { state, store } = memory(job({ new_adset_id: "NEWSET", adset_ready: true, status: "running" }), [image(1, 4)]);
+    const w = world(store);
+    const now = w.clock.t;
+    w.pacing.seed("251738230603809", { recent: Array.from({ length: META_PACE.maxCreations }, (_, i) => now - 60_000 + i) });
+    const step = await runPublishStep(w.deps, "job1", 50_000);
+
+    // Subir no crea nada: la imagen ya está en Meta aunque no haya turno para su anuncio.
+    expect(state.items[0]).toMatchObject({ status: "processing", image_hash: "hash0001", attempts: 0, locked_until: null });
+    expect(step).toEqual({ next: "wait", until: now - 60_000 + META_PACE.windowMs });
+    expect(state.job).toMatchObject({ wait_kind: "pace", next_retry_at: new Date(step.until!).toISOString() });
+    expect(publishJobView(state.job, state.items).wait).toMatchObject({ kind: "pace", until: state.job.next_retry_at });
+
+    await drain(w);
+    expect(state.job).toMatchObject({ status: "done", next_retry_at: null, wait_kind: null, wait_reason: null });
+  });
+
+  it("31/3858385: no gasta los 3 intentos, espera cada vez más y lo dice en la tanda", async () => {
+    const { state, store } = memory(job({ new_adset_id: "NEWSET", adset_ready: true, status: "running" }), [image(1, 4), image(2, 4)]);
+    const w = world(store);
+    w.fail.creative = () => HOLD;
+    const waits: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const at = w.clock.t;
+      const step = await runPublishStep(w.deps, "job1", 50_000);
+      expect(step.next).toBe("wait");
+      waits.push(Math.round((step.until! - at) / 60_000));
+      expect(state.job).toMatchObject({ status: "running", wait_kind: "hold" });
+      expect(state.job.wait_reason).toContain("Ads Manager");
+      expect(state.job.wait_reason).toContain("código 31/3858385");
+      expect(state.items.every((x) => x.status !== "failed" && x.attempts === 0)).toBe(true);
+      // Mientras dura la pausa no se le pide nada a Meta.
+      const calls = w.calls.length;
+      expect((await runPublishStep(w.deps, "job1", 50_000)).next).toBe("wait");
+      expect(w.calls.length).toBe(calls);
+      w.clock.t = step.until! + 1;
+    }
+    expect(waits).toEqual([30, 60, 120, 240]);
+
+    w.fail.creative = undefined;
+    await drain(w);
+    expect(state.job.status).toBe("done");
+    expect(w.ads).toHaveLength(2);
+    // Ninguna imagen se subió dos veces.
+    expect(w.calls.filter((c) => c.startsWith("image:"))).toHaveLength(2);
+  });
+
+  it("si Meta no levanta la retención en un día, la tanda se detiene y explica qué hacer", async () => {
+    const { state, store } = memory(job({ new_adset_id: "NEWSET", adset_ready: true, status: "running" }), [image(1, 4)]);
+    const w = world(store);
+    w.fail.creative = () => HOLD;
+    await drain(w);
+    expect(state.job.status).toBe("failed");
+    expect(state.job.error).toContain("Kapta dejó de insistir");
+    expect(state.items[0]).toMatchObject({ status: "processing", image_hash: "hash0001" });
+    // Una persona lo resuelve y reintenta: sigue donde quedó.
+    w.fail.creative = undefined;
+    await w.deps.pacer.resume("251738230603809");
+    await retryPublishJob(store, "job1");
+    await drain(w);
+    expect(state.job.status).toBe("done");
+    expect(w.calls.filter((c) => c.startsWith("image:"))).toHaveLength(1);
+  });
+
+  it("el límite de llamadas tampoco gasta intentos, ni al copiar el conjunto", async () => {
+    const { state, store } = memory(job(), [item(1, 4)]);
+    const w = world(store);
+    w.fail.copy = { ok: false, error: "Demasiadas llamadas (código 80004)", code: 80004, transient: true };
+    for (let i = 0; i < 5; i++) {
+      const step = await runPublishStep(w.deps, "job1", 50_000);
+      expect(step.next).toBe("wait");
+      expect(state.job).toMatchObject({ status: "pending", attempts: 0, wait_kind: "limit", locked_until: null });
+      w.clock.t = step.until! + 1;
+    }
+    w.fail.copy = undefined;
+    await drain(w);
+    expect(state.job.status).toBe("done");
+  });
+});
+
 // ── Piezas puras ───────────────────────────────────────────────────────────
+
+describe("partir un lote", () => {
+  it("200 archivos son 4 tandas de 50, sin perder ni repetir ninguno", () => {
+    const files = Array.from({ length: 200 }, (_, i) => i);
+    const parts = splitIntoParts(files);
+    expect(parts.map((p) => p.length)).toEqual([50, 50, 50, 50]);
+    expect(parts.flat()).toEqual(files);
+    expect(splitIntoParts(files.slice(0, 51)).map((p) => p.length)).toEqual([50, 1]);
+    expect(splitIntoParts(files.slice(0, 50))).toHaveLength(1);
+    expect([PUBLISH_MAX_VIDEOS, PUBLISH_MAX_FILES]).toEqual([50, 200]);
+  });
+
+  it("cada parte lleva su número; una sola conserva el nombre pedido", () => {
+    expect(partAdSetName("Videos dic", 1, 1)).toBe("Videos dic");
+    expect(partAdSetName("Videos dic", 3, 4)).toBe("Videos dic · Parte 3");
+    expect(partAdSetName("x".repeat(250), 2, 4)).toHaveLength(250);
+  });
+});
 
 describe("orden y nombres", () => {
   const now = Date.parse("2026-12-15T15:00:00.000Z");

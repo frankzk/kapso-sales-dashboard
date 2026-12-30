@@ -1,7 +1,7 @@
 // Leer una carpeta de Google Drive con la cuenta de servicio de Kapta (la misma
 // de Sheets, `URPI_GOOGLE_*`), para «Publicar videos» (MOM §17.9). Solo
-// lectura y solo servidor: lista los videos de una carpeta y baja un tramo de
-// bytes de un archivo. No usa la sesión de Google de nadie.
+// lectura y solo servidor: lista los videos y las imágenes de una carpeta y
+// baja un tramo de bytes de un archivo. No usa la sesión de Google de nadie.
 //
 // La carpeta tiene que estar compartida como lector con el correo de la cuenta
 // de servicio, o como «cualquier persona con el enlace».
@@ -12,26 +12,40 @@ import { urpiGoogleClientEmail, urpiGoogleConfigured, urpiGooglePrivateKey } fro
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const VIDEO_NAME = /\.(mp4|mov|m4v|avi|mkv|webm)$/i;
+const IMAGE_NAME = /\.(jpe?g|png|webp)$/i;
+const IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 
-export interface DriveVideo {
+export type DriveMediaType = "video" | "image";
+
+/** Un video o una imagen de la carpeta. */
+export interface DriveMedia {
   id: string;
   name: string;
+  mediaType: DriveMediaType;
   /** Bytes. */
   size: number;
   mimeType: string;
   /** Medidas y duración según Drive. null: Drive no las dio (aún lo procesa, o no reconoce el formato). */
   width: number | null;
   height: number | null;
+  /** Solo de un video. */
   durationMs: number | null;
 }
 
 export interface DriveFolder {
   id: string;
   name: string;
-  videos: DriveVideo[];
-  /** Archivos de la carpeta que no son videos (o subcarpetas): no se publican. */
+  /** Los videos y las imágenes, juntos y por nombre. */
+  files: DriveMedia[];
+  /** Los de `files` que son videos. */
+  videos: DriveMedia[];
+  /** Archivos de la carpeta que no son ni una cosa ni la otra (o subcarpetas): no se publican. */
   skipped: number;
+  /** Ids pedidos que no están en la carpeta, o que no son un video ni una imagen. */
+  missing: string[];
+  /** true: la carpeta tiene más archivos de los que se leen; `files` no está completo. */
+  truncated: boolean;
 }
 
 export interface DriveOpts {
@@ -167,11 +181,33 @@ const positive = (v: unknown): number | null => {
   return v != null && v !== "" && Number.isFinite(n) && n > 0 ? n : null;
 };
 
-/** Tope de videos de una carpeta que se leen: más que eso no es una tanda de anuncios. */
-export const DRIVE_FOLDER_MAX_VIDEOS = 200;
+/** Hasta cuántos archivos de una carpeta se listan. */
+export const DRIVE_FOLDER_MAX_FILES = 2_000;
+const DRIVE_PAGE = 200;
 
-/** La carpeta y sus videos, por nombre (los números en orden: _2 antes que _10). */
-export async function readDriveFolder(folderId: string, token: string, opts?: DriveOpts): Promise<DriveFolder> {
+/** Si el archivo es un video o una imagen que se puede publicar; null si no. PURA. */
+export function driveMediaType(file: { name?: string | null; mimeType?: string | null }): DriveMediaType | null {
+  const mime = (file.mimeType ?? "").toLowerCase();
+  const name = file.name ?? "";
+  if (mime.startsWith("video/")) return "video";
+  if (IMAGE_MIME.has(mime)) return "image";
+  // Drive a veces no reconoce el tipo: decide la extensión, salvo que diga que es otra cosa.
+  if (mime.startsWith("application/vnd.google-apps")) return null;
+  if (VIDEO_NAME.test(name)) return "video";
+  return IMAGE_NAME.test(name) ? "image" : null;
+}
+
+const mediaMime = (name: string, mimeType: string | undefined, type: DriveMediaType): string => {
+  if (mimeType?.startsWith(`${type}/`)) return mimeType;
+  if (type === "video") return mimeType ?? "video/mp4";
+  return /\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : "image/jpeg";
+};
+
+/**
+ * La carpeta con sus videos e imágenes, por nombre (los números en orden: _2
+ * antes que _10). Con `fileIds`, solo esos; los que no estén salen en `missing`.
+ */
+export async function readDriveFolder(folderId: string, token: string, opts?: DriveOpts & { fileIds?: readonly string[] | null }): Promise<DriveFolder> {
   const shared = "supportsAllDrives=true";
   const meta = (await (await driveGet(`${DRIVE_API}/files/${encodeURIComponent(folderId)}?fields=id,name,mimeType&${shared}`, token, opts)).json()) as {
     id?: string;
@@ -180,14 +216,15 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
   };
   if (meta.mimeType !== FOLDER_MIME) throw new DriveError("El enlace no es de una carpeta de Drive. Copia el enlace de la carpeta que tiene los videos.");
 
-  const videos: DriveVideo[] = [];
+  const wanted = opts?.fileIds?.length ? new Set(opts.fileIds) : null;
+  const files: DriveMedia[] = [];
   let skipped = 0;
   let pageToken = "";
-  for (let page = 0; page < 10; page++) {
+  for (let page = 0; page < DRIVE_FOLDER_MAX_FILES / DRIVE_PAGE; page++) {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false`,
-      fields: "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata(width,height,durationMillis))",
-      pageSize: "200",
+      fields: "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata(width,height,durationMillis),imageMediaMetadata(width,height))",
+      pageSize: String(DRIVE_PAGE),
       orderBy: "name",
       supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
@@ -201,31 +238,43 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
         mimeType?: string;
         size?: string;
         videoMediaMetadata?: { width?: number; height?: number; durationMillis?: string | number };
+        imageMediaMetadata?: { width?: number; height?: number };
       }[];
     };
     for (const file of body.files ?? []) {
+      if (wanted && (!file.id || !wanted.has(file.id))) continue;
       const size = Number(file.size);
-      const isVideo = (file.mimeType ?? "").startsWith("video/") || VIDEO_NAME.test(file.name ?? "");
-      if (!file.id || !file.name || !isVideo || !Number.isFinite(size) || size <= 0) {
+      const mediaType = driveMediaType(file);
+      if (!file.id || !file.name || !mediaType || !Number.isFinite(size) || size <= 0) {
         skipped++;
         continue;
       }
-      const media = file.videoMediaMetadata;
-      videos.push({
+      const media = mediaType === "video" ? file.videoMediaMetadata : file.imageMediaMetadata;
+      files.push({
         id: file.id,
         name: file.name,
+        mediaType,
         size,
-        mimeType: file.mimeType ?? "video/mp4",
+        mimeType: mediaMime(file.name, file.mimeType, mediaType),
         width: positive(media?.width),
         height: positive(media?.height),
-        durationMs: positive(media?.durationMillis),
+        durationMs: mediaType === "video" ? positive(file.videoMediaMetadata?.durationMillis) : null,
       });
     }
     pageToken = body.nextPageToken ?? "";
-    if (!pageToken || videos.length >= DRIVE_FOLDER_MAX_VIDEOS) break;
+    if (!pageToken || (wanted && files.length + skipped >= wanted.size)) break;
   }
-  videos.sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true, sensitivity: "base" }));
-  return { id: folderId, name: meta.name ?? "Carpeta", videos: videos.slice(0, DRIVE_FOLDER_MAX_VIDEOS), skipped };
+  files.sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true, sensitivity: "base" }));
+  const found = new Set(files.map((f) => f.id));
+  return {
+    id: folderId,
+    name: meta.name ?? "Carpeta",
+    files,
+    videos: files.filter((f) => f.mediaType === "video"),
+    skipped: wanted ? 0 : skipped,
+    missing: wanted ? [...wanted].filter((id) => !found.has(id)) : [],
+    truncated: !wanted && Boolean(pageToken),
+  };
 }
 
 /** Los bytes `[start, end)` de un archivo. Falla si Drive devuelve otro tramo. */
@@ -241,6 +290,6 @@ export async function downloadDriveRange(fileId: string, start: number, end: num
   const bytes = new Uint8Array(await res.arrayBuffer());
   // Sin `Range` aceptado Drive manda el archivo entero (200): se recorta.
   if (res.status === 200 && bytes.length >= end) return bytes.subarray(start, end);
-  if (bytes.length !== end - start) throw new DriveError("Google Drive devolvió un tramo incompleto del video.", true);
+  if (bytes.length !== end - start) throw new DriveError("Google Drive devolvió un tramo incompleto del archivo.", true);
   return bytes;
 }

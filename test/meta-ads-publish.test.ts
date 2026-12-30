@@ -4,6 +4,8 @@ import {
   adNameFromFile,
   adReviewOf,
   adsManagerAdSetUrl,
+  applyCopyOverrides,
+  buildImageCreative,
   buildVideoCreative,
   copyAdSetPaused,
   countAdReviews,
@@ -11,12 +13,15 @@ import {
   createPausedAd,
   findAdByName,
   finishVideoUpload,
+  imageFileName,
+  imageSpecWarnings,
   listAdSetReview,
   listPublishAdSets,
   listPublishAds,
   listPublishCampaigns,
   metaErrorText,
   metaTokenPermissions,
+  metaUsageFrom,
   minorToMajor,
   nameAdSet,
   PAGE_PERMISSIONS,
@@ -24,6 +29,7 @@ import {
   startVideoUpload,
   templateSummary,
   transferVideoChunk,
+  uploadImageToMeta,
   videoSpecUnknown,
   videoSpecWarnings,
   videoStatus,
@@ -536,7 +542,178 @@ describe("lecturas para elegir el modelo", () => {
       campaignName: "CBO R-alpha",
       campaignBudget: true,
       dynamicCreative: false,
+      dailyBudget: null,
+      lifetimeBudget: false,
     });
+    const abo = await readPublishAdSet(
+      "T",
+      "SET",
+      opts(fakeFetch([{ json: { id: "SET", account_id: "123", daily_budget: "3500", lifetime_budget: "0", campaign: { id: "CAMP" } } }]).impl),
+    );
+    expect(abo.ok && abo.adset).toMatchObject({ campaignBudget: false, dailyBudget: 35, lifetimeBudget: false });
+  });
+});
+
+// ── Imágenes, textos propios y uso de la cuenta (30-12-2026) ───────────────
+
+const IMAGE = { imageHash: "a1b2c3d4e5f6", name: "IMG_1" };
+
+describe("subir una imagen", () => {
+  it("va a /adimages de la cuenta con un nombre con extensión y devuelve su hash", async () => {
+    const { impl, seen } = fakeFetch([{ json: { images: { "Promo_verano.png": { hash: "abc123def456", url: "https://x" } } } }]);
+    const res = await uploadImageToMeta("SECRETO", "act_123", { bytes: new Uint8Array([1, 2, 3]), fileName: "Promoción verano.png", mimeType: "image/png" }, opts(impl));
+    expect(res).toEqual({ ok: true, imageHash: "abc123def456" });
+    expect(seen[0]!.url).toBe("https://graph.test/v21.0/act_123/adimages");
+    expect(seen[0]!.method).toBe("POST");
+    const body = seen[0]!.body as FormData;
+    const file = body.get("filename") as File;
+    expect([file.name, file.type, file.size]).toEqual(["Promocion verano.png", "image/png", 3]);
+    expect(body.get("access_token")).toBe("SECRETO");
+    expect(seen[0]!.url).not.toContain("SECRETO");
+  });
+
+  it("sin hash en la respuesta no se da por subida", async () => {
+    expect(await uploadImageToMeta("T", "123", { bytes: new Uint8Array(1), fileName: "a.jpg", mimeType: "image/jpeg" }, opts(fakeFetch([{ json: { images: {} } }]).impl))).toMatchObject({ ok: false });
+  });
+
+  it("el nombre queda sin acentos ni símbolos, y nunca vacío", () => {
+    expect(imageFileName("Ácido «alfa» 50%.webp", "image/jpeg")).toBe("Acido alfa 50.jpg");
+    expect(imageFileName("💊.png", "image/png")).toBe("imagen.png");
+  });
+});
+
+describe("buildImageCreative", () => {
+  it("un modelo de video pasa a imagen con el mismo texto, título, botón, página y URL", () => {
+    const built = buildImageCreative(videoTemplate(), IMAGE);
+    expect(built.ok && built.params).toEqual({
+      name: "IMG_1",
+      url_tags: "utm_source=meta",
+      object_story_spec: {
+        page_id: "PAGE",
+        instagram_user_id: "IG",
+        link_data: {
+          image_hash: "a1b2c3d4e5f6",
+          link: "https://kenku.pe/r-alpha",
+          message: "Texto principal",
+          name: "Título",
+          description: "Descripción",
+          call_to_action: { type: "SHOP_NOW", value: { link: "https://kenku.pe/r-alpha" } },
+        },
+      },
+    });
+  });
+
+  it("un modelo de imagen cambia solo la imagen: sin la foto ni los recortes viejos", () => {
+    const template: TemplateCreative = {
+      id: "1", name: "m", url_tags: null, asset_feed_spec: null,
+      object_story_spec: { page_id: "P", link_data: { image_hash: "VIEJA", picture: "https://x/v.jpg", image_crops: { "100x100": [] }, link: "https://kenku.pe/a", message: "Hola" } },
+    };
+    const built = buildImageCreative(template, IMAGE);
+    expect(built.ok && (built.params.object_story_spec as any).link_data).toEqual({ image_hash: "a1b2c3d4e5f6", link: "https://kenku.pe/a", message: "Hola" });
+    // El modelo no se toca: se usa para los demás archivos.
+    expect((template.object_story_spec as any).link_data.image_hash).toBe("VIEJA");
+  });
+
+  it("los textos que Meta rota se conservan todos y el formato pasa a imagen", () => {
+    const template: TemplateCreative = {
+      id: "1", name: "m", url_tags: null,
+      object_story_spec: { page_id: "P" },
+      asset_feed_spec: { videos: [{ video_id: "1" }], bodies: [{ text: "A" }, { text: "B" }], link_urls: [{ website_url: "https://kenku.pe/a" }], ad_formats: ["SINGLE_VIDEO"] },
+    };
+    const built = buildImageCreative(template, IMAGE);
+    const feed = built.ok ? (built.params.asset_feed_spec as any) : null;
+    expect(feed.images).toEqual([{ hash: "a1b2c3d4e5f6" }]);
+    expect(feed.videos).toBeUndefined();
+    expect(feed.bodies).toHaveLength(2);
+    expect(feed.ad_formats).toEqual(["SINGLE_IMAGE"]);
+  });
+
+  it("un video sin URL de destino no sirve de modelo para una imagen", () => {
+    const template = videoTemplate();
+    delete (template.object_story_spec as any).video_data.call_to_action;
+    expect(buildImageCreative(template, IMAGE)).toMatchObject({ ok: false, error: expect.stringContaining("URL de destino") });
+  });
+});
+
+describe("applyCopyOverrides", () => {
+  it("sin nada pedido devuelve el mismo modelo", () => {
+    const template = videoTemplate();
+    expect(applyCopyOverrides(template, null)).toEqual({ ok: true, template });
+    expect(applyCopyOverrides(template, {})).toEqual({ ok: true, template });
+  });
+
+  it("cambia solo lo pedido, y el modelo original queda igual", () => {
+    const template = videoTemplate();
+    const res = applyCopyOverrides(template, { primary_text: "Nuevo", headline: "T2", description: "D2", link_url: "https://kenku.pe/promo" });
+    const video = res.ok ? (res.template.object_story_spec as any).video_data : null;
+    expect(video).toMatchObject({ message: "Nuevo", title: "T2", link_description: "D2", call_to_action: { type: "SHOP_NOW", value: { link: "https://kenku.pe/promo" } } });
+    expect((template.object_story_spec as any).video_data.message).toBe("Texto principal");
+    expect(res.ok && res.template.url_tags).toBe("utm_source=meta");
+  });
+
+  it("si el modelo rota textos, el pedido reemplaza a todos", () => {
+    const template: TemplateCreative = {
+      id: "1", name: "m", url_tags: null,
+      object_story_spec: { page_id: "P" },
+      asset_feed_spec: { bodies: [{ text: "A" }, { text: "B" }], titles: [{ text: "T" }], link_urls: [{ website_url: "https://kenku.pe/a", display_url: "kenku.pe" }] },
+    };
+    const res = applyCopyOverrides(template, { primary_text: "Único", link_url: "https://kenku.pe/b" });
+    expect(res.ok && res.template.asset_feed_spec).toEqual({ bodies: [{ text: "Único" }], titles: [{ text: "T" }], link_urls: [{ website_url: "https://kenku.pe/b" }] });
+  });
+
+  it("un anuncio que abre WhatsApp no cambia de enlace, pero sí de texto", () => {
+    const template = videoTemplate();
+    (template.object_story_spec as any).video_data.call_to_action = { type: "WHATSAPP_MESSAGE", value: { app_destination: "WHATSAPP" } };
+    expect(applyCopyOverrides(template, { link_url: "https://kenku.pe/b" })).toMatchObject({ ok: false, error: expect.stringContaining("abre un chat") });
+    expect(applyCopyOverrides(template, { primary_text: "Hola" }).ok).toBe(true);
+  });
+});
+
+describe("el uso de la cuenta en las cabeceras", () => {
+  const headers = (map: Record<string, unknown>) => new Headers(Object.entries(map).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)] as [string, string]));
+
+  it("toma el más alto de los de anuncios y cuánto falta para que Meta la libere", () => {
+    expect(
+      metaUsageFrom(
+        headers({
+          "x-business-use-case-usage": {
+            "123": [
+              { type: "ads_management", call_count: 28, total_cputime: 81, total_time: 40, estimated_time_to_regain_access: 3 },
+              { type: "ads_insights", call_count: 99, total_cputime: 1, total_time: 1, estimated_time_to_regain_access: 60 },
+            ],
+          },
+          "x-ad-account-usage": { acc_id_util_pct: 9.67 },
+        }),
+      ),
+    ).toEqual({ pct: 81, regainMs: 180_000 });
+    expect(metaUsageFrom(headers({ "x-ad-account-usage": { acc_id_util_pct: 92.5 } }))).toEqual({ pct: 92.5, regainMs: 0 });
+  });
+
+  it("sin cabeceras, o con algo que no es JSON, no inventa un uso", () => {
+    expect(metaUsageFrom(headers({}))).toBeNull();
+    expect(metaUsageFrom(headers({ "x-ad-account-usage": "no json" }))).toBeNull();
+    expect(metaUsageFrom(undefined)).toBeNull();
+  });
+
+  it("se avisa en cada respuesta, también en las que fallan", async () => {
+    const seen: unknown[] = [];
+    const impl = (async () => ({ ok: false, status: 400, headers: headers({ "x-ad-account-usage": { acc_id_util_pct: 100 } }), json: async () => ({ error: { message: "limit", code: 17 } }) })) as unknown as typeof fetch;
+    const res = await copyAdSetPaused("T", "S", "C", { ...opts(impl), onUsage: (u) => seen.push(u) });
+    expect(seen).toEqual([{ pct: 100, regainMs: 0 }]);
+    expect(res).toMatchObject({ ok: false, code: 17, status: 400, transient: true });
+  });
+
+  it("un error trae su subcódigo aparte: es lo que distingue la retención de Meta", async () => {
+    const { impl } = fakeFetch([{ status: 400, json: { error: { message: "x", code: 31, error_subcode: 3858385 } } }]);
+    expect(await copyAdSetPaused("T", "S", "C", opts(impl))).toMatchObject({ code: 31, subcode: 3858385 });
+  });
+});
+
+describe("imageSpecWarnings", () => {
+  it("avisa del peso, la proporción y el ancho", () => {
+    expect(imageSpecWarnings({ name: "a.jpg", size: 1_000_000, width: 1080, height: 1350 })).toEqual([]);
+    expect(imageSpecWarnings({ name: "a.jpg", size: 31 * 1024 ** 2, width: 400, height: 400 }).join(" ")).toMatch(/30 MB.*600/);
+    expect(imageSpecWarnings({ name: "a.jpg", size: 1, width: null, height: null })).toEqual([]);
   });
 });
 

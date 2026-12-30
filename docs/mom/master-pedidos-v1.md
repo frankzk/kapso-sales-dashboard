@@ -18499,10 +18499,16 @@ como un nuevo conjunto de anuncios dentro de esta misma CBO?» y «debes subirlo
 a través del marketing api de Kapta». Hasta aquí Kapta solo **leía** de Meta
 (gasto, anuncios, estado de las cuentas). Esta es su primera escritura.
 
+El **30-12-2026** el owner pidió llevarlo a «hasta ~200 videos o imágenes
+estáticas al día», en segundo plano, con «protección anti-hold» y también desde
+Grok Bot (§42.17). Cambió: entran imágenes, un lote puede tener 200 archivos,
+cada cuenta publicitaria lleva su **ritmo seguro** y la tanda avanza sola
+(0394). Lo demás sigue igual.
+
 **Qué hace.** «Publicar videos en una campaña»
 (`/dashboard/<tienda>/publicar-anuncios`, enlazada desde Ajustes › Meta Ads)
-toma los videos de una carpeta de Drive y los deja como anuncios nuevos dentro
-de un **conjunto nuevo** de una campaña de testeo que ya existe:
+toma los videos y las imágenes de una carpeta de Drive y los deja como anuncios
+nuevos dentro de un **conjunto nuevo** de una campaña de testeo que ya existe:
 
 1. La persona elige la cuenta publicitaria (una de las guardadas en la
    tienda), la campaña, un **conjunto de modelo** y un **anuncio de modelo**;
@@ -18512,8 +18518,8 @@ de un **conjunto nuevo** de una campaña de testeo que ya existe:
    crear. No escribe nada.
 3. **«Crear en pausa»** abre la tanda. Kapta copia el conjunto de modelo dentro
    de la misma campaña (público, píxel, optimización y ubicaciones los copia
-   Meta), sube cada video y crea **un anuncio por video**, con el nombre del
-   archivo sin la extensión.
+   Meta), sube cada archivo y crea **un anuncio por archivo**, con el nombre
+   del archivo sin la extensión.
 
 **Reglas.**
 
@@ -18527,11 +18533,18 @@ de un **conjunto nuevo** de una campaña de testeo que ya existe:
   `ads_management`; con solo `ads_read` Kapta lee pero no crea. La página lee
   los permisos del token guardado (`/me/permissions`) y, si falta, lo dice y no
   ofrece nada. El token no sale del servidor ni se guarda en la tanda.
-- **El anuncio nuevo es el de modelo con otro video.** Se reutilizan su
-  página de Facebook, su Instagram, sus textos (todos, si Meta rota varios), su
-  título, su botón, su URL de destino y sus parámetros de URL. Kapta no escribe
-  textos ni elige destinos. Un anuncio de imagen pasa a video con lo mismo. No
-  se copian las mejoras automáticas del creativo.
+- **El anuncio nuevo es el de modelo con otro video o imagen.** Se reutilizan
+  su página de Facebook, su Instagram, sus textos (todos, si Meta rota varios),
+  su título, su botón, su URL de destino y sus parámetros de URL. Un modelo de
+  imagen sirve para un video y al revés, con lo mismo. No se copian las mejoras
+  automáticas del creativo. Kapta no escribe textos ni elige destinos: desde el
+  30-12-2026 quien pide el lote **puede dar los suyos** (texto principal,
+  título, descripción y enlace `https`, por separado) y reemplazan a los del
+  modelo; lo que no se da, se hereda. Un anuncio que abre un chat no cambia de
+  enlace. Solo se piden desde el agente de IA (§42.17); la pantalla hereda.
+- **Videos** (MP4, MOV…) **e imágenes** (JPG, PNG, WEBP; una WEBP se convierte a
+  JPG antes de subirla, porque Meta no la recibe). GIF, HEIC y lo demás se deja
+  fuera y se dice cuántos.
 - **Lo que no se puede rearmar con otro video no sirve de modelo**, y se dice
   por qué en vez de crear algo distinto: carrusel, anuncio de catálogo,
   publicación de foto o texto, una publicación ya hecha, un anuncio que cambia
@@ -18540,16 +18553,28 @@ de un **conjunto nuevo** de una campaña de testeo que ya existe:
 - **El conjunto y el anuncio de modelo tienen que ser de la cuenta y la
   campaña elegidas**, y la cuenta, una de las guardadas en la tienda. «Crear en
   pausa» vuelve a leerlo todo de Meta: no confía en lo que enseñó «Revisar».
-- **Hasta 50 videos por tanda**, que es lo que Meta admite por conjunto. Una
-  carpeta con más se rechaza entera («sepáralos en dos carpetas»), no se
-  recorta. Los archivos que no son video se dejan fuera y se dice cuántos. Dos
-  archivos con el mismo nombre dan «nombre» y «nombre (2)».
+- **Hasta 200 archivos por lote y 50 por conjunto**, que es lo que Meta admite.
+  Con más de 50, Kapta parte el lote en tandas de 50: cada una es un conjunto
+  nuevo («nombre · Parte 1», «nombre · Parte 2»…) y todas comparten su
+  `batch_group_id`, con el que se consultan juntas. Una carpeta con más de 200
+  se rechaza entera, no se recorta (el agente puede decir qué archivos de la
+  carpeta van). Dos archivos con el mismo nombre dan «nombre» y «nombre (2)».
+- **El mismo pedido dos veces no abre dos lotes.** Mientras haya uno abierto con
+  la misma campaña, el mismo anuncio de modelo y los mismos archivos, se
+  devuelve ese.
 - **El tope de gasto diario es opcional** y solo aplica cuando el presupuesto
   es de la campaña (CBO): ahí el presupuesto es uno solo y, al activar el
   conjunto nuevo, Meta puede quitarle gasto a los que ya rinden; el tope limita
   cuánto se lleva el nuevo. Si Meta lo rechaza, el conjunto queda con su nombre
   y **sin tope**, y la tanda lo avisa. Cuando cada conjunto lleva su
-  presupuesto, el nuevo nace con el del modelo y el tope no aplica.
+  presupuesto (ABO), el nuevo nace con el del modelo y el tope no aplica.
+- **El presupuesto diario propio es solo para ABO** (30-12-2026; se pide desde el
+  agente). Si no se da, se hereda el del modelo. En una CBO se **rechaza**: ahí
+  el presupuesto es de la campaña. También si el modelo lleva presupuesto total o
+  la cuenta no está en soles ni dólares. En un lote de varias partes es **de cada
+  conjunto**: cuatro partes con S/ 35 son S/ 140 al día cuando se activen, y Kapta
+  lo avisa. Si Meta lo rechaza, el conjunto queda en pausa con el del modelo y la
+  tanda lo avisa.
 - **La carpeta la lee Kapta con su cuenta de Google** (la de integración, solo
   lectura), no con la sesión de nadie: hay que compartirla como lector con ese
   correo —la página lo enseña— o como «cualquier persona con el enlace».
@@ -18561,38 +18586,75 @@ con `check`):
 
 | Tanda (`meta_publish_jobs.status`) | Qué significa |
 | --- | --- |
-| `pending` | Todavía no existe el conjunto nuevo. No se sube ningún video. |
-| `running` | El conjunto nuevo existe, en pausa, y quedan videos por terminar. |
-| `done` | Ningún video queda abierto. Puede haber fallidos: se ven y se reintentan. |
-| `failed` | Meta no dejó crear el conjunto nuevo. No se subió nada. |
+| `pending` | Todavía no existe el conjunto nuevo. No se sube ningún archivo. |
+| `running` | El conjunto nuevo existe, en pausa, y quedan archivos por terminar. |
+| `done` | Ningún archivo queda abierto. Puede haber fallidos: se ven y se reintentan. |
+| `failed` | Meta no dejó crear el conjunto nuevo, o Kapta dejó de insistir tras una espera larga. Lo ya creado no se pierde. |
 
-| Video (`meta_publish_items.status`) | Qué significa |
+| Archivo (`meta_publish_items.status`) | Qué significa |
 | --- | --- |
 | `pending` | En cola: la subida todavía no se abrió en Meta. |
 | `uploading` | Subiendo por trozos; `next_start` guarda por qué byte va. |
-| `processing` | El video ya está entero en Meta; se espera a que lo procese. |
+| `processing` | El archivo ya está entero en Meta; se espera a que lo procese (video) o su turno para crear el anuncio. |
 | `done` | El anuncio existe, en pausa. |
 | `failed` | Meta o Drive dijeron que no; `error` guarda sus palabras. |
 
-**Cómo avanza.** 24 videos de 25–45 MB no caben en una petición. La pantalla
-llama a `POST /api/meta-publish/step` en bucle, tres a la vez; cada llamada
-toma un video distinto (`locked_until`, en una sola sentencia), trabaja unos
-50 segundos y devuelve. Por eso:
+**Esperar no es un estado**: la tanda sigue `pending` o `running` y dice por qué
+espera (`wait_kind`, `wait_reason`) y cuándo sigue (`next_retry_at`).
 
-- **Se puede retomar.** Si la pestaña se cierra, la tanda queda como está;
-  al volver, «Continuar» sigue desde el byte guardado. No se sube nada dos
-  veces ni se crea dos veces el mismo anuncio (antes de crearlo se busca por
-  nombre en el conjunto nuevo).
+**Cómo avanza.** 24 videos de 25–45 MB no caben en una petición: cada paso toma
+un archivo distinto (`locked_until`, en una sola sentencia), trabaja unos 50
+segundos y devuelve. Los pasos los da **el servidor cada minuto**
+(`/api/cron/meta-publish-step`, 30-12-2026: hasta 4 cuentas a la vez y, en cada
+una, la tanda más antigua primero) y, si la pantalla está abierta, también ella
+con `POST /api/meta-publish/step`. Los dos usan las mismas reservas y el mismo
+ritmo: no se estorban. Es el único cron de cada minuto, y por eso comparte minuto
+con los demás barridos: sin tandas abiertas hace una sola consulta y termina.
+Así:
+
+- **La pestaña se puede cerrar**: el lote sigue solo y al volver se ve por dónde
+  va. No se sube nada dos veces ni se crea dos veces el mismo anuncio (antes de
+  crearlo se busca por nombre en el conjunto nuevo; si Meta no contesta esa
+  búsqueda, no se crea a ciegas).
 - **Dos pasos a la vez no copian el conjunto dos veces**: lo toma uno.
-- **Un fallo de un rato** (límite de llamadas, error temporal) se reintenta
+- **Un fallo de un rato** (error temporal de Meta o de Drive) se reintenta
   solo, hasta 3 veces seguidas por etapa. Un trozo rechazado de otra forma
-  reinicia la subida de ese video, hasta 3 subidas. Después, el video queda
-  `failed`.
-- **Un video fallido no frena a los demás.** «Reintentar los que fallaron»
+  reinicia la subida de ese video, hasta 3 subidas. Después, el archivo queda
+  `failed`. **Los límites y las frenadas de Meta no gastan esos intentos**
+  (abajo).
+- **Un archivo fallido no frena a los demás.** «Reintentar los que fallaron»
   los reabre: uno ya subido retoma desde `processing`; el resto se sube de
   nuevo. Lo que ya es anuncio no se toca.
-- **Meta tarda en procesar**: se le pregunta cada 5 segundos. Pasados 30
-  minutos el video queda `failed` sin perder lo subido.
+- **Meta tarda en procesar un video**: se le pregunta cada 5 segundos. Pasados 30
+  minutos el video queda `failed` sin perder lo subido. Una imagen no espera.
+
+**El ritmo seguro, por cuenta publicitaria (owner, 30-12-2026; 0394).** Crear
+muchos anuncios de golpe hace que Meta frene la cuenta. `meta_ad_account_pacing`
+guarda el ritmo de cada cuenta, y vale para todo lo que publica Kapta en ella:
+la pantalla, el cron y el agente, de cualquier tienda.
+
+- **Una escritura a la vez** por cuenta. Si quien la tenía se cae, el turno se
+  suelta a los 90 segundos.
+- **28 creaciones cada 5 minutos** (el owner pidió 25–30), con 5 segundos entre
+  una y otra. Cuentan conjuntos, creativos y anuncios: cada archivo son dos. Así,
+  **200 archivos tardan unos 73 minutos** por cuenta. Subir el archivo no cuenta:
+  se adelanta mientras se espera turno.
+- **Uso de la cuenta.** Con lo que Meta dice en `x-business-use-case-usage` y
+  `x-ad-account-usage`, desde el 75 % Kapta espera entre una creación y otra: 30
+  segundos, y sube hasta 5 minutos al 100 % (o lo que diga Meta).
+- **Límite de llamadas** (códigos 4, 17, 32, 613 y 80000–80014, o HTTP 429): se
+  espera lo que diga Meta; si no lo dice, 5 minutos, y el doble cada vez, hasta 1
+  hora.
+- **Retención** (código 31, subcódigo 3858385): Meta frena la creación en esa
+  cuenta y suele pedir que una persona la verifique en Ads Manager. Kapta para
+  **todo** en esa cuenta, lo dice en la tanda y prueba de nuevo a la media hora, 1,
+  2, 4 y cada 6 horas. Los anuncios que ya corren no se tocan. Quien lo resolvió
+  pulsa «Ya lo resolví: continuar» y no espera más.
+- **Token rechazado** (código 190): se prueba cada 15 minutos; al cambiar el token
+  en Ajustes › Meta Ads, sigue.
+- **Kapta deja de insistir** cerca de un día después (8 retenciones o 24 límites
+  seguidos): la tanda queda `failed`, dice por qué y se reanuda con «Reintentar».
+  Una creación que sale bien pone la cuenta en cero.
 
 **Comprobaciones contra las reglas de Meta (owner, 15-12-2026).** El owner:
 «¿estamos teniendo en cuenta todas las políticas de Meta respecto a la
@@ -18601,10 +18663,11 @@ comprobaciones». El **contenido** de un anuncio lo revisa Meta, no Kapta. Lo
 que Kapta sí hace son tres comprobaciones, y **ninguna frena una tanda**:
 avisan antes y enseñan después lo que dijo Meta.
 
-1. **Requisitos del video, en «Revisar»** (antes de subir nada). Con el peso,
+1. **Requisitos del archivo, en «Revisar»** (antes de subir nada). Con el peso,
    el formato y lo que Drive ya calculó del archivo (duración, ancho y alto),
-   cada video se compara con los límites que publica el centro de ayuda de
-   Meta, y lo que no encaja sale escrito en su fila:
+   cada uno se compara con los límites que publica el centro de ayuda de
+   Meta, y lo que no encaja sale escrito en su fila (de una imagen: más de 30
+   MB, que Kapta no sube, la proporción y menos de 600 px de ancho):
 
    | Qué se mira | Cuándo avisa |
    | --- | --- |
@@ -18669,17 +18732,20 @@ existían; no cambia presupuestos de campaña (eso lo hace solo el agente de IA,
 abandonada deja su conjunto en pausa y se borra en Ads Manager); no pide
 revisiones ni apela rechazos; no asigna el
 producto de la campaña (§17.8 sigue igual: el conjunto nuevo hereda el de su
-campaña).
+campaña). No reparte un lote entre cuentas para ir más rápido.
 
 Código: `lib/meta-ads-publish.ts` (escrituras de la Marketing API, el
 creativo del modelo, los límites del video y la lectura de la revisión),
 `lib/google-drive.ts` (carpeta y tramos de un archivo),
-`lib/meta-publish-job.ts` (el motor por pasos, sin red), `lib/meta-publish-store.ts`
-y `lib/meta-publish-server.ts`, `app/api/meta-publish/step/route.ts`,
-`app/dashboard/[storeId]/publicar-anuncios/` y `components/meta-publish.tsx`.
+`lib/meta-publish-job.ts` (el motor por pasos, sin red), `lib/meta-pacing.ts` (el
+ritmo de cada cuenta), `lib/meta-publish-store.ts` y `lib/meta-publish-server.ts`,
+`lib/meta-publish-cron.ts` y `app/api/cron/meta-publish-step/route.ts`,
+`app/api/meta-publish/step/route.ts`, `app/dashboard/[storeId]/publicar-anuncios/`
+y `components/meta-publish.tsx`.
 
 Pruebas: `test/meta-ads-publish.test.ts`, `test/google-drive.test.ts`,
-`test/meta-publish-job.test.ts`.
+`test/meta-publish-job.test.ts`, `test/meta-pacing.test.ts`,
+`test/meta-publish-lotes.test.ts` y `scripts/sql/meta_publish_lotes_smoke.sql`.
 
 ## 18. Implementación incremental
 
@@ -31959,7 +32025,8 @@ con un interruptor Apagado / Simulación / Activo y frenos que pone Kapta
 (§42.9).
 
 Desde el 27-12-2026 el agente también puede **subir y bajar el presupuesto de
-Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391).
+Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391). Desde el
+30-12-2026, **subir videos e imágenes como anuncios en pausa** (§42.17, 0395).
 
 ### 42.1 El servidor
 
@@ -32025,6 +32092,8 @@ Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391).
 | `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
 | `pedidos_para_guia` | `pedidos.leer` | La lista de trabajo de la guía por su cuenta (§42.15): los pedidos de Provincia contraentrega en Por confirmar («Sin llamar» o «Por confirmar») en los que el agente puede hacer algo, hasta 30 por página (15 si no se dice), con tienda, destino, total, lo que dijo la clienta en Chatby (§42.10), si es una venta cerrada por chat (`venta_por_chat`), si el pedido trae ubicación y qué le falta. Sin nombre, celular ni dirección. |
 | `ver_presupuestos` | `anuncios.leer` | Los presupuestos diarios activos de Meta de una tienda (el de la campaña o el de cada conjunto) con lo que dice «CPA por producto»: CPA ÷ ticket, decisión y qué puede hacer el agente por su cuenta (§42.16, 27-12-2026). Quien lo conectó necesita «Administrar tiendas». |
+| `listar_recursos_publicador` | `anuncios.publicar` | Lo que se necesita para publicar, por niveles: las cuentas de Meta de la tienda, sus campañas (CBO o ABO), los conjuntos y los anuncios que sirven de modelo, y los videos e imágenes de una carpeta de Drive (§42.17, 30-12-2026). Quien lo conectó necesita «Administrar tiendas». |
+| `estado_tanda_anuncios` | `anuncios.publicar` | Cómo va una tanda o un lote entero: pendientes, subiendo, creados en pausa con sus ids, fallidos con su error y cuándo se vuelve a intentar (§42.17). |
 
 Lo que vale para todas (`lib/agent-tools.ts`):
 
@@ -32203,6 +32272,8 @@ Pruebas: `test/agent-connector.test.ts`, `test/store-policies.test.ts`,
 | `enviar_whatsapp` | `whatsapp.enviar` | `master.edit` | Le escribe a la clienta del pedido por Kapso (`sendWhatsappText`, el envío de Leads), desde el número de su conversación más reciente. Hasta 1000 caracteres. Queda en la Actividad como «WhatsApp del agente de IA» (`kind = agent_whatsapp`). |
 | `crear_guia_aliclik` | `aliclik.crear_guia` | `aliclik.create_guide` | Crea la guía contra entrega por **el mismo camino que el botón y el envío programado** (`previewAliclikGuideFor`, `aliclikCreateGates`, `createAliclikGuideFor`), con el courier más barato que se puede agendar (`autoTransport`), sin persona y con origen `agente_ia`: «Guía de Aliclik creada por el agente de IA». Si al pedido le falta la ubicación, usa la que la clienta mandó por WhatsApp. Con origen «rutina», además exige y comprueba el mensaje con el que ella confirmó (§42.15, 27-12-2026). |
 | `cambiar_presupuesto` | `anuncios.presupuesto` | `stores.manage` | Sube o baja el presupuesto diario de una campaña o un conjunto activo de Meta, en dos pasos y con sus propios frenos (§42.16, 27-12-2026, 0391). No es de un pedido: no deja nada en ninguna Actividad. |
+| `crear_tanda_anuncios` | `anuncios.publicar` | `stores.manage` | Abre un lote de hasta 200 videos o imágenes de Drive como anuncios nuevos, **siempre en pausa**, en una campaña que ya existe (§42.17, 30-12-2026, 0395). |
+| `reintentar_tanda_fallidos` | `anuncios.publicar` | `stores.manage` | Vuelve a poner en cola solo los archivos fallidos de una tanda o de un lote (§42.17). |
 
 **Dos pasos para WhatsApp y guía.**
 
@@ -32869,6 +32940,62 @@ la persona, también en un token que ya existe con «Cambiar herramientas».
 
 Pruebas: `test/agent-presupuesto-meta.test.ts` y
 `scripts/sql/agent_presupuesto_smoke.sql`.
+
+### 42.17 El agente sube videos e imágenes a Meta, en pausa (30-12-2026; 0395)
+
+**Por qué.** El owner (30-12-2026): «extender el publicador actual de Meta Ads
+para que Grok Bot pueda subir hasta ~200 videos o imágenes estáticas al día como
+nuevos conjuntos de anuncios en `PAUSED` dentro de campañas existentes (CBO y
+ABO) de Kenku Perú y Aurela». El agente pide y consulta; quien crea es el
+publicador de §17.9, con sus mismas reglas, su ritmo y su avance en segundo plano.
+
+**El permiso** es `anuncios.publicar`, aparte de `anuncios.leer` y
+`anuncios.presupuesto`: publicar no deja cambiar presupuestos, ni al revés. No
+viene marcado al crear un token ni al conectar por OAuth. Además, quien conectó
+el agente necesita «Administrar tiendas» (`stores.manage`) en esa tienda, y el
+token de Meta de la tienda, `ads_management`.
+
+**Las cuatro herramientas.**
+
+- **`listar_recursos_publicador`** baja por niveles: sin nada, las cuentas de Meta
+  guardadas en la tienda y el correo con el que se comparte la carpeta de Drive;
+  con la cuenta, sus campañas (`CBO` o `ABO`); con la campaña, sus conjuntos; con
+  el conjunto, sus anuncios, y por qué uno no sirve de modelo; con la carpeta, sus
+  videos e imágenes. Solo lee cuentas de esa tienda y conjuntos de esa campaña.
+- **`crear_tanda_anuncios`** recibe la tienda, la cuenta, la campaña, el conjunto y
+  el anuncio de modelo, el nombre del conjunto nuevo y la carpeta. Opcionales: qué
+  archivos de la carpeta (hasta 200), `daily_budget` (solo ABO),
+  `daily_spend_cap` (solo CBO) y texto, título, descripción o enlace propios.
+  Vuelve a leer todo de Meta y de Drive, abre el lote y contesta el
+  `batch_group_id`, los `job_ids`, cuántos archivos quedaron en cola y cuánto tarda
+  más o menos.
+- **`estado_tanda_anuncios`**, por `job_id` o `batch_group_id`: pendientes,
+  subiendo, creados en pausa (con el id del conjunto y de cada anuncio), fallidos
+  con su error, y por qué espera y hasta cuándo.
+- **`reintentar_tanda_fallidos`** reabre solo los fallidos. Lo ya creado no se toca.
+
+**Los frenos.**
+
+- **Todo queda en pausa y no hay herramienta para activar**: ni un anuncio, ni un
+  conjunto, ni una campaña. Tampoco se acepta un estado como dato. Activar es de
+  una persona, en Ads Manager. Por eso no lleva interruptor de Simulación ni vista
+  previa: nada de lo que crea gasta hasta que alguien lo active.
+- **No duplica.** Un pedido igual a uno abierto devuelve ese lote. Si los mismos
+  archivos ya se publicaron en esa campaña en las últimas 24 horas, contesta
+  `ya_publicado` y solo repite si se pide con `permitir_repetidos`.
+- **El texto y el enlace los da quien pide.** Sin ellos se heredan los del modelo.
+  Si el enlace es de otro dominio que el del modelo, lo avisa.
+- **El ritmo es el de la cuenta** (§17.9): 28 creaciones cada 5 minutos, y la
+  espera si Meta frena. Dos agentes, o un agente y una persona, comparten ese
+  ritmo. No hay un tope de archivos por día.
+- **Otra tienda no se ve**: ni para crear ni para consultar.
+
+**Qué queda.** Cada tanda guarda el token que la pidió
+(`meta_publish_jobs.agent_token_id`) y en «Publicar videos» sale como «agente de
+IA». Cada llamada, en el registro de §42.4.
+
+Pruebas: `test/agent-publicar.test.ts`, `test/meta-publish-lotes.test.ts` y
+`scripts/sql/meta_publish_lotes_smoke.sql`.
 
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)

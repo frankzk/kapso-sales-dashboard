@@ -147,7 +147,8 @@ describe("vercel.json", () => {
     // 46: el resumen diario del gasto en Meta por correo, a las 8:37 de Lima (MOM §17.8, 14-12-2026).
     // 47: el repaso de los links de cobro de Flow, diez veces por hora (MOM §12, 22-12-2026).
     // 48: los correos automáticos «sin pedido» y «con pedido», cada 10 minutos de 8 a. m. a 10 p. m. (MOM §46.8, 27-12-2026).
-    expect(crons).toHaveLength(48);
+    // 49: «Publicar videos» avanza cada minuto en segundo plano (MOM §17.9, 30-12-2026).
+    expect(crons).toHaveLength(49);
     for (const c of crons) {
       expect(c.path.startsWith("/api/cron/")).toBe(true);
       expect(c.schedule.trim().split(/\s+/)).toHaveLength(5);

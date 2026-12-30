@@ -43,6 +43,8 @@ export const AGENT_SCOPES = {
   // El presupuesto de Meta (0391, MOM §42.16): `ver_presupuestos` y `cambiar_presupuesto`.
   "anuncios.leer": { label: "Ver los presupuestos de Meta y el CPA por producto", write: false },
   "anuncios.presupuesto": { label: "Subir y bajar el presupuesto de Meta", write: true },
+  // «Publicar videos» desde el agente (0395, MOM §42.17). Todo queda en pausa: no hay permiso para activar.
+  "anuncios.publicar": { label: "Subir videos e imágenes a Meta como anuncios en pausa", write: true },
 } as const;
 
 export type AgentScope = keyof typeof AGENT_SCOPES;

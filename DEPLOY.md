@@ -85,6 +85,48 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 30-12-2026 · Publicar en Meta: imágenes, lotes de 200, ritmo seguro, segundo plano y agente de IA (0394 y 0395, MOM §17.9 y §42.17)
+
+**Migraciones `0394_meta_publish_lotes.sql` y `0395_agent_anuncios_publicar.sql`**, a mano y en ese orden, ANTES del
+código. La 0394 suma columnas a `meta_publish_jobs` y `meta_publish_items` (lote, partes, presupuesto, textos, espera, tipo
+de archivo) y crea `meta_ad_account_pacing`, el ritmo de cada cuenta publicitaria (solo servidor). La 0395 suma el permiso
+`anuncios.publicar` a los tokens y a OAuth. No cambian filas y se pueden correr otra vez; el código anterior funciona con
+ellas puestas. **Sin ellas**, la página avisa que faltan y no deja abrir una tanda, el cron no hace nada y dar el permiso
+nuevo falla.
+
+**Cron nuevo**: `/api/cron/meta-publish-step`, cada minuto, con el `CRON_SECRET` de siempre. Sin tandas abiertas es una
+consulta y termina. Sin variables nuevas.
+
+- «Publicar videos» toma también JPG, PNG y WEBP; hasta 200 archivos, en conjuntos de 50 («Parte 1», «Parte 2»…); y sigue
+  sin la pestaña abierta.
+- Por cuenta publicitaria: una escritura a la vez y 28 creaciones cada 5 minutos (200 archivos, unos 73 minutos). Si Meta
+  frena la cuenta (código 31/3858385), Kapta espera, lo dice en la tanda y no gasta los intentos.
+- El agente de IA publica con `listar_recursos_publicador`, `crear_tanda_anuncios`, `estado_tanda_anuncios` y
+  `reintentar_tanda_fallidos`. **Todo queda en pausa**; no hay forma de activar desde Kapta.
+
+Para usarlo:
+1. El token de Meta de cada tienda (Ajustes › Meta Ads) necesita `ads_management`, `pages_manage_ads` y
+   `pages_read_engagement`.
+2. Compartir la carpeta de Drive como lector con el correo que muestra «Publicar videos».
+3. Automatizaciones › Conector de IA: crear un token, o «Cambiar herramientas» en el de Grok, y marcar «Subir videos e
+   imágenes a Meta como anuncios en pausa». Quien lo crea necesita «Administrar tiendas».
+
+Verificar:
+1. `select count(*) from meta_ad_account_pacing;` responde (0 al principio).
+2. `select pg_get_constraintdef(oid) from pg_constraint where conname = 'agent_tokens_scopes_check';` incluye
+   `anuncios.publicar`.
+3. Un primer lote de 2 o 3 archivos: el conjunto y los anuncios salen en Ads Manager **en pausa**.
+
+Cómo va cada cuenta (solo lectura):
+
+```sql
+select account_id, cardinality(recent_creations) as ultimas, pause_kind, paused_until, strikes, usage_pct, updated_at
+  from meta_ad_account_pacing order by updated_at desc;
+```
+
+**Marcha atrás.** Quitar el cron de `vercel.json` detiene el avance en segundo plano. Quitar `anuncios.publicar` del token
+detiene al agente. Con el código anterior, una tanda de imágenes abierta no avanza bien: terminarla o borrarla antes.
+
 ### 29-12-2026 · Ingreso: Google primero y el enlace por correo como segunda opción (sin migración)
 
 Supabase avisó que podía cortar sus correos por rebotes. Son los de acceso a Kapta (enlace para entrar e

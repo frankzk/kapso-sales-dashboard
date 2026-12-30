@@ -21,13 +21,15 @@ import {
   type PublishCampaign,
 } from "@/lib/meta-ads-publish";
 import { publishJobView, retryPublishJob, type PublishJob, type PublishJobView, type PublishStore } from "@/lib/meta-publish-job";
-import { isPublishMigrationMissing, supabasePublishStore } from "@/lib/meta-publish-store";
+import { listPublishGroup, retryErrorText, supabasePublishStore } from "@/lib/meta-publish-store";
 import {
   bareAccount,
+  createPublishBatch,
   publishContext,
   publishCreds,
   publishPreview,
   resolvePublishPlan,
+  resumePublishAccount,
   type PublishContext,
   type PublishCreds,
   type PublishInput,
@@ -36,7 +38,6 @@ import {
 
 const NO_ACCESS = "Solo quien administra la tienda puede publicar anuncios.";
 const NO_TOKEN = "Esta tienda no tiene access token de Meta. Pégalo en Ajustes › Meta Ads.";
-const NO_TABLES = "Falta aplicar la migración 0382 en la base de datos.";
 
 /** Un anuncio para elegir de modelo: sin el creativo crudo, solo lo que se enseña. */
 export type PublishAdOption = Omit<PublishAd, "creative">;
@@ -106,72 +107,17 @@ export async function previewPublish(storeId: string, input: PublishInput): Prom
 }
 
 /**
- * «Crear en pausa»: abre la tanda. Aquí todavía no se escribe nada en Meta: el
- * conjunto nuevo y los anuncios los crea, en pausa, la ruta de pasos.
+ * «Crear en pausa»: abre el lote. Aquí todavía no se escribe nada en Meta: los
+ * conjuntos nuevos y los anuncios los crean, en pausa, los pasos. Con más de 50
+ * archivos son varias tandas: devuelve la primera.
  */
 export async function createPublish(storeId: string, input: PublishInput): Promise<{ jobId: string } | { error: string }> {
   const o = await open(storeId);
   if (!o.ok) return { error: o.error };
   const res = await resolvePublishPlan(o.creds, input);
   if ("error" in res) return res;
-  const { plan } = res;
-  const { admin } = o.ctx;
-
-  // Un doble clic no abre dos tandas de la misma carpeta en la misma campaña.
-  const recent = await admin
-    .from("meta_publish_jobs")
-    .select("id")
-    .eq("store_id", storeId)
-    .eq("campaign_id", plan.adset.campaignId)
-    .eq("drive_folder_id", plan.folder.id)
-    .in("status", ["pending", "running"])
-    .gte("created_at", new Date(Date.now() - 10 * 60_000).toISOString())
-    .order("created_at", { ascending: false })
-    .limit(1);
-  if (isPublishMigrationMissing(recent.error)) return { error: NO_TABLES };
-  if (recent.data?.[0]?.id) return { jobId: String(recent.data[0].id) };
-
-  const job = await admin
-    .from("meta_publish_jobs")
-    .insert({
-      store_id: storeId,
-      created_by: o.ctx.userId,
-      account_id: plan.accountId,
-      campaign_id: plan.adset.campaignId,
-      campaign_name: plan.adset.campaignName,
-      model_adset_id: plan.adset.id,
-      model_adset_name: plan.adset.name,
-      model_ad_id: plan.ad.id,
-      model_ad_name: plan.ad.name,
-      template: plan.ad.creative,
-      conversion_domain: plan.ad.conversionDomain,
-      drive_folder_id: plan.folder.id,
-      drive_folder_name: plan.folder.name,
-      adset_name: plan.adsetName,
-      daily_spend_cap: plan.dailySpendCap,
-    })
-    .select("id")
-    .single();
-  if (job.error || !job.data) {
-    return { error: isPublishMigrationMissing(job.error) ? NO_TABLES : `No se pudo abrir la tanda: ${job.error?.message ?? "sin respuesta"}` };
-  }
-  const jobId = String(job.data.id);
-  const items = await admin.from("meta_publish_items").insert(
-    plan.folder.videos.map((video, index) => ({
-      job_id: jobId,
-      store_id: storeId,
-      position: index + 1,
-      drive_file_id: video.id,
-      file_name: video.name,
-      file_size: video.size,
-      ad_name: plan.adNames[index]!,
-    })),
-  );
-  if (items.error) {
-    await admin.from("meta_publish_jobs").delete().eq("id", jobId);
-    return { error: `No se pudo abrir la tanda: ${items.error.message}` };
-  }
-  return { jobId };
+  const created = await createPublishBatch(o.ctx.admin, { storeId, userId: o.ctx.userId }, res.plan);
+  return "error" in created ? created : { jobId: created.batch.jobIds[0]! };
 }
 
 type OpenedJob = { ok: true; ctx: PublishContext; store: PublishStore; job: PublishJob } | { ok: false; error: string };
@@ -192,11 +138,49 @@ export async function loadPublishJob(storeId: string, jobId: string): Promise<{ 
   return { job: publishJobView(o.job, await o.store.listItems(jobId)) };
 }
 
-/** «Reintentar lo que falló»: reabre los videos fallidos; lo ya creado no se toca. */
+/** Una parte de un lote de más de 50 archivos, para saltar de una a otra. */
+export interface PublishPart {
+  id: string;
+  part: number;
+  adsetName: string;
+  status: PublishJobView["status"];
+  counts: PublishJobView["counts"];
+}
+
+/** Todas las partes del lote de una tanda, en orden. */
+export async function loadPublishParts(storeId: string, jobId: string): Promise<{ parts: PublishPart[] } | { error: string }> {
+  const o = await jobOf(storeId, jobId);
+  if (!o.ok) return { error: o.error };
+  try {
+    const jobs = await listPublishGroup(o.ctx.admin, o.job.batch_group_id, [storeId]);
+    return { parts: jobs.map(({ view }) => ({ id: view.id, part: view.part, adsetName: view.adsetName, status: view.status, counts: view.counts })) };
+  } catch {
+    return { error: "No se pudieron leer las partes del lote." };
+  }
+}
+
+/**
+ * «Ya lo resolví: continuar»: una persona levantó la retención de Meta en Ads
+ * Manager o cambió el token, y no hace falta esperar a la hora anotada.
+ */
+export async function resumePublish(storeId: string, jobId: string): Promise<{ job: PublishJobView } | { error: string }> {
+  const o = await jobOf(storeId, jobId);
+  if (!o.ok) return { error: o.error };
+  await resumePublishAccount(o.ctx.admin, o.job.account_id);
+  await o.store.updateJob(jobId, { next_retry_at: null, wait_kind: null, wait_reason: null });
+  return loadPublishJob(storeId, jobId);
+}
+
+/** «Reintentar lo que falló»: reabre los archivos fallidos; lo ya creado no se toca. */
 export async function retryPublish(storeId: string, jobId: string): Promise<{ job: PublishJobView } | { error: string }> {
   const o = await jobOf(storeId, jobId);
   if (!o.ok) return { error: o.error };
-  await retryPublishJob(o.store, jobId);
+  try {
+    await resumePublishAccount(o.ctx.admin, o.job.account_id);
+    await retryPublishJob(o.store, jobId);
+  } catch (e) {
+    return { error: retryErrorText(e) };
+  }
   const job = await o.store.getJob(jobId);
   if (!job) return { error: "No se encontró la tanda." };
   return { job: publishJobView(job, await o.store.listItems(jobId)) };
