@@ -1171,6 +1171,16 @@ export function tappedOption(text: string | null | undefined): string | null {
   return TAPPED_OPTION_RE.test(t) ? t.replace(TAPPED_OPTION_RE, "").trim() || null : null;
 }
 
+const REACTION_RE = /^\s*reacted with (\S+) to message\b/i;
+
+/**
+ * El emoji, si el mensaje es una reacción a otro: Kapso la entrega como «Reacted
+ * with 👍 to message wamid.…». Null si no lo es. Pura.
+ */
+export function reactionEmoji(text: string | null | undefined): string | null {
+  return REACTION_RE.exec(text ?? "")?.[1] ?? null;
+}
+
 function cleanReply(text: string): string {
   return text.replace(TAPPED_OPTION_RE, "").trim().replace(/\s+/g, " ");
 }

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_CHATBY_PAUSE_MINUTES, AGENT_CHATS_PER_HOUR, AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
 import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX, agentTranscript } from "@/lib/agent-tools";
 import {
-  AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, choosesHowToPay, isChatSale, isPlainYes,
+  AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, choosesHowToPay, isChatSale, isCourtesyReaction, isPlainYes,
 } from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS } from "@/lib/agent-guide-queue";
 import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
@@ -435,6 +435,15 @@ describe("§42.15 La guía por su cuenta", () => {
     expect(s4215).toContain("(`tappedOption`, `lib/kapso.ts`)");
     expect(agentTranscript([{ id: "k1", dir: "inbound", t: 0, text: "Selected: Confirmar pedido", mediaKind: null, mediaUrl: null, status: null }], 5)[0]).toMatchObject({ texto: "Confirmar pedido", boton: true });
     expect(flat(DEPLOY)).toContain("el botón «Confirmar pedido» del bot (sin migración, MOM §42.15)");
+  });
+
+  it("una reacción 👍, ❤️ o 🙏 no frena, y ninguna confirma (30-12-2026)", () => {
+    expect(s4215).toContain("**Una reacción 👍, ❤️ o 🙏 no frena la guía** (owner, 30-12-2026)");
+    for (const e of ["👍", "👍🏿", "❤️", "🙏"]) expect(isCourtesyReaction(e), e).toBe(true);
+    expect(s4215).toContain("Cualquier otra (👎, 😡, 😂, 🤔) la lee una persona");
+    for (const e of ["👎", "😡", "😂", "🤔"]) expect(isCourtesyReaction(e), e).toBe(false);
+    expect(s4215).toContain("Una reacción **no confirma**");
+    expect(AGENT_TOOLS.find((t) => t.name === "pedidos_para_guia")!.description).toContain("o reaccione con 👍, ❤️ o 🙏 (`reaccion`), no es un cambio");
   });
 
   it("en una venta por chat vale el «sí» que la cerró, y en la web no", () => {

@@ -29,7 +29,7 @@ import { PAYMENT_STATE_LABEL, type PaymentState } from "@/lib/pickup-key";
 import { courierLabel } from "@/lib/couriers/registry";
 import { ADELANTO_MINIMO, ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
 import { coberturaParaAgente } from "@/lib/voice-leads";
-import { tappedOption, type ConversationMessage, type KapsoClientOpts } from "@/lib/kapso";
+import { reactionEmoji, tappedOption, type ConversationMessage, type KapsoClientOpts } from "@/lib/kapso";
 import { coordinateInText, type ChatbyConversation, type ChatbyMessage } from "@/lib/chatby-conversation";
 import type { AgentActions, AgentOrderRef } from "@/lib/agent-actions-flow";
 import type { AgentBudget } from "@/lib/agent-budget-flow";
@@ -644,6 +644,17 @@ const obtenerPedido: AgentTool<typeof orderInput> = {
 // leer_conversacion
 // ---------------------------------------------------------------------------
 
+/**
+ * Lo que hizo la clienta, sin el texto que Kapso le pone: el botón o la opción que
+ * tocó (`boton`, como en Chatby), el emoji con el que reaccionó o lo que escribió.
+ */
+function clientText(text: string): { texto: string | null; boton?: true; reaccion?: string } {
+  const option = tappedOption(text);
+  if (option) return { texto: option, boton: true };
+  const emoji = reactionEmoji(text);
+  return emoji ? { texto: null, reaccion: emoji } : { texto: text || null };
+}
+
 /** Los mensajes, como los ve el agente: los últimos `limit`, en orden. Sin enlaces a archivos. PURA. */
 export function agentTranscript(messages: readonly ConversationMessage[], limit: number) {
   return [...messages]
@@ -652,8 +663,7 @@ export function agentTranscript(messages: readonly ConversationMessage[], limit:
     .map((m) => ({
       fecha: new Date(m.t).toISOString(),
       autor: m.dir === "inbound" ? "cliente" : "tienda",
-      // La opción que tocó en un botón o en una lista, sin el «Selected:» de Kapso y marcada como en Chatby.
-      ...(m.dir === "inbound" && tappedOption(m.text) ? { texto: tappedOption(m.text), boton: true } : { texto: m.text || null }),
+      ...(m.dir === "inbound" ? clientText(m.text) : { texto: m.text || null }),
       ...(m.mediaKind ? { adjunto: m.mediaKind } : {}),
       // La ubicación que mandó por WhatsApp (08-12-2026): antes llegaba como un mensaje vacío.
       ...(m.location ? { ubicacion: { latitud: m.location.lat, longitud: m.location.lng } } : {}),
@@ -1004,7 +1014,7 @@ const pedidosParaGuia: AgentTool<typeof guideQueueInput> = {
     "y, si existe, llama a `crear_guia_aliclik` con ese mensaje (o el texto del botón) copiado tal cual en `confirmacion`. " +
     "Con `venta_por_chat: true` la venta la cerró el bot o una asesora conversando y el pedido se registró después: ahí también vale el «sí», el «confirmo» o el botón «Confirmar pedido» " +
     `con el que ella cerró la compra, hasta ${AGENT_CHAT_SALE_MAX_HOURS} horas antes del pedido, o que elija con qué paga («Efectivo gracias») cuando le preguntaron si confirma o cómo va a pagar; no lo descartes por ser de antes. ` +
-    "Que después pregunte cuándo o a qué hora llega no es un cambio: " +
+    "Que después pregunte cuándo o a qué hora llega, o reaccione con 👍, ❤️ o 🙏 (`reaccion`), no es un cambio: " +
     "pídela igual y que decida Kapta. Si no confirmó, si pidió un día concreto o si pidió cambiar algo, pasa al siguiente. " +
     `Los que ya trabajaste salen de la lista; los que Kapta no dejó crear vuelven a las ${AGENT_GUIDE_RETRY_HOURS} horas. Solo lectura.`,
   scope: "pedidos.leer",

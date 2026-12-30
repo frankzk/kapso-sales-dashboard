@@ -310,6 +310,11 @@ describe("agentTranscript", () => {
     expect(out[1]).not.toHaveProperty("boton");
     expect(out[2]).toMatchObject({ autor: "tienda", texto: "Selected: Lima" });
   });
+
+  it("una reacción sale con su emoji, sin el identificador del mensaje (30-12-2026)", () => {
+    const out = agentTranscript([msg({ t: 1000, text: "Reacted with 👍🏻 to message wamid.PRUEBA123" })], 10);
+    expect(out).toEqual([{ fecha: "1970-01-01T00:00:01.000Z", autor: "cliente", texto: null, reaccion: "👍🏻" }]);
+  });
 });
 
 describe("agentCalculatedPolicies", () => {

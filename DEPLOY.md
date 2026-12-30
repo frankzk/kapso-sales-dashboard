@@ -101,6 +101,24 @@ Google.
 Sin variables ni pasos manuales. Verificar: en `/login`, el enlace con un correo sin cuenta muestra el aviso; Google y
 usuario con contraseña entran igual que antes. Reglas en `lib/auth-login.ts` (`test/auth-login.test.ts`).
 
+### 30-12-2026 · Guías del agente: una reacción 👍, ❤️ o 🙏 no frena (sin migración, MOM §42.15)
+
+Kapso entrega una reacción como «Reacted with 👍 to message…», y Kapta contestaba
+`mensaje_posterior` porque la clienta «escribió algo más». Con 👍, ❤️ o 🙏, de cualquier
+tono de piel, ya no frena; con otra, la sigue leyendo una persona. Una reacción no
+confirma. `leer_conversacion` la muestra en `reaccion`.
+
+Cuántos pedidos frenó `mensaje_posterior` por día (solo lectura):
+
+```sql
+select date_trunc('day', created_at at time zone 'America/Lima') as dia,
+       count(distinct order_id) as pedidos
+  from agent_tool_calls
+ where tool = 'crear_guia_aliclik' and error_code = 'mensaje_posterior'
+   and created_at > now() - interval '7 days'
+ group by 1 order by 1 desc;
+```
+
 ### 30-12-2026 · Guías del agente: el botón «Confirmar pedido» del bot (sin migración, MOM §42.15)
 
 Kapso entrega el botón que toca la clienta como «Selected: Confirmar pedido», y Kapta

@@ -32020,7 +32020,7 @@ Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391).
 | `buscar_pedidos` | `pedidos.leer` | Hasta 20 pedidos (10 si no se dice) por número, teléfono (sus últimos 9 dígitos), nombre del cliente o guía (también la de Swayp), del último movimiento más reciente al más antiguo, con tienda, total, estado, etapa y subetapa. |
 | `listar_pedidos` | `pedidos.leer` | Los pedidos de una etapa del Master, por páginas de hasta 50 con el total, filtrados por subetapa, cobertura, tienda y lo que dijo la clienta en Chatby (§42.10). |
 | `obtener_pedido` | `pedidos.leer` | Productos y cantidades, importes y moneda, forma y estado de pago, entrega (modalidad, cobertura, destino y dirección), estado del Master (etapa y subetapa con su nombre de pantalla, motivos, courier, fechas de despacho, entrega y devolución), hasta 20 guías y los últimos 10 movimientos. |
-| `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026, y el botón que tocó, lo que dice y `boton: true` (30-12-2026). Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
+| `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026, y el botón que tocó, lo que dice y `boton: true`, y una reacción, su emoji en `reaccion` (30-12-2026). Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
 | `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
 | `pedidos_para_guia` | `pedidos.leer` | La lista de trabajo de la guía por su cuenta (§42.15): los pedidos de Provincia contraentrega en Por confirmar («Sin llamar» o «Por confirmar») en los que el agente puede hacer algo, hasta 30 por página (15 si no se dice), con tienda, destino, total, lo que dijo la clienta en Chatby (§42.10), si es una venta cerrada por chat (`venta_por_chat`), si el pedido trae ubicación y qué le falta. Sin nombre, celular ni dirección. |
@@ -32733,11 +32733,20 @@ de otro momento («mañana le confirmo», «para el lunes»).
 - pidió cambiar algo (color, cantidad, dirección…): el pedido de Kapta puede no
   ser ya el que ella confirmó;
 - **escribió algo más después**. Solo no cuentan: una cortesía, otra
-  confirmación, un «sí» o «envíalo ya», su ubicación, un sticker y preguntar
-  cuándo llega («¿a qué hora vienen?», «me confirma la fecha para esperar»), si no
-  nombra un día («hoy», «el 31», «para el lunes») ni pone una condición («solo
-  estoy hasta las 2»);
+  confirmación, un «sí» o «envíalo ya», su ubicación, un sticker, una reacción 👍,
+  ❤️ o 🙏 (ver abajo) y preguntar cuándo llega («¿a qué hora vienen?», «me confirma
+  la fecha para esperar»), si no nombra un día («hoy», «el 31», «para el lunes») ni
+  pone una condición («solo estoy hasta las 2»);
 - un chat no se pudo leer. Un chat que la tienda no tiene no cuenta.
+
+**Una reacción 👍, ❤️ o 🙏 no frena la guía** (owner, 30-12-2026). Cuando la clienta
+reacciona a un mensaje, Kapso lo entrega como «Reacted with 👍 to message…», y Kapta lo
+tomaba por algo que escribió: el mismo 👍 escrito nunca frenó. En los 14 días previos,
+101 de las 113 conversaciones de Kapso cuyo último mensaje era una reacción tenían una
+de esas tres. Vale con cualquier tono de piel (`isCourtesyReaction`). Cualquier otra (👎,
+😡, 😂, 🤔) la lee una persona, también entre el «sí» y el registro de una venta por
+chat. Una reacción **no confirma**, ni con 👍 a «¿confirmas tu pedido?», igual que un
+«ok». `leer_conversacion` la muestra en `reaccion`, sin texto.
 
 **La ubicación** (`agentGuidePoint`), con la misma regla que la guía de Chatby
 (§6.1): la del pedido si su dirección está completa o si una persona corrigió la

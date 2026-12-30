@@ -18,6 +18,7 @@ import {
   fetchConversationTranscript,
   parseConversationMessages,
   tappedOption,
+  reactionEmoji,
   mergeTranscripts,
   templateProductParam,
   findConversationIdByPhone,
@@ -1144,6 +1145,16 @@ describe("parseConversationMessages (template body)", () => {
     expect(tappedOption(m!.text)).toBe("Confirmar pedido");
     // Lo que escribió ella no es un botón.
     for (const t of ["Confirmar pedido", "quiero el selected: rojo", "Selected:", "", null, undefined]) expect(tappedOption(t), String(t)).toBeNull();
+  });
+
+  it("una reacción trae el texto de Kapso, y reactionEmoji da el emoji (30-12-2026)", () => {
+    const [m] = parseConversationMessages([
+      { id: "wamid.R", timestamp: "1782735944", type: "reaction", reaction: { message_id: "wamid.PRUEBA", emoji: "❤️" }, kapso: { direction: "inbound", content: "Reacted with ❤️ to message wamid.PRUEBA" } },
+    ]);
+    expect(m).toMatchObject({ dir: "inbound", text: "Reacted with ❤️ to message wamid.PRUEBA", mediaKind: null });
+    expect(reactionEmoji(m!.text)).toBe("❤️");
+    // Una reacción que quitó no trae emoji, y lo que escribió ella no es una reacción.
+    for (const t of ["Reacted with  to message wamid.PRUEBA", "👍", "me dijo: reacted with 👍 to message", "", null, undefined]) expect(reactionEmoji(t), String(t)).toBeNull();
   });
 
   it("still prefers an explicit text.body over kapso.content", () => {

@@ -38,7 +38,7 @@ import {
   type ChatbyOrderSkip,
 } from "@/lib/chatby-autoconfirm";
 import { CHATBY_MESSAGES_LIMIT, chatbyMentionsOrder, type ChatbyMediaKind, type ChatbyMessage } from "@/lib/chatby-conversation";
-import { tappedOption, type ConversationMessage, type MediaKind } from "@/lib/kapso";
+import { reactionEmoji, tappedOption, type ConversationMessage, type MediaKind } from "@/lib/kapso";
 import type { SalesChannel } from "@/lib/sales-channel";
 import { esRecojoEnAgencia } from "@/lib/swayp-por-confirmar-auto";
 
@@ -48,8 +48,8 @@ import { esRecojoEnAgencia } from "@/lib/swayp-por-confirmar-auto";
 
 export type AgentChatChannel = "chatby" | "kapso";
 
-/** Un mensaje de cualquiera de los dos chats, con la forma de Chatby. */
-export type AgentChatMessage = ChatbyMessage & { channel: AgentChatChannel };
+/** Un mensaje de cualquiera de los dos chats, con la forma de Chatby. `reaction`: no escribió, reaccionó a otro con ese emoji. */
+export type AgentChatMessage = ChatbyMessage & { channel: AgentChatChannel; reaction?: string };
 
 export const AGENT_CHAT_LABEL: Record<AgentChatChannel, string> = { chatby: "Chatby", kapso: "Kapso" };
 
@@ -116,6 +116,7 @@ function kapsoText(m: ConversationMessage): string {
 
 function fromKapso(m: ConversationMessage): AgentChatMessage {
   const text = kapsoText(m);
+  const reaction = m.dir === "inbound" ? reactionEmoji(text) : null;
   // Un tipo de mensaje que Kapta no conoce llega vacío: no se puede dar por «no
   // dijo nada». Un sticker sí.
   const unreadable = !text.trim() && !m.mediaKind && !m.location;
@@ -133,7 +134,19 @@ function fromKapso(m: ConversationMessage): AgentChatMessage {
     error: false,
     agent: null,
     location: m.location ?? null,
+    ...(reaction ? { reaction } : {}),
   };
+}
+
+/**
+ * Las reacciones que no dicen nada nuevo, como el mismo emoji escrito (owner,
+ * 30-12-2026). Con cualquier tono de piel. Otra (😡, 😂, 🤔) la lee una persona.
+ */
+const REACCIONES_DE_CORTESIA = new Set(["👍", "❤", "🙏"]);
+
+/** ¿Es una reacción que no cambia nada? PURA. */
+export function isCourtesyReaction(emoji: string): boolean {
+  return REACCIONES_DE_CORTESIA.has(emoji.replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, ""));
 }
 
 /**
@@ -319,7 +332,7 @@ const DUDA = /\b(?:pens(?:ar|arlo|arla|are|ando)|pienso|consult(?:o|ar|arlo|are|
  */
 function harmlessInSale(m: AgentChatMessage): boolean {
   if (harmlessAfter(m)) return true;
-  if (m.media || m.button) return false;
+  if (m.media || m.button || m.reaction) return false;
   return !/[?¿]/.test(m.text) && !talksAboutAnotherTime(m.text) && !DUDA.test(sinTildes(m.text));
 }
 
@@ -374,6 +387,7 @@ export function asksWhenItArrives(text: string): boolean {
 function harmlessAfter(m: AgentChatMessage): boolean {
   if (m.location) return true;
   if (m.media) return false;
+  if (m.reaction) return isCourtesyReaction(m.reaction);
   if (m.button) return /\bconfirm/.test(sinTildes(m.text));
   if (!m.text.trim() || isCourtesy(m.text)) return true;
   if (talksAboutAnotherTime(m.text)) return false;

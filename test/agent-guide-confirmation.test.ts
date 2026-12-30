@@ -22,6 +22,7 @@ import {
   confirmationExcerpt,
   evaluateAgentConfirmation,
   isChatSale,
+  isCourtesyReaction,
   isPlainYes,
   plainWords,
   talksAboutAnotherTime,
@@ -134,6 +135,25 @@ describe("evaluateAgentConfirmation: lo que vale", () => {
     }
     // Lo que sí trae algo que leer, no.
     expect(codeOf(judge(chat, "Confirmo mi pedido", { kapso: [kapso("inbound", 20, "Audio attached (audio_1.ogg)", { mediaKind: "audio" })] }))).toBe("mensaje_posterior");
+  });
+
+  it("después puede reaccionar con 👍, ❤️ o 🙏; otra reacción la lee una persona (30-12-2026)", () => {
+    const chat = [ASK(), chatby("cliente", 9, "Confirmo mi pedido")];
+    const react = (emoji: string, minutes = 20) => kapso("inbound", minutes, `Reacted with ${emoji} to message wamid.PRUEBA123`);
+    for (const e of ["👍", "👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿", "❤️", "❤", "🙏", "🙏🏽"]) {
+      expect(isCourtesyReaction(e), e).toBe(true);
+      expect(judge(chat, "Confirmo mi pedido", { kapso: [react(e)] }).ok, e).toBe(true);
+    }
+    for (const e of ["👎", "👎🏻", "😡", "😂", "🤔", "🥱", "😢", "❤️‍🩹", "💔", "🎉"]) {
+      expect(isCourtesyReaction(e), e).toBe(false);
+      expect(codeOf(judge(chat, "Confirmo mi pedido", { kapso: [react(e)] })), e).toBe("mensaje_posterior");
+    }
+    // No tapa lo que escriba después, y no confirma: ni citada ni en lugar del «sí».
+    expect(codeOf(judge(chat, "Confirmo mi pedido", { kapso: [react("👍"), kapso("inbound", 25, "Ya no lo quiero")] }))).toBe("rechazo");
+    expect(codeOf(judge(chat, "Confirmo mi pedido", { kapso: [react("👍"), kapso("inbound", 25, "¿Es original?")] }))).toBe("mensaje_posterior");
+    const only = [kapso("outbound", 10, `¿Nos confirmas tu pedido ${ORDER}?`), react("👍", 12)];
+    expect(codeOf(judge([], only[1]!.text, { kapso: only }))).toBe("no_confirma");
+    expect(codeOf(judge([], "👍", { kapso: only }))).toBe("falta_confirmacion");
   });
 
   it("después puede apurar el envío: «Hola», «Envíalo ya» (el caso del 27-12-2026)", () => {
@@ -343,6 +363,12 @@ describe("la venta que se cerró por chat (owner, 28-12-2026)", () => {
     expect(codeOf(sale(k, "Confirmar pedido", { otherOrders: ["#AUR900111"] }))).toBe("varios_pedidos");
     // Modificó, el bot le volvió a preguntar y confirmó: vale lo último.
     expect(sale([SUMMARY, tap("Modificar pedido", -5), kapso("outbound", -4, SUMMARY.text), tap("Confirmar pedido")], "Confirmar pedido").ok).toBe(true);
+  });
+
+  it("entre el «sí» y el registro, las reacciones cuentan igual que después del pedido", () => {
+    const react = (emoji: string) => kapso("inbound", -5, `Reacted with ${emoji} to message wamid.PRUEBA123`);
+    expect(sale([CLOSE(-10), yes("Sí", -9), react("👍🏼")], "Sí").ok).toBe(true);
+    expect(codeOf(sale([CLOSE(-10), yes("Sí", -9), react("👎")], "Sí"))).toBe("mensaje_posterior");
   });
 
   it("lo que se conversó antes de aceptar no cuenta: colores, precios, un «no gracias»", () => {
