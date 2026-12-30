@@ -7,13 +7,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_CHATBY_PAUSE_MINUTES, AGENT_CHATS_PER_HOUR, AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
-import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX } from "@/lib/agent-tools";
+import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX, agentTranscript } from "@/lib/agent-tools";
 import {
   AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, choosesHowToPay, isChatSale, isPlainYes,
 } from "@/lib/agent-guide-confirmation";
 import { AGENT_GUIDE_RETRY_HOURS } from "@/lib/agent-guide-queue";
 import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { CHATBY_MESSAGES_LIMIT } from "@/lib/chatby-conversation";
+import { tappedOption } from "@/lib/kapso";
 import { MCP_INSTRUCTIONS, MCP_PROTOCOL_VERSIONS } from "@/lib/mcp-server";
 import { ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
 import { OAUTH_CODE_TTL_MS, OAUTH_DEFAULT_SCOPES, OAUTH_REGISTRATIONS_PER_HOUR, OAUTH_SCOPES, authorizationServerMetadata } from "@/lib/agent-oauth";
@@ -425,6 +426,15 @@ describe("§42.15 La guía por su cuenta", () => {
     expect(MCP_INSTRUCTIONS).toContain("o el botón «Confirmar pedido» que pulsó después de hacer el pedido");
     // La pasada automática de Chatby no cambia.
     expect(section("#### Confirmó por Chatby (decisión del owner, 01-11-2026)")).toContain("esta pasada sigue sin confirmar con él");
+  });
+
+  it("lo que Kapso le añade al mensaje no es de la clienta: el botón del bot vale (30-12-2026)", () => {
+    expect(s4215).toContain("**Lo que Kapso le añade al mensaje no es de la clienta** (30-12-2026)");
+    expect(s4215).toContain("llega como «Selected: Confirmar pedido»");
+    expect(tappedOption("Selected: Confirmar pedido")).toBe("Confirmar pedido");
+    expect(s4215).toContain("(`tappedOption`, `lib/kapso.ts`)");
+    expect(agentTranscript([{ id: "k1", dir: "inbound", t: 0, text: "Selected: Confirmar pedido", mediaKind: null, mediaUrl: null, status: null }], 5)[0]).toMatchObject({ texto: "Confirmar pedido", boton: true });
+    expect(flat(DEPLOY)).toContain("el botón «Confirmar pedido» del bot (sin migración, MOM §42.15)");
   });
 
   it("en una venta por chat vale el «sí» que la cerró, y en la web no", () => {

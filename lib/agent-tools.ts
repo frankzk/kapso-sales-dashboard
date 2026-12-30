@@ -29,7 +29,7 @@ import { PAYMENT_STATE_LABEL, type PaymentState } from "@/lib/pickup-key";
 import { courierLabel } from "@/lib/couriers/registry";
 import { ADELANTO_MINIMO, ADELANTO_MINIMO_LABEL } from "@/lib/adelanto-minimo";
 import { coberturaParaAgente } from "@/lib/voice-leads";
-import type { ConversationMessage, KapsoClientOpts } from "@/lib/kapso";
+import { tappedOption, type ConversationMessage, type KapsoClientOpts } from "@/lib/kapso";
 import { coordinateInText, type ChatbyConversation, type ChatbyMessage } from "@/lib/chatby-conversation";
 import type { AgentActions, AgentOrderRef } from "@/lib/agent-actions-flow";
 import type { AgentBudget } from "@/lib/agent-budget-flow";
@@ -652,7 +652,8 @@ export function agentTranscript(messages: readonly ConversationMessage[], limit:
     .map((m) => ({
       fecha: new Date(m.t).toISOString(),
       autor: m.dir === "inbound" ? "cliente" : "tienda",
-      texto: m.text || null,
+      // La opción que tocó en un botón o en una lista, sin el «Selected:» de Kapso y marcada como en Chatby.
+      ...(m.dir === "inbound" && tappedOption(m.text) ? { texto: tappedOption(m.text), boton: true } : { texto: m.text || null }),
       ...(m.mediaKind ? { adjunto: m.mediaKind } : {}),
       // La ubicación que mandó por WhatsApp (08-12-2026): antes llegaba como un mensaje vacío.
       ...(m.location ? { ubicacion: { latitud: m.location.lat, longitud: m.location.lng } } : {}),

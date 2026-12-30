@@ -1160,9 +1160,19 @@ const CONVERSATIONAL_RE =
 const BOT_PHRASE_RE =
   /\b(?:tu|tus)\b|\b[a-záéíóúñ]+(?:ar|er|ir|ár|ér|ír|ando|endo|ándo|éndo)(?:te|lo|la|los|las|le|les|me|se|telo|tela|selo)\b|\blima o\b|\bo (?:en )?provincias?\b|[*:]/i;
 
-/** Kapso entrega la respuesta a un botón como «Selected: Lima». */
+const TAPPED_OPTION_RE = /^\s*selected:\s*/i;
+
+/**
+ * La opción que tocó la clienta, si el mensaje es la respuesta a un botón o a una
+ * lista del bot: Kapso la entrega como «Selected: Lima». Null si la escribió. Pura.
+ */
+export function tappedOption(text: string | null | undefined): string | null {
+  const t = text ?? "";
+  return TAPPED_OPTION_RE.test(t) ? t.replace(TAPPED_OPTION_RE, "").trim() || null : null;
+}
+
 function cleanReply(text: string): string {
-  return text.trim().replace(/\s+/g, " ").replace(/^selected:\s*/i, "");
+  return text.replace(TAPPED_OPTION_RE, "").trim().replace(/\s+/g, " ");
 }
 
 /**

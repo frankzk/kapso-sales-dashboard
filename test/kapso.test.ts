@@ -17,6 +17,7 @@ import {
   fetchConversationSignals,
   fetchConversationTranscript,
   parseConversationMessages,
+  tappedOption,
   mergeTranscripts,
   templateProductParam,
   findConversationIdByPhone,
@@ -1127,6 +1128,22 @@ describe("parseConversationMessages (template body)", () => {
     expect(out[0]!.dir).toBe("outbound");
     expect(out[0]!.text).toContain("Estante Giratorio Multifuncional");
     expect(out[0]!.status).toBe("delivered");
+  });
+
+  it("la respuesta a un botón trae el «Selected:» de Kapso, y tappedOption da la opción (30-12-2026)", () => {
+    const [m] = parseConversationMessages([
+      {
+        id: "wamid.B",
+        timestamp: "1782735944",
+        type: "interactive",
+        interactive: { type: "button_reply", button_reply: { id: "confirmar", title: "Confirmar pedido" } },
+        kapso: { direction: "inbound", content: "Selected: Confirmar pedido" },
+      },
+    ]);
+    expect(m).toMatchObject({ dir: "inbound", text: "Selected: Confirmar pedido", mediaKind: null });
+    expect(tappedOption(m!.text)).toBe("Confirmar pedido");
+    // Lo que escribió ella no es un botón.
+    for (const t of ["Confirmar pedido", "quiero el selected: rojo", "Selected:", "", null, undefined]) expect(tappedOption(t), String(t)).toBeNull();
   });
 
   it("still prefers an explicit text.body over kapso.content", () => {

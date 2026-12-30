@@ -38,7 +38,7 @@ import {
   type ChatbyOrderSkip,
 } from "@/lib/chatby-autoconfirm";
 import { CHATBY_MESSAGES_LIMIT, chatbyMentionsOrder, type ChatbyMediaKind, type ChatbyMessage } from "@/lib/chatby-conversation";
-import type { ConversationMessage, MediaKind } from "@/lib/kapso";
+import { tappedOption, type ConversationMessage, type MediaKind } from "@/lib/kapso";
 import type { SalesChannel } from "@/lib/sales-channel";
 import { esRecojoEnAgencia } from "@/lib/swayp-por-confirmar-auto";
 
@@ -74,7 +74,8 @@ export function plainWords(text: string): string {
 
 /**
  * El botón de la plantilla. Chatby lo marca (`button`); Kapso lo entrega como
- * un texto cualquiera, así que se reconoce por lo que dice.
+ * un texto cualquiera («Selected: Confirmar pedido» si es del bot), así que se
+ * reconoce por lo que dice.
  */
 const BUTTON_TEXTS = new Set(["confirmar pedido", "confirmar mi pedido"]);
 
@@ -102,19 +103,31 @@ export function buttonConfirmsOrder(buttonAt: string | null | undefined, orderCr
   return Number.isFinite(at) && Number.isFinite(created) && at - created >= AGENT_BUTTON_MIN_AFTER_ORDER_MS;
 }
 
+/**
+ * Lo que dijo la clienta, sin lo que Kapso le añade: el «Selected:» de un botón o
+ * de una lista, y el «Sticker attached (…)» de un sticker, que no trae texto
+ * (30-12-2026: ese «Selected:» hacía que el botón del bot no confirmara). PURA.
+ */
+function kapsoText(m: ConversationMessage): string {
+  if (m.dir !== "inbound") return m.text ?? "";
+  if (m.mediaKind === "sticker") return "";
+  return tappedOption(m.text) ?? m.text ?? "";
+}
+
 function fromKapso(m: ConversationMessage): AgentChatMessage {
-  // Un tipo de mensaje que Kapta no conoce (un contacto, una reacción) llega
-  // vacío: no se puede dar por «no dijo nada». Un sticker sí.
-  const unreadable = !(m.text ?? "").trim() && !m.mediaKind && !m.location;
+  const text = kapsoText(m);
+  // Un tipo de mensaje que Kapta no conoce llega vacío: no se puede dar por «no
+  // dijo nada». Un sticker sí.
+  const unreadable = !text.trim() && !m.mediaKind && !m.location;
   return {
     channel: "kapso",
     id: m.id ?? `t${m.t}`,
     // De lo que sale de la tienda, Kapso no distingue el bot de la asesora.
     kind: m.dir === "inbound" ? "cliente" : "bot",
     at: new Date(m.t).toISOString(),
-    text: unreadable ? "[mensaje que Kapta no sabe leer]" : (m.text ?? ""),
+    text: unreadable ? "[mensaje que Kapta no sabe leer]" : text,
     template: m.templateName ?? null,
-    button: m.dir === "inbound" && BUTTON_TEXTS.has(plainWords(m.text ?? "")),
+    button: m.dir === "inbound" && BUTTON_TEXTS.has(plainWords(text)),
     media: m.mediaKind ? KAPSO_MEDIA[m.mediaKind] : null,
     mediaUrl: null,
     error: false,
@@ -459,7 +472,7 @@ function millis(m: AgentChatMessage): number {
 /** El mensaje citado: igual palabra por palabra o, si la cita es un trozo de verdad, el que lo contiene. El último de la clienta. */
 function findMessage(messages: readonly AgentChatMessage[], ref: AgentConfirmationRef): AgentChatMessage | null {
   if (!("quote" in ref)) return messages.find((m) => m.channel === ref.channel && m.id === ref.id) ?? null;
-  const wanted = plainWords(ref.quote);
+  const wanted = plainWords(tappedOption(ref.quote) ?? ref.quote);
   if (!wanted) return null;
   const equal = messages.filter((m) => plainWords(m.text) === wanted);
   const hits = equal.length || wanted.length < 8 ? equal : messages.filter((m) => plainWords(m.text).includes(wanted));

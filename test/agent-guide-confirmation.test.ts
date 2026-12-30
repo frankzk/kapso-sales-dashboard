@@ -128,8 +128,12 @@ describe("evaluateAgentConfirmation: lo que vale", () => {
 
   it("después puede agradecer, mandar su ubicación, un sticker o preguntar cuándo llega", () => {
     const chat = [ASK(), chatby("cliente", 9, "Confirmo mi pedido"), chatby("cliente", 10, "Muchas gracias"), chatby("cliente", 11, "Para cuando estará llegando?"), chatby("cliente", 12, "Ubicación", { location: { lat: -16.39, lng: -71.54 } })];
-    const k = [kapso("inbound", 20, "", { mediaKind: "sticker" })];
-    expect(judge(chat, "Confirmo mi pedido", { kapso: k }).ok).toBe(true);
+    // Kapso le pone su propio texto al sticker.
+    for (const text of ["", "Sticker attached (sticker_1.webp) [Size: 52.2 KB | Type: image/webp] URL: https://kapso.example/s.webp"]) {
+      expect(judge(chat, "Confirmo mi pedido", { kapso: [kapso("inbound", 20, text, { mediaKind: "sticker" })] }).ok, text).toBe(true);
+    }
+    // Lo que sí trae algo que leer, no.
+    expect(codeOf(judge(chat, "Confirmo mi pedido", { kapso: [kapso("inbound", 20, "Audio attached (audio_1.ogg)", { mediaKind: "audio" })] }))).toBe("mensaje_posterior");
   });
 
   it("después puede apurar el envío: «Hola», «Envíalo ya» (el caso del 27-12-2026)", () => {
@@ -319,6 +323,26 @@ describe("la venta que se cerró por chat (owner, 28-12-2026)", () => {
       expect(sale(k, "Confirmar pedido"), String(minutes)).toMatchObject({ ok: true, confirmation: { button: true } });
       expect(codeOf(sale(k, "Confirmar pedido", { salesChannel: "web_carrito" }))).toBe("boton_de_la_compra");
     }
+  });
+
+  it("el botón del bot llega como «Selected: Confirmar pedido», y vale igual (30-12-2026)", () => {
+    const SUMMARY = kapso("outbound", -6, "*Pago:* contraentrega\n\n¿Todo correcto? 👇\nOptions:\n• Confirmar pedido\n• Modificar pedido");
+    const tap = (option: string, minutes = -2) => kapso("inbound", minutes, `Selected: ${option}`);
+    const k = [SUMMARY, tap("Confirmar pedido"), kapso("outbound", 1, `Listo, tu pedido ${ORDER} ha sido reservado`)];
+    // Con el texto de antes, con el que ve ahora el agente y con sus asteriscos o espacios.
+    for (const quote of ["Selected: Confirmar pedido", "Confirmar pedido", " selected:  *Confirmar pedido* "]) {
+      expect(sale(k, quote), quote).toEqual({ ok: true, confirmation: { channel: "kapso", id: k[1]!.id, at: at(-2), excerpt: "Confirmar pedido", button: true, sale: true } });
+    }
+    // En la web sigue siendo la compra.
+    expect(codeOf(sale(k, "Confirmar pedido", { salesChannel: "web_carrito" }))).toBe("boton_de_la_compra");
+    // Los demás botones no confirman, y lo que frena a la confirmación la frena igual.
+    for (const option of ["Modificar pedido", "Provincia", "Si, la misma", "2x1 (S/ 149)", "Hablar con asesora"]) expect(sale([SUMMARY, tap(option)], option).ok, option).toBe(false);
+    expect(codeOf(sale([...k, tap("Modificar pedido", 5)], "Confirmar pedido"))).toBe("pide_cambio");
+    expect(codeOf(sale([...k, tap("Hablar con asesora", 5)], "Confirmar pedido"))).toBe("mensaje_posterior");
+    expect(codeOf(sale([...k, kapso("inbound", 5, "Ya no lo quiero")], "Confirmar pedido"))).toBe("rechazo");
+    expect(codeOf(sale(k, "Confirmar pedido", { otherOrders: ["#AUR900111"] }))).toBe("varios_pedidos");
+    // Modificó, el bot le volvió a preguntar y confirmó: vale lo último.
+    expect(sale([SUMMARY, tap("Modificar pedido", -5), kapso("outbound", -4, SUMMARY.text), tap("Confirmar pedido")], "Confirmar pedido").ok).toBe(true);
   });
 
   it("lo que se conversó antes de aceptar no cuenta: colores, precios, un «no gracias»", () => {

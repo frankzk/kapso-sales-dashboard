@@ -101,6 +101,27 @@ Google.
 Sin variables ni pasos manuales. Verificar: en `/login`, el enlace con un correo sin cuenta muestra el aviso; Google y
 usuario con contraseña entran igual que antes. Reglas en `lib/auth-login.ts` (`test/auth-login.test.ts`).
 
+### 30-12-2026 · Guías del agente: el botón «Confirmar pedido» del bot (sin migración, MOM §42.15)
+
+Kapso entrega el botón que toca la clienta como «Selected: Confirmar pedido», y Kapta
+contestaba `no_confirma`. Ahora lo lee sin ese «Selected:» y vale como el de Chatby;
+`leer_conversacion` lo muestra igual, con `boton: true`. Un sticker de Kapso después de
+confirmar ya no deja la guía para una persona. Los demás botones siguen sin confirmar.
+
+Qué contestó Kapta en las ventas por chat (solo lectura):
+
+```sql
+select o.order_name, o.sales_channel, o.macro_stage, c.created_at, c.ok, c.error_code
+  from agent_tool_calls c
+  join order_master o on o.order_id = c.order_id
+ where c.tool = 'crear_guia_aliclik' and c.created_at > now() - interval '3 days'
+   and o.sales_channel in ('chatbot', 'asesora')
+ order by c.created_at desc;
+```
+
+Las guías que salieron por el botón llevan `payload.agente.button` y `payload.agente.sale`
+en su confirmación (`order_events`, `source = 'agente_ia'`).
+
 ### 30-12-2026 · Guías del agente: el chat donde el bot cerró la venta (sin migración, MOM §42.15)
 
 En una venta del bot, Kapta busca la confirmación también en el chat donde se cerró,

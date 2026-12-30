@@ -302,6 +302,14 @@ describe("agentTranscript", () => {
     ]);
     expect(JSON.stringify(out)).not.toContain("kapso.example");
   });
+
+  it("el botón que tocó sale con lo que dice, marcado como en Chatby (30-12-2026)", () => {
+    const out = agentTranscript([msg({ t: 1000, text: "Selected: Confirmar pedido" }), msg({ t: 2000, text: "Confirmar pedido" }), msg({ t: 3000, dir: "outbound", text: "Selected: Lima" })], 10);
+    expect(out[0]).toMatchObject({ autor: "cliente", texto: "Confirmar pedido", boton: true });
+    expect(out[1]).toMatchObject({ autor: "cliente", texto: "Confirmar pedido" });
+    expect(out[1]).not.toHaveProperty("boton");
+    expect(out[2]).toMatchObject({ autor: "tienda", texto: "Selected: Lima" });
+  });
 });
 
 describe("agentCalculatedPolicies", () => {
