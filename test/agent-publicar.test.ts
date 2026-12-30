@@ -1,5 +1,5 @@
 // El agente de IA sube videos e imágenes a Meta, en pausa (MOM §42.17, owner
-// 30-12-2026; 0395): el permiso, las cuatro herramientas y lo que no existe.
+// 30-12-2026; 0395 y 0397): el permiso, las cinco herramientas y lo que no existe.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -22,7 +22,9 @@ const AURELA = { id: "00000000-0000-4000-8000-000000000002", name: "Aurela" };
 const GROUP = "11111111-1111-4111-8111-111111111111";
 const JOB = "22222222-2222-4222-8222-222222222222";
 const NOW = new Date("2026-12-30T15:00:00Z");
-const TOOLS = ["listar_recursos_publicador", "crear_tanda_anuncios", "estado_tanda_anuncios", "reintentar_tanda_fallidos"];
+const TOOLS = ["listar_recursos_publicador", "crear_tanda_anuncios", "estado_tanda_anuncios", "reintentar_tanda_fallidos", "cancelar_tanda_anuncios"];
+
+const SUMMARY = { bodies: ["Texto uno", "Texto dos"], titles: ["Título"], descriptions: [], link: "https://kenku.pe/a", cta: "SHOP_NOW", pageId: "P", instagramId: null, urlTags: null };
 
 const ctxWith = (scopes: AgentScope[], stores = [KENKU]): AgentContext => ({ tokenId: "tok-1", orgId: "org-1", userId: "user-1", label: "Grok Bot", scopes: new Set(scopes), stores });
 const ctx = ctxWith(["anuncios.publicar"]);
@@ -30,13 +32,14 @@ const ctx = ctxWith(["anuncios.publicar"]);
 const media = (n: number, mediaType: "video" | "image" = "video"): DriveMedia => ({
   id: `drive-file-${n}`, name: `f${n}`, mediaType, size: 5 * 1024 ** 2, mimeType: "x", width: null, height: null, durationMs: null,
 });
-const folder = (files: DriveMedia[]): DriveFolder => ({ id: "carpeta-de-drive", name: "Dic", files, videos: files.filter((f) => f.mediaType === "video"), skipped: 1, missing: [], truncated: false });
+const folder = (files: DriveMedia[]): DriveFolder => ({ id: "carpeta-de-drive", name: "Dic", files, videos: files.filter((f) => f.mediaType === "video"), skipped: 2, missing: [], truncated: false, subfolders: [{ id: "sub-1", name: "Lote 1", modifiedTime: "2026-12-29T10:00:00.000Z" }] });
 
 function planFor(over: Partial<PublishPlan> = {}): PublishPlan {
   const files = [media(1), media(2, "image")];
   return {
     accountId: "123456",
-    adset: { id: "9000002", name: "modelo", accountId: "123456", campaignId: "9000001", campaignName: "Testeo", campaignBudget: false, dynamicCreative: false, dailyBudget: 20, lifetimeBudget: false },
+    campaign: { id: "9000001", name: "Testeo" },
+    adset: { id: "9000002", name: "modelo", accountId: "123456", campaignId: "9000001", campaignName: "Testeo", campaignObjective: "OUTCOME_SALES", campaignBudget: false, dynamicCreative: false, dailyBudget: 20, lifetimeBudget: false },
     ad: { id: "9000003", name: "ganador", conversionDomain: "kenku.pe", summary: null } as PublishPlan["ad"],
     folder: folder(files), adNames: files.map((f) => f.name), adsetName: "Videos dic", partNames: ["Videos dic"],
     dailyBudget: null, copy: null, conversionDomain: "kenku.pe", currency: null, dailySpendCap: null, capIgnored: false, missingPagePermissions: [],
@@ -71,7 +74,8 @@ function setup(over: Partial<{ perms: Permission[]; token: boolean; canPublish: 
         ],
       }),
       adsets: vi.fn(async () => ({ ok: true as const, adsets: [{ id: "9000002", name: "modelo", status: "ACTIVE", optimizationGoal: "OFFSITE_CONVERSIONS", dailyBudget: 20, accountId: "123456", blocked: null }] })),
-      ads: vi.fn(async () => ({ ok: true as const, ads: [{ id: "9000003", name: "ganador", status: "ACTIVE", accountId: "123456", adsetId: "9000002", conversionDomain: null, thumbnailUrl: null, creative: null, summary: null, blocked: "Es un carrusel" }] })),
+      ads: vi.fn(async () => ({ ok: true as const, ads: [{ id: "9000003", name: "ganador", status: "ACTIVE", accountId: "123456", adsetId: "9000002", conversionDomain: null, thumbnailUrl: null, creative: null, summary: SUMMARY, blocked: "Es un carrusel" }] })),
+      live: vi.fn(async () => ({ ok: true as const, states: new Map([["NEWSET", { status: "ACTIVE", effectiveStatus: "ACTIVE" }], ["AD1", { status: "PAUSED", effectiveStatus: "PAUSED" }]]) })),
     },
     drive: { shareEmail: () => "kapta@x.iam.gserviceaccount.com", folder: vi.fn(async () => folder([media(1), media(2, "image")])) },
     plan: vi.fn(async (_creds, input: PublishInput) => {
@@ -83,6 +87,8 @@ function setup(over: Partial<{ perms: Permission[]; token: boolean; canPublish: 
     createBatch: vi.fn(async (_who, plan: PublishPlan) => ({ batch: { groupId: GROUP, jobIds: [JOB], queued: plan.folder.files.length, existing: false } })),
     group: vi.fn(async (_ref, storeIds: string[]) => (over.entries ?? []).filter((e) => storeIds.includes(e.job.store_id))),
     retry: vi.fn(async () => 2),
+    cancel: vi.fn(async (entries: PublishGroupEntry[], includeFailed: boolean) =>
+      entries.flatMap((e) => e.items.filter((i) => ["pending", "uploading", "processing", ...(includeFailed ? ["failed"] : [])].includes(i.status)).map((i) => ({ jobId: e.job.id, itemId: i.id })))),
   } satisfies AgentPublishExternal;
   return { ext, planned, publish: createAgentPublish(ext) };
 }
@@ -103,7 +109,7 @@ describe("el permiso anuncios.publicar", () => {
     expect(OAUTH_SCOPES).toContain("anuncios.publicar");
     expect(OAUTH_DEFAULT_SCOPES).not.toContain("anuncios.publicar");
     expect(agentToolsFor(new Set<AgentScope>(["anuncios.publicar"])).map((t) => t.name)).toEqual(TOOLS);
-    // Con cualquier otro permiso, ninguna de las cuatro existe para ese token.
+    // Con cualquier otro permiso, ninguna de las cinco existe para ese token.
     const others = (Object.keys(AGENT_SCOPES) as AgentScope[]).filter((s) => s !== "anuncios.publicar");
     expect(agentToolsFor(new Set(others)).some((t) => TOOLS.includes(t.name))).toBe(false);
   });
@@ -132,7 +138,9 @@ describe("el permiso anuncios.publicar", () => {
     expect(await run("estado_tanda_anuncios", { batch_group_id: GROUP }, publish)).toMatchObject({ ok: false, code: "sin_permiso" });
     expect(await run("reintentar_tanda_fallidos", { batch_group_id: GROUP }, publish)).toMatchObject({ ok: false, code: "sin_permiso" });
     expect(ext.creds).not.toHaveBeenCalled();
+    expect(await run("cancelar_tanda_anuncios", { batch_group_id: GROUP }, publish)).toMatchObject({ ok: false, code: "sin_permiso" });
     expect(ext.retry).not.toHaveBeenCalled();
+    expect(ext.cancel).not.toHaveBeenCalled();
   });
 
   it("otra tienda no se ve: ni para crear ni para consultar", async () => {
@@ -140,12 +148,13 @@ describe("el permiso anuncios.publicar", () => {
     expect(await run("crear_tanda_anuncios", { ...ORDER, store_id: AURELA.id }, publish)).toMatchObject({ ok: false, code: "tienda_desconocida" });
     expect(await run("estado_tanda_anuncios", { batch_group_id: GROUP }, publish)).toMatchObject({ ok: false, code: "lote_desconocido" });
     expect(await run("reintentar_tanda_fallidos", { job_id: JOB }, publish)).toMatchObject({ ok: false, code: "lote_desconocido" });
+    expect(await run("cancelar_tanda_anuncios", { job_id: JOB }, publish)).toMatchObject({ ok: false, code: "lote_desconocido" });
     expect(ext.createBatch).not.toHaveBeenCalled();
   });
 });
 
-describe("no hay forma de activar", () => {
-  it("ninguna herramienta lo ofrece ni acepta un estado", () => {
+describe("con este permiso no hay forma de activar", () => {
+  it("ninguna de sus herramientas lo ofrece ni acepta un estado", () => {
     for (const tool of AGENT_TOOLS.filter((t) => t.scope === "anuncios.publicar")) {
       const schema = JSON.stringify(agentToolDescriptor(tool).inputSchema);
       expect(schema).not.toMatch(/"(status|estado|activar|active|encender)"/i);
@@ -166,7 +175,9 @@ describe("listar_recursos_publicador", () => {
     expect(all.data.campanas.map((c: any) => [c.campaign_id, c.presupuesto, c.presupuesto_diario])).toEqual([["9000001", "ABO", null], ["9000009", "CBO", 300]]);
     expect(all.data.conjuntos[0]).toMatchObject({ template_adset_id: "9000002", presupuesto_diario: 20 });
     expect(all.data.anuncios_modelo[0]).toMatchObject({ template_ad_id: "9000003", no_sirve_de_modelo_porque: "Es un carrusel" });
-    expect(all.data.carpeta).toMatchObject({ videos: 1, imagenes: 1, otros_archivos_que_no_se_publican: 1 });
+    // Lo que heredaría cada anuncio nuevo, para mirarlo antes de lanzar.
+    expect(all.data.anuncios_modelo[0]).toMatchObject({ primary_text: "Texto uno", headline: "Título", description: null, call_to_action: "SHOP_NOW", link_url: "https://kenku.pe/a", textos: ["Texto uno", "Texto dos"] });
+    expect(all.data.carpeta).toMatchObject({ videos: 1, imagenes: 1, otros_archivos_que_no_se_publican: 1, subfolders: [{ id: "sub-1", name: "Lote 1", modified_time: "2026-12-29T10:00:00.000Z" }] });
     expect(all.data.carpeta.archivos.map((f: any) => f.tipo)).toEqual(["video", "imagen"]);
     // El token de Meta no sale en ninguna respuesta.
     expect(JSON.stringify([first, all])).not.toContain("SECRETO");
@@ -202,6 +213,22 @@ describe("crear_tanda_anuncios", () => {
     });
     expect(ext.createBatch.mock.calls[0]![0]).toEqual({ storeId: KENKU.id, userId: "user-1", agentTokenId: "tok-1" });
     expect(out.data).toMatchObject({ batch_group_id: GROUP, job_ids: [JOB], archivos_en_cola: 2, videos: 1, imagenes: 1, estado_en_meta: "PAUSED", avisos: [] });
+  });
+
+  it("el presupuesto pasa por el tope del token; el modelo de otra campaña se avisa", async () => {
+    const over = setup({ plan: planFor({ dailyBudget: 1500, currency: "PEN" }) });
+    expect(await run("crear_tanda_anuncios", { ...ORDER, daily_budget: 1500 }, over.publish)).toMatchObject({ ok: false, code: "supera_tope", message: expect.stringContaining("S/ 1,000.00") });
+    expect(over.ext.createBatch).not.toHaveBeenCalled();
+    const raised = { ...ctx, budgetCaps: { PEN: 2000 } };
+    expect((await run("crear_tanda_anuncios", { ...ORDER, daily_budget: 1500 }, over.publish, raised)).ok).toBe(true);
+    const other = await run("crear_tanda_anuncios", ORDER, setup({ plan: planFor({ campaign: { id: "777001", name: "CBO enero" } }) }).publish);
+    expect(other.data.avisos).toEqual(["El modelo es de otra campaña («Testeo»): los anuncios se crean en «CBO enero»."]);
+  });
+
+  it("dice quién lo enciende según los permisos del agente", async () => {
+    const { publish } = setup();
+    expect((await run("crear_tanda_anuncios", ORDER, publish)).data.siguiente).toContain("lo activa una persona en Ads Manager");
+    expect((await run("crear_tanda_anuncios", ORDER, publish, ctxWith(["anuncios.publicar", "anuncios.operar"]))).data.siguiente).toContain("activar_tanda_anuncios");
   });
 
   it("zod no deja pasar lo que no es: ids, montos, enlaces, de más o más de 200 archivos", () => {
@@ -271,10 +298,33 @@ describe("estado y reintento", () => {
       archivos: { total: 5, pendientes: 1, subiendo: 1, en_meta_sin_anuncio: 1, creados_en_pausa: 1, fallidos: 1 },
     });
     const [tanda] = out.data.tandas;
-    expect(tanda).toMatchObject({ job_id: JOB, estado: "en_marcha", conjunto: { adset_id: "NEWSET", estado_en_meta: "PAUSED" }, espera: { motivo: "Meta frenó la creación", next_retry_at: until } });
+    expect(tanda).toMatchObject({ job_id: JOB, estado: "en_marcha", conjunto: { adset_id: "NEWSET", estado_en_meta: null }, espera: { motivo: "Meta frenó la creación", next_retry_at: until } });
     expect(tanda.archivos.map((a: any) => [a.estado, a.ad_id, a.error, a.next_retry_at])).toEqual([
       ["creado_en_pausa", "AD1", null, null], ["en_meta_sin_anuncio", null, null, until], ["subiendo", null, null, until], ["pendiente", null, null, until], ["fallido", null, "Texto rechazado", null],
     ]);
+  });
+
+  it("dice cómo está ahora en Meta, por si alguien ya lo encendió; con la cuenta frenada no pregunta", async () => {
+    const { publish } = setup({ entries: [entry({}, [{ status: "done", ad_id: "AD1" }, { status: "cancelled" }])] });
+    const out = await run("estado_tanda_anuncios", { job_id: JOB, store_id: KENKU.name }, publish);
+    expect(out.data.archivos).toMatchObject({ creados_en_pausa: 1, cancelados: 1, pendientes: 0 });
+    expect(out.data.tandas[0].conjunto.estado_en_meta).toBe("ACTIVE");
+    expect(out.data.tandas[0].archivos[0]).toMatchObject({ estado: "creado_en_pausa", estado_en_meta: "PAUSED" });
+    const held = setup({ entries: [entry({ status: "running", next_retry_at: until, wait_kind: "hold", wait_reason: "x" }, [{ status: "done", ad_id: "AD1" }, { status: "pending" }])] });
+    await run("estado_tanda_anuncios", { batch_group_id: GROUP }, held.publish);
+    expect(held.ext.meta.live).not.toHaveBeenCalled();
+  });
+
+  it("cancela lo pendiente; los fallidos solo si se pide; lo creado se queda", async () => {
+    const items = [{ status: "done", ad_id: "AD1" }, { status: "processing", locked_until: "2026-12-30T15:01:00.000Z" }, { status: "pending" }, { status: "failed", error: "x" }] as Partial<PublishItem>[];
+    const { publish, ext } = setup({ entries: [entry({ status: "running" }, items)] });
+    const out = await run("cancelar_tanda_anuncios", { batch_group_id: GROUP }, publish);
+    expect(ext.cancel.mock.calls[0]![1]).toBe(false);
+    expect(out.data).toMatchObject({ cancelados: 2, ya_creados_que_no_se_tocan: 1, fallidos_que_quedan: 1 });
+    expect(out.data.avisos.join(" ")).toMatch(/1 archivo se estaba creando.*solo_pendientes/);
+    expect((await run("cancelar_tanda_anuncios", { batch_group_id: GROUP, solo_pendientes: false }, publish)).data).toMatchObject({ cancelados: 3, fallidos_que_quedan: 0 });
+    const none = setup({ entries: [entry({ status: "cancelled" }, [{ status: "cancelled" }])] });
+    expect((await run("cancelar_tanda_anuncios", { job_id: JOB }, none.publish)).data).toMatchObject({ cancelados: 0, ya_estaban_cancelados: 1, avisos: ["No había nada pendiente: no cambió nada."] });
   });
 
   it("reintenta solo las tandas con fallidos y no toca lo creado", async () => {
@@ -302,9 +352,9 @@ describe("la base y el MOM dicen lo mismo", () => {
     expect(read("db/apply.sql")).toContain("0394_meta_publish_lotes.sql");
   });
 
-  it("§42.17 nombra las cuatro herramientas, el permiso y que nada se activa", () => {
+  it("§42.17 nombra las cinco herramientas, el permiso y que nada se activa con él", () => {
     const start = mom.indexOf("### 42.17");
-    const section = mom.slice(start, mom.indexOf("\n## 43"));
+    const section = mom.slice(start, mom.indexOf("\n### 42.18"));
     expect(start).toBeGreaterThan(0);
     for (const word of [...TOOLS, "anuncios.publicar", "stores.manage", "en pausa", "Ads Manager", "batch_group_id", "0395"]) expect(section).toContain(word);
   });

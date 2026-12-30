@@ -791,4 +791,8 @@
 \ir migrations/0394_meta_publish_lotes.sql
 \echo 'Applying 0395_agent_anuncios_publicar.sql'
 \ir migrations/0395_agent_anuncios_publicar.sql
+\echo 'Applying 0396_agent_anuncios_operar.sql'
+\ir migrations/0396_agent_anuncios_operar.sql
+\echo 'Applying 0397_meta_publish_cancelar.sql'
+\ir migrations/0397_meta_publish_cancelar.sql
 \echo 'Done.'

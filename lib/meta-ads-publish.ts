@@ -6,8 +6,9 @@
 // nunca llega al navegador.
 //
 // Tres reglas que sostienen todo el archivo:
-//   1. Todo lo que se crea nace EN PAUSA. Activar es una decisión de una
-//      persona, en Ads Manager.
+//   1. Todo lo que se crea nace EN PAUSA, y nada de aquí activa: eso es de una
+//      persona, en Ads Manager, o del agente de IA con el permiso
+//      `anuncios.operar` (lib/meta-ads-operate.ts, MOM §42.18).
 //   2. El conjunto nuevo es una COPIA del conjunto de modelo (`/copies`): Meta
 //      copia público, píxel, optimización y ubicaciones; Kapta no los rearma.
 //   3. El creativo nuevo es el del anuncio de modelo con el video o la imagen
@@ -102,7 +103,8 @@ export function metaErrorText(json: any, status: number): string {
   return `${text}${code}`;
 }
 
-function failFrom(json: any, status: number): MetaFail {
+/** El error de una respuesta de Meta. PURA. */
+export function failFrom(json: any, status: number): MetaFail {
   const code = typeof json?.error?.code === "number" ? json.error.code : undefined;
   const subcode = typeof json?.error?.error_subcode === "number" ? json.error.error_subcode : undefined;
   return {
@@ -243,6 +245,9 @@ export async function metaTokenPermissions(token: string, opts?: MetaWriteOpts):
 
 // ── Lecturas para elegir el modelo ─────────────────────────────────────────
 
+/** ¿El presupuesto lo lleva la campaña (CBO)? Un 0 es «este nivel no lo lleva», igual que en lib/meta-ads-operate.ts. */
+const carriesBudget = (c: any): boolean => Number(c?.daily_budget) > 0 || Number(c?.lifetime_budget) > 0;
+
 export interface PublishCampaign {
   id: string;
   name: string;
@@ -291,7 +296,7 @@ export async function listPublishCampaigns(token: string, accountId: string, opt
       status: str(c.effective_status),
       objective: str(c.objective),
       dailyBudget: minorToMajor(c.daily_budget),
-      campaignBudget: c.daily_budget != null || c.lifetime_budget != null,
+      campaignBudget: carriesBudget(c),
     }));
   return { ok: true, campaigns: activeFirst(campaigns) };
 }
@@ -413,6 +418,7 @@ export interface PublishAdSetDetail {
   accountId: string | null;
   campaignId: string | null;
   campaignName: string | null;
+  campaignObjective: string | null;
   /** true: el presupuesto es de la campaña (CBO). */
   campaignBudget: boolean;
   dynamicCreative: boolean;
@@ -429,7 +435,7 @@ export async function readPublishAdSet(token: string, adsetId: string, opts?: Me
       method: "GET",
       path: adsetId,
       token,
-      query: { fields: "id,name,account_id,is_dynamic_creative,daily_budget,lifetime_budget,campaign{id,name,daily_budget,lifetime_budget}" },
+      query: { fields: "id,name,account_id,is_dynamic_creative,daily_budget,lifetime_budget,campaign{id,name,objective,daily_budget,lifetime_budget}" },
     },
     opts,
   );
@@ -443,10 +449,39 @@ export async function readPublishAdSet(token: string, adsetId: string, opts?: Me
       accountId: accountOf(d.account_id),
       campaignId: str(d.campaign?.id),
       campaignName: str(d.campaign?.name),
-      campaignBudget: d.campaign?.daily_budget != null || d.campaign?.lifetime_budget != null,
+      campaignObjective: str(d.campaign?.objective),
+      campaignBudget: carriesBudget(d.campaign),
       dynamicCreative: d.is_dynamic_creative === true,
       dailyBudget: minorToMajor(d.daily_budget) || null,
       lifetimeBudget: Number(d.lifetime_budget) > 0,
+    },
+  };
+}
+
+export interface PublishCampaignDetail extends PublishCampaign {
+  /** Cuenta publicitaria a la que pertenece, sin `act_`. */
+  accountId: string | null;
+}
+
+/** Una campaña, para crear en ella con un modelo de otra. `objective` solo lo tiene una campaña: con otro objeto Meta contesta un error. */
+export async function readPublishCampaign(token: string, campaignId: string, opts?: MetaWriteOpts): Promise<MetaResult<{ campaign: PublishCampaignDetail }>> {
+  const res = await graph(
+    { method: "GET", path: campaignId, token, query: { fields: "id,name,account_id,effective_status,objective,daily_budget,lifetime_budget" } },
+    opts,
+  );
+  if (!res.ok) return res;
+  const d = res.data ?? {};
+  if (!str(d.id)) return { ok: false, error: "Meta no devolvió la campaña." };
+  return {
+    ok: true,
+    campaign: {
+      id: String(d.id),
+      name: str(d.name) ?? String(d.id),
+      status: str(d.effective_status),
+      objective: str(d.objective),
+      dailyBudget: minorToMajor(d.daily_budget),
+      campaignBudget: carriesBudget(d),
+      accountId: accountOf(d.account_id),
     },
   };
 }

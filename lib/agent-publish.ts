@@ -1,15 +1,17 @@
 // El agente de IA sube videos e imágenes a Meta como anuncios EN PAUSA (MOM
-// §42.17): qué hay para elegir, abrir el lote, cómo va y reintentar lo que
-// falló. Las reglas de lo que se crea son las de «Publicar videos» (MOM §17.9):
+// §42.17): qué hay para elegir, abrir el lote, cómo va, reintentar lo que falló
+// y cancelar lo que falta. Las reglas de lo que se crea son las de «Publicar videos» (MOM §17.9):
 // aquí solo se decide quién puede y cómo se le cuenta al agente. Meta, Drive y
 // la base entran por `AgentPublishExternal` (lib/agent-publish-server.ts).
 //
-// Nada de aquí activa un anuncio, un conjunto ni una campaña, y no hay una
-// herramienta para hacerlo: eso es de una persona, en Ads Manager.
+// Nada de aquí activa un anuncio, un conjunto ni una campaña: eso es de una
+// persona, en Ads Manager, o del agente si además tiene el permiso
+// `anuncios.operar` (lib/agent-operate.ts, MOM §42.18).
 
 import type { AgentContext, AgentStore } from "@/lib/agent-auth";
 import type { AgentToolOutcome } from "@/lib/agent-tools";
 import { createActionCore, no, yes, type ActionCoreExternal } from "@/lib/agent-actions-core";
+import { isCapCurrency, overCap, toMinor } from "@/lib/agent-budget-cap";
 import { DriveError, type DriveFolder } from "@/lib/google-drive";
 import {
   adsManagerAdSetUrl,
@@ -34,6 +36,8 @@ export interface AgentPublishExternal extends ActionCoreExternal {
     campaigns(token: string, accountId: string): Promise<MetaResult<{ campaigns: PublishCampaign[] }>>;
     adsets(token: string, campaignId: string): Promise<MetaResult<{ adsets: PublishAdSet[] }>>;
     ads(token: string, adsetId: string): Promise<MetaResult<{ ads: PublishAd[] }>>;
+    /** Cómo está AHORA un conjunto y sus anuncios, por id. */
+    live(token: string, adsetId: string): Promise<MetaResult<{ states: Map<string, LiveState> }>>;
   };
   drive: {
     /** El correo de Kapta con el que se comparte la carpeta. */
@@ -49,6 +53,14 @@ export interface AgentPublishExternal extends ActionCoreExternal {
   group(ref: AgentBatchRef, storeIds: string[]): Promise<PublishGroupEntry[]>;
   /** Reabre lo que falló de una tanda; devuelve cuántos archivos. */
   retry(jobId: string): Promise<number>;
+  /** Cancela lo que todavía no es anuncio (y lo fallido, si se pide); devuelve los archivos que canceló. */
+  cancel(entries: PublishGroupEntry[], includeFailed: boolean): Promise<{ jobId: string; itemId: string }[]>;
+}
+
+/** El encendido propio y lo que de verdad pasa, según Meta. */
+export interface LiveState {
+  status: string | null;
+  effectiveStatus: string | null;
 }
 
 export interface AgentResourcesInput {
@@ -70,6 +82,7 @@ export interface AgentPublish {
   create(ctx: AgentContext, store: AgentStore, input: AgentBatchInput): Promise<AgentToolOutcome>;
   status(ctx: AgentContext, ref: AgentBatchRef): Promise<AgentToolOutcome>;
   retry(ctx: AgentContext, ref: AgentBatchRef): Promise<AgentToolOutcome>;
+  cancel(ctx: AgentContext, ref: AgentBatchRef, onlyPending: boolean): Promise<AgentToolOutcome>;
 }
 
 /** Cuánto se mira atrás para no volver a crear los mismos archivos en la misma campaña. */
@@ -84,9 +97,10 @@ const ITEM_STATE: Record<PublishItem["status"], string> = {
   processing: "en_meta_sin_anuncio",
   done: "creado_en_pausa",
   failed: "fallido",
+  cancelled: "cancelado",
 };
 
-const JOB_STATE: Record<PublishJob["status"], string> = { pending: "en_cola", running: "en_marcha", done: "terminada", failed: "detenida" };
+const JOB_STATE: Record<PublishJob["status"], string> = { pending: "en_cola", running: "en_marcha", done: "terminada", failed: "detenida", cancelled: "cancelada" };
 
 /** Cuánto tarda en crearse un lote al ritmo seguro: dos creaciones por archivo y una por conjunto. PURA. */
 export function publishMinutes(files: number): number {
@@ -96,8 +110,12 @@ export function publishMinutes(files: number): number {
 
 const budgetKind = (c: PublishCampaign) => (c.campaignBudget ? "CBO" : "ABO");
 
-/** Una tanda como la lee el agente. PURA. */
-export function agentJobView({ items, view }: Pick<PublishGroupEntry, "items" | "view">) {
+/**
+ * Una tanda como la lee el agente. `live` es lo que Meta dice ahora de lo ya
+ * creado: nace en pausa, pero alguien pudo encenderlo. Sin leerlo, null. PURA.
+ */
+export function agentJobView({ items, view }: Pick<PublishGroupEntry, "items" | "view">, live: ReadonlyMap<string, LiveState> = new Map()) {
+  const now = (id: string | null) => (id ? live.get(id) : undefined);
   return {
     job_id: view.id,
     parte: view.part,
@@ -105,7 +123,7 @@ export function agentJobView({ items, view }: Pick<PublishGroupEntry, "items" | 
     conjunto: {
       nombre: view.adsetName,
       adset_id: view.newAdsetId,
-      estado_en_meta: view.newAdsetId ? "PAUSED" : null,
+      estado_en_meta: now(view.newAdsetId)?.status ?? null,
       ver_en_ads_manager: view.newAdsetId ? adsManagerAdSetUrl(view.accountId, view.newAdsetId) : null,
     },
     error: view.error,
@@ -117,8 +135,10 @@ export function agentJobView({ items, view }: Pick<PublishGroupEntry, "items" | 
       anuncio: item.ad_name,
       estado: ITEM_STATE[item.status],
       ad_id: item.ad_id,
+      estado_en_meta: now(item.ad_id)?.status ?? null,
+      entrega: now(item.ad_id)?.effectiveStatus ?? null,
       error: item.error,
-      next_retry_at: item.status === "done" || item.status === "failed" ? null : (item.next_check_at ?? view.wait?.until ?? null),
+      next_retry_at: ["done", "failed", "cancelled"].includes(item.status) ? null : (item.next_check_at ?? view.wait?.until ?? null),
     })),
   };
 }
@@ -133,7 +153,28 @@ function totals(entries: PublishGroupEntry[]) {
     en_meta_sin_anuncio: count("processing"),
     creados_en_pausa: count("done"),
     fallidos: count("failed"),
+    cancelados: count("cancelled"),
   };
+}
+
+/** Un lote de las tiendas del token, con el permiso de quien conectó el agente. */
+export async function openPublishGroup(
+  group: AgentPublishExternal["group"],
+  permissionBlock: ReturnType<typeof createActionCore>["permissionBlock"],
+  ctx: AgentContext,
+  ref: AgentBatchRef,
+): Promise<{ entries: PublishGroupEntry[]; storeId: string } | { out: AgentToolOutcome }> {
+  let entries: PublishGroupEntry[];
+  try {
+    entries = await group(ref, ctx.stores.map((s) => s.id));
+  } catch {
+    return { out: { ok: false, code: "base_no_disponible", message: "No se pudo leer el lote ahora. Reintenta en unos segundos." } };
+  }
+  // Uno de otra tienda contesta lo mismo que uno que no existe.
+  if (!entries.length) return { out: { ok: false, code: "lote_desconocido", message: "No encontré esa tanda en las tiendas de este token." } };
+  const storeId = entries[0]!.job.store_id;
+  const blocked = await permissionBlock(ctx, { storeId, orderId: null }, "stores.manage");
+  return blocked ? { out: blocked } : { entries, storeId };
 }
 
 export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
@@ -149,19 +190,23 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
     return { creds };
   }
 
-  async function openGroup(ctx: AgentContext, ref: AgentBatchRef): Promise<{ entries: PublishGroupEntry[]; storeId: string } | { out: AgentToolOutcome }> {
-    let entries: PublishGroupEntry[];
-    try {
-      entries = await ext.group(ref, ctx.stores.map((s) => s.id));
-    } catch {
-      return { out: { ok: false, code: "base_no_disponible", message: "No se pudo leer el lote ahora. Reintenta en unos segundos." } };
-    }
-    // Uno de otra tienda contesta lo mismo que uno que no existe.
-    if (!entries.length) return { out: { ok: false, code: "lote_desconocido", message: "No encontré esa tanda en las tiendas de este token." } };
-    const storeId = entries[0]!.job.store_id;
-    const blocked = await permissionBlock(ctx, at(storeId), "stores.manage");
-    return blocked ? { out: blocked } : { entries, storeId };
+  const openGroup = (ctx: AgentContext, ref: AgentBatchRef) => openPublishGroup(ext.group, permissionBlock, ctx, ref);
+
+  /** Lo que Meta dice ahora de lo ya creado. De ayuda: si no se puede leer, va vacío. */
+  async function liveStates(storeId: string, entries: PublishGroupEntry[]): Promise<Map<string, LiveState>> {
+    // Con la cuenta frenada por Meta no se le pregunta nada más: insistir alarga el freno.
+    const sets = entries.filter((e) => e.job.new_adset_id && (!e.view.wait || e.view.wait.kind === "pace"));
+    const creds = sets.length ? await ext.creds(storeId).catch(() => null) : null;
+    if (!creds) return new Map();
+    const reads = await Promise.all(sets.map((e) => ext.meta.live(creds.token, e.job.new_adset_id!).catch(() => null)));
+    return new Map(reads.flatMap((r) => (r?.ok ? [...r.states] : [])));
   }
+
+  /** Quién enciende lo creado: el propio agente, si tiene el permiso, o una persona. */
+  const whoTurnsOn = (ctx: AgentContext) =>
+    ctx.scopes.has("anuncios.operar")
+      ? "Todo queda en pausa: cuando te lo pidan, enciéndelo con activar_tanda_anuncios."
+      : "Todo queda en pausa: lo activa una persona en Ads Manager.";
 
   return {
     async resources(ctx, store, input) {
@@ -219,6 +264,12 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
               template_ad_id: ad.id,
               nombre: ad.name,
               estado: ad.status,
+              // Lo que hereda cada anuncio nuevo si no se manda otra cosa. Las listas traen todos si el modelo rota varios.
+              primary_text: ad.summary?.bodies[0] ?? null,
+              headline: ad.summary?.titles[0] ?? null,
+              description: ad.summary?.descriptions[0] ?? null,
+              call_to_action: ad.summary?.cta ?? null,
+              link_url: ad.summary?.link ?? null,
               textos: ad.summary?.bodies ?? [],
               titulos: ad.summary?.titles ?? [],
               descripciones: ad.summary?.descriptions ?? [],
@@ -238,8 +289,9 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
             nombre: folder.name,
             videos: folder.videos.length,
             imagenes: folder.files.length - folder.videos.length,
-            otros_archivos_que_no_se_publican: folder.skipped,
-            ...(folder.truncated ? { aviso: "La carpeta tiene más archivos de los que Kapta lista: esta no es la lista completa." } : {}),
+            otros_archivos_que_no_se_publican: folder.skipped - folder.subfolders.length,
+            ...(folder.truncated ? { aviso: "La carpeta tiene más archivos de los que Kapta lista: ni los archivos ni las subcarpetas están completos." } : {}),
+            subfolders: folder.subfolders.map((f) => ({ id: f.id, name: f.name, modified_time: f.modifiedTime })),
             archivos: folder.files.map((f) => ({
               drive_file_id: f.id,
               nombre: f.name,
@@ -261,6 +313,11 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
       const resolved = await ext.plan(opened.creds, input);
       if ("error" in resolved) return no(where, "no_se_puede_crear", resolved.error);
       const { plan } = resolved;
+      // El mismo tope que al operar (MOM §42.18): nace en pausa, pero con ese presupuesto.
+      const minorBudget = plan.dailyBudget == null ? null : toMinor(plan.dailyBudget);
+      if (plan.dailyBudget != null && minorBudget === null) return no(where, "monto_invalido", "El presupuesto lleva dos decimales como mucho: 35 es 35.00 en la moneda de la cuenta.");
+      const over = minorBudget != null && isCapCurrency(plan.currency) ? overCap(minorBudget, plan.currency, ctx.budgetCaps) : null;
+      if (over) return no(where, over.code, over.message);
 
       const since = new Date(ext.now().getTime() - AGENT_PUBLISH_REPEAT_MS).toISOString();
       const found = await ext.findBatch(store.id, plan, since);
@@ -282,6 +339,9 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
       // En una ABO cada conjunto gasta lo suyo: un lote de cuatro partes son cuatro presupuestos.
       const budget = plan.adset.campaignBudget ? null : (plan.dailyBudget ?? plan.adset.dailyBudget);
       const warnings = [
+        plan.campaign.id !== plan.adset.campaignId
+          ? `El modelo es de otra campaña («${plan.adset.campaignName ?? plan.adset.campaignId}»): los anuncios se crean en «${plan.campaign.name ?? plan.campaign.id}».`
+          : null,
         budget != null && plan.partNames.length > 1
           ? `Son ${plan.partNames.length} conjuntos con ${budget} al día cada uno: ${Math.round(budget * plan.partNames.length * 100) / 100} al día en total si se activan todos.`
           : null,
@@ -304,7 +364,7 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
         minutos_estimados: publishMinutes(batch.queued),
         avisos: warnings,
         siguiente:
-          "Kapta los sube solo, en segundo plano. Consulta el avance con estado_tanda_anuncios cada varios minutos. Todo queda en pausa: lo activa una persona en Ads Manager.",
+          `Kapta los sube solo, en segundo plano. Consulta el avance con estado_tanda_anuncios cada varios minutos. ${whoTurnsOn(ctx)}`,
       });
     },
 
@@ -315,14 +375,16 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
       const views = entries.map((e) => e.view);
       const open = views.some((v) => v.status === "pending" || v.status === "running");
       const counts = totals(entries);
+      const live = await liveStates(storeId, entries);
       return yes(at(storeId), {
         batch_group_id: views[0]!.groupId,
+        campaign_id: entries[0]!.job.campaign_id,
         campana: views[0]!.campaignName,
         carpeta: views[0]!.folderName,
         en_marcha: open,
         archivos: counts,
         se_puede_reintentar: !open && (counts.fallidos > 0 || views.some((v) => v.status === "failed")),
-        tandas: entries.map(agentJobView),
+        tandas: entries.map((e) => agentJobView(e, live)),
       });
     },
 
@@ -352,6 +414,38 @@ export function createAgentPublish(ext: AgentPublishExternal): AgentPublish {
         ya_creados_que_no_se_tocan: totals(entries).creados_en_pausa,
         avisos: problems,
         siguiente: "Kapta los vuelve a intentar en segundo plano, en pausa. Si Meta frenó la cuenta, primero espera a que se libere.",
+      });
+    },
+
+    async cancel(ctx, ref, onlyPending) {
+      const opened = await openGroup(ctx, ref);
+      if ("out" in opened) return opened.out;
+      const { entries, storeId } = opened;
+      const where = at(storeId);
+      let gone: { jobId: string; itemId: string }[];
+      try {
+        gone = await ext.cancel(entries, !onlyPending);
+      } catch {
+        return no(where, "base_no_disponible", "No se pudo cancelar ahora. Vuelve a pedirlo: lo que ya se canceló no cambia.");
+      }
+      const ids = new Set(gone.map((g) => g.itemId));
+      const before = totals(entries);
+      // Un paso pudo tomar el archivo justo antes: si Meta ya estaba creando el anuncio, se crea.
+      const inFlight = entries.flatMap((e) => e.items).filter((i) => ids.has(i.id) && i.status === "processing" && i.locked_until != null && Date.parse(i.locked_until) > ext.now().getTime()).length;
+      const kept = onlyPending ? before.fallidos : 0;
+      return yes(where, {
+        batch_group_id: entries[0]!.view.groupId,
+        job_ids: entries.map((e) => e.job.id),
+        cancelados: gone.length,
+        ya_estaban_cancelados: before.cancelados,
+        ya_creados_que_no_se_tocan: before.creados_en_pausa,
+        fallidos_que_quedan: kept,
+        avisos: [
+          gone.length ? null : "No había nada pendiente: no cambió nada.",
+          inFlight ? `${inFlight === 1 ? "1 archivo se estaba" : `${inFlight} archivos se estaban`} creando en este momento: si Meta alcanzó a crear el anuncio, sale en estado_tanda_anuncios, en pausa.` : null,
+          kept ? "Los fallidos siguen ahí y se pueden reintentar. Para descartarlos también, manda `solo_pendientes`: false." : null,
+        ].filter(Boolean),
+        siguiente: "Lo que ya está en Meta no se borró. Un archivo cancelado no se reabre: para publicarlo, pide otra tanda.",
       });
     },
   };

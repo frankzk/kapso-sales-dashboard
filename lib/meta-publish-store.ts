@@ -79,6 +79,11 @@ export function supabasePublishStore(admin: SupabaseClient): PublishStore {
       const { error } = await admin.from("meta_publish_items").update(patch).eq("id", itemId);
       check(error);
     },
+    async itemCancelled(itemId) {
+      const { data, error } = await admin.from("meta_publish_items").select("status").eq("id", itemId).maybeSingle();
+      check(error);
+      return data?.status === "cancelled";
+    },
   };
 }
 
@@ -119,6 +124,35 @@ export async function listPublishGroup(admin: SupabaseClient, groupId: string, s
     const own = all.filter((i) => i.job_id === job.id);
     return { job, items: own, view: publishJobView(job, own) };
   });
+}
+
+/**
+ * Cancela lo que todavía no es anuncio (y, con `includeFailed`, lo fallido) de
+ * esas tandas. Lo creado en Meta no se toca. Devuelve los archivos cancelados
+ * AHORA: llamarla otra vez no cambia nada y devuelve cero.
+ *
+ * Primero los archivos y después la tanda: así un paso que esté trabajando no la
+ * da por terminada con archivos sueltos. Que nada reviva lo cuida la base (0397).
+ */
+export async function cancelPublishItems(admin: SupabaseClient, entries: readonly PublishGroupEntry[], includeFailed: boolean): Promise<{ jobId: string; itemId: string }[]> {
+  const items = await admin
+    .from("meta_publish_items")
+    .update({ status: "cancelled", next_check_at: null })
+    .in("job_id", entries.map((e) => e.job.id))
+    .in("status", includeFailed ? [...OPEN_ITEM, "failed"] : OPEN_ITEM)
+    .select("id, job_id");
+  if (items.error) throw items.error;
+  const rows = ((items.data ?? []) as { id: string; job_id: string }[]).map((r) => ({ jobId: r.job_id, itemId: r.id }));
+  // Una tanda que ya había terminado sigue «terminada»: solo se descartó lo que
+  // falló. Una en marcha con archivos cancelados y ninguno de ahora es una
+  // cancelación que se cortó a medias: se cierra aquí.
+  const left = (e: PublishGroupEntry) => (e.job.status === "pending" || e.job.status === "running") && e.items.some((i) => i.status === "cancelled");
+  const jobIds = entries.filter((e) => e.job.status !== "done" && (rows.some((r) => r.jobId === e.job.id) || left(e))).map((e) => e.job.id);
+  if (jobIds.length) {
+    const jobs = await admin.from("meta_publish_jobs").update({ status: "cancelled", error: null, next_retry_at: null, wait_kind: null, wait_reason: null }).in("id", jobIds);
+    if (jobs.error) throw jobs.error;
+  }
+  return rows;
 }
 
 // ── El ritmo de cada cuenta (0394) ─────────────────────────────────────────

@@ -35,7 +35,8 @@ export const OAUTH_MIGRATION_MISSING = "Falta aplicar la migración 0319 (OAuth 
 
 /**
  * Las herramientas que se pueden dar por OAuth: todas, como en la pantalla
- * (las de escritura desde la parte 3, MOM §42.9).
+ * (las de escritura desde la parte 3, MOM §42.9). `anuncios.operar` la da solo
+ * quien tiene «Administrar tiendas» y nunca viene marcada (§42.18).
  */
 export const OAUTH_SCOPES: AgentScope[] = Object.keys(AGENT_SCOPES) as AgentScope[];
 

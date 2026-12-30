@@ -22,6 +22,7 @@ import {
 } from "@/app/dashboard/automatizaciones/conector/actions";
 import { AgentActionsCard } from "@/components/agent-actions-card";
 import type { AgentConnectorOrg, AgentTokenView } from "@/lib/agent-tokens-access";
+import { CAP_CURRENCIES, DEFAULT_DAILY_BUDGET_CAP, dailyBudgetCap, type AgentBudgetCaps, type CapCurrency } from "@/lib/agent-budget-cap";
 import { StorePoliciesCard } from "@/components/store-policies-card";
 
 const initial: AgentTokenFormState = {};
@@ -67,6 +68,69 @@ function ScopeCheckbox({ scope, defaultChecked }: { scope: ScopeOption; defaultC
   );
 }
 
+/** Las herramientas con las que el agente pone presupuestos en Meta: su tope importa (MOM §42.18). */
+const SETS_BUDGETS = ["anuncios.publicar", "anuncios.operar"];
+const OPERATE = "anuncios.operar";
+const CAP_SIGN: Record<CapCurrency, string> = { PEN: "S/", USD: "US$" };
+const CAP_LABEL: Record<CapCurrency, string> = { PEN: "Cuentas en soles", USD: "Cuentas en dólares" };
+const capText = (caps: AgentBudgetCaps) => CAP_CURRENCIES.map((c) => `${CAP_SIGN[c]} ${dailyBudgetCap(caps, c).toLocaleString("en-US")}`).join(" · ");
+
+/** Las casillas de herramientas y, si alguna pone presupuestos, el tope del agente. */
+function ScopeFields({ org, scopes, checked, caps }: { org: AgentConnectorOrg; scopes: ScopeOption[]; checked: string[]; caps: AgentBudgetCaps }) {
+  const [on, setOn] = useState(() => new Set(checked));
+  // Quien no administra tiendas no puede dar el permiso de operar; si el token ya lo tiene, sí puede quitarlo.
+  const shown = scopes.filter((s) => s.key !== OPERATE || org.canGrantOperate || checked.includes(OPERATE));
+  return (
+    <div
+      className="space-y-3"
+      onChange={(e) => {
+        const box = e.target as HTMLElement as HTMLInputElement;
+        if (box.name !== "scopes") return;
+        setOn((prev) => {
+          const next = new Set(prev);
+          if (box.checked) next.add(box.value);
+          else next.delete(box.value);
+          return next;
+        });
+      }}
+    >
+      <div className="grid gap-2 sm:grid-cols-2">
+        {shown.map((s) => (
+          <ScopeCheckbox key={s.key} scope={s} defaultChecked={checked.includes(s.key)} />
+        ))}
+      </div>
+      {on.has(OPERATE) && (
+        <Banner tone="warn">
+          Con este permiso el agente enciende anuncios y mueve presupuestos en Meta: gasta dinero en el acto, sin que nadie lo apruebe. No
+          depende del interruptor de «Lo que puede hacer el agente»; se corta quitándole el permiso o revocando el token.
+        </Banner>
+      )}
+      {org.canGrantOperate && SETS_BUDGETS.some((s) => on.has(s)) && (
+        <fieldset>
+          <legend className="text-[13px] font-medium text-ink-700">Presupuesto diario máximo, por campaña o conjunto</legend>
+          <div className="mt-1.5 flex flex-wrap gap-3">
+            {CAP_CURRENCIES.map((c) => (
+              <label key={c} className="block text-[13px] text-ink-700">
+                {CAP_LABEL[c]} ({CAP_SIGN[c]})
+                <input
+                  name={c === "PEN" ? "cap_pen" : "cap_usd"}
+                  inputMode="decimal"
+                  defaultValue={caps[c] ?? ""}
+                  placeholder={DEFAULT_DAILY_BUDGET_CAP[c].toLocaleString("en-US")}
+                  className={cn(FIELD, "mt-1 w-36 tabular-nums")}
+                />
+              </label>
+            ))}
+          </div>
+          <p className={cn(HELP, "mt-1.5")}>
+            Vacío: {capText({})}. El agente no puede poner más que esto en un presupuesto. No es un total: varios conjuntos juntos pueden sumar más.
+          </p>
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
 function CreateTokenForm({ org, scopes }: { org: AgentConnectorOrg; scopes: ScopeOption[] }) {
   const router = useRouter();
   const [state, action, pending] = useActionState(createAgentToken, initial);
@@ -105,14 +169,12 @@ function CreateTokenForm({ org, scopes }: { org: AgentConnectorOrg; scopes: Scop
         </fieldset>
         <fieldset>
           <legend className="text-[13px] font-medium text-ink-700">Herramientas</legend>
-          <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
-            {scopes.map((s) => (
-              <ScopeCheckbox key={s.key} scope={s} defaultChecked={s.byDefault} />
-            ))}
+          <div className="mt-1.5">
+            <ScopeFields org={org} scopes={scopes} checked={scopes.filter((s) => s.byDefault).map((s) => s.key)} caps={{}} />
           </div>
           <p className={cn(HELP, "mt-2")}>
-            Las de lectura no cambian nada. Las que hacen cambios siguen el interruptor de «Lo que puede hacer el agente» y los
-            permisos de quien crea el token. Ninguna cambia estados ni anula guías.
+            Las de lectura no cambian nada. WhatsApp, guías y «cambiar presupuesto» siguen el interruptor de «Lo que puede hacer el
+            agente»; todas, los permisos de quien crea el token. Ninguna cambia estados de pedidos ni anula guías.
           </p>
         </fieldset>
         <Result state={state} />
@@ -138,7 +200,7 @@ function CreateTokenForm({ org, scopes }: { org: AgentConnectorOrg; scopes: Scop
   );
 }
 
-function TokenScopesForm({ orgId, token, scopes, onDone }: { orgId: string; token: AgentTokenView; scopes: ScopeOption[]; onDone: () => void }) {
+function TokenScopesForm({ org, token, scopes, onDone }: { org: AgentConnectorOrg; token: AgentTokenView; scopes: ScopeOption[]; onDone: () => void }) {
   const router = useRouter();
   const [state, action, pending] = useActionState(updateAgentTokenScopes, initial);
   const handled = useRef<AgentTokenFormState | null>(null);
@@ -151,13 +213,9 @@ function TokenScopesForm({ orgId, token, scopes, onDone }: { orgId: string; toke
   }, [state, router, onDone]);
   return (
     <form action={action} className="space-y-2 rounded-md bg-ink-50 p-3">
-      <input type="hidden" name="org_id" value={orgId} />
+      <input type="hidden" name="org_id" value={org.id} />
       <input type="hidden" name="token_id" value={token.id} />
-      <div className="grid gap-2 sm:grid-cols-2">
-        {scopes.map((s) => (
-          <ScopeCheckbox key={s.key} scope={s} defaultChecked={token.scopes.includes(s.key)} />
-        ))}
-      </div>
+      <ScopeFields org={org} scopes={scopes} checked={token.scopes} caps={token.budgetCaps} />
       <div className="flex flex-wrap gap-2">
         <OpsButton type="submit" variant="primary" disabled={pending}>
           {pending ? "Guardando…" : "Guardar herramientas"}
@@ -171,7 +229,7 @@ function TokenScopesForm({ orgId, token, scopes, onDone }: { orgId: string; toke
   );
 }
 
-function TokenRow({ orgId, token, scopes }: { orgId: string; token: AgentTokenView; scopes: ScopeOption[] }) {
+function TokenRow({ org, token, scopes }: { org: AgentConnectorOrg; token: AgentTokenView; scopes: ScopeOption[] }) {
   const router = useRouter();
   const [state, action, pending] = useActionState(revokeAgentToken, initial);
   const [confirming, setConfirming] = useState(false);
@@ -193,7 +251,8 @@ function TokenRow({ orgId, token, scopes }: { orgId: string; token: AgentTokenVi
         {token.lastTool ? ` (${token.lastTool})` : ""} · {token.callsToday} llamada(s) en 24 h
       </p>
       <p className={HELP}>Herramientas: {token.scopes.map((k) => labels.get(k) ?? k).join(" · ") || "ninguna"}</p>
-      {!token.revokedAt && editing && <TokenScopesForm orgId={orgId} token={token} scopes={scopes} onDone={() => setEditing(false)} />}
+      {token.scopes.some((s) => SETS_BUDGETS.includes(s)) && <p className={HELP}>Presupuesto diario máximo por campaña o conjunto: {capText(token.budgetCaps)}</p>}
+      {!token.revokedAt && editing && <TokenScopesForm org={org} token={token} scopes={scopes} onDone={() => setEditing(false)} />}
       {!token.revokedAt && (
         <form action={action} className="flex flex-wrap items-center gap-2">
           {!editing && !confirming && (
@@ -201,7 +260,7 @@ function TokenRow({ orgId, token, scopes }: { orgId: string; token: AgentTokenVi
               Cambiar herramientas
             </OpsButton>
           )}
-          <input type="hidden" name="org_id" value={orgId} />
+          <input type="hidden" name="org_id" value={org.id} />
           <input type="hidden" name="token_id" value={token.id} />
           {confirming ? (
             <>
@@ -302,7 +361,7 @@ export function AgentConnectorPanel({
             {org.tokens.length ? (
               <ul className="divide-y divide-line">
                 {org.tokens.map((t) => (
-                  <TokenRow key={t.id} orgId={org.id} token={t} scopes={scopes} />
+                  <TokenRow key={t.id} org={org} token={t} scopes={scopes} />
                 ))}
               </ul>
             ) : (

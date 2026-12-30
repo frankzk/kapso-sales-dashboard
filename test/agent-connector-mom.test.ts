@@ -52,8 +52,8 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
 const MOM = read("docs/mom/master-pedidos-v1.md");
 const DEPLOY = read("DEPLOY.md");
 const MIGRATION = read("db/migrations/0314_agent_tokens.sql");
-// Los permisos que acepta la base: los del último check (0395 suma el de publicar anuncios, 30-12-2026).
-const SCOPES_MIGRATION = read("db/migrations/0395_agent_anuncios_publicar.sql");
+// Los permisos que acepta la base: los del último check (0396 suma el de operar anuncios, 30-12-2026).
+const SCOPES_MIGRATION = read("db/migrations/0396_agent_anuncios_operar.sql");
 const ROUTE = read("app/api/mcp/route.ts");
 const POLICIES_MIGRATION = read("db/migrations/0315_store_policies.sql");
 
@@ -78,10 +78,11 @@ describe("§42 Conector para agentes de IA", () => {
     // Las de escritura son esos tres cambios; la ubicación propuesta (§42.11, 06-12-2026) es otra forma de nota,
     // y guardar la ubicación del pedido desde el chat (§42.14, 09-12-2026, 0378) es la cuarta.
     // La quinta no es de un pedido: el presupuesto de Meta (§42.16, 27-12-2026, 0391).
-    // Las dos últimas, tampoco: los anuncios que sube en pausa (§42.17, 30-12-2026, 0395).
+    // Las demás, tampoco: los anuncios que sube en pausa (§42.17, 30-12-2026, 0395 y 0397) y los que opera (§42.18, 0396).
     expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write && !t.readOnly).map((t) => t.name)).toEqual([
       "agregar_nota", "proponer_ubicacion", "guardar_ubicacion", "enviar_whatsapp", "crear_guia_aliclik", "cambiar_presupuesto",
-      "crear_tanda_anuncios", "reintentar_tanda_fallidos",
+      "crear_tanda_anuncios", "reintentar_tanda_fallidos", "cancelar_tanda_anuncios",
+      "activar_tanda_anuncios", "cambiar_estado_meta", "actualizar_presupuesto_meta", "duplicar_campana_meta",
     ]);
   });
 
@@ -110,6 +111,11 @@ describe("§42 Conector para agentes de IA", () => {
       "crear_tanda_anuncios",
       "estado_tanda_anuncios",
       "reintentar_tanda_fallidos",
+      "cancelar_tanda_anuncios",
+      "activar_tanda_anuncios",
+      "cambiar_estado_meta",
+      "actualizar_presupuesto_meta",
+      "duplicar_campana_meta",
     ]);
     expect(s423).toContain("Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby");
     expect(s423).toContain(`(${ADELANTO_MINIMO_LABEL}, \`lib/adelanto-minimo.ts\`)`);

@@ -122,7 +122,10 @@ function memory(initialJob: PublishJob, initialItems: PublishItem[]) {
       return true;
     },
     async updateJob(_id, patch) {
-      Object.assign(state.job, patch);
+      // Lo que cuida la base (0397): una tanda cancelada no revive sin archivos abiertos.
+      const { status, ...rest } = patch;
+      const open = state.items.some((i) => ["pending", "uploading", "processing"].includes(i.status));
+      Object.assign(state.job, rest, status && (state.job.status !== "cancelled" || open) ? { status } : {});
     },
     async listItems() {
       return state.items.map((i) => ({ ...i }));
@@ -134,7 +137,13 @@ function memory(initialJob: PublishJob, initialItems: PublishItem[]) {
       return { ...found };
     },
     async updateItem(id, patch) {
-      Object.assign(state.items.find((i) => i.id === id)!, patch);
+      const row = state.items.find((i) => i.id === id)!;
+      // Lo que cuida la base (0397): un cancelado solo pasa a `done` con su anuncio.
+      const { status, ...rest } = patch;
+      Object.assign(row, rest, status && (row.status !== "cancelled" || (status === "done" && patch.ad_id)) ? { status } : {});
+    },
+    async itemCancelled(id) {
+      return state.items.find((i) => i.id === id)!.status === "cancelled";
     },
   };
   return { state, store };
@@ -578,6 +587,58 @@ describe("runPublishStep — del video al anuncio", () => {
   });
 });
 
+describe("cancelar", () => {
+  const cancelAll = (state: ReturnType<typeof memory>["state"]) => {
+    for (const i of state.items) if (["pending", "uploading", "processing"].includes(i.status)) i.status = "cancelled";
+    state.job.status = "cancelled";
+  };
+
+  it("una tanda cancelada no vuelve a tocar Meta", async () => {
+    const { state, store } = memory(job(), [item(1, 10)]);
+    cancelAll(state);
+    const w = world(store);
+    expect(await runPublishStep(w.deps, "job1", 50_000)).toEqual({ next: "stop" });
+    expect(w.calls).toEqual([]);
+  });
+
+  it("cancelada a media subida: no crea el anuncio y la tanda no queda como terminada", async () => {
+    const { state, store } = memory(job(), [item(1, 10), item(2, 10)]);
+    const w = world(store);
+    const finish = w.deps.meta.finishVideoUpload;
+    w.deps.meta.finishVideoUpload = async (...a) => {
+      cancelAll(state);
+      return finish(...a);
+    };
+    await drain(w);
+    expect(w.ads).toEqual([]);
+    expect(w.creatives).toEqual([]);
+    expect(state.items.map((i) => i.status)).toEqual(["cancelled", "cancelled"]);
+    expect(state.job.status).toBe("cancelled");
+  });
+
+  it("si el anuncio ya se estaba creando, queda anotado con su id", async () => {
+    const { state, store } = memory(job(), [item(1, 10)]);
+    const w = world(store);
+    const create = w.deps.meta.createPausedAd;
+    w.deps.meta.createPausedAd = async (...a) => {
+      cancelAll(state);
+      return create(...a);
+    };
+    await drain(w);
+    expect(state.items[0]).toMatchObject({ status: "done", ad_id: "AD1" });
+    expect(state.job.status).toBe("cancelled");
+  });
+
+  it("reintentar reabre los fallidos y deja lo cancelado", async () => {
+    const { state, store } = memory(job({ status: "cancelled", new_adset_id: "NEWSET", adset_ready: true }), [item(1, 10, { status: "failed" }), item(2, 10, { status: "cancelled" })]);
+    expect(await retryPublishJob(store, "job1")).toBe(1);
+    expect([state.job.status, ...state.items.map((i) => i.status)]).toEqual(["running", "pending", "cancelled"]);
+    const w = world(store);
+    await drain(w);
+    expect(w.ads.map((a) => a.name)).toEqual(["SBD_1"]);
+  });
+});
+
 describe("retryPublishJob", () => {
   it("una tanda cuyo conjunto no se pudo crear vuelve a intentarlo desde el principio", async () => {
     const { state, store } = memory(job({ status: "failed", error: "Meta no copió el conjunto", attempts: 3 }), [item(1, 4)]);
@@ -840,7 +901,7 @@ describe("orden y nombres", () => {
       ["SBD_2", 0.25],
       ["SBD_3", 0],
     ]);
-    expect(view.counts).toEqual({ total: 3, done: 1, failed: 1, open: 1 });
+    expect(view.counts).toEqual({ total: 3, done: 1, failed: 1, cancelled: 0, open: 1 });
     expect(JSON.stringify(view)).not.toContain("Texto que ya vende");
   });
 });

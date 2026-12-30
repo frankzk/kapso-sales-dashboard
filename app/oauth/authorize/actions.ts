@@ -21,7 +21,7 @@ import {
   isOAuthMigrationMissing,
   parseAuthorizeRequest,
 } from "@/lib/agent-oauth";
-import type { AgentScope } from "@/lib/agent-auth";
+import { OPERATE_GRANT_DENIED, OPERATE_SCOPE, type AgentScope } from "@/lib/agent-auth";
 
 export interface ConsentState {
   error?: string;
@@ -84,6 +84,8 @@ export async function approveAgentAuthorization(_prev: ConsentState, formData: F
   const scopes = [...new Set(formData.getAll("scopes").map(String))];
   if (!scopes.length) return { error: "Elige al menos una herramienta." };
   if (!scopes.every((s) => (OAUTH_SCOPES as string[]).includes(s))) return { error: "Hay una herramienta que no existe." };
+  // Encender anuncios y mover presupuestos gasta dinero: lo da solo quien administra tiendas (MOM §42.18).
+  if (scopes.includes(OPERATE_SCOPE) && !(await hasOrgPermission(orgId, "stores.manage"))) return { error: OPERATE_GRANT_DENIED };
   const label = String(formData.get("label") ?? "").replace(/\s+/g, " ").trim();
   if (!label || label.length > 80) return { error: "Ponle un nombre de 1 a 80 caracteres." };
 

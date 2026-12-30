@@ -775,8 +775,9 @@ const ITEM_BADGE: Record<PublishItemStatus, { tone: BadgeTone; label: string }> 
   pending: { tone: "neutral", label: "En cola" },
   uploading: { tone: "info", label: "Subiendo" },
   processing: { tone: "info", label: "Meta lo procesa" },
-  done: { tone: "ok", label: "Anuncio en pausa" },
+  done: { tone: "ok", label: "Anuncio creado" },
   failed: { tone: "crit", label: "Falló" },
+  cancelled: { tone: "neutral", label: "Cancelado" },
 };
 
 function JobPanel({
@@ -900,12 +901,14 @@ function JobPanel({
 
   const unfinished = job.status === "pending" || job.status === "running";
   const share = (n: number) => (counts.total ? (n / counts.total) * 100 : 0);
-  const percent = Math.round(share(counts.done + counts.failed));
+  const percent = Math.round(share(counts.done + counts.failed + counts.cancelled));
   const adsUrl = job.adsManagerUrl;
 
   const badge: { tone: BadgeTone; label: string } =
     job.status === "failed"
       ? { tone: "crit", label: job.newAdsetId ? `Detenida · ${counts.done} de ${counts.total}` : "No se pudo crear el conjunto" }
+      : job.status === "cancelled"
+        ? { tone: "neutral", label: counts.done ? `Cancelada · ${counts.done} de ${counts.total}` : "Cancelada" }
       : job.status === "done"
         ? counts.failed
           ? { tone: "warn", label: `Terminó con ${counts.failed === 1 ? "1 fallo" : `${counts.failed} fallos`}` }
@@ -958,10 +961,15 @@ function JobPanel({
           </Banner>
         )}
         {job.warning && <Banner tone="warn">{job.warning}</Banner>}
+        {job.status === "cancelled" && (
+          <Banner tone="info">
+            Lo que faltaba no se publicó. {counts.done ? "Lo que ya estaba creado sigue en Meta, sin cambios." : "No se creó ningún anuncio."}
+          </Banner>
+        )}
         {job.status === "done" && counts.done > 0 && (
           <Banner tone="ok" title={counts.done === 1 ? "1 anuncio creado, en pausa" : `${counts.done} anuncios creados, en pausa`}>
-            Están en el conjunto «{job.adsetName}», también en pausa. Revísalos en Ads Manager y actívalos cuando quieras: Kapta no activa
-            nada.
+            Están en el conjunto «{job.adsetName}», que también nació en pausa. Revísalos y actívalos en Ads Manager. Desde aquí Kapta no
+            activa nada; el agente de IA solo puede si le diste ese permiso.
           </Banner>
         )}
         {reviewable && !running && <ReviewSummary review={review} error={reviewError} loading={reviewing} />}
@@ -971,6 +979,7 @@ function JobPanel({
             <span>
               {counts.done} de {counts.total} {counts.total === 1 ? "anuncio creado" : "anuncios creados"}
               {counts.failed ? ` · ${counts.failed} con fallo` : ""}
+              {counts.cancelled ? ` · ${counts.cancelled === 1 ? "1 cancelado" : `${counts.cancelled} cancelados`}` : ""}
             </span>
             <span className="tabular-nums">{percent}%</span>
           </div>
@@ -1105,7 +1114,7 @@ function BatchParts({ storeId, job, onOpen }: { storeId: string; job: PublishJob
   );
 }
 
-/** Lo que se enseña en la fila; `clear` y `unknown` no añaden nada a «Anuncio en pausa». */
+/** Lo que se enseña en la fila; `clear` y `unknown` no añaden nada a «Anuncio creado». */
 const REVIEW_BADGE: Partial<Record<AdReviewState, { tone: BadgeTone; label: string }>> = {
   rejected: { tone: "crit", label: "Rechazado por Meta" },
   in_review: { tone: "info", label: "En revisión" },
@@ -1233,10 +1242,12 @@ function RecentJobs({ storeId, recent, onOpen }: { storeId: string; recent: Publ
       <ul className="mt-1 divide-y divide-line">
         {recent.map((job) => {
           const unfinished = job.status === "pending" || job.status === "running";
-          const tone: BadgeTone = job.status === "failed" ? "crit" : unfinished ? "info" : job.failed ? "warn" : "ok";
+          const tone: BadgeTone = job.status === "failed" ? "crit" : job.status === "cancelled" ? "neutral" : unfinished ? "info" : job.failed ? "warn" : "ok";
           const label =
             job.status === "failed"
               ? "No se creó el conjunto"
+              : job.status === "cancelled"
+                ? `Cancelada · ${job.done} de ${job.total}`
               : unfinished
                 ? `En marcha · ${job.done} de ${job.total}`
                 : job.failed

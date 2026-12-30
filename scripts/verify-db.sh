@@ -439,4 +439,7 @@ echo "  ✅ apagado no inscribe; sin casilla, dominio mal escrito, baja, pedido 
 echo "▶ Publicar en Meta por lotes (0394 y 0395, MOM §17.9 y §42.17): lo de antes sigue igual, un pedido abierto una sola vez, ritmo por cuenta y permiso del agente"
 $PSQL -f "$ROOT/scripts/sql/meta_publish_lotes_smoke.sql"
 echo "  ✅ tanda de una parte y de video por defecto; el mismo pedido abierto no se repite; presupuesto y tope nunca juntos; el ritmo se escribe solo sobre la versión leída y es del servidor; anuncios.publicar entra y uno para activar no"
+echo "▶ El agente opera anuncios (0396, MOM §42.18) y se cancela una tanda (0397, §17.9): permiso aparte, tope por token, registro que no se borra y lo cancelado no revive"
+$PSQL -f "$ROOT/scripts/sql/agent_anuncios_operar_smoke.sql"
+echo "  ✅ ningún token recibe anuncios.operar solo; tope de más de 0 a 100,000; el registro es solo del servidor y sin borrar; un archivo cancelado solo pasa a done con su anuncio; una tanda cancelada solo sigue al reabrir los fallidos"
 echo "✅ DB verification passed."

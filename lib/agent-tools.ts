@@ -34,6 +34,7 @@ import { coordinateInText, type ChatbyConversation, type ChatbyMessage } from "@
 import type { AgentActions, AgentOrderRef } from "@/lib/agent-actions-flow";
 import type { AgentBudget } from "@/lib/agent-budget-flow";
 import { AGENT_BUDGET_MAX_PCT } from "@/lib/agent-budget";
+import type { AgentOperate } from "@/lib/agent-operate";
 import { AGENT_PUBLISH_LIMITS, type AgentBatchRef, type AgentPublish } from "@/lib/agent-publish";
 import { COPY_LIMITS } from "@/lib/meta-ads-publish";
 import { POLICIES_FOR_AGENT_MAX, agentWrittenPolicy, policiesInForce, type StorePolicyRow } from "@/lib/store-policies";
@@ -74,8 +75,10 @@ export interface AgentToolDeps {
   actions?: AgentActions;
   /** El presupuesto de Meta (lib/agent-budget-server.ts). Sin él, sus dos herramientas no responden. */
   budget?: AgentBudget;
-  /** Los anuncios en pausa (lib/agent-publish-server.ts). Sin él, sus cuatro herramientas no responden. */
+  /** Los anuncios en pausa (lib/agent-publish-server.ts). Sin él, sus cinco herramientas no responden. */
   publish?: AgentPublish;
+  /** Lo que enciende y mueve presupuestos en Meta (lib/agent-operate-server.ts). Sin él, sus cuatro herramientas no responden. */
+  operate?: AgentOperate;
 }
 
 export interface AgentTool<S extends z.ZodType = z.ZodType> {
@@ -1337,7 +1340,7 @@ const cambiarPresupuesto: AgentTool<typeof budgetInput> = {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// 15–18. Anuncios de Meta en pausa (MOM §42.17)
+// 15–19. Anuncios de Meta en pausa (MOM §42.17)
 // ---------------------------------------------------------------------------
 
 const metaId = (what: string) => z.string().trim().regex(/^(act_)?\d{5,30}$/, "Es un número de Meta.").describe(what);
@@ -1348,7 +1351,7 @@ const publishResourcesInput = z.object({
   ad_account_id: metaId("Cuenta publicitaria: con ella salen sus campañas, con CBO o ABO.").optional(),
   campaign_id: metaId("Campaña: con ella salen sus conjuntos. Va con `ad_account_id`.").optional(),
   template_adset_id: metaId("Conjunto: con él salen sus anuncios, para elegir el modelo. Va con `campaign_id`.").optional(),
-  drive_folder_id: z.string().trim().min(10).max(300).optional().describe("Id o enlace de una carpeta de Google Drive: con ella salen sus videos e imágenes."),
+  drive_folder_id: z.string().trim().min(10).max(300).optional().describe("Id o enlace de una carpeta de Google Drive: con ella salen sus videos, imágenes y subcarpetas."),
 }).strict();
 
 const listarRecursosPublicador: AgentTool<typeof publishResourcesInput> = {
@@ -1356,8 +1359,8 @@ const listarRecursosPublicador: AgentTool<typeof publishResourcesInput> = {
   title: "Ver con qué publicar en Meta",
   description:
     "Lo que se necesita para crear_tanda_anuncios, paso a paso: sin nada más, las cuentas publicitarias de la tienda y el correo con el que se comparte la carpeta de Drive; con `ad_account_id`, " +
-    "sus campañas (CBO: el presupuesto es de la campaña; ABO: de cada conjunto); con `campaign_id`, sus conjuntos; con `template_adset_id`, sus anuncios y sus textos; con `drive_folder_id`, " +
-    "los videos e imágenes de la carpeta. Lo que trae `no_sirve_de_modelo_porque` no se puede usar de modelo. Solo lectura.",
+    "sus campañas (CBO: el presupuesto es de la campaña; ABO: de cada conjunto); con `campaign_id`, sus conjuntos; con `template_adset_id`, sus anuncios con el texto, título, descripción, botón y enlace que heredaría cada anuncio nuevo (míralos antes de lanzar); " +
+    "con `drive_folder_id`, los videos e imágenes de la carpeta y sus subcarpetas (`subfolders`: lo que hay dentro sale pidiendo cada una). Lo que trae `no_sirve_de_modelo_porque` no se puede usar de modelo. Solo lectura.",
   scope: "anuncios.publicar",
   readOnly: true,
   input: publishResourcesInput,
@@ -1374,14 +1377,15 @@ const listarRecursosPublicador: AgentTool<typeof publishResourcesInput> = {
   },
 };
 
-const money = (what: string) => z.number().positive().max(100_000).describe(what);
+/** Montos en la moneda de la cuenta, en unidades y no en centavos: la misma unidad en todas las herramientas de anuncios. */
+const money = (what: string) => z.number().positive().max(100_000).describe(`${what} En unidades, no en centavos: 35 es S/ 35.00 (o US$ 35.00 si la cuenta está en dólares); hasta dos decimales.`);
 const copyText = (what: string, max: number) => z.string().trim().min(1).max(max).optional().describe(what);
 
 const createBatchInput = z.object({
   store_id: storeRef,
   ad_account_id: metaId("Cuenta publicitaria de la tienda."),
-  campaign_id: metaId("Campaña que ya existe, activa o en pausa."),
-  template_adset_id: metaId("Conjunto de esa campaña que se copia: público, ubicaciones y optimización."),
+  campaign_id: metaId("Campaña de destino, que ya existe, activa o en pausa. Puede ser una vacía recién creada con duplicar_campana_meta."),
+  template_adset_id: metaId("Conjunto que se copia: público, ubicaciones y optimización. Suele ser de esa campaña; también vale el de otra de la misma cuenta con el mismo objetivo y el mismo tipo de presupuesto."),
   template_ad_id: metaId("Anuncio de ese conjunto del que se heredan página, Instagram, botón, textos y enlace."),
   new_adset_name: z.string().trim().min(1).max(250).describe("Nombre del conjunto nuevo. Con más de 50 archivos, Kapta le agrega «Parte 1», «Parte 2»…"),
   drive_folder_id: z.string().trim().min(10).max(300).describe("Id o enlace de la carpeta de Google Drive, compartida con el correo de Kapta."),
@@ -1401,7 +1405,7 @@ const crearTandaAnuncios: AgentTool<typeof createBatchInput> = {
   title: "Subir videos e imágenes a Meta, en pausa",
   description:
     `Pone en cola los videos e imágenes de una carpeta de Drive (hasta ${AGENT_PUBLISH_LIMITS.files}) para crear un anuncio por archivo en conjuntos NUEVOS de una campaña que ya existe. Todo queda EN PAUSA: ` +
-    `no gasta hasta que una persona lo active en Ads Manager, y ninguna herramienta lo activa. Cada conjunto lleva hasta ${AGENT_PUBLISH_LIMITS.perAdSet} anuncios: con más archivos se parte en varios. ` +
+    `no gasta hasta que se active (una persona en Ads Manager, o activar_tanda_anuncios si este agente tiene ese permiso). Cada conjunto lleva hasta ${AGENT_PUBLISH_LIMITS.perAdSet} anuncios: con más archivos se parte en varios. ` +
     "Contesta enseguida con `batch_group_id` y `job_ids`; Kapta sube en segundo plano, despacio a propósito (unos 14 anuncios cada 5 minutos por cuenta) para que Meta no frene la cuenta. " +
     "Usa antes listar_recursos_publicador para elegir ids reales. Los textos y el enlace son los del modelo salvo los que mandes: no los inventes, usa los que te den. El mismo pedido dos veces no se duplica.",
   scope: "anuncios.publicar",
@@ -1426,22 +1430,27 @@ const crearTandaAnuncios: AgentTool<typeof createBatchInput> = {
   },
 };
 
-const batchRefInput = z.object({
+const batchFields = {
+  store_id: z.string().trim().max(80).optional().describe("Id o nombre de la tienda de esa tanda. Opcional: sale de la propia tanda."),
   job_id: z.uuid().optional().describe("Una sola tanda (un conjunto)."),
   batch_group_id: z.uuid().optional().describe("Todo el lote, con todas sus partes."),
-}).strict();
+};
+const batchRefInput = z.object(batchFields).strict();
 
-function batchRef(args: z.infer<typeof batchRefInput>): AgentBatchRef | null {
-  if (args.batch_group_id) return { groupId: args.batch_group_id };
-  return args.job_id ? { jobId: args.job_id } : null;
+/** El lote o la tanda que se pidió, y las tiendas donde se busca: todas las del token o solo la que diga. */
+function batchTarget(ctx: AgentContext, args: z.infer<typeof batchRefInput>): { ctx: AgentContext; ref: AgentBatchRef } | { out: AgentToolOutcome } {
+  const ref: AgentBatchRef | null = args.batch_group_id ? { groupId: args.batch_group_id } : args.job_id ? { jobId: args.job_id } : null;
+  if (!ref) return { out: fail("faltan_datos", "Indica `batch_group_id` (todo el lote) o `job_id` (una tanda).") };
+  if (!args.store_id) return { ctx, ref };
+  const pick = pickAgentStore(ctx.stores, args.store_id);
+  return pick.ok ? { ctx: { ...ctx, stores: [pick.store] }, ref } : { out: fail("tienda_desconocida", pick.message) };
 }
-const NEEDS_BATCH = fail("faltan_datos", "Indica `batch_group_id` (todo el lote) o `job_id` (una tanda).");
 
 const estadoTandaAnuncios: AgentTool<typeof batchRefInput> = {
   name: "estado_tanda_anuncios",
   title: "Ver cómo va una tanda de anuncios",
   description:
-    "Cómo va lo que pidió crear_tanda_anuncios: cuántos archivos están pendientes, subiendo, en Meta sin anuncio todavía, creados en pausa (con `adset_id` y `ad_id`) y fallidos (con el error). " +
+    "Cómo va lo que pidió crear_tanda_anuncios: cuántos archivos están pendientes, subiendo, en Meta sin anuncio todavía, creados en pausa (con `adset_id` y `ad_id`), fallidos (con el error) y cancelados. `estado_en_meta` dice cómo están ahora mismo en Meta. " +
     "Si la cuenta tiene que esperar, `espera` dice por qué y desde cuándo sigue (`next_retry_at`): no hace falta pedir nada, sigue sola. " +
     "Si `espera.motivo` dice que Meta frenó la cuenta, avísale al dueño: suele tener que verificar la cuenta en Ads Manager. Solo lectura.",
   scope: "anuncios.publicar",
@@ -1449,8 +1458,8 @@ const estadoTandaAnuncios: AgentTool<typeof batchRefInput> = {
   input: batchRefInput,
   async run(ctx, args, deps) {
     if (!deps.publish) return ACTIONS_UNAVAILABLE;
-    const ref = batchRef(args);
-    return ref ? deps.publish.status(ctx, ref) : NEEDS_BATCH;
+    const target = batchTarget(ctx, args);
+    return "out" in target ? target.out : deps.publish.status(target.ctx, target.ref);
   },
 };
 
@@ -1464,8 +1473,130 @@ const reintentarTandaFallidos: AgentTool<typeof batchRefInput> = {
   input: batchRefInput,
   async run(ctx, args, deps) {
     if (!deps.publish) return ACTIONS_UNAVAILABLE;
-    const ref = batchRef(args);
-    return ref ? deps.publish.retry(ctx, ref) : NEEDS_BATCH;
+    const target = batchTarget(ctx, args);
+    return "out" in target ? target.out : deps.publish.retry(target.ctx, target.ref);
+  },
+};
+
+const cancelBatchInput = z.object({
+  ...batchFields,
+  solo_pendientes: z.boolean().default(true).describe("true: cancela lo que todavía no es anuncio y deja los fallidos para reintentarlos. false: descarta también los fallidos."),
+}).strict();
+
+const cancelarTandaAnuncios: AgentTool<typeof cancelBatchInput> = {
+  name: "cancelar_tanda_anuncios",
+  title: "Cancelar lo que falta de una tanda",
+  description:
+    "Saca de la cola los archivos de una tanda (o de un lote) que todavía no son anuncio, para que Kapta no los suba. No borra ni pausa nada que ya esté en Meta: los anuncios creados se quedan como están. " +
+    "Un archivo cancelado no se reabre; para publicarlo después, pide otra tanda. Se puede repetir sin efecto.",
+  scope: "anuncios.publicar",
+  input: cancelBatchInput,
+  async run(ctx, args, deps) {
+    if (!deps.publish) return ACTIONS_UNAVAILABLE;
+    const target = batchTarget(ctx, args);
+    return "out" in target ? target.out : deps.publish.cancel(target.ctx, target.ref, args.solo_pendientes);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// 20–23. Operar anuncios que gastan (MOM §42.18)
+// ---------------------------------------------------------------------------
+
+const metaObjectId = z.string().trim().regex(/^\d{5,30}$/, "Es un id numérico de Meta.");
+const REAL_MONEY = "Es dinero real y ocurre en el acto: úsala solo cuando te lo pidan. ";
+
+const activateBatchInput = z.object({
+  ...batchFields,
+  activar_conjuntos: z.boolean().default(true).describe("true: enciende también los conjuntos nuevos de la tanda. false: solo los anuncios; no gastan mientras su conjunto siga en pausa."),
+}).strict();
+
+const activarTandaAnuncios: AgentTool<typeof activateBatchInput> = {
+  name: "activar_tanda_anuncios",
+  title: "Activar una tanda ya subida",
+  description:
+    `Enciende en Meta lo que creó crear_tanda_anuncios: sus anuncios y sus conjuntos nuevos. ${REAL_MONEY}` +
+    "No enciende la campaña: si está en pausa, lo dice en `avisos`. Omite lo que ya estaba activo, lo archivado y lo que Meta rechazó. " +
+    "Con una tanda grande puede contestar `faltan` mayor que 0: vuelve a llamar con los mismos datos y sigue donde quedó.",
+  scope: "anuncios.operar",
+  input: activateBatchInput,
+  async run(ctx, args, deps) {
+    if (!deps.operate) return ACTIONS_UNAVAILABLE;
+    const target = batchTarget(ctx, args);
+    return "out" in target ? target.out : deps.operate.activate(target.ctx, target.ref, args.activar_conjuntos);
+  },
+};
+
+const statusInput = z.object({
+  store_id: storeRef,
+  ad_account_id: metaId("Cuenta publicitaria de la tienda, donde están esos elementos."),
+  tipo: z.enum(["campaign", "adset", "ad"]).describe("Qué son los ids: campañas, conjuntos o anuncios. Todos del mismo tipo."),
+  ids: z.array(metaObjectId).min(1).max(50).describe("De 1 a 50 ids de Meta."),
+  estado: z.enum(["ACTIVE", "PAUSED"]).describe("ACTIVE enciende, PAUSED pausa. Archivar y eliminar no se puede."),
+}).strict();
+
+const cambiarEstadoMeta: AgentTool<typeof statusInput> = {
+  name: "cambiar_estado_meta",
+  title: "Encender o pausar en Meta",
+  description:
+    `Enciende o pausa hasta 50 campañas, conjuntos o anuncios que ya existen. ${REAL_MONEY}` +
+    "Devuelve por cada id `antes`, `despues` (lo que Meta dice al volver a leerlo) y `error`. Uno que falla no detiene a los demás. " +
+    "Al encender una campaña gastan todos sus conjuntos y anuncios que ya estaban activos. No archiva ni elimina.",
+  scope: "anuncios.operar",
+  input: statusInput,
+  async run(ctx, args, deps) {
+    if (!deps.operate) return ACTIONS_UNAVAILABLE;
+    const pick = pickAgentStore(ctx.stores, args.store_id);
+    if (!pick.ok) return fail("tienda_desconocida", pick.message);
+    return deps.operate.setStatus(ctx, pick.store, { accountId: args.ad_account_id, level: args.tipo, ids: args.ids, status: args.estado });
+  },
+};
+
+const setBudgetInput = z.object({
+  store_id: storeRef,
+  ad_account_id: metaId("Cuenta publicitaria de la tienda, donde está."),
+  tipo: z.enum(["campaign", "adset"]).describe("«campaign» si es CBO (el presupuesto lo lleva la campaña), «adset» si es ABO (lo lleva cada conjunto)."),
+  id: metaObjectId.describe("Id de la campaña o del conjunto."),
+  daily_budget: money("El presupuesto diario que debe quedar, en la moneda de la cuenta (no lo que se suma)."),
+}).strict();
+
+const actualizarPresupuestoMeta: AgentTool<typeof setBudgetInput> = {
+  name: "actualizar_presupuesto_meta",
+  title: "Fijar un presupuesto diario en Meta",
+  description:
+    `Fija el presupuesto diario de una campaña CBO o de un conjunto ABO, activo o en pausa. ${REAL_MONEY}` +
+    "Devuelve `antes` y `despues`. Se rechaza si el nivel no lleva el presupuesto, si es menor al mínimo de la cuenta o si pasa el tope de este agente. " +
+    "Meta deja cambiar el de un conjunto 4 veces por hora. Para subir o bajar siguiendo la decisión de «CPA por producto», usa cambiar_presupuesto.",
+  scope: "anuncios.operar",
+  input: setBudgetInput,
+  async run(ctx, args, deps) {
+    if (!deps.operate) return ACTIONS_UNAVAILABLE;
+    const pick = pickAgentStore(ctx.stores, args.store_id);
+    if (!pick.ok) return fail("tienda_desconocida", pick.message);
+    return deps.operate.setBudget(ctx, pick.store, { accountId: args.ad_account_id, level: args.tipo, id: args.id, daily: args.daily_budget });
+  },
+};
+
+const duplicateInput = z.object({
+  store_id: storeRef,
+  ad_account_id: metaId("Cuenta publicitaria de la tienda, donde está la campaña base. La copia queda en la misma."),
+  template_campaign_id: metaObjectId.describe("Campaña base que se copia: objetivo, puja y tipo de presupuesto."),
+  new_campaign_name: z.string().trim().min(1).max(250).describe("Nombre de la campaña nueva."),
+  daily_budget: money("Presupuesto diario de la campaña nueva, en la moneda de la cuenta. Obligatorio si la base es CBO; si es ABO no va aquí, va en crear_tanda_anuncios.").optional(),
+}).strict();
+
+const duplicarCampanaMeta: AgentTool<typeof duplicateInput> = {
+  name: "duplicar_campana_meta",
+  title: "Duplicar una campaña, en pausa",
+  description:
+    "Copia una campaña base sin sus anuncios y SIEMPRE EN PAUSA, para lanzar en ella. Devuelve `campaign_id`, listo para crear_tanda_anuncios con el conjunto y el anuncio de modelo de la campaña base. " +
+    "El mismo nombre sobre la misma base no crea otra: devuelve la que ya existe. Si contesta «incierto», no la pidas otra vez hasta mirar si apareció.",
+  scope: "anuncios.operar",
+  input: duplicateInput,
+  async run(ctx, args, deps) {
+    if (!deps.operate) return ACTIONS_UNAVAILABLE;
+    const pick = pickAgentStore(ctx.stores, args.store_id);
+    if (!pick.ok) return fail("tienda_desconocida", pick.message);
+    return deps.operate.duplicate(ctx, pick.store, { accountId: args.ad_account_id, templateId: args.template_campaign_id, name: args.new_campaign_name, daily: args.daily_budget ?? null });
   },
 };
 
@@ -1488,6 +1619,11 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   crearTandaAnuncios as unknown as AgentTool,
   estadoTandaAnuncios as unknown as AgentTool,
   reintentarTandaFallidos as unknown as AgentTool,
+  cancelarTandaAnuncios as unknown as AgentTool,
+  activarTandaAnuncios as unknown as AgentTool,
+  cambiarEstadoMeta as unknown as AgentTool,
+  actualizarPresupuestoMeta as unknown as AgentTool,
+  duplicarCampanaMeta as unknown as AgentTool,
 ];
 
 /** Las herramientas que el token puede usar, en el orden del catálogo. PURA. */
@@ -1497,7 +1633,8 @@ export function agentToolsFor(scopes: ReadonlySet<AgentScope>): AgentTool[] {
 
 /** La herramienta como la publica `tools/list` (MCP). PURA. */
 export function agentToolDescriptor(tool: AgentTool) {
-  const schema = z.toJSONSchema(tool.input) as Record<string, unknown>;
+  // `input`: lo que tiene un valor de fábrica no es obligatorio.
+  const schema = z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>;
   delete schema.$schema;
   return {
     name: tool.name,

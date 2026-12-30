@@ -33,6 +33,14 @@ export interface DriveMedia {
   durationMs: number | null;
 }
 
+/** Una carpeta que está dentro de otra. */
+export interface DriveSubfolder {
+  id: string;
+  name: string;
+  /** Cuándo cambió por última vez (ISO); null si Drive no lo dio. */
+  modifiedTime: string | null;
+}
+
 export interface DriveFolder {
   id: string;
   name: string;
@@ -46,6 +54,8 @@ export interface DriveFolder {
   missing: string[];
   /** true: la carpeta tiene más archivos de los que se leen; `files` no está completo. */
   truncated: boolean;
+  /** Las carpetas que hay justo dentro, por nombre. Lo que tienen no se lee ni se publica. */
+  subfolders: DriveSubfolder[];
 }
 
 export interface DriveOpts {
@@ -218,12 +228,13 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
 
   const wanted = opts?.fileIds?.length ? new Set(opts.fileIds) : null;
   const files: DriveMedia[] = [];
+  const subfolders: DriveSubfolder[] = [];
   let skipped = 0;
   let pageToken = "";
   for (let page = 0; page < DRIVE_FOLDER_MAX_FILES / DRIVE_PAGE; page++) {
     const params = new URLSearchParams({
       q: `'${folderId}' in parents and trashed = false`,
-      fields: "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata(width,height,durationMillis),imageMediaMetadata(width,height))",
+      fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,videoMediaMetadata(width,height,durationMillis),imageMediaMetadata(width,height))",
       pageSize: String(DRIVE_PAGE),
       orderBy: "name",
       supportsAllDrives: "true",
@@ -237,12 +248,14 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
         name?: string;
         mimeType?: string;
         size?: string;
+        modifiedTime?: string;
         videoMediaMetadata?: { width?: number; height?: number; durationMillis?: string | number };
         imageMediaMetadata?: { width?: number; height?: number };
       }[];
     };
     for (const file of body.files ?? []) {
       if (wanted && (!file.id || !wanted.has(file.id))) continue;
+      if (file.id && file.name && file.mimeType === FOLDER_MIME) subfolders.push({ id: file.id, name: file.name, modifiedTime: file.modifiedTime ?? null });
       const size = Number(file.size);
       const mediaType = driveMediaType(file);
       if (!file.id || !file.name || !mediaType || !Number.isFinite(size) || size <= 0) {
@@ -264,7 +277,8 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
     pageToken = body.nextPageToken ?? "";
     if (!pageToken || (wanted && files.length + skipped >= wanted.size)) break;
   }
-  files.sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true, sensitivity: "base" }));
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "es", { numeric: true, sensitivity: "base" });
+  files.sort(byName);
   const found = new Set(files.map((f) => f.id));
   return {
     id: folderId,
@@ -274,6 +288,7 @@ export async function readDriveFolder(folderId: string, token: string, opts?: Dr
     skipped: wanted ? 0 : skipped,
     missing: wanted ? [...wanted].filter((id) => !found.has(id)) : [],
     truncated: !wanted && Boolean(pageToken),
+    subfolders: subfolders.sort(byName),
   };
 }
 

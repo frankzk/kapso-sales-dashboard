@@ -18554,9 +18554,11 @@ nuevos dentro de un **conjunto nuevo** de una campaña de testeo que ya existe:
 
 **Reglas.**
 
-- **Todo nace en pausa**: el conjunto nuevo y cada anuncio. Kapta **no activa
-  nada**; activar es de una persona, en Ads Manager. No hay botón de activar ni
-  se añadirá sin una decisión del owner.
+- **Todo nace en pausa**: el conjunto nuevo y cada anuncio. El publicador **no
+  activa nada** y la pantalla no tiene botón para hacerlo. Activar es de una
+  persona, en Ads Manager, o del agente de IA con un permiso aparte,
+  `anuncios.operar` (decisión del owner, 30-12-2026, §42.18). Con el permiso de
+  publicar, solo, sigue sin poder.
 - **Solo quien administra la tienda** («Administrar tiendas», §16: owner,
   admin o el rol Administración). La página, cada acción y la ruta de pasos lo
   vuelven a pedir.
@@ -18581,9 +18583,14 @@ nuevos dentro de un **conjunto nuevo** de una campaña de testeo que ya existe:
   publicación de foto o texto, una publicación ya hecha, un anuncio que cambia
   de creativo según la ubicación, o uno sin URL de destino. Tampoco sirve de
   modelo un conjunto de creatividad dinámica (Meta le admite un solo anuncio).
-- **El conjunto y el anuncio de modelo tienen que ser de la cuenta y la
-  campaña elegidas**, y la cuenta, una de las guardadas en la tienda. «Crear en
-  pausa» vuelve a leerlo todo de Meta: no confía en lo que enseñó «Revisar».
+- **El conjunto y el anuncio de modelo tienen que ser de la cuenta elegida**, y la
+  cuenta, una de las guardadas en la tienda. «Crear en pausa» vuelve a leerlo
+  todo de Meta: no confía en lo que enseñó «Revisar».
+- **El modelo puede ser de otra campaña de la misma cuenta** (30-12-2026): una
+  campaña recién duplicada todavía no tiene conjuntos. Las dos tienen que tener el
+  mismo objetivo y el mismo tipo de presupuesto (las dos CBO o las dos ABO), y la
+  de destino no puede estar archivada. Con otro objetivo o tipo Meta rechazaría la
+  copia. La pantalla solo ofrece los conjuntos de la campaña elegida.
 - **Hasta 200 archivos por lote y 50 por conjunto**, que es lo que Meta admite.
   Con más de 50, Kapta parte el lote en tandas de 50: cada una es un conjunto
   nuevo («nombre · Parte 1», «nombre · Parte 2»…) y todas comparten su
@@ -18612,8 +18619,8 @@ nuevos dentro de un **conjunto nuevo** de una campaña de testeo que ya existe:
 - **Lo que diga Meta o Drive se enseña tal cual**, con su código. Kapta no lo
   traduce a un «algo salió mal».
 
-**Estados** (los únicos; `db/migrations/0382_meta_publish_jobs.sql` los fija
-con `check`):
+**Estados** (los únicos; `db/migrations/0382_meta_publish_jobs.sql` y, para
+`cancelled`, `0397_meta_publish_cancelar.sql` los fijan con `check`):
 
 | Tanda (`meta_publish_jobs.status`) | Qué significa |
 | --- | --- |
@@ -18621,17 +18628,27 @@ con `check`):
 | `running` | El conjunto nuevo existe, en pausa, y quedan archivos por terminar. |
 | `done` | Ningún archivo queda abierto. Puede haber fallidos: se ven y se reintentan. |
 | `failed` | Meta no dejó crear el conjunto nuevo, o Kapta dejó de insistir tras una espera larga. Lo ya creado no se pierde. |
+| `cancelled` | Se canceló lo que faltaba (30-12-2026). El cron la omite. |
 
 | Archivo (`meta_publish_items.status`) | Qué significa |
 | --- | --- |
 | `pending` | En cola: la subida todavía no se abrió en Meta. |
 | `uploading` | Subiendo por trozos; `next_start` guarda por qué byte va. |
 | `processing` | El archivo ya está entero en Meta; se espera a que lo procese (video) o su turno para crear el anuncio. |
-| `done` | El anuncio existe, en pausa. |
+| `done` | El anuncio existe. Nace en pausa; si después se enciende, el archivo sigue `done`. |
 | `failed` | Meta o Drive dijeron que no; `error` guarda sus palabras. |
+| `cancelled` | Se canceló antes de ser anuncio (30-12-2026). No se sube ni se reabre. |
 
 **Esperar no es un estado**: la tanda sigue `pending` o `running` y dice por qué
 espera (`wait_kind`, `wait_reason`) y cuándo sigue (`next_retry_at`).
+
+**Cancelar** (30-12-2026; 0397; se pide desde el agente, §42.17). Lo que todavía no
+es anuncio pasa a `cancelled`; los fallidos, solo si se pide. **Lo que ya existe en
+Meta no se borra ni se cambia.** Si un archivo se estaba creando en ese momento, su
+anuncio puede alcanzar a salir, en pausa: queda `done` con su id. La base cuida que
+nada cancelado reviva: un archivo cancelado solo pasa a `done`, y con su anuncio; una
+tanda cancelada solo vuelve a `running` si «Reintentar los que fallaron» reabre un
+fallido. Lo cancelado no se reintenta: se publica otra vez.
 
 **Cómo avanza.** 24 videos de 25–45 MB no caben en una petición: cada paso toma
 un archivo distinto (`locked_until`, en una sola sentencia), trabaja unos 50
@@ -18731,7 +18748,7 @@ avisan antes y enseñan después lo que dijo Meta.
    | `PENDING_REVIEW` | «En revisión». |
    | `IN_PROCESS` | «Meta lo procesa». |
    | `WITH_ISSUES`, `PENDING_BILLING_INFO`, un motivo de una sola ubicación, o `issues_info` | «Con problemas», con el detalle tal cual. |
-   | `ACTIVE`, `PAUSED`, `ADSET_PAUSED`, `CAMPAIGN_PAUSED`, `AD_PAUSED`, `PREAPPROVED`, sin motivos | Nada: sigue «Anuncio en pausa». |
+   | `ACTIVE`, `PAUSED`, `ADSET_PAUSED`, `CAMPAIGN_PAUSED`, `AD_PAUSED`, `PREAPPROVED`, sin motivos | Nada: sigue «Anuncio creado». |
    | `DELETED`, `ARCHIVED`, o el anuncio ya no sale en el conjunto | «Ya no está en Meta». |
    | Otro valor, o ninguno | Nada: no se inventa un veredicto. |
 
@@ -18758,8 +18775,8 @@ Por eso conviene que la primera tanda de un producto sea de pocos videos y
 esperar la revisión de Meta antes de subir el resto.
 
 **Qué no hace.** No activa, no pausa ni edita anuncios o conjuntos que ya
-existían; no cambia presupuestos de campaña (eso lo hace solo el agente de IA,
-§42.16); no borra nada en Meta (una tanda
+existían, ni cambia presupuestos de campaña (eso lo hace solo el agente de IA, con
+sus propios permisos: §42.16 y §42.18); no borra nada en Meta (una tanda
 abandonada deja su conjunto en pausa y se borra en Ads Manager); no pide
 revisiones ni apela rechazos; no asigna el
 producto de la campaña (§17.8 sigue igual: el conjunto nuevo hereda el de su
@@ -18776,7 +18793,8 @@ y `components/meta-publish.tsx`.
 
 Pruebas: `test/meta-ads-publish.test.ts`, `test/google-drive.test.ts`,
 `test/meta-publish-job.test.ts`, `test/meta-pacing.test.ts`,
-`test/meta-publish-lotes.test.ts` y `scripts/sql/meta_publish_lotes_smoke.sql`.
+`test/meta-publish-lotes.test.ts` y `scripts/sql/meta_publish_lotes_smoke.sql`. Cancelar: `test/agent-operar.test.ts` y
+`scripts/sql/agent_anuncios_operar_smoke.sql`.
 
 ## 18. Implementación incremental
 
@@ -32127,8 +32145,8 @@ Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391). Desde el
 | `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
 | `pedidos_para_guia` | `pedidos.leer` | La lista de trabajo de la guía por su cuenta (§42.15): los pedidos de Provincia contraentrega en Por confirmar («Sin llamar» o «Por confirmar») en los que el agente puede hacer algo, hasta 30 por página (15 si no se dice), con tienda, destino, total, lo que dijo la clienta en Chatby (§42.10), si es una venta cerrada por chat (`venta_por_chat`), si el pedido trae ubicación y qué le falta. Sin nombre, celular ni dirección. |
 | `ver_presupuestos` | `anuncios.leer` | Los presupuestos diarios activos de Meta de una tienda (el de la campaña o el de cada conjunto) con lo que dice «CPA por producto»: CPA ÷ ticket, decisión y qué puede hacer el agente por su cuenta (§42.16, 27-12-2026). Quien lo conectó necesita «Administrar tiendas». |
-| `listar_recursos_publicador` | `anuncios.publicar` | Lo que se necesita para publicar, por niveles: las cuentas de Meta de la tienda, sus campañas (CBO o ABO), los conjuntos y los anuncios que sirven de modelo, y los videos e imágenes de una carpeta de Drive (§42.17, 30-12-2026). Quien lo conectó necesita «Administrar tiendas». |
-| `estado_tanda_anuncios` | `anuncios.publicar` | Cómo va una tanda o un lote entero: pendientes, subiendo, creados en pausa con sus ids, fallidos con su error y cuándo se vuelve a intentar (§42.17). |
+| `listar_recursos_publicador` | `anuncios.publicar` | Lo que se necesita para publicar, por niveles: las cuentas de Meta de la tienda, sus campañas (CBO o ABO), los conjuntos y los anuncios que sirven de modelo, con el texto, el título, el botón y el enlace que se heredarían, y los videos, las imágenes y las subcarpetas de una carpeta de Drive (§42.17, 30-12-2026). Quien lo conectó necesita «Administrar tiendas». |
+| `estado_tanda_anuncios` | `anuncios.publicar` | Cómo va una tanda o un lote entero: pendientes, subiendo, creados con sus ids y cómo están ahora en Meta, fallidos con su error, cancelados y cuándo se vuelve a intentar (§42.17). |
 
 Lo que vale para todas (`lib/agent-tools.ts`):
 
@@ -32248,8 +32266,9 @@ aprobarás el acceso sin copiar tokens». Kapta implementa la autorización de M
    vuelve. Elige las tiendas (las que ve, de una sola organización) y las
    herramientas (todas, con las de escritura marcadas «Hace cambios»; vienen
    marcadas las que pidió el agente, o solo las de lectura si no pidió —sin
-   `anuncios.leer`, que se marca a mano (§42.16)—), y pulsa
-   «Permitir» o «Cancelar». Hace falta `automations.manage`, como para crear
+   `anuncios.leer`, que se marca a mano (§42.16)—; `anuncios.operar` **nunca**
+   viene marcada, aunque el agente la pida, y solo la ve quien administra tiendas
+   (§42.18)), y pulsa «Permitir» o «Cancelar». Hace falta `automations.manage`, como para crear
    un token a mano. Un cliente desconocido o una `redirect_uri` que no es la
    registrada **no redirigen nunca**: la página muestra el error. «Permitir»
    crea un **código de un solo uso, de 10 minutos**, atado al cliente, a la
@@ -32309,6 +32328,11 @@ Pruebas: `test/agent-connector.test.ts`, `test/store-policies.test.ts`,
 | `cambiar_presupuesto` | `anuncios.presupuesto` | `stores.manage` | Sube o baja el presupuesto diario de una campaña o un conjunto activo de Meta, en dos pasos y con sus propios frenos (§42.16, 27-12-2026, 0391). No es de un pedido: no deja nada en ninguna Actividad. |
 | `crear_tanda_anuncios` | `anuncios.publicar` | `stores.manage` | Abre un lote de hasta 200 videos o imágenes de Drive como anuncios nuevos, **siempre en pausa**, en una campaña que ya existe (§42.17, 30-12-2026, 0395). |
 | `reintentar_tanda_fallidos` | `anuncios.publicar` | `stores.manage` | Vuelve a poner en cola solo los archivos fallidos de una tanda o de un lote (§42.17). |
+| `cancelar_tanda_anuncios` | `anuncios.publicar` | `stores.manage` | Cancela lo que todavía no es anuncio en una tanda o un lote. Lo ya creado en Meta no se toca (§42.17, 0397). |
+| `activar_tanda_anuncios` | `anuncios.operar` | `stores.manage` | **Enciende** los anuncios que creó una tanda o un lote y sus conjuntos nuevos (§42.18, 30-12-2026, 0396). |
+| `cambiar_estado_meta` | `anuncios.operar` | `stores.manage` | Enciende o pausa de 1 a 50 campañas, conjuntos o anuncios de una cuenta de la tienda. No borra ni archiva (§42.18). |
+| `actualizar_presupuesto_meta` | `anuncios.operar` | `stores.manage` | Pone el presupuesto diario de una campaña CBO o de un conjunto ABO, entre el mínimo de la cuenta y el tope del token (§42.18). |
+| `duplicar_campana_meta` | `anuncios.operar` | `stores.manage` | Copia una campaña **en pausa**, sin conjuntos ni anuncios, lista para `crear_tanda_anuncios` (§42.18). |
 
 **Dos pasos para WhatsApp y guía.**
 
@@ -32966,7 +32990,10 @@ vista previa y otra vez al confirmar:
 - **Si Meta no contesta**, Kapta relee el presupuesto: si quedó cambiado, es
   «hecha»; si no se sabe, «incierta», no se reintenta y lo revisa una persona.
 
-El agente no prende, pausa, crea ni borra campañas, conjuntos ni anuncios.
+Con este permiso el agente no prende, pausa, crea ni borra campañas, conjuntos ni
+anuncios. Desde el 30-12-2026 hay otro permiso, `anuncios.operar` (§42.18), que sí
+prende, pausa y duplica, y pone un presupuesto directamente, con otros frenos. El de
+esta sección sigue igual para quien no lo tenga.
 
 **Qué queda.** Cada cambio en `agent_actions` (`action = presupuesto`), sin
 pedido y con la campaña o el conjunto en `target_id`: monto de antes y de
@@ -32985,7 +33012,7 @@ la persona, también en un token que ya existe con «Cambiar herramientas».
 Pruebas: `test/agent-presupuesto-meta.test.ts` y
 `scripts/sql/agent_presupuesto_smoke.sql`.
 
-### 42.17 El agente sube videos e imágenes a Meta, en pausa (30-12-2026; 0395)
+### 42.17 El agente sube videos e imágenes a Meta, en pausa (30-12-2026; 0395 y 0397)
 
 **Por qué.** El owner (30-12-2026): «extender el publicador actual de Meta Ads
 para que Grok Bot pueda subir hasta ~200 videos o imágenes estáticas al día como
@@ -32993,36 +33020,49 @@ nuevos conjuntos de anuncios en `PAUSED` dentro de campañas existentes (CBO y
 ABO) de Kenku Perú y Aurela». El agente pide y consulta; quien crea es el
 publicador de §17.9, con sus mismas reglas, su ritmo y su avance en segundo plano.
 
-**El permiso** es `anuncios.publicar`, aparte de `anuncios.leer` y
-`anuncios.presupuesto`: publicar no deja cambiar presupuestos, ni al revés. No
+**El permiso** es `anuncios.publicar`, aparte de `anuncios.leer`,
+`anuncios.presupuesto` y `anuncios.operar`: publicar no deja encender nada ni
+cambiar presupuestos, ni al revés. No
 viene marcado al crear un token ni al conectar por OAuth. Además, quien conectó
 el agente necesita «Administrar tiendas» (`stores.manage`) en esa tienda, y el
 token de Meta de la tienda, `ads_management`.
 
-**Las cuatro herramientas.**
+**Las cinco herramientas.**
 
 - **`listar_recursos_publicador`** baja por niveles: sin nada, las cuentas de Meta
   guardadas en la tienda y el correo con el que se comparte la carpeta de Drive;
   con la cuenta, sus campañas (`CBO` o `ABO`); con la campaña, sus conjuntos; con
   el conjunto, sus anuncios, y por qué uno no sirve de modelo; con la carpeta, sus
   videos e imágenes. Solo lee cuentas de esa tienda y conjuntos de esa campaña.
+  Desde el 30-12-2026, de cada anuncio modelo dice lo que se heredaría
+  (`primary_text`, `headline`, `description`, `call_to_action`, `link_url`; `null` si
+  no lo tiene), y de la carpeta, sus subcarpetas inmediatas (`subfolders`: id, nombre
+  y fecha), en el orden de su nombre. No entra sola en las subcarpetas: se consulta la
+  que interesa.
 - **`crear_tanda_anuncios`** recibe la tienda, la cuenta, la campaña, el conjunto y
   el anuncio de modelo, el nombre del conjunto nuevo y la carpeta. Opcionales: qué
   archivos de la carpeta (hasta 200), `daily_budget` (solo ABO),
-  `daily_spend_cap` (solo CBO) y texto, título, descripción o enlace propios.
+  `daily_spend_cap` (solo CBO) y texto, título, descripción o enlace propios. El
+  modelo puede ser de otra campaña de la misma cuenta (§17.9). El `daily_budget`
+  pasa por el tope del token (§42.18); el heredado del modelo, no.
   Vuelve a leer todo de Meta y de Drive, abre el lote y contesta el
   `batch_group_id`, los `job_ids`, cuántos archivos quedaron en cola y cuánto tarda
   más o menos.
 - **`estado_tanda_anuncios`**, por `job_id` o `batch_group_id`: pendientes,
-  subiendo, creados en pausa (con el id del conjunto y de cada anuncio), fallidos
-  con su error, y por qué espera y hasta cuándo.
+  subiendo, creados (con el id del conjunto y de cada anuncio, y su estado **actual**
+  en Meta si se puede leer), fallidos con su error, cancelados, y por qué espera y
+  hasta cuándo.
 - **`reintentar_tanda_fallidos`** reabre solo los fallidos. Lo ya creado no se toca.
+- **`cancelar_tanda_anuncios`** (30-12-2026, 0397), por `job_id` o `batch_group_id`:
+  cancela lo que todavía no es anuncio; con `solo_pendientes: false`, también los
+  fallidos. No borra ni pausa nada en Meta (§17.9). Pedirlo otra vez no hace nada.
 
 **Los frenos.**
 
-- **Todo queda en pausa y no hay herramienta para activar**: ni un anuncio, ni un
-  conjunto, ni una campaña. Tampoco se acepta un estado como dato. Activar es de
-  una persona, en Ads Manager. Por eso no lleva interruptor de Simulación ni vista
+- **Todo queda en pausa y con este permiso no hay herramienta para activar**: ni un
+  anuncio, ni un conjunto, ni una campaña. Tampoco se acepta un estado como dato.
+  Activar es de una persona, en Ads Manager, o del agente si además tiene
+  `anuncios.operar` (§42.18). Por eso no lleva interruptor de Simulación ni vista
   previa: nada de lo que crea gasta hasta que alguien lo active.
 - **No duplica.** Un pedido igual a uno abierto devuelve ese lote. Si los mismos
   archivos ya se publicaron en esa campaña en las últimas 24 horas, contesta
@@ -33041,6 +33081,87 @@ IA». Cada llamada, en el registro de §42.4.
 Pruebas: `test/agent-publicar.test.ts`, `test/meta-publish-lotes.test.ts` y
 `scripts/sql/meta_publish_lotes_smoke.sql`.
 
+### 42.18 El agente opera anuncios que gastan (30-12-2026; 0396)
+
+**Por qué.** El owner (30-12-2026): «completar el conector MCP de Marketing de Kapta
+para que Grok Bot pueda operar el ciclo completo de lanzamiento y optimización en
+Meta Ads (no solo crear tandas en pausa), manteniendo permisos separados en
+tokens/OAuth, guardrails de presupuesto y registro de auditoría». Reemplaza la regla
+de ese mismo día de no dar al agente ninguna forma de activar, y **solo para quien
+tenga este permiso**.
+
+**El permiso** es `anuncios.operar`: «Activar, pausar, duplicar campañas y ajustar
+presupuestos en Meta Ads».
+
+- **Nadie lo recibe solo.** Ningún token ni conexión que ya existía lo tiene, y nunca
+  viene marcado: ni al crear un token ni por OAuth, aunque el agente lo pida.
+- **Solo lo da quien tiene «Administrar tiendas»** (`stores.manage`), por la pantalla
+  y por OAuth. Y quien conectó el agente lo sigue necesitando en cada llamada: si lo
+  pierde, el agente deja de poder.
+- Publicar (`anuncios.publicar`) no incluye operar, ni al revés. Un token sin el
+  permiso no ve estas herramientas ni puede llamarlas.
+- No depende del interruptor de «Lo que puede hacer el agente» (§42.9 y §42.16). Se
+  corta quitando el permiso con «Cambiar herramientas» o revocando el token.
+
+**Las cuatro herramientas.**
+
+- **`activar_tanda_anuncios`**, por `job_id` o `batch_group_id`: enciende los anuncios
+  que creó esa tanda y **después** sus conjuntos nuevos, para que ningún conjunto
+  arranque vacío. `activar_conjuntos: false` enciende solo los anuncios. No enciende
+  la campaña: si está en pausa, lo avisa. Omite, y dice por qué, lo que ya estaba
+  activo, lo que Meta rechazó y lo que ya no existe. Un lote grande puede necesitar
+  varias llamadas: `faltan` dice cuánto queda y cada una sigue donde quedó la otra.
+- **`cambiar_estado_meta`**: `ACTIVE` o `PAUSED` para 1 a 50 ids de campañas,
+  conjuntos o anuncios de una cuenta. Contesta `antes`, `despues` y `error` por id;
+  uno malo no detiene a los demás. **No existe `DELETED` ni `ARCHIVED`**: el agente no
+  borra ni archiva, y no toca lo que ya está así.
+- **`actualizar_presupuesto_meta`**: el presupuesto diario de una campaña CBO o de un
+  conjunto de una campaña ABO. Lo rechaza en un conjunto de una CBO y en una campaña
+  ABO, y también si lleva presupuesto total. El monto va en la moneda de la cuenta,
+  no en centavos (35 son S/ 35.00), igual que en `crear_tanda_anuncios`. No tiene el
+  ±20 % ni el «uno por día» de `cambiar_presupuesto` (§42.16): manda el tope.
+- **`duplicar_campana_meta`**: copia una campaña de la cuenta sin sus conjuntos ni sus
+  anuncios (`deep_copy = false`), **siempre en pausa**, con otro nombre. En una CBO el
+  presupuesto es obligatorio; en una ABO está prohibido. Devuelve el `campaign_id`
+  para `crear_tanda_anuncios`. Si ya hay una copia de esa base con ese nombre, la
+  devuelve y no crea otra; si el nombre es de otra campaña, lo rechaza.
+
+**Los frenos.**
+
+- **Tope de presupuesto diario**, por token y por moneda. De fábrica, **S/ 1,000** en
+  una cuenta en soles y **US$ 300** en una en dólares; se cambia en Automatizaciones ›
+  Conector de IA, hasta 100,000. Vale para `actualizar_presupuesto_meta`,
+  `duplicar_campana_meta` y el `daily_budget` de `crear_tanda_anuncios`. En una cuenta
+  en otra moneda el agente no pone presupuestos.
+- **El tope es de cada presupuesto, no la suma del día.** Con tope de S/ 1,000 el
+  agente puede tener varias campañas de S/ 1,000. Al encender algo que ya gasta más
+  que el tope, lo avisa y no lo impide: ese monto no lo puso él.
+- **Mínimo**: el diario de la cuenta en Meta, si Meta lo dice.
+- **Tienda, cuenta y elemento.** La tienda sale de las del token, la cuenta tiene que
+  estar guardada en ella y cada elemento se lee en Meta **antes** de cambiarlo: si no
+  es de esa cuenta, no se toca.
+- **El ritmo de la cuenta** (§17.9) es el mismo de la subida: una escritura a la vez,
+  y si Meta frenó la cuenta no se insiste. Pausar y bajar un presupuesto sí se
+  intentan: apagar un gasto no espera. Duplicar cuenta como una creación; encender y
+  pausar, no.
+- **Lo que se contesta es lo que Meta dice después**, no lo que se pidió. Si la
+  respuesta se pierde, Kapta vuelve a leer; si tampoco se sabe, lo dice y no lo repite.
+
+**Qué queda.** Una fila en `meta_agent_audit_log` por cada elemento: token, quién lo
+conectó, tienda, herramienta, cuenta, elemento, `before_json`, `after_json`, si salió
+y el error de Meta. **Se escribe antes de tocar Meta**: si no se puede escribir, no se
+cambia nada. `ok` vacío significa que no se supo si quedó. No guarda el token de Meta
+ni datos de clientas, y el servidor no puede borrar filas. No hay pantalla para verla:
+la consulta está en `DEPLOY.md`. La llamada, además, en el registro de §42.4.
+
+**Límites conocidos.** Kapta no sabe si una persona aprobó en el chat de Grok lo que el
+agente enciende. Meta deja cambiar el presupuesto de un conjunto 4 veces por hora. El
+permiso no mira el CPA: decidir qué escalar es del agente o de quien le habla (§17.8).
+
+Código: `lib/agent-operate.ts` (las reglas, sin red), `lib/agent-operate-server.ts`,
+`lib/meta-ads-operate.ts` (lo único en Kapta que enciende o pausa en Meta) y
+`lib/agent-budget-cap.ts` (el tope). Pruebas: `test/agent-operar.test.ts` y
+`scripts/sql/agent_anuncios_operar_smoke.sql`.
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 
