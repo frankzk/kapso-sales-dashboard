@@ -17,13 +17,22 @@ import "server-only";
 //     (`register_confirmation_attempt_v2`, el mismo de la mesa y de Chatby).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getStoreCreds } from "@/lib/ingest";
+import { getStoreCreds, getSyncCursor } from "@/lib/ingest";
 import { permissionsFor, type Permission } from "@/lib/permissions";
 import { fetchChatbyConversation } from "@/lib/chatby-api";
 import { CHATBY_PIN_MAX_DAYS_BEFORE_ORDER, chatbyOperationId, type ChatbyCandidate } from "@/lib/chatby-autoconfirm";
 import type { ChatbyMessage } from "@/lib/chatby-conversation";
 import { env } from "@/lib/env";
-import { fetchConversationTranscript, fetchLastInboundAt, listConversationsByPhone, mergeTranscripts, sendWhatsappText, type ConversationMessage } from "@/lib/kapso";
+import {
+  conversationToLeadSeed,
+  fetchConversationTranscript,
+  fetchLastInboundAt,
+  listAllConversations,
+  listConversationsByPhone,
+  mergeTranscripts,
+  sendWhatsappText,
+  type ConversationMessage,
+} from "@/lib/kapso";
 import { normalizePhone } from "@/lib/phone";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
 import {
@@ -38,7 +47,7 @@ import { sundayPickupNotice } from "@/lib/aliclik-dispatch-date";
 import { autoTransport } from "@/lib/aliclik-scheduled";
 import { AGENT_EVENT_SOURCE, AGENT_GUIDE_ORIGIN_KIND } from "@/lib/agent-actions";
 import { duplicateItems, sharesDuplicateItem } from "@/lib/aliclik-duplicate";
-import { AGENT_CHAT_SALE_MAX_HOURS, agentChatMessages, isChatSale, type AgentConfirmation, type AgentGuideFacts } from "@/lib/agent-guide-confirmation";
+import { AGENT_CHAT_SALE_MAX_HOURS, agentChatMessages, isChatSale, mergeChatbyChats, type AgentConfirmation, type AgentGuideFacts } from "@/lib/agent-guide-confirmation";
 import {
   createAgentActions,
   type AgentActions,
@@ -171,27 +180,101 @@ const CHAT_UNREADABLE = {
 /** Las conversaciones de Kapso que se leen de una clienta: Kapso parte un mismo chat en varias. */
 const KAPSO_CONVERSATIONS_MAX = 10;
 
+/** Desde cuándo antes del pedido cuentan las conversaciones: su ubicación pudo llegar unos días antes (`chatbyGuidePin`). */
+const chatsSince = (createdAt: string) => new Date(Date.parse(createdAt) - CHATBY_PIN_MAX_DAYS_BEFORE_ORDER * 86_400_000).toISOString().slice(0, 10);
+
+/** Hasta cuántos días antes del pedido se buscan las demás conversaciones y pedidos de quien compró por ese chat. */
+const SALE_CHAT_DAYS_BEFORE = 10;
+
+/** Páginas de 100 conversaciones que se piden de lo que llegó a Kapso después de la última sincronización, que es cada 5 minutos. */
+const KAPSO_UNSYNCED_PAGES = 3;
+
+/** El chat donde se cerró una venta del bot, cuando no es el del celular del pedido. */
+interface SaleChat {
+  /** Con qué celular escribió, si se ve: WhatsApp deja ocultarlo. */
+  phone: string | null;
+  /** Quién es para WhatsApp, tenga o no el número a la vista. */
+  bsuid: string;
+  /** Sus conversaciones de Kapso de esta compra que Kapta ya conoce, con la de la venta. */
+  conversations: string[];
+  /** Hasta cuándo las conoce (el cursor de la sincronización): lo de después se le pide a Kapso. */
+  syncedUntil: string;
+  /** Los otros pedidos que salieron de ese chat, tengan el celular que tengan. */
+  orderIds: string[];
+}
+
 /**
- * Lo que la clienta escribió en Chatby y en Kapso en esta compra. Un chat que
- * la tienda no tiene (sin clave) no cuenta; uno que no se pudo leer es un error:
- * ahí podría estar el «ya no lo quiero». null: no se pudo leer.
+ * El chat donde el bot cerró la venta (`orders.kapso_conversation_id`) cuando no
+ * se encuentra por el celular del pedido: WhatsApp no mostró el número de quien
+ * compró, o dejó otro celular para la entrega. A #AUR904134 y #KP217851 les
+ * faltaba «ese mensaje» (29-12-2026) porque solo se buscaba por celular.
+ * null: no hace falta; `undefined`: no se pudo saber.
  */
-async function readChats(admin: SupabaseClient, order: AgentOrderRef, phone: string, createdAt: string): Promise<AgentGuideFacts["messages"] | null> {
+async function findSaleChat(admin: SupabaseClient, order: AgentOrderRef, conversationId: string | null, phone: string, createdAt: string): Promise<SaleChat | null | undefined> {
+  if (!conversationId) return null;
+  const conversations = (columns: string) => admin.from("conversations").select(columns).eq("store_id", order.storeId);
+  const own = await conversations("phone:raw->>phone_number,bsuid:raw->>business_scoped_user_id").eq("kapso_conversation_id", conversationId).maybeSingle();
+  if (own.error || !own.data) return undefined;
+  const buyer = own.data as unknown as { phone: string | null; bsuid: string | null };
+  const buyerPhone = normalizePhone(buyer.phone);
+  if (buyerPhone === phone) return null;
+  if (!buyer.bsuid) return undefined;
+  // El cursor va primero: lo que se sincronice entre medio sale dos veces, no ninguna.
+  const syncedUntil = await getSyncCursor(admin, order.storeId, "kapso").catch(() => null);
+  if (!syncedUntil) return undefined;
+  const { data: rows, error } = await conversations("kapso_conversation_id,last_message_at")
+    .eq("raw->>business_scoped_user_id", buyer.bsuid)
+    .gte("started_at", new Date(Date.parse(createdAt) - SALE_CHAT_DAYS_BEFORE * 86_400_000).toISOString())
+    .limit(100);
+  if (error || !rows) return undefined;
+  const theirs = rows as unknown as { kapso_conversation_id: string; last_message_at: string | null }[];
+  const { data: sold, error: soldError } = await admin
+    .from("orders")
+    .select("id")
+    .eq("store_id", order.storeId)
+    .in("kapso_conversation_id", [...new Set([conversationId, ...theirs.map((c) => c.kapso_conversation_id)])])
+    .neq("id", order.orderId)
+    .limit(100);
+  if (soldError || !sold) return undefined;
+  const since = chatsSince(createdAt);
+  return {
+    phone: buyerPhone,
+    bsuid: buyer.bsuid,
+    conversations: [...new Set([conversationId, ...theirs.filter((c) => !c.last_message_at || c.last_message_at >= since).map((c) => c.kapso_conversation_id)])],
+    syncedUntil,
+    orderIds: (sold as { id: string }[]).map((o) => o.id),
+  };
+}
+
+/**
+ * Lo que la clienta escribió en Chatby y en Kapso en esta compra, también en el
+ * chat donde compró si es otro. Un chat que la tienda no tiene (sin clave) no
+ * cuenta; uno que no se pudo leer es un error: ahí podría estar el «ya no lo
+ * quiero». null: no se pudo leer.
+ */
+async function readChats(admin: SupabaseClient, order: AgentOrderRef, phone: string, createdAt: string, sale: SaleChat | null): Promise<AgentGuideFacts["messages"] | null> {
   const chatby = async (): Promise<readonly ChatbyMessage[] | null> => {
-    const c = await fetchChatbyConversation({ phone, apiKey: env.chatbyApiKey() });
-    if (c.status === "ok") return c.messages;
-    return c.status === "error" ? null : [];
+    const chats = await Promise.all([phone, ...(sale?.phone ? [sale.phone] : [])].map((p) => fetchChatbyConversation({ phone: p, apiKey: env.chatbyApiKey() })));
+    if (chats.some((c) => c.status === "error")) return null;
+    return mergeChatbyChats(chats.map((c) => (c.status === "ok" ? c.messages : [])));
   };
   const kapso = async (): Promise<ConversationMessage[] | null> => {
     const creds = await getStoreCreds(order.storeId, admin);
     if (!creds?.kapso_api_key) return [];
     const opts = { apiKey: creds.kapso_api_key };
     const conversations = await listConversationsByPhone(opts, phone, null, true);
-    // Las que siguieron vivas en esta compra: su ubicación pudo llegar unos días antes del pedido (`chatbyGuidePin`).
-    const since = new Date(Date.parse(createdAt) - CHATBY_PIN_MAX_DAYS_BEFORE_ORDER * 86_400_000).toISOString().slice(0, 10);
-    const alive = conversations.filter((c) => c.id && (!c.last_active_at || String(c.last_active_at) >= since));
-    if (alive.length > KAPSO_CONVERSATIONS_MAX) return null;
-    return mergeTranscripts(await Promise.all(alive.map((c) => fetchConversationTranscript(opts, String(c.id), 3))));
+    // Las que siguieron vivas en esta compra.
+    const since = chatsSince(createdAt);
+    const alive = new Set(conversations.filter((c) => c.id && (!c.last_active_at || String(c.last_active_at) >= since)).map((c) => String(c.id)));
+    if (sale) {
+      const unsynced = await listAllConversations(opts, { lastActiveAfter: sale.syncedUntil }, KAPSO_UNSYNCED_PAGES);
+      // La sincronización lleva rato parada: puede haber otra conversación suya que no se ve.
+      if (unsynced.length >= KAPSO_UNSYNCED_PAGES * 100) return null;
+      for (const id of sale.conversations) alive.add(id);
+      for (const c of unsynced) if (c.id && conversationToLeadSeed(c)?.bsuid === sale.bsuid) alive.add(String(c.id));
+    }
+    if (alive.size > KAPSO_CONVERSATIONS_MAX) return null;
+    return mergeTranscripts(await Promise.all([...alive].map((id) => fetchConversationTranscript(opts, id, 3))));
   };
   const [a, b] = await Promise.all([chatby().catch(() => null), kapso().catch(() => null)]);
   return a && b ? agentChatMessages(a, b) : null;
@@ -238,7 +321,7 @@ async function guideFacts(
     admin.from("order_master").select(FACTS_MASTER_COLUMNS).eq("order_id", order.orderId).eq("store_id", order.storeId).maybeSingle(),
     admin
       .from("orders")
-      .select("name,created_at,cancelled_at,total_amount,total_refunded,currency,shopify_note")
+      .select("name,created_at,cancelled_at,total_amount,total_refunded,currency,shopify_note,kapso_conversation_id")
       .eq("id", order.orderId)
       .maybeSingle(),
     admin.from("order_events").select("note").eq("order_id", order.orderId).eq("kind", "confirmation_contact").limit(200),
@@ -252,7 +335,7 @@ async function guideFacts(
     dispatch_scheduled_on: string | null;
     sales_channel: string | null;
   };
-  const saleRow = sale.data as unknown as ChatbyCandidate["order"];
+  const saleRow = sale.data as unknown as ChatbyCandidate["order"] & { kapso_conversation_id: string | null };
   const hasCoordinate = row.latitude != null && row.longitude != null;
   const phone = normalizePhone(row.customer_phone ?? order.customerPhone);
 
@@ -260,8 +343,12 @@ async function guideFacts(
   let otherOrders: string[] = [];
   let previousOrdersAt: string[] = [];
   let repeatedOrder: string | null = null;
+  let saleChat: SaleChat | null = null;
   if (phone && !(opts.onlyForPoint && hasCoordinate)) {
-    const read = await readChats(admin, order, phone, saleRow.created_at);
+    const found = await findSaleChat(admin, order, saleRow.kapso_conversation_id, phone, saleRow.created_at);
+    if (found === undefined) return CHAT_UNREADABLE;
+    saleChat = found;
+    const read = await readChats(admin, order, phone, saleRow.created_at, saleChat);
     if (!read) return CHAT_UNREADABLE;
     messages = read;
   }
@@ -272,30 +359,35 @@ async function guideFacts(
       ? await admin.from("stores").select("id").eq("org_id", (store as { org_id: string }).org_id)
       : { data: null, error: null };
     if (storeError || siblingsError || !siblings) return FACTS_UNREADABLE;
-    const theirs = (columns: string) =>
+    // Los otros pedidos de la clienta: los de su celular y, si compró por otro chat, los de ese.
+    const base = (columns: string) =>
       admin
         .from("order_master")
         .select(columns)
         .in("store_id", (siblings as { id: string }[]).map((x) => x.id))
-        .in("customer_phone", [phone, phone.replace(/^51(?=9\d{8}$)/, "")])
         .neq("order_id", order.orderId);
-    const { data: others, error: othersError } = await theirs("order_name").eq("macro_stage", "por_confirmar").limit(20);
-    if (othersError) return FACTS_UNREADABLE;
-    otherOrders = ((others ?? []) as unknown as { order_name: string | null }[]).map((o) => o.order_name ?? "sin número");
-    const { data: onTheWay, error: onTheWayError } = await theirs("order_id,order_name,store_id").in("macro_stage", ON_ITS_WAY_STAGES).limit(50);
-    if (onTheWayError) return FACTS_UNREADABLE;
-    const repeated = await findRepeatedOrder(admin, order, (onTheWay ?? []) as unknown as { order_id: string; order_name: string | null; store_id: string }[]);
+    const phones = [phone, ...(saleChat?.phone ? [saleChat.phone] : [])].flatMap((p) => [p, p.replace(/^51(?=9\d{8}$)/, "")]);
+    const soldThere = saleChat?.orderIds ?? [];
+    const theirs = async <T extends { order_id: string }>(columns: string, narrow: (q: ReturnType<typeof base>) => ReturnType<typeof base>): Promise<T[] | null> => {
+      const reads = await Promise.all([narrow(base(columns).in("customer_phone", phones)), ...(soldThere.length ? [narrow(base(columns).in("order_id", soldThere))] : [])]);
+      if (reads.some((r) => r.error)) return null;
+      return [...new Map(reads.flatMap((r) => (r.data ?? []) as unknown as T[]).map((o) => [o.order_id, o])).values()];
+    };
+    const others = await theirs<{ order_id: string; order_name: string | null }>("order_id,order_name", (q) => q.eq("macro_stage", "por_confirmar").limit(20));
+    if (!others) return FACTS_UNREADABLE;
+    otherOrders = others.map((o) => o.order_name ?? "sin número");
+    const onTheWay = await theirs<{ order_id: string; order_name: string | null; store_id: string }>("order_id,order_name,store_id", (q) => q.in("macro_stage", ON_ITS_WAY_STAGES).limit(50));
+    if (!onTheWay) return FACTS_UNREADABLE;
+    const repeated = await findRepeatedOrder(admin, order, onTheWay);
     if (repeated === undefined) return FACTS_UNREADABLE;
     repeatedOrder = repeated;
     // En una venta por chat el «sí» es de antes del pedido: si en esas horas se
     // registró otro, en la etapa que esté, pudo ser el de aquel.
     if (isChatSale(row.sales_channel)) {
       const since = new Date(Date.parse(saleRow.created_at) - AGENT_CHAT_SALE_MAX_HOURS * 3600_000).toISOString();
-      const { data: recent, error: recentError } = await theirs("order_created_at").gte("order_created_at", since).limit(50);
-      if (recentError) return FACTS_UNREADABLE;
-      previousOrdersAt = ((recent ?? []) as unknown as { order_created_at: string }[])
-        .map((o) => o.order_created_at)
-        .filter((x) => Date.parse(x) <= Date.parse(saleRow.created_at));
+      const recent = await theirs<{ order_id: string; order_created_at: string }>("order_id,order_created_at", (q) => q.gte("order_created_at", since).limit(50));
+      if (!recent) return FACTS_UNREADABLE;
+      previousOrdersAt = recent.map((o) => o.order_created_at).filter((x) => Date.parse(x) <= Date.parse(saleRow.created_at));
     }
   }
   return {

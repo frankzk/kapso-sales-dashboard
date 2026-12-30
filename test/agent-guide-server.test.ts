@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   chatby: vi.fn(),
   conversations: vi.fn(),
   transcript: vi.fn(),
+  unsynced: vi.fn(),
   creds: vi.fn(),
   preview: vi.fn(),
   gates: vi.fn(),
@@ -16,7 +17,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/chatby-api", () => ({ fetchChatbyConversation: m.chatby }));
-vi.mock("@/lib/kapso", async (orig) => ({ ...(await orig<typeof import("@/lib/kapso")>()), listConversationsByPhone: m.conversations, fetchConversationTranscript: m.transcript }));
+vi.mock("@/lib/kapso", async (orig) => ({ ...(await orig<typeof import("@/lib/kapso")>()), listConversationsByPhone: m.conversations, fetchConversationTranscript: m.transcript, listAllConversations: m.unsynced }));
 vi.mock("@/lib/ingest", async (orig) => ({ ...(await orig<typeof import("@/lib/ingest")>()), getStoreCreds: m.creds }));
 vi.mock("@/lib/order-master", async (orig) => ({ ...(await orig<typeof import("@/lib/order-master")>()), recomputeOrderMasterSafe: m.recompute }));
 vi.mock("@/lib/aliclik-guide", async (orig) => ({
@@ -68,6 +69,7 @@ function memoryDb(tables: Record<string, Row[]>, broken: string[] = []) {
       update: (r: Row) => ((mode = "update"), (payload = r), q),
       eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), q),
       neq: (c: string, v: unknown) => (filters.push((r) => r[c] !== v), q),
+      match: (o: Row) => (filters.push((r) => Object.entries(o).every(([c, v]) => r[c] === v)), q),
       in: (c: string, v: unknown[]) => (filters.push((r) => v.includes(r[c])), q),
       gte: (c: string, v: string) => (filters.push((r) => String(r[c] ?? "") >= v), q),
       order: () => q,
@@ -113,6 +115,7 @@ beforeEach(() => {
   m.creds.mockResolvedValue({ kapso_api_key: "kk" });
   m.conversations.mockResolvedValue([]);
   m.transcript.mockResolvedValue([]);
+  m.unsynced.mockResolvedValue([]);
   m.chatby.mockResolvedValue(chat(msg("c1", "2026-12-26T16:00:00Z", SAID), msg("c2", "2026-12-26T16:01:00Z", "Ubicación", { location: { lat: -16.39, lng: -71.54 } })));
   m.gates.mockResolvedValue({ ok: true });
   m.preview.mockResolvedValue({
@@ -206,6 +209,101 @@ describe("los chats de la clienta", () => {
     expect(m.preview).toHaveBeenCalledWith(expect.anything(), { modality: "cod", coordinate: null }, expect.anything());
     // Sin GPS, sí: puede estar en el chat.
     expect(await preview(memoryDb(seed()), { origin: "chat" })).toMatchObject({ ok: true, data: { ubicacion: "La que la clienta mandó por WhatsApp." } });
+  });
+});
+
+describe("la venta que se cerró en otro chat (#AUR904134, #KP217851)", () => {
+  const input = { origin: "rutina" as const, confirmation: "Si claro" };
+  const WHO = "PE.1234567890";
+  const said = (dir: "inbound" | "outbound", at: string, text: string, over: Row = {}) => ({ id: `k-${at}`, dir, t: Date.parse(at), text, mediaKind: null, mediaUrl: null, status: null, ...over });
+  const conv = (id: string, over: Row = {}): Row => ({
+    store_id: "s1", kapso_conversation_id: id, started_at: "2026-12-26T14:40:00Z", last_message_at: "2026-12-26T14:58:00Z",
+    phone: null, bsuid: WHO, "raw->>business_scoped_user_id": WHO, ...over,
+  });
+  const SALE = [
+    said("outbound", "2026-12-26T14:55:00Z", "¿Confirmamos tu pedido?"),
+    said("inbound", "2026-12-26T14:57:00Z", "Si claro"),
+    said("inbound", "2026-12-26T14:58:00Z", "", { location: { lat: -16.39, lng: -71.54 } }),
+  ];
+  /** El pedido del bot, con el celular de la entrega; el chat «venta» no aparece buscando por ese celular. */
+  const sold = (over: { conversations?: Row[]; extra?: Row[]; orders?: Row[]; cursor?: string | null } = {}) => {
+    const tables = seed({ master: { sales_channel: "chatbot" }, extra: over.extra });
+    Object.assign(tables.orders![0]!, { store_id: "s1", kapso_conversation_id: "venta", line_items: [{ sku: "CREMA-100G", quantity: 1 }] });
+    tables.orders!.push(...(over.orders ?? []));
+    tables.conversations = over.conversations ?? [conv("venta")];
+    tables.sync_state = over.cursor === null ? [] : [{ store_id: "s1", source: "kapso", cursor: over.cursor ?? "2026-12-27T17:56:00Z" }];
+    return tables;
+  };
+  const chats = (byId: Record<string, unknown[]>) => m.transcript.mockImplementation(async (_o: unknown, id: string) => byId[id] ?? []);
+  const NO = [said("inbound", "2026-12-27T15:00:00Z", "Ya no lo quiero, gracias")];
+
+  beforeEach(() => {
+    m.chatby.mockResolvedValue(chat());
+    chats({ venta: SALE });
+  });
+
+  it("si WhatsApp no mostró su número, se lee el chat donde compró", async () => {
+    const out = await preview(memoryDb(sold()), input);
+    expect(out).toMatchObject({ ok: true, data: { confirmacion: { mensaje: "Si claro", chat: "Kapso", venta_por_chat: true }, ubicacion: "La que la clienta mandó por WhatsApp." } });
+    expect(m.transcript.mock.calls.map((c) => c[1])).toEqual(["venta"]);
+    expect(m.unsynced).toHaveBeenCalledWith({ apiKey: "kk" }, { lastActiveAfter: "2026-12-27T17:56:00Z" }, 3);
+    expect(m.chatby).toHaveBeenCalledTimes(1);
+    // Desde el chat también: ahí puede estar la ubicación.
+    expect(await preview(memoryDb(sold()), { origin: "chat" })).toMatchObject({ ok: true, data: { ubicacion: "La que la clienta mandó por WhatsApp." } });
+  });
+
+  it("lo que escribió después en otra conversación también cuenta, sincronizada o no", async () => {
+    chats({ venta: SALE, despues: NO });
+    const later = conv("despues", { started_at: "2026-12-27T14:59:00Z", last_message_at: "2026-12-27T15:00:00Z" });
+    expect(await preview(memoryDb(sold({ conversations: [conv("venta"), later] })), input)).toMatchObject({ ok: false, code: "rechazo" });
+    m.unsynced.mockResolvedValue([{ id: "despues", business_scoped_user_id: WHO }, { id: "ajena", business_scoped_user_id: "PE.999" }]);
+    m.transcript.mockClear();
+    expect(await preview(memoryDb(sold()), input)).toMatchObject({ ok: false, code: "rechazo" });
+    expect(m.transcript.mock.calls.map((c) => c[1])).toEqual(["venta", "despues"]);
+    // La de otra persona o la que se apagó antes de esta compra, no.
+    m.unsynced.mockResolvedValue([{ id: "ajena", business_scoped_user_id: "PE.999" }]);
+    const others = [conv("venta"), { ...later, "raw->>business_scoped_user_id": "PE.999" }, conv("despues", { started_at: "2026-12-20T10:00:00Z", last_message_at: "2026-12-20T11:00:00Z" })];
+    expect(await preview(memoryDb(sold({ conversations: others })), input)).toMatchObject({ ok: true });
+  });
+
+  it("si dejó otro celular para la entrega, se miran los dos: sus chats y sus pedidos", async () => {
+    const conversations = [conv("venta", { phone: "51900000009" })];
+    expect(await preview(memoryDb(sold({ conversations })), input)).toMatchObject({ ok: true });
+    expect(m.chatby.mock.calls.map((c) => c[0].phone)).toEqual(["51900000001", "51900000009"]);
+    const other = { order_id: "o2", store_id: "s2", order_name: "#AUR900111", macro_stage: "por_confirmar", customer_phone: "51900000009" };
+    expect(await preview(memoryDb(sold({ conversations, extra: [other] })), input)).toMatchObject({ ok: false, code: "varios_pedidos" });
+    m.chatby.mockImplementation(async ({ phone }: { phone: string }) => (phone === "51900000009" ? { status: "error", message: "500", inboxUrl: null } : chat()));
+    expect(await preview(memoryDb(sold({ conversations })), input)).toMatchObject({ ok: false, code: "chat_no_disponible" });
+  });
+
+  it("los otros pedidos que salieron de ese chat son suyos, aunque lleven otro celular", async () => {
+    const other = (over: Row = {}) => ({ order_id: "o2", store_id: "s1", order_name: "#KP299999", macro_stage: "por_confirmar", customer_phone: "51900000005", order_created_at: "2026-12-20T15:00:00Z", ...over });
+    const row = (over: Row = {}) => ({ id: "o2", store_id: "s1", kapso_conversation_id: "venta", line_items: [{ sku: "CREMA-100G", quantity: 1 }], ...over });
+    const run = (extra: Row, orders: Row) => preview(memoryDb(sold({ extra: [extra], orders: [orders] })), input);
+    expect(await run(other(), row())).toMatchObject({ ok: false, code: "varios_pedidos" });
+    expect(await run(other({ macro_stage: "en_curso" }), row())).toMatchObject({ ok: false, code: "pedido_repetido" });
+    expect(await run(other({ macro_stage: "en_curso", order_created_at: "2026-12-26T14:59:00Z" }), row({ line_items: [{ sku: "OTRO-1", quantity: 1 }] }))).toMatchObject({ ok: false, code: "varios_pedidos" });
+    expect(await run(other(), row({ kapso_conversation_id: "ajena" }))).toMatchObject({ ok: true });
+  });
+
+  it("si ese chat no se puede ubicar o la sincronización está parada, no se decide", async () => {
+    const no = { ok: false, code: "chat_no_disponible" };
+    expect(await preview(memoryDb(sold({ conversations: [] })), input)).toMatchObject(no);
+    expect(await preview(memoryDb(sold({ conversations: [conv("venta", { bsuid: null })] })), input)).toMatchObject(no);
+    expect(await preview(memoryDb(sold({ cursor: null })), input)).toMatchObject(no);
+    expect(await preview(memoryDb(sold(), ["conversations"]), input)).toMatchObject(no);
+    m.unsynced.mockResolvedValueOnce(Array.from({ length: 300 }, (_, i) => ({ id: `c${i}`, business_scoped_user_id: "PE.999" })));
+    expect(await preview(memoryDb(sold()), input)).toMatchObject(no);
+    m.unsynced.mockRejectedValueOnce(new Error("Kapso 500"));
+    expect(await preview(memoryDb(sold()), input)).toMatchObject(no);
+    expect(m.preview).not.toHaveBeenCalled();
+  });
+
+  it("si compró con el celular del pedido, todo sigue como estaba", async () => {
+    m.conversations.mockResolvedValue([{ id: "venta", last_active_at: "2026-12-26T15:01:00Z" }]);
+    expect(await preview(memoryDb(sold({ conversations: [conv("venta", { phone: "+51 900 000 001" })], cursor: null })), input)).toMatchObject({ ok: true });
+    expect(m.unsynced).not.toHaveBeenCalled();
+    expect(m.chatby).toHaveBeenCalledTimes(1);
   });
 });
 

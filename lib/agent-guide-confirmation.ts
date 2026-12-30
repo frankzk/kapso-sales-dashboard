@@ -123,6 +123,19 @@ function fromKapso(m: ConversationMessage): AgentChatMessage {
   };
 }
 
+/**
+ * Los chats de Chatby de una clienta que escribe desde dos celulares, en uno.
+ * Chatby solo entrega los últimos `CHATBY_MESSAGES_LIMIT` de cada uno: si uno vino
+ * lleno, de lo anterior a su primer mensaje no se sabe todo, y no se cuenta en
+ * ninguno. PURA.
+ */
+export function mergeChatbyChats(chats: readonly (readonly ChatbyMessage[])[]): ChatbyMessage[] {
+  if (chats.length < 2) return [...(chats[0] ?? [])];
+  const time = (m: ChatbyMessage) => (m.at ? Date.parse(m.at) : NaN);
+  const from = Math.max(-Infinity, ...chats.filter((c) => c.length >= CHATBY_MESSAGES_LIMIT).map((c) => Math.min(...c.map(time).filter(Number.isFinite))));
+  return chats.flat().filter((m) => !(time(m) < from));
+}
+
 /** Los mensajes de los dos chats, del más antiguo al más nuevo; los que no traen hora, al principio. PURA. */
 export function agentChatMessages(chatby: readonly ChatbyMessage[], kapso: readonly ConversationMessage[]): AgentChatMessage[] {
   const all: AgentChatMessage[] = [...chatby.map((m) => ({ ...m, channel: "chatby" as const })), ...kapso.map(fromKapso)];

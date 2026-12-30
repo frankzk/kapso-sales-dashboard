@@ -101,6 +101,28 @@ Google.
 Sin variables ni pasos manuales. Verificar: en `/login`, el enlace con un correo sin cuenta muestra el aviso; Google y
 usuario con contraseña entran igual que antes. Reglas en `lib/auth-login.ts` (`test/auth-login.test.ts`).
 
+### 30-12-2026 · Guías del agente: el chat donde el bot cerró la venta (sin migración, MOM §42.15)
+
+En una venta del bot, Kapta busca la confirmación también en el chat donde se cerró,
+aunque WhatsApp no muestre el número o la clienta haya dejado otro celular para la
+entrega. Lee además sus otras conversaciones y mira los pedidos que salieron de ese
+chat. #AUR904134 y #KP217851 daban `mensaje_no_encontrado` por esto. Si compró con
+el celular del pedido, nada cambia.
+
+Qué contestó Kapta en las ventas del bot sin número o con otro celular (solo lectura):
+
+```sql
+select o.order_name, o.macro_stage, c.created_at, c.ok, c.error_code
+  from agent_tool_calls c
+  join order_master o on o.order_id = c.order_id
+  join orders r on r.id = o.order_id
+  join conversations v on v.store_id = o.store_id and v.kapso_conversation_id = r.kapso_conversation_id
+ where c.tool = 'crear_guia_aliclik' and c.created_at > now() - interval '3 days'
+   and right(regexp_replace(coalesce(v.raw->>'phone_number', ''), '\D', '', 'g'), 9)
+       <> right(regexp_replace(coalesce(o.customer_phone, ''), '\D', '', 'g'), 9)
+ order by c.created_at desc;
+```
+
 ### 29-12-2026 · Los agentes de IA no dejan al equipo sin Chatby (sin migración, MOM §42.2 y §25)
 
 Los agentes leen como mucho 150 chats por hora entre todas las conexiones, y paran

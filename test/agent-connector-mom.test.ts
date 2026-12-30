@@ -449,6 +449,16 @@ describe("§42.15 La guía por su cuenta", () => {
     expect(MCP_INSTRUCTIONS).toContain("en una venta que cerró el bot o una asesora por chat, el «sí» con el que aceptó antes de que se registrara");
   });
 
+  it("la venta del bot se busca también por el chat donde se cerró", () => {
+    expect(s4215).toContain("también por el chat donde se cerró** (`orders.kapso_conversation_id`; `findSaleChat`");
+    expect(s4215).toContain("(`business_scoped_user_id`) aunque no muestre el número");
+    const code = read("lib/agent-actions-server.ts");
+    expect(code).toContain("async function findSaleChat(");
+    expect(code).toContain("const SALE_CHAT_DAYS_BEFORE = 10;");
+    expect(s4215).toContain("en los **10 días** previos");
+    expect(s4215).toContain("no se decide (`chat_no_disponible`)");
+  });
+
   it("la herramienta y las instrucciones le dicen al agente lo mismo", () => {
     const guide = AGENT_TOOLS.find((t) => t.name === "crear_guia_aliclik")!;
     const list = AGENT_TOOLS.find((t) => t.name === "pedidos_para_guia")!;

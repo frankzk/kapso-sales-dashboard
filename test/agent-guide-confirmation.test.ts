@@ -8,6 +8,7 @@ import {
   AGENT_CONFIRMATION_PROBLEMS,
   AGENT_ORDER_PROBLEMS,
   agentChatMessages,
+  mergeChatbyChats,
   agentConfirmationNote,
   agentGuidePoint,
   agentOrderBlock,
@@ -163,6 +164,28 @@ describe("evaluateAgentConfirmation: lo que vale", () => {
     const messages = agentChatMessages(chat, []);
     expect(judge(chat, "", { messages, ref: { channel: "chatby", id: chat[1]!.id } }).ok).toBe(true);
     expect(codeOf(judge(chat, "", { messages, ref: { channel: "kapso", id: chat[1]!.id } }))).toBe("mensaje_no_encontrado");
+  });
+});
+
+describe("mergeChatbyChats: la clienta que escribe desde dos celulares", () => {
+  const at = (day: number, i = 0) => new Date(Date.UTC(2026, 11, day, 12, i)).toISOString();
+  const m = (id: string, when: string | null) => ({ id, kind: "cliente", at: when, text: id }) as unknown as ChatbyMessage;
+  const full = (id: string, day: number) => Array.from({ length: CHATBY_MESSAGES_LIMIT }, (_, i) => m(`${id}${i}`, at(day, i)));
+  const ids = (chats: ChatbyMessage[][]) => mergeChatbyChats(chats).map((x) => x.id);
+
+  it("con un solo chat no toca nada; con dos cortos, los junta", () => {
+    expect(ids([])).toEqual([]);
+    expect(mergeChatbyChats([full("a", 26)])).toHaveLength(CHATBY_MESSAGES_LIMIT);
+    expect(ids([[m("a", at(20))], [m("b", at(26)), m("c", null)]])).toEqual(["a", "b", "c"]);
+  });
+
+  it("si uno vino lleno, lo anterior a su primer mensaje no se cuenta en ninguno", () => {
+    const out = ids([[m("viejo", at(20)), m("nuevo", at(27))], full("b", 26)]);
+    expect(out).toHaveLength(CHATBY_MESSAGES_LIMIT + 1);
+    expect(out).toContain("nuevo");
+    expect(out).not.toContain("viejo");
+    // Con los dos llenos manda el que empieza más tarde.
+    expect(ids([full("a", 25), full("b", 26)]).every((x) => x.startsWith("b"))).toBe(true);
   });
 });
 

@@ -32600,6 +32600,27 @@ no el trozo que citó el agente. Vale si:
   en cualquiera de las tiendas de la organización;
 - si trae el monto o la dirección, son los del pedido (las reglas de §6.1).
 
+**Los chats se buscan por el celular del pedido y, en una venta del bot, también
+por el chat donde se cerró** (`orders.kapso_conversation_id`; `findSaleChat`,
+30-12-2026). WhatsApp deja ocultar el número, y hay quien compra desde un celular y
+deja otro para la entrega: buscando solo por celular, ese chat no aparecía. En 30
+días fueron 34 de las 350 ventas del bot de Provincia contraentrega (27 sin número a
+la vista y 7 con otro celular). A #AUR904134 Kapta le devolvió `mensaje_no_encontrado`
+10 veces por un mensaje que el agente sí veía. Cuando compró por un chat que no es el
+del celular del pedido:
+
+- se lee esa conversación y **las demás de la misma persona** en esta compra, que se
+  reconocen por su identificador de WhatsApp (`business_scoped_user_id`) aunque no
+  muestre el número: en 72 de las 118 ventas del bot sin número hubo otra
+  conversación después del pedido, y ahí puede estar el «ya no lo quiero». Las que
+  llegaron después de la última sincronización se le piden a Kapso;
+- si se ve el otro celular, también se lee su Chatby;
+- los pedidos que salieron de ese chat en los **10 días** previos, o que llevan el
+  otro celular, son **de la misma clienta**: cuentan para `varios_pedidos`,
+  `pedido_repetido` y el «sí» de un pedido anterior;
+- si no se puede saber de quién es el chat, o la sincronización de Kapso está
+  parada, no se decide (`chat_no_disponible`).
+
 **También vale el botón «Confirmar pedido»** (owner, 27-12-2026), si:
 
 - lo pulsó **un minuto o más después** de hacerse el pedido. En los carritos que
