@@ -721,6 +721,8 @@ export const TIMELINE_LABEL: Record<string, string> = {
   confirmation_cancellation_task_created: "Tarea de anulación creada",
   // Repro Provincia: el resultado que informa el courier («Resultado Swayp: No contesta»).
   courier_report: "Resultado informado por el courier",
+  // La nota de la oficina de GF para el motorizado (MOM §29.17, 30-12-2026).
+  courier_note: "Nota del courier",
   confirmation_contact: "Intento de confirmación",
   // MOM §8.5: la llamada que hizo una persona desde la ficha, por Telnyx.
   browser_call: "Llamada desde Kapta",

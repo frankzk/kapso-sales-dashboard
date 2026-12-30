@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { gfVisitKey, gfWebhookNote, gfWebhookVisit } from "@/lib/gf-webhook-note";
+import { GF_NOTE_EVENT_KIND, gfOfficeNote, gfVisitKey, gfWebhookNote, gfWebhookVisit } from "@/lib/gf-webhook-note";
+import { mergeGfStatusReasons, timelineFact } from "@/lib/order-timeline-fact";
 
 describe("gfWebhookNote", () => {
   it("«No responde antes de salir» deja la línea con el intento y la nueva fecha", () => {
@@ -99,5 +100,31 @@ describe("la observación de la visita (owner, 09-12-2026)", () => {
     const line = gfWebhookNote(ev({ reason: "x".repeat(900) }), { visitIsNew: true })!;
     expect(line.length).toBeLessThan(600);
     expect(line).toContain("…");
+  });
+});
+
+describe("la nota de la oficina de GF (owner, 30-12-2026)", () => {
+  const ev = (data: Record<string, unknown>) => ({ type: "order.note_changed", data: { tracking_id: "GF0123456789ABCDEF",
+    occurred_at: "2026-12-30T10:15:00-05:00", performed_by: { name: "Persona FICTICIA", role: "GF" }, ...data } });
+
+  it("dice la nota, quién la escribió y la hora de GF", () => {
+    expect(gfOfficeNote(ev({ note: "Tocar el timbre 2,  después de las 5 pm", previous_note: null })))
+      .toEqual({ text: "«Tocar el timbre 2, después de las 5 pm» — por Persona FICTICIA (GF).", occurredAt: "2026-12-30T15:15:00.000Z" });
+  });
+  it("al cambiarla dice la de antes, y al borrarla cuál era", () => {
+    expect(gfOfficeNote(ev({ note: "Llamar al llegar", previous_note: "Timbre 2" }))?.text).toBe("«Llamar al llegar» (antes: «Timbre 2») — por Persona FICTICIA (GF).");
+    expect(gfOfficeNote(ev({ note: null, previous_note: "Timbre 2" }))?.text).toBe("Borró la nota: «Timbre 2» — por Persona FICTICIA (GF).");
+  });
+  it("sin cambio no hay línea; sin hora válida, la del aviso; los demás avisos no son notas", () => {
+    expect(gfOfficeNote(ev({ note: null, previous_note: null }))).toBeNull();
+    expect(gfOfficeNote(ev({ note: "x", previous_note: null, occurred_at: "ayer", performed_by: null }))).toEqual({ text: "«x».", occurredAt: null });
+    expect(gfOfficeNote({ type: "order.status_changed", data: { note: "x" } })).toBeNull();
+    expect(gfWebhookNote(ev({ note: "x", previous_note: null }))).toBeNull();
+  });
+  it("queda en su fila, con icono de nota: no se une al cambio de estado de al lado", () => {
+    const row = (id: string, kind: string, note: string) => ({ id, kind, courier: "gf_courier", guideCode: "GF1", occurredAt: "2026-12-30T15:15:00.000Z", note });
+    const rows = [row("a", "courier_status", "GF Courier: por preparar."), row("b", GF_NOTE_EVENT_KIND, "«No contestó la primera vez»")];
+    expect(mergeGfStatusReasons(rows)).toEqual(rows);
+    expect(timelineFact({ kind: GF_NOTE_EVENT_KIND, newStatus: null, origin: "master" })).toEqual({ icon: "nota", stage: null });
   });
 });

@@ -141,6 +141,8 @@ const POR_KIND: Record<string, TimelineFact> = {
   pickup_declined: hito("fallo", "en_curso"),
   courier_status: consulta("despacho"),
   courier_report: consulta("fallo"),
+  // Lo que anotó la oficina de GF para el motorizado (MOM §29.17, 30-12-2026).
+  courier_note: consulta("nota"),
   stop_reported: consulta("motorizado"),
   novelty_solved: consulta("estado"),
   urpi_observation_resolved: consulta("estado"),
@@ -278,6 +280,7 @@ export function courierEventName(courier: string | null | undefined, transportNa
 const COURIER_EVENT_TITLE: Record<string, string> = {
   courier_status: "Estado informado por",
   courier_report: "Resultado informado por",
+  courier_note: "Nota de",
 };
 
 /** El título de un hecho de la Actividad que dice qué courier lo informó; null para el resto. */

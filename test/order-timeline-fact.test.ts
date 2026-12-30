@@ -140,6 +140,7 @@ describe("la ficha pinta el marcador y las etiquetas", () => {
       "recovery_discarded",
       "confirmation_cancellation_task_created",
       "courier_report",
+      "courier_note",
       "lead_message",
       "guide_link_updated",
       "guide_check",
@@ -166,6 +167,7 @@ describe("los hechos de un courier lo nombran (owner, 16-11-2026)", () => {
     expect(courierEventTitle({ kind: "courier_status", courier: "aliclik", courierName: "Aliclik · ALIDRIVER" })).toBe("Estado informado por Aliclik · ALIDRIVER");
     expect(courierEventTitle({ kind: "courier_status", courier: "swayp" })).toBe("Estado informado por Swayp");
     expect(courierEventTitle({ kind: "courier_report", courier: "swayp" })).toBe("Resultado informado por Swayp");
+    expect(courierEventTitle({ kind: "courier_note", courier: "gf_courier" })).toBe("Nota de GF Courier");
     expect(courierEventTitle({ kind: "courier_status", courier: null })).toBeNull();
     expect(courierEventTitle({ kind: "comment", courier: "aliclik" })).toBeNull();
   });

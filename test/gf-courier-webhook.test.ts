@@ -116,6 +116,29 @@ describe("la observación de la visita llega a la Actividad (owner, 09-12-2026)"
   });
 });
 
+describe("la nota de la oficina de GF llega a la Actividad (owner, 30-12-2026)", () => {
+  const post = async () => { const ts = String(Math.floor(Date.now() / 1000));
+    const body = JSON.stringify({ id: "evt_" + "c".repeat(32), type: "order.note_changed", created_at: "2026-12-30T10:15:02-05:00", merchant_id: "m",
+      data: { tracking_id: "GF0123456789ABCDEF", external_id: "#1001", note: "Tocar el timbre 2", previous_note: null, occurred_at: "2026-12-30T10:15:00-05:00",
+        performed_by: { name: "Persona FICTICIA", role: "GF" } } });
+    return POST(request(body, { "x-gf-signature": sign(ts, body), "x-gf-timestamp": ts, "x-gf-event-id": JSON.parse(body).id }), ctx); };
+  const rows = () => inserts.filter((i) => i.table === "order_events").map((i) => i.row);
+
+  it("deja una sola línea, con su tipo, su guía y la hora de GF, y no mueve la salida", async () => {
+    getOrder.mockResolvedValue({ ok: true, data: gfOrder("CREATED") });
+    expect((await post()).status).toBe(200);
+    expect(rows()).toEqual([expect.objectContaining({ kind: "courier_note", order_id: "o1", courier: "gf_courier", guide_code: "GF0123456789ABCDEF",
+      note: "«Tocar el timbre 2» — por Persona FICTICIA (GF).", occurred_at: "2026-12-30T15:15:00.000Z" })]);
+    expect(updates.every((u) => (u.patch.delivery_status ?? "pendiente") === "pendiente")).toBe(true);
+  });
+  it("el reenvío del mismo aviso no la repite", async () => {
+    getOrder.mockResolvedValue({ ok: true, data: gfOrder("CREATED") });
+    duplicateEvent = true;
+    expect(await (await post()).json()).toMatchObject({ ok: true, outcome: "duplicate" });
+    expect(rows()).toEqual([]);
+  });
+});
+
 describe("aplicar estado GF a la salida", () => {
   it("RETURNED sella la devolución una vez y anula la guía", async () => {
     const r = await applyGfSnapshot(gfOrder("RETURNED") as any, admin() as any);
