@@ -3,6 +3,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { markStoresChanged } from "@/lib/stores-changed";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { decryptOrNull, encrypt } from "@/lib/crypto";
 import { env } from "@/lib/env";
@@ -104,6 +105,7 @@ export async function claimShopifyInstall(
     .eq("id", pending.id)
     .is("claimed_at", null);
   await admin.from("user_store_access").insert({ user_id: user.id, store_id: storeId });
+  await markStoresChanged();
   await finishClientStoreConnection(admin, { storeId, shop: pending.shop_domain, token });
 
   jar.delete(PENDING_INSTALL_COOKIE);

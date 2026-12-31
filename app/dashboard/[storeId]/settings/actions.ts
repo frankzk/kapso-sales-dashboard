@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { hasOrgPermission } from "@/lib/permissions-access";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { markStoresChanged } from "@/lib/stores-changed";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServerSupabase, createAdminSupabase } from "@/lib/db";
 import { buildStoreUpdate } from "@/lib/store-settings";
@@ -357,6 +358,7 @@ export async function updateStore(
 
   const { error } = await ctx.admin.from("stores").update(patch).eq("id", storeId);
   if (error) return { error: error.message };
+  await markStoresChanged();
 
   // El ciclo cambia una fecha DERIVADA de cada pedido en confirmación. Sin
   // reescribirla, la cola seguiría repartida con el ciclo viejo hasta que el

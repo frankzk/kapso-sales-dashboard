@@ -1,5 +1,5 @@
 import "server-only";
-import { createServerSupabase } from "@/lib/db";
+import { createAdminSupabase } from "@/lib/db";
 import {
   buildLimaDeliverySummary,
   limaDeliveryPeriods,
@@ -8,6 +8,7 @@ import {
   type LimaDeliverySummary,
 } from "@/lib/lima-delivery";
 import { macroSubstageLabel } from "@/lib/order-macro-stage";
+import { sharedCopy } from "@/lib/shared-copy";
 
 function limaTodayKey(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -22,19 +23,33 @@ const text = (value: unknown): string | null => (typeof value === "string" && va
 
 /**
  * El panel «Entrega Lima» (MOM §17.1.1): las siete ventanas en una sola
- * consulta (`lima_delivery_facts`, migraciones 0364 y 0365). Con la sesión de quien
- * mira: las políticas de `shipments` y `order_master` deciden qué tiendas ve.
- * Un error se dice, no se convierte en ceros: una tasa sobre datos que faltan
- * engaña.
+ * consulta (`lima_delivery_facts`, migraciones 0364 y 0365). Un error se dice, no
+ * se convierte en ceros: una tasa sobre datos que faltan engaña.
+ *
+ * GUARDADO 5 MINUTOS (31-12-2026). Repro Lima lo pide en cada entrada y el 30-12
+ * eran unas 80 veces por hora, 4,6 s cada una. Ahora lo lee una y lo comparten
+ * todos los que ven exactamente las mismas tiendas (lib/shared-copy.ts); la hora
+ * que enseña el panel es la de esa lectura. Va con el cliente de servicio porque
+ * el resultado ya no es de una sola persona: quien llama comprueba ANTES el
+ * permiso y pasa SOLO las tiendas de quien pregunta (`getAccessibleStores`).
  */
+export const LIMA_DELIVERY_COPY_MS = 5 * 60_000;
+const copy = sharedCopy<LimaDeliverySummary>({ name: "entrega-lima", ttlMs: LIMA_DELIVERY_COPY_MS });
+
 export async function getLimaDeliverySummary(storeIds: string[], now = new Date()): Promise<LimaDeliverySummary> {
+  const ids = [...new Set(storeIds)].sort();
+  if (!ids.length) throw new Error("No se pudo leer la entrega de Lima: sin tiendas.");
+  // El día va en la clave: a medianoche las siete ventanas son otras.
+  return (await copy.read(`${limaTodayKey(now)}:${ids.join(",")}`, () => readLimaDeliverySummary(ids, now))).value;
+}
+
+async function readLimaDeliverySummary(storeIds: string[], now: Date): Promise<LimaDeliverySummary> {
   const today = limaTodayKey(now);
   const periods = limaDeliveryPeriods(today);
   // Las siete ventanas y, si alguna cruza el día desde el que se sabe quién
   // salió (octubre de 2026), su tramo de antes: `limaRouteProbeWindows`.
   const windows = [...periods, ...limaRouteProbeWindows(periods)];
-  const sb = await createServerSupabase();
-  const { data, error } = await sb.rpc("lima_delivery_facts", {
+  const { data, error } = await createAdminSupabase().rpc("lima_delivery_facts", {
     p_store_ids: storeIds,
     p_keys: windows.map((window) => window.key),
     p_from: windows.map((window) => window.startIso),

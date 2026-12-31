@@ -14,6 +14,7 @@
 // Las dos primeras están para dar un error claro en vez de un silencio.
 
 import { revalidatePath } from "next/cache";
+import { revalidateReproLima } from "@/lib/just-saved-server";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { getCurrentUser } from "@/lib/access";
 import { carryKeptStop } from "@/lib/gf-carry-kept-server";
@@ -226,7 +227,7 @@ export async function reportStop(input: ReportStopInput): Promise<ReportResult> 
   revalidatePath("/dashboard/courier/reparto");
   revalidatePath("/dashboard/courier");
   revalidatePath("/dashboard/liquidaciones-2");
-  revalidatePath("/dashboard/pedidos/repro-lima");
+  await revalidateReproLima();
   // La fecha que pidió el cliente no agenda nada (D9): se dice que la tienda
   // la confirma antes de programarla.
   const asked =

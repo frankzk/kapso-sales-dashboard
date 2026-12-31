@@ -20,7 +20,7 @@ import { isGroupGfRiderCourier } from "@/lib/couriers/catalog";
 import { limaDateKey } from "@/lib/aliclik-geo";
 import { cancelledScanNotice } from "@/lib/scan-cancelled";
 import { writeStopReport } from "@/lib/stop-report";
-import { REPRO_LIMA_PATH } from "@/lib/repro-lima-program";
+import { revalidateReproLima } from "@/lib/just-saved-server";
 import { ambiguousScanError, findScanCandidatesWith, SCAN_NOT_FOUND } from "@/lib/dispatch-scan-lookup";
 import { afterGfOfficeReceipt, loadGfBoxFacts } from "@/lib/gf-office-receipt";
 import {
@@ -241,7 +241,7 @@ export async function scanReturnManifest(manifestId: string, rawCode: string, op
   revalidate(header.id);
   revalidatePath("/dashboard/pedidos");
   revalidatePath("/dashboard/courier");
-  revalidatePath(REPRO_LIMA_PATH);
+  await revalidateReproLima();
   return {
     ok: true,
     kind: "recibido",

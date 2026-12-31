@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { hasOrgPermission } from "@/lib/permissions-access";
 import { revalidatePath } from "next/cache";
+import { markStoresChanged } from "@/lib/stores-changed";
 import { createServerSupabase, createAdminSupabase } from "@/lib/db";
 import { encryptOrNull } from "@/lib/crypto";
 import {
@@ -385,6 +386,7 @@ export async function createStore(
   }
 
   await admin.from("user_store_access").insert({ user_id: user.id, store_id: store.id });
+  await markStoresChanged();
 
   // Register webhooks + initial backfill (best-effort; never blocks creation).
   if (shopify_token) {

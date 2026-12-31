@@ -325,11 +325,10 @@ describe("la lectura (0364) y sus puertas", () => {
 
   it("el acceso manda las siete ventanas y no convierte un error en ceros", () => {
     const access = read("lib", "lima-delivery-access.ts");
-    expect(access).toContain('sb.rpc("lima_delivery_facts", {');
+    expect(access).toContain('createAdminSupabase().rpc("lima_delivery_facts", {');
     expect(access).toContain("const windows = [...periods, ...limaRouteProbeWindows(periods)];");
     expect(access).toContain("p_keys: windows.map((window) => window.key),");
     expect(access).toContain("if (error) throw new Error(");
-    expect(access).toContain("createServerSupabase()");
   });
 
   it("entra quien ve el Consolidado o quien trabaja Repro Lima, con sus tiendas", () => {

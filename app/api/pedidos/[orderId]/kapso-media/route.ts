@@ -11,8 +11,8 @@
 // (`kapsoBlobUrl`): con la clave no se piden otras páginas. No se guarda nada.
 
 import { NextResponse, type NextRequest } from "next/server";
-import { createAdminSupabase, createServerSupabase } from "@/lib/db";
-import { getStoreCreds } from "@/lib/ingest";
+import { createServerSupabase } from "@/lib/db";
+import { getRecentStoreCreds } from "@/lib/ingest";
 import { kapsoBlobUrl } from "@/lib/kapso-attachment";
 import { relayKapsoMedia } from "@/lib/kapso-media-relay";
 
@@ -34,7 +34,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ orderId
   const storeId = (order as { store_id?: string } | null)?.store_id;
   if (!storeId) return NextResponse.json({ error: "No encontramos ese pedido." }, { status: 404 });
 
-  const creds = await getStoreCreds(storeId, createAdminSupabase(), { renewOwnApp: false });
+  const creds = await getRecentStoreCreds(storeId);
   if (!creds?.kapso_api_key) return NextResponse.json({ error: "La tienda no tiene Kapso conectado." }, { status: 404 });
 
   return relayKapsoMedia(target, creds.kapso_api_key);

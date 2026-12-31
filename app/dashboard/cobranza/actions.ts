@@ -13,6 +13,7 @@
 // Ver lib/collection-alerts-advance.ts.
 
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
+import { getAccessibleStores } from "@/lib/access";
 import { resolveAgentNames } from "@/lib/agent-names";
 import { resolveCollectionAlert } from "@/lib/collection-alerts-access";
 import { advanceCollectionAlerts, claimAdvanceTurn } from "@/lib/collection-alerts-advance";
@@ -54,10 +55,10 @@ export async function listMyCollectionAlerts(): Promise<CollectionAlertView[]> {
   } = await sb.auth.getUser();
   if (!user) return [];
 
-  // Las tiendas que este usuario puede ver salen por RLS; la reconciliación va
+  // Las tiendas que este usuario puede ver salen por RLS y se recuerdan un
+  // minuto (31-12-2026): cada pestaña pregunta cada 20 s. La reconciliación va
   // con service-role porque tiene que mover alertas ofrecidas a OTROS.
-  const { data: storeRows } = await sb.from("stores").select("id,name");
-  const stores = ((storeRows as { id: string; name: string }[] | null) ?? []);
+  const stores = await getAccessibleStores();
   if (!stores.length) return [];
 
   const admin = createAdminSupabase();

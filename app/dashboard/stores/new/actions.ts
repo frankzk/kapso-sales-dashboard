@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { markStoresChanged } from "@/lib/stores-changed";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import { hasOrgPermission } from "@/lib/permissions-access";
@@ -185,6 +186,7 @@ export async function connectOwnAppStore(
   const storeId = (store as { id: string }).id;
 
   await admin.from("user_store_access").insert({ user_id: user.id, store_id: storeId });
+  await markStoresChanged();
   // Webhooks de pedidos, borradores y `app/uninstalled` al handler por tienda,
   // y la primera sincronización: lo mismo que la app de clientes.
   warnings.push(...(await finishClientStoreConnection(admin, { storeId, shop, token: got.token })));

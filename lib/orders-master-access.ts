@@ -112,6 +112,7 @@ import { orderCommentPhotosFromPayload } from "@/lib/order-comment-photos";
 import { guideGpsByEvent, guideGpsByShipment, type GuideGps } from "@/lib/guide-gps";
 import { AGENCY_DEADLINE_ALERT_MS, paidUnnotifiedFilterIds } from "@/lib/agency-pickup-alert";
 import { loadPaidUnnotified } from "@/lib/agency-pickup-alert-access";
+import { storeOrgId } from "@/lib/store-org";
 import {
   MACRO_SUBSTAGES_BY_STAGE,
   ORDER_MACRO_STAGES,
@@ -2401,12 +2402,7 @@ export async function getOrderConfirmationBrief(
   let codCouriers: string[] = [];
   try {
     const admin = createAdminSupabase();
-    const { data: store } = await admin
-      .from("stores")
-      .select("org_id")
-      .eq("id", row.store_id)
-      .maybeSingle();
-    const orgId = (store as { org_id?: string } | null)?.org_id ?? null;
+    const orgId = await storeOrgId(admin, row.store_id);
     if (orgId) {
       const { data: tariffs } = await admin
         .from("cost_tariffs")

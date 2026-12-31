@@ -11,7 +11,7 @@ import { createAdminSupabase } from "@/lib/db";
 import { readBodyCapped } from "@/lib/bot-orders";
 import { agentChatStop, agentRateLimited, authenticateAgent, recordAgentCall } from "@/lib/agent-auth";
 import { handleMcpMessage, jsonRpcError, JSONRPC, type JsonRpcResponse } from "@/lib/mcp-server";
-import { getStoreCreds } from "@/lib/ingest";
+import { getRecentStoreCreds } from "@/lib/ingest";
 import { protectedResourceMetadataUrl } from "@/lib/agent-oauth";
 import { fetchConversationTranscript, findConversationIdByPhone } from "@/lib/kapso";
 import { fetchChatbyConversation } from "@/lib/chatby-api";
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
     admin,
     now: new Date(),
     clock: () => Date.now(),
-    kapsoKey: async (storeId) => (await getStoreCreds(storeId, admin))?.kapso_api_key ?? null,
+    kapsoKey: async (storeId) => (await getRecentStoreCreds(storeId, admin))?.kapso_api_key ?? null,
     transcript: fetchConversationTranscript,
     conversationByPhone: findConversationIdByPhone,
     chatby: (phone) => fetchChatbyConversation({ phone, apiKey: env.chatbyApiKey() }),

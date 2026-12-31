@@ -56,6 +56,7 @@ import type { OrderPaymentFacts } from "@/lib/order-paid";
 import { pagoOnlineLookup } from "@/lib/pago-online-lookup";
 import { pagoOnlineBrakeDecision, pagoOnlineMotivo, type PagoOnlineRequirement } from "@/lib/pago-online";
 import { lnUnreadMessage } from "@/lib/lista-negra-copy";
+import { storeOrgId } from "@/lib/store-org";
 
 type DbError = { code?: string; message?: string } | null | undefined;
 type Page<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>;
@@ -113,10 +114,8 @@ export type PrepayLookup =
   | { state: "unread"; error: string };
 
 /** La organización de una tienda. Null si no existe; lanza si la base falla. */
-export async function orgOfStore(admin: SupabaseClient, storeId: string): Promise<string | null> {
-  const { data, error } = await admin.from("stores").select("org_id").eq("id", storeId).maybeSingle();
-  if (error) throw new Error(error.message);
-  return ((data as { org_id?: string | null } | null)?.org_id ?? null) || null;
+export function orgOfStore(admin: SupabaseClient, storeId: string): Promise<string | null> {
+  return storeOrgId(admin, storeId);
 }
 
 /** ¿El celular tiene un alta viva en la organización? */

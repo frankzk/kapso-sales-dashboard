@@ -631,29 +631,59 @@ export async function loadLeadsForAudience(
   return withProductOpeners(createAdminSupabase(), await getStoreLeads(scope, view, null));
 }
 
+/** La búsqueda de antes de la 0399: una consulta por columna, con la RLS de quien busca. */
+async function searchLeadsByColumn(
+  sb: Awaited<ReturnType<typeof createServerSupabase>>,
+  scope: StoreScope,
+  passes: ReturnType<typeof leadSearchPasses>,
+): Promise<LeadRow[][]> {
+  const like = (v: string) => `%${v.replace(/[\\%_]/g, (m) => `\\${m}`)}%`; // escape LIKE wildcards
+  const settled = await Promise.all(
+    passes.map((p) =>
+      sb
+        .from("leads")
+        .select("*")
+        .in("store_id", scope)
+        .ilike(p.col, like(p.value))
+        .order("last_interaction_at", { ascending: false })
+        .limit(40),
+    ),
+  );
+  return settled.map(({ data }) => (data as LeadRow[] | null) ?? []);
+}
+
 export async function searchLeads(storeIds: StoreScope, query: string): Promise<LeadRow[]> {
   const q = query.trim();
   if (q.length < 2) return [];
   const scope = await allowedScope(storeIds);
   if (!scope.length) return [];
   const sb = await createServerSupabase();
-  const like = (v: string) => `%${v.replace(/[\\%_]/g, (m) => `\\${m}`)}%`; // escape LIKE wildcards
-  const search = (col: string, value: string) =>
-    sb
-      .from("leads")
-      .select("*")
-      .in("store_id", scope)
-      .ilike(col, value)
-      .order("last_interaction_at", { ascending: false })
-      .limit(40);
-
   // Qué columnas se buscan lo decide `leadSearchPasses` (puro y con tests): acá
   // solo se traduce a consultas.
-  const passes = leadSearchPasses(q).map((p) => search(p.col, like(p.value)));
-  const settled = await Promise.all(passes);
+  const passes = leadSearchPasses(q);
   const byId = new Map<string, LeadRow>();
-  for (const { data } of settled) {
-    for (const r of (data as LeadRow[] | null) ?? []) byId.set(r.id!, r);
+
+  // BUSCAR VA POR SU PROPIA FUNCIÓN (0399). Con la política de `leads` de por
+  // medio, `ilike` no puede usar los índices de la 0208 y cada búsqueda recorría
+  // la tabla entera. `lead_search` hace la misma búsqueda con los índices y
+  // acota a las tiendas de quien llama, así que no ve más que la RLS.
+  const term = (col: string) => passes.find((p) => p.col === col)?.value ?? null;
+  const res = await sb.rpc("lead_search", {
+    p_store_ids: scope,
+    p_name: term("name"),
+    p_phone: term("phone"),
+    p_username: term("username"),
+    p_bsuid: term("bsuid"),
+  });
+  if (!res.error) {
+    for (const r of (res.data as LeadRow[] | null) ?? []) byId.set(r.id!, r);
+  } else {
+    // Sin la función (el código salió antes que la migración), el camino de
+    // siempre: más lento, con los mismos resultados.
+    console.error("[leads] lead_search", res.error.code, res.error.message);
+    for (const rows of await searchLeadsByColumn(sb, scope, passes)) {
+      for (const r of rows) byId.set(r.id!, r);
+    }
   }
   const [routing, manualStores] = await Promise.all([getLeadRoutingScope(scope), getLeadManualTakeStores(scope)]);
   return filterManualSearchLeads([...byId.values()], routing, manualStores)

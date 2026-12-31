@@ -804,7 +804,7 @@ describe("«No se entregó»: por el camino de Coordinación, con captura, solo 
   });
   it("el botón sale solo en una ruta vencida del reparto propio y con el permiso de Coordinación", () => {
     expect(board).toContain("canReportForRider && classes.get(row.orderId)?.noReport && limaOwnRoute(row) && (");
-    expect(page).toContain('canReportForRider = permissions.can("routes.report_others");');
+    expect(page).toContain('canReportForRider={full && permissions.can("routes.report_others")}');
   });
 });
 
@@ -900,8 +900,8 @@ describe("las guardas, en el código", () => {
 
   it("la página sigue pidiendo Repro Lima con «retries» y solo lee `master.edit` para ofrecer «Programar envío»", () => {
     expect(page).toContain("requireReproLima({ retries: true })");
-    expect(page).toContain('canScheduleDispatch = permissions.can("master.edit");');
-    expect(page).toContain("canScheduleDispatch={!scope.retriesOnly && canScheduleDispatch}");
+    expect(page).toContain("const full = !scope.retriesOnly;");
+    expect(page).toContain('canScheduleDispatch={full && permissions.can("master.edit")}');
   });
 });
 
@@ -1058,7 +1058,7 @@ describe("la fila de Repro Lima y la guía directo (owner, 16-11-2026: «como un
     expect(board).toContain("limaQuickGuideEligible(row, cls)");
     const page = read("app/dashboard/pedidos/repro-lima/page.tsx");
     expect(page).toContain('aliclik: permissions.can("aliclik.create_guide")');
-    expect(page).toContain('gfStores: permissions.can("gf_courier.create_guide") ? gfStores : []');
+    expect(page).toContain('gfStores: permissions.can("gf_courier.create_guide") ? screen.gfStores : []');
   });
 
   it("la fila: sin tienda ni valor, la etapa bajo el código y la fecha entre «Qué pasa» y «Próximo paso»", () => {

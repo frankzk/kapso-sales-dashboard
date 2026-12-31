@@ -85,6 +85,32 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 31-12-2026 · Menos trabajo para la base: copias cortas y el buscador de Leads con índices (0399, MOM §9.5, §16 y §17.1.1)
+
+**Migración `0399_lead_search.sql`**, a mano y ANTES del código. Solo agrega la función `lead_search`. Se puede correr otra
+vez. Sin ella el buscador de Leads sigue por el camino de antes y deja `[leads] lead_search` en los registros. Sin variables
+nuevas.
+
+- **Repro Lima**: quienes ven las mismas tiendas comparten la lectura hasta 15 segundos, en todos los servidores (caché de
+  Vercel, `@vercel/functions`). Quien guarda lee de la base: lo dice la cabecera de la acción y una galleta de 30 segundos
+  (`kapta_guardo`).
+- **Entrega Lima**: el resultado se guarda 5 minutos.
+- **Datos de la tienda**: cada servidor recuerda un minuto qué tiendas ve cada persona y las claves de la tienda para leer
+  chats y avisos. A quien se le quita una tienda puede verla hasta un minuto más.
+- **Buscador de Leads**: una llamada a `lead_search` en vez de una consulta por columna.
+
+Verificar:
+
+1. Registros de Vercel, `[repro-lima] carga`: `"de":"copia"` con `"edadMs"` menor que 15000 en una parte de las cargas, y
+   `"de":"base"` con los tiempos de siempre en las demás. Si todas dicen `base` con varias personas dentro, la caché de Vercel
+   no está respondiendo: la pantalla funciona igual, sin el ahorro.
+2. Registrar una llamada en Repro Lima: la fila cambia en el acto, también al recargar.
+3. Buscar un nombre y un celular en Leads: mismos resultados, y ningún `[leads] lead_search` en los errores.
+4. `select count(*) from public.lead_search(array(select id from stores), 'maria');` en el editor SQL → 0 (sin sesión no hay
+   tiendas).
+
+Volver atrás: revertir el código. La función puede quedarse.
+
 ### 31-12-2026 · El vigía de la base avisa por Telegram, y skills para diagnosticar (0398, MOM §16)
 
 **Migración `0398_db_watch.sql`**, a mano y ANTES del código. Solo agrega la tabla `db_watch_samples` y la función

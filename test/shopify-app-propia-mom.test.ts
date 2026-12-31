@@ -125,8 +125,11 @@ describe("§36 Tiendas conectadas con su app propia de Shopify (owner 23-10-2026
     expect(s36).toContain("lee la tienda **sin** renovar: primero comprueba su firma o su secreto.");
     expect(s36).toContain("Una petición falsa no hace salir el Client secret.");
     const ingest = read("lib/ingest.ts");
-    expect(ingest.match(/getStoreCreds\(params\.storeId, admin, \{ renewOwnApp: false \}\)/g)).toHaveLength(2);
+    expect(ingest).toContain("const creds = await getStoreCreds(params.storeId, admin, { renewOwnApp: false });");
+    // Kapso y Flow pasan por `credsForSecret`: ni lo recordado ni la relectura renuevan.
     expect(ingest).toContain("const creds = await getStoreCreds(storeId, admin, { renewOwnApp: false });");
+    expect(ingest).toContain("recentStoreCreds.get(storeId, () => getStoreCreds(storeId, admin, { renewOwnApp: false }))");
+    expect(ingest.match(/await credsForSecret\(/g)).toHaveLength(2);
     for (const route of ["app/api/webhooks/aliclik/[storeId]/route.ts", "app/api/webhooks/flowcl/[storeId]/route.ts"]) {
       const src = read(route);
       expect(src.match(/getStoreCreds\(/g)?.length, route).toBe(src.match(/getStoreCreds\(storeId, undefined, \{ renewOwnApp: false \}\)/g)?.length);

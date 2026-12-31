@@ -488,6 +488,34 @@ texto), y el primer mensaje (0,9 MB) se queda: la lista lo usa para reconocer
 el producto. En el mismo cambio, el historial del cliente deja de preguntar a
 Shopify en las tiendas de WooCommerce (403 en 1.050 de 1.064 fichas).
 
+### Las copias cortas (31-12-2026, owner: «Prepara las 1 a 4»)
+
+Medido en los registros de la base el 30-12-2026, de 15:00 a 16:00 de Lima:
+231.723 peticiones que sumaron 33.290 s de espera.
+
+| Qué | Antes, por hora | Después (estimado con las mismas horas) |
+|---|---|---|
+| Repro Lima | 371 cargas de ~74 consultas; 10.474 s, el 31 % | Cerca de la mitad de las cargas lee la base |
+| Entrega Lima | 83 lecturas de ~4 s | ~11 lecturas |
+| Tiendas de cada persona | 5.382 lecturas | ~650 |
+| Claves y ajustes de una tienda | 3.214 | ~850 |
+| Organización de una tienda | 3.297 | ~420 |
+| Nombre de las tiendas, en los avisos | 2.209 | ~420 |
+
+- **Por qué una copia común y no una por servidor.** Kapta corre en unos 30
+  servidores a la vez y Repro Lima la atendían de 4 a 8 en los mismos tres
+  minutos: una memoria por servidor casi no habría ahorrado. `lib/shared-copy.ts`
+  guarda en la caché de Vercel. Para los datos de la tienda sí basta la de cada
+  servidor (`sharedCache`): son miles de preguntas iguales.
+- **Por qué solo la mitad en Repro Lima.** Quien guarda lee siempre de la base, y
+  de 85 cargas medidas en doce minutos, 23 venían de guardar. Sin esa excepción
+  serían 26 lecturas; con ella, unas 34 a 45.
+- **El buscador de Leads** (0399): los índices de la 0208 existían y no se usaban,
+  porque la política de `leads` se comprueba antes que `ilike`. En una base de
+  prueba con 170.000 leads, 110 ms contra 2 ms, con los mismos resultados.
+- Quedan propuestos, sin aprobar: reconstruir los cinco índices inflados (243 MB
+  contra ~23 MB) y bajar de Leads solo las filas que se ven.
+
 ### Siguiente paso propuesto
 
 1. Medir un día con lo que ya está en producción (desde el 25-11-2026).

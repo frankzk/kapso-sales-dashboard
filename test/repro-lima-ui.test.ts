@@ -65,13 +65,15 @@ describe("quién entra (D11, E32, E36)", () => {
     expect(page).toContain('export const dynamic = "force-dynamic";');
     // Con `retries`: Despacho entra solo a «Reintentos Aliclik» (03-11-2026).
     const gate = page.indexOf("await requireReproLima({ retries: true })");
-    // `times`: las dos lecturas dejan el tiempo de sus esperas en la línea de carga (25-11-2026).
-    const load = page.indexOf("loadReproLima(createAdminSupabase(), scope, new Date(), { attention: true, times })");
+    // La lectura (compartida 15 s, 31-12-2026) se pide con el alcance ya comprobado: lib/repro-lima-copy.ts.
+    const load = page.indexOf("loadReproLimaScreen(scope, { fresh, times })");
     expect(gate).toBeGreaterThan(-1);
     expect(load).toBeGreaterThan(gate);
     // «Todos» también se cuenta después del permiso, y llega al tablero.
-    expect(page.indexOf("loadLimaPending(createAdminSupabase(), scope, new Date(), times)")).toBeGreaterThan(gate);
-    expect(page).toContain("pending={pending}");
+    const copy = read("lib/repro-lima-copy.ts");
+    expect(copy).toContain("loadReproLima(createAdminSupabase(), scope, new Date(), { attention: true, times })");
+    expect(copy).toContain("loadLimaPending(createAdminSupabase(), scope, new Date(), times)");
+    expect(page).toContain("pending={screen.pending}");
     expect(page).not.toContain("loadLimaOpenCounts");
   });
 
@@ -98,7 +100,7 @@ describe("quién entra (D11, E32, E36)", () => {
       expect(src.startsWith('"use client";')).toBe(true);
       expect(src).toContain('import type { ');
       expect(src).not.toMatch(/import \{[^}]*\} from "@\/lib\/repro-lima-access"/);
-      expect(src).not.toContain("revalidatePath");
+      expect(src).not.toMatch(/revalidate(Path|ReproLima)/);
     }
   });
 });

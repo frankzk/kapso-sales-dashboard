@@ -18,6 +18,7 @@
 // a qué). Los casos esperados devuelven `{ error }`; ninguna lanza.
 
 import { revalidatePath } from "next/cache";
+import { revalidateReproLima } from "@/lib/just-saved-server";
 import { createAdminSupabase } from "@/lib/db";
 import { getCurrentUser } from "@/lib/access";
 import { hasOrgPermission } from "@/lib/permissions-access";
@@ -100,8 +101,6 @@ export interface AutomationActionResult {
 }
 
 const PANEL_PATH = "/dashboard/automatizaciones";
-// La bandeja donde se aprueban a mano los reintentos que siguen apagados.
-const RETRY_TRAY_PATH = "/dashboard/pedidos/repro-lima";
 
 type Gate = { error: string } | { admin: ReturnType<typeof createAdminSupabase>; actor: string | null };
 
@@ -156,7 +155,8 @@ export async function setRetryVariantMode(orgId: string, variant: string, mode: 
     actor: g.actor,
   });
   revalidatePath(PANEL_PATH);
-  revalidatePath(RETRY_TRAY_PATH);
+  // La bandeja donde se aprueban a mano los reintentos que siguen apagados.
+  await revalidateReproLima();
   return { notice: warn ?? `${retryVariantLabel(variant)}: ${RETRY_MODE_LABEL[mode]}.` };
 }
 

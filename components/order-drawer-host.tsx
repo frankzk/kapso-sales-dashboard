@@ -34,6 +34,7 @@ import {
   subscribeReproLimaAdvance,
 } from "@/lib/repro-lima-queue";
 import { reportClientPerformanceMetric } from "@/lib/client-performance";
+import { refreshAfterSave } from "@/lib/just-saved";
 
 export interface OrderDrawerHostStore {
   id: string;
@@ -148,7 +149,7 @@ function OrderDrawerHostInner({ stores, ...permissions }: OrderDrawerHostProps) 
     if (refreshOwedAt === null) return;
     const timer = window.setTimeout(() => {
       reproLimaRefreshPaid();
-      router.refresh();
+      refreshAfterSave(router);
     }, Math.max(0, refreshOwedAt + REPRO_ADVANCE_REFRESH_MS - Date.now()));
     return () => window.clearTimeout(timer);
   }, [refreshOwedAt, router]);
@@ -157,7 +158,7 @@ function OrderDrawerHostInner({ stores, ...permissions }: OrderDrawerHostProps) 
   // que Next pisara la URL nueva con la vieja; diferido no compite.
   const [refreshTick, setRefreshTick] = useState(0);
   useEffect(() => {
-    if (refreshTick) router.refresh();
+    if (refreshTick) refreshAfterSave(router);
   }, [refreshTick, router]);
 
   if (!request) return null;

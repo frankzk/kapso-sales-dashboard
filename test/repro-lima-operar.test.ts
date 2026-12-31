@@ -83,7 +83,7 @@ describe("el servidor y la ficha", () => {
     expect(action).toContain('admin.rpc("lima_repro_record_operar"');
     expect(action).toContain('.eq("claimed_by", scope.userId);');
     // No revalida: la ficha pasa al siguiente y pide la lista de fondo.
-    expect(action).not.toContain("revalidatePath");
+    expect(action).not.toMatch(/revalidate(Path|ReproLima)/);
   });
 
   it("solo un pedido abierto desde el tablero anota y pasa al siguiente", () => {

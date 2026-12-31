@@ -3,6 +3,7 @@
 import { cancelledScanNotice } from "@/lib/scan-cancelled";
 import { legacySaleManifestBlock } from "@/lib/legacy-sale-cancel-access";
 import { revalidatePath } from "next/cache";
+import { revalidateReproLima } from "@/lib/just-saved-server";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
@@ -77,7 +78,7 @@ import {
 } from "@/lib/returns-scan-outcome";
 import { gfOfficeReceiptNotice, readSaleEnded } from "@/lib/gf-office-receipt";
 import { OUTPUT_REPLACED_KIND, officeReturnOutcome, replacedOutputIds } from "@/lib/gf-replaced-output";
-import { materializeWaitingAgreementsSafe, reproReceptionNotice, REPRO_LIMA_PATH } from "@/lib/repro-lima-program";
+import { materializeWaitingAgreementsSafe, reproReceptionNotice } from "@/lib/repro-lima-program";
 import { boxWho, notInThisBoxMessage, oldLabelHint } from "@/lib/scan-other-box";
 import {
   ambiguousScanError,
@@ -723,7 +724,7 @@ async function receiveGrupoGfReturn(shipment: DispatchShipment): Promise<Dispatc
     ? await materializeWaitingAgreementsSafe(admin, [orderId as string], user.id, { via: "recepcion" })
     : null;
   const reproParts = repro ? reproReceptionNotice(repro, { single: true }) : [];
-  revalidatePath(REPRO_LIMA_PATH);
+  await revalidateReproLima();
   return { ...lead(gfOfficeReceiptNotice({ ...notice, reproParts })), shipment, reception: receivedNow };
 }
 

@@ -1,6 +1,9 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import { encrypt, generateEncryptionKey } from "@/lib/crypto";
-import { authorizeKapsoWebhook, processKapsoWebhook } from "@/lib/ingest";
+import { authorizeKapsoWebhook, forgetRecentStoreCreds, processKapsoWebhook } from "@/lib/ingest";
+
+// Las credenciales se recuerdan un minuto por servidor (31-12-2026): cada prueba empieza sin memoria.
+beforeEach(() => forgetRecentStoreCreds());
 
 // Regression guard for cross-tenant isolation on the Kapso lead webhook. The
 // webhook used to authenticate with the GLOBAL CRON_SECRET, so any store owner

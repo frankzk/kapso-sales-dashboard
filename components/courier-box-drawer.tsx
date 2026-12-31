@@ -20,6 +20,7 @@ import { loadDispatchWorkspace } from "@/app/dashboard/pedidos/despacho/actions"
 import { closeCourierBoxHref, readCourierBoxRequest, type CourierBoxRequest } from "@/lib/courier-box-href";
 import { routeDayLong } from "@/lib/dispatch";
 import { LEDGER_SITUATION_LABELS, ledgerSituation } from "@/lib/courier-route-ledger";
+import { refreshAfterSave } from "@/lib/just-saved";
 
 export function CourierBoxDrawer() {
   return (
@@ -44,7 +45,7 @@ function CourierBoxDrawerInner() {
   // pisaba la URL nueva con la vieja.
   const [refreshTick, setRefreshTick] = useState(0);
   useEffect(() => {
-    if (refreshTick) router.refresh();
+    if (refreshTick) refreshAfterSave(router);
   }, [refreshTick, router]);
 
   if (!request) return null;

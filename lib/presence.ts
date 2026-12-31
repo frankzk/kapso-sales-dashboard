@@ -7,6 +7,7 @@
 // helper into a public endpoint.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { storeOrgId } from "@/lib/store-org";
 import { ONLINE_TTL_MS, type RoutingAdvisor } from "@/lib/yape-routing";
 
 /** Online vendedoras (presence heartbeat fresh) with access to the store. */
@@ -15,8 +16,7 @@ export async function onlineVendedorasForStore(
   storeId: string,
   nowMs: number,
 ): Promise<RoutingAdvisor[]> {
-  const { data: store } = await admin.from("stores").select("org_id").eq("id", storeId).maybeSingle();
-  const orgId = (store as { org_id?: string } | null)?.org_id;
+  const orgId = await storeOrgId(admin, storeId).catch(() => null);
   if (!orgId) return [];
   const { data: mem } = await admin
     .from("memberships")

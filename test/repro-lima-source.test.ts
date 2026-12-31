@@ -214,7 +214,7 @@ describe("«Recibir en oficina» programa el acuerdo que esperaba la caja (§29.
     expect(shipments).toContain("orderOfShipment.set(item.shipment_id, data as string);");
     expect(shipments.indexOf("materializeWaitingAgreementsSafe(")).toBeLessThan(shipments.indexOf("await recomputeOrderMasterSafe("));
     expect(shipments).toContain("reproReceptionNotice(repro, { single: changed.length === 1 })");
-    expect(shipments).toContain("revalidatePath(REPRO_LIMA_PATH);");
+    expect(shipments).toContain("await revalidateReproLima();");
 
     const gfReturn = despacho.slice(despacho.indexOf("async function receiveGrupoGfReturn("), despacho.indexOf("async function receiveShalomReturn("));
     expect(gfReturn).toContain('await materializeWaitingAgreementsSafe(admin, [orderId as string], user.id, { via: "recepcion" })');
@@ -235,7 +235,7 @@ describe("«Recibir en oficina» programa el acuerdo que esperaba la caja (§29.
   });
 
   it("el ayudante nunca lanza, no revalida, no recalcula ni llama RPC (E30)", () => {
-    expect(program).not.toContain("revalidatePath");
+    expect(program).not.toMatch(/revalidate(Path|ReproLima)/);
     expect(program).not.toContain("recomputeOrderMaster");
     expect(program).not.toMatch(/\.rpc\(/);
     expect(program).not.toContain('"server-only"');
@@ -246,7 +246,7 @@ describe("«Recibir en oficina» programa el acuerdo que esperaba la caja (§29.
     // Dentro del escaneo tampoco se revalida.
     const scan = body(courier, "export async function scanAssignToRider(");
     const branch = scan.slice(scan.indexOf("// Una caja de un día ANTERIOR"), scan.indexOf("} else if (box) {"));
-    expect(branch).not.toContain("revalidatePath(");
+    expect(branch).not.toMatch(/revalidate(Path|ReproLima)\(/);
   });
 
   it("los avisos son los que cita el MOM", () => {

@@ -311,17 +311,46 @@ function prevSecretOrNull(value: unknown): string | null {
 }
 
 /**
- * Las mismas credenciales, de hace 30 segundos como mucho (30-12-2026): SOLO para releer un chat abierto, que las pedía
- * cada 20 segundos por ficha, unas mil veces por hora. Enviar, los webhooks y los crons siguen con `getStoreCreds`.
- * Una tienda con app propia no se recuerda (su token se renueva al leerla), ni una lectura que falló.
+ * Las mismas credenciales, de hace UN MINUTO como mucho en este servidor (30 y 31-12-2026). Las leen los que las piden
+ * miles de veces por hora: releer un chat abierto, los archivos de una conversación, los avisos de Kapso y de Shopify
+ * Flow y la lectura de chats del conector. Los envíos de una persona, los ajustes de la tienda, los webhooks de Shopify
+ * y los crons siguen con `getStoreCreds`.
+ *
+ * NO sirven para usar Shopify: nunca renuevan el token de una app propia (quien lo necesite pasa por
+ * `ownAppCredsForUse`), y una tienda así no se recuerda. Tampoco una lectura que falló.
  */
 const recentStoreCreds = sharedCache<StoreCreds | null>({
-  ttlMs: 30_000,
+  ttlMs: 60_000,
   maxEntries: 50,
   keep: (creds) => creds !== null && creds.shopify_app !== OWN_APP,
 });
-export function getRecentStoreCreds(storeId: string): Promise<StoreCreds | null> {
-  return recentStoreCreds.get(storeId, () => getStoreCreds(storeId));
+export function getRecentStoreCreds(storeId: string, admin?: SupabaseClient): Promise<StoreCreds | null> {
+  return recentStoreCreds.get(storeId, () => getStoreCreds(storeId, admin, { renewOwnApp: false }));
+}
+
+/**
+ * Las credenciales de una tienda para quien trae un secreto: primero las recordadas y, si el secreto no coincide, las de
+ * la base. Así un secreto recién cambiado nunca se rechaza, y uno falso cuesta la lectura de siempre. El anterior puede
+ * seguir valiendo hasta un minuto. Null si la tienda no existe; con `ok: false`, el secreto no es suyo.
+ */
+async function credsForSecret(
+  storeId: string,
+  admin: SupabaseClient,
+  matches: (creds: StoreCreds) => boolean,
+): Promise<{ creds: StoreCreds; ok: boolean } | null> {
+  const recent = await getRecentStoreCreds(storeId, admin);
+  if (recent && matches(recent)) return { creds: recent, ok: true };
+  const creds = await getStoreCreds(storeId, admin, { renewOwnApp: false });
+  if (!creds) return null;
+  const ok = matches(creds);
+  // Lo recordado quedó viejo: el siguiente aviso ya no pasa por aquí.
+  if (ok) recentStoreCreds.drop(storeId);
+  return { creds, ok };
+}
+
+/** Para pruebas. */
+export function forgetRecentStoreCreds(): void {
+  recentStoreCreds.clear();
 }
 
 /**
@@ -911,9 +940,10 @@ export async function processFlowWebhook(
   admin: SupabaseClient = createAdminSupabase(),
 ): Promise<WebhookResult> {
   // Shopify Flow no usa el token de Shopify: nunca renueva el de una app propia.
-  const creds = await getStoreCreds(params.storeId, admin, { renewOwnApp: false });
-  if (!creds) return { status: "error", message: "unknown store" };
-  if (!verifyFlowSecret(params.secretHeader, creds.flow_webhook_secret)) {
+  const found = await credsForSecret(params.storeId, admin, (c) => verifyFlowSecret(params.secretHeader, c.flow_webhook_secret));
+  if (!found) return { status: "error", message: "unknown store" };
+  const { creds } = found;
+  if (!found.ok) {
     await recordFlowRejection(
       admin,
       params.storeId,
@@ -1006,20 +1036,21 @@ export async function authorizeKapsoRequest(
 ): Promise<StoreCreds | null> {
   // Los webhooks de Kapso no usan el token de Shopify, y aquí el secreto aún no
   // se comprobó: nunca renueva el de una app propia (0271).
-  const creds = await getStoreCreds(storeId, admin, { renewOwnApp: false });
-  if (!creds) return null;
-  // Only need the shared CRON_SECRET as a fallback when this store has no secret
-  // of its own; read it lazily so a per-store-secured store works even without
-  // CRON_SECRET configured.
-  let cronSecret: string | null = null;
-  if (!creds.kapso_webhook_secret) {
-    try {
-      cronSecret = env.cronSecret();
-    } catch {
-      cronSecret = null;
+  const found = await credsForSecret(storeId, admin, (creds) => {
+    // Only need the shared CRON_SECRET as a fallback when this store has no secret
+    // of its own; read it lazily so a per-store-secured store works even without
+    // CRON_SECRET configured.
+    let cronSecret: string | null = null;
+    if (!creds.kapso_webhook_secret) {
+      try {
+        cronSecret = env.cronSecret();
+      } catch {
+        cronSecret = null;
+      }
     }
-  }
-  return authorizeKapsoWebhook(providedSecret, creds.kapso_webhook_secret, cronSecret) ? creds : null;
+    return authorizeKapsoWebhook(providedSecret, creds.kapso_webhook_secret, cronSecret);
+  });
+  return found?.ok ? found.creds : null;
 }
 
 export async function processKapsoWebhook(

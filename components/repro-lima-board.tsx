@@ -75,6 +75,7 @@ import { DISPATCH_COURIER_LABEL, DISPATCH_DATE_MAX_DAYS, isDispatchCourier, type
 import { RESCHEDULE_MAX_DAYS } from "@/lib/gf-dispatch-program";
 import { LIMA_SORT_OPTIONS, limaSortLabel, limaSortMissingNote, readLimaSort, sortLimaRows, writeLimaSort, type LimaSort } from "@/lib/repro-lima-sort";
 import { createdPresets, emptyRowFilters, groupApprovalFailures, pendingKey, pendingMatches, readRowFilters, retryApprovalTargets, rowFilterOptions, rowFiltersParam, rowFiltersActive, rowFiltersMatch, togglePendingKeys, writeRowFilters, type LimaPendingOrder, type LimaRowFilters } from "@/lib/repro-lima-pending";
+import { refreshAfterSave } from "@/lib/just-saved";
 
 const FOCUS_REFRESH_MS = 60_000;
 /** Sin ficha tomada (y en el servidor): el mismo objeto siempre, para `useSyncExternalStore`. */
@@ -370,7 +371,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
 
   function refresh() {
     lastRefresh.current = Date.now();
-    startRefresh(() => router.refresh());
+    startRefresh(() => refreshAfterSave(router));
   }
 
   // Una lectura que llega sola (guardar en la ficha revalida la página) cuenta
@@ -386,6 +387,7 @@ export function ReproLimaBoard({ data, pending, retriesOnly = false, canSchedule
       if (document.visibilityState !== "visible") return;
       if (Date.now() - lastRefresh.current < FOCUS_REFRESH_MS) return;
       lastRefresh.current = Date.now();
+      // No viene de guardar: puede ver la copia de hasta 15 s que comparten todos (lib/repro-lima-copy.ts).
       startRefresh(() => router.refresh());
     };
     window.addEventListener("focus", onFocus);

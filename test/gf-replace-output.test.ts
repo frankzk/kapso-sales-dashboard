@@ -320,7 +320,7 @@ describe("las piezas en el código", () => {
     expect(scan.indexOf("replacedReceivedMessage(")).toBeLessThan(scan.indexOf("takeOrdersCore("));
     // Sin revalidar la página dentro del escaneo: lo refresca el navegador.
     const branch = scan.slice(scan.indexOf("if (box && replacedScan) {"), scan.indexOf("// Una caja de un día ANTERIOR"));
-    expect(branch).not.toContain("revalidatePath(");
+    expect(branch).not.toMatch(/revalidate(Path|ReproLima)\(/);
     expect(read("components/dispatch-day-board.tsx")).toContain('if (line.status === "asignado" || line.status === "ya_en_caja" || line.receivedFrom) scheduleRefresh();');
     // «Se reemplazó» solo si se reemplazó: «Solicitar devolución» conserva su aviso.
     expect(body("moveManifestItem")).toContain('if (shipment.custody_state === "retorno" && (await outputWasReplaced(admin, shipmentId))) {');

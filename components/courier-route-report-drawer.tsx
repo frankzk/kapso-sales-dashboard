@@ -18,6 +18,7 @@ import { RiderNotebookImport } from "@/components/rider-notebook-import";
 import { loadCourierRouteReport, type CourierRouteReport } from "@/app/dashboard/courier/actions";
 import { closeCourierBoxHref, readCourierReportRequest } from "@/lib/courier-box-href";
 import { routeDayLong } from "@/lib/dispatch";
+import { refreshAfterSave } from "@/lib/just-saved";
 
 /** Estado de la ruta en la cabecera: armando, en curso o cerrada (lib/routes-access). */
 const ROUTE_TONE: Record<string, { label: string; tone: BadgeTone }> = {
@@ -49,7 +50,7 @@ function CourierRouteReportDrawerInner() {
   // pisaba la URL nueva con la vieja.
   const [refreshTick, setRefreshTick] = useState(0);
   useEffect(() => {
-    if (refreshTick) router.refresh();
+    if (refreshTick) refreshAfterSave(router);
   }, [refreshTick, router]);
 
   if (!request) return null;

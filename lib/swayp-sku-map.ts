@@ -20,6 +20,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeSku } from "@/lib/swayp-productos";
+import { orgStoreIds, storeOrgId } from "@/lib/store-org";
 
 export interface FilaMapaSwayp {
   store_id: string;
@@ -109,16 +110,10 @@ export async function tiendasDeLaOrg(
   admin: SupabaseClient,
   storeId: string,
 ): Promise<string[]> {
-  const { data: propia } = await admin
-    .from("stores")
-    .select("org_id")
-    .eq("id", storeId)
-    .maybeSingle();
-  const orgId = (propia as { org_id?: string } | null)?.org_id;
+  const orgId = await storeOrgId(admin, storeId).catch(() => null);
   // Sin organización no se inventa un alcance mayor: se lee la tienda y ya.
   if (!orgId) return [storeId];
-  const { data: hermanas } = await admin.from("stores").select("id").eq("org_id", orgId);
-  const ids = ((hermanas as { id: string }[]) ?? []).map((s) => s.id);
+  const ids = await orgStoreIds(admin, orgId).catch((): string[] => []);
   return ids.includes(storeId) ? ids : [...ids, storeId];
 }
 

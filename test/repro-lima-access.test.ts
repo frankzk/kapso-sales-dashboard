@@ -151,6 +151,8 @@ describe("Atender desde todos los pendientes", () => {
     const data = await loadReproLima(admin, scope, NOW, { attention: true, defer: (t) => tasks.push(t) });
     expect(data.rows.map((r) => r.orderId)).toEqual(["o1"]);
     expect(data.rows[0]?.caseId).toBe(c.id);
+    // La copia que comparten los servidores viaja como JSON (lib/shared-copy.ts): nada se puede perder en el camino.
+    expect(JSON.parse(JSON.stringify(data))).toEqual(data);
     for (const t of tasks) await t();
     expect(db.lima_repro_cases?.[0]?.closed_at).toBeNull();
     await loadReproLima(admin, scope, NOW, { defer: (t) => tasks.push(t) });

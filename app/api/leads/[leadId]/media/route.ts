@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerSupabase } from "@/lib/db";
-import { getStoreCreds } from "@/lib/ingest";
+import { getRecentStoreCreds } from "@/lib/ingest";
 import { getLeadRoutingScope } from "@/lib/lead-routing-access";
 import { relayKapsoMedia } from "@/lib/kapso-media-relay";
 
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ leadId: str
   if (!lead) return new NextResponse("forbidden", { status: 403 });
   if (!(await getLeadRoutingScope([lead.store_id], leadId)).allowed) return new NextResponse("forbidden", { status: 403 });
 
-  const creds = await getStoreCreds((lead as { store_id: string }).store_id);
+  const creds = await getRecentStoreCreds((lead as { store_id: string }).store_id);
   if (!creds?.kapso_api_key) return new NextResponse("kapso not configured", { status: 404 });
 
   // Redirecciones a mano, techo de tamaño y tipo seguro: lib/kapso-media-relay.ts.

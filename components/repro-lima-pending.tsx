@@ -29,6 +29,7 @@ import { loadPriorOrderCounts } from "@/app/dashboard/pedidos/repro-lima/prior-c
 import { priorCountsLabel, type PriorCounts } from "@/lib/customer-prior-counts";
 import { limaHistoryShort, limaHistoryText } from "@/lib/lima-block-details";
 import { limaReviewReasons, LIMA_REVIEW_LABELS } from "@/lib/lima-review";
+import { refreshAfterSave } from "@/lib/just-saved";
 
 export function LimaPendingFilters({ rows, hidden, onToggle, onReset }: {
   rows: readonly LimaPendingOrder[]; hidden: ReadonlySet<string>;
@@ -251,7 +252,7 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
       const result = await findRetryLocation(orderId);
       setMessage(result.error ? { ok: false, text: result.error } : { ok: true, text: result.notice ?? "Listo." });
       if (result.status) setGps({ status: result.status, mapsUrl: result.mapsUrl });
-      if (result.done) router.refresh();
+      if (result.done) refreshAfterSave(router);
     });
   };
   const badge = needsGps && gps ? retryLocationBadge(gps.status) : null;
@@ -263,7 +264,7 @@ function RetryChainNote({ orderId, chain, history, suggestion, location }: {
       setMessage(result.error ? { ok: false, text: result.error } : { ok: true, text: result.notice ?? "Listo." });
       if (result.done) {
         setDismissing(false);
-        router.refresh();
+        refreshAfterSave(router);
       }
     });
   };

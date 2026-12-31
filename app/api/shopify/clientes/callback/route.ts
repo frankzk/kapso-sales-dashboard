@@ -11,6 +11,7 @@ import {
   type StoreForShop,
 } from "@/lib/shopify-client-app";
 import { finishClientStoreConnection } from "@/lib/shopify-client-install";
+import { markStoresChanged } from "@/lib/stores-changed";
 
 // Vuelta del OAuth de la app de clientes (MOM §29.15.1). Cambia el código por
 // el token y decide:
@@ -81,6 +82,7 @@ export async function GET(req: NextRequest) {
       })
       .eq("id", decision.storeId);
     if (error) return fail("guardado-fallo");
+    await markStoresChanged();
     await finishClientStoreConnection(admin, { storeId: decision.storeId, shop, token });
     return toKapta(req, `/dashboard/${decision.storeId}`, { installed: "1" });
   }

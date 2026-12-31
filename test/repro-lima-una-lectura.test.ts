@@ -33,21 +33,21 @@ describe("tomar y soltar el caso no vuelven a pedir la pantalla", () => {
     const claim = body(actions, "export async function claimReproCase(");
     const afterRpc = claim.slice(claim.indexOf('admin.rpc("lima_repro_claim"'));
     expect(afterRpc).toContain("const listWasStale = Boolean(claim.needs_reopen) || !claim.claimed || !claim.case_id;");
-    expect(afterRpc).toContain("if (listWasStale) revalidatePath(REPRO_LIMA_PATH);");
+    expect(afterRpc).toContain("if (listWasStale) await revalidateReproLima();");
     // La única revalidación después de la RPC es esa: la toma lograda no pide nada.
-    expect(afterRpc.match(/revalidatePath\(/g)?.length).toBe(1);
-    expect(afterRpc.indexOf("if (listWasStale) revalidatePath(REPRO_LIMA_PATH);")).toBeLessThan(afterRpc.indexOf("return { caseId: claim.case_id, until: claim.until ?? null };"));
+    expect(afterRpc.match(/revalidate\w+\(/g)).toEqual(["revalidateReproLima("]);
+    expect(afterRpc.indexOf("if (listWasStale) await revalidateReproLima();")).toBeLessThan(afterRpc.indexOf("return { caseId: claim.case_id, until: claim.until ?? null };"));
   });
 
   it("soltar y el latido no revalidan", () => {
-    expect(body(actions, "export async function releaseReproCase(")).not.toContain("revalidatePath(");
-    expect(body(actions, "export async function renewReproCase(")).not.toContain("revalidatePath(");
+    expect(body(actions, "export async function releaseReproCase(")).not.toMatch(/revalidate\w+\(/);
+    expect(body(actions, "export async function renewReproCase(")).not.toMatch(/revalidate\w+\(/);
   });
 
   it("un caso fuera de etapa sí: la fila tiene que salir de la lista", () => {
     const claim = body(actions, "export async function claimReproCase(");
     const stale = claim.slice(claim.indexOf('"fuera_de_etapa"'), claim.indexOf('admin.rpc("lima_repro_claim"'));
-    expect(stale).toContain("revalidatePath(REPRO_LIMA_PATH);");
+    expect(stale).toContain("await revalidateReproLima();");
   });
 });
 
@@ -124,7 +124,7 @@ describe("una lectura por guardado", () => {
   it("guardar la llamada: la ficha no vuelve a pedir la pantalla que la acción ya trajo", () => {
     // `callId` solo vuelve después de revalidar.
     const record = actions.slice(actions.indexOf("async function recordCall("), actions.indexOf("async function clearPrograms("));
-    const done = record.lastIndexOf("revalidatePath(REPRO_LIMA_PATH);");
+    const done = record.lastIndexOf("await revalidateReproLima();");
     expect(done).toBeGreaterThan(-1);
     expect(record.match(/callId: recorded\.call_id,/g)?.length).toBe(2);
     expect(record.lastIndexOf("callId: recorded.call_id,")).toBeGreaterThan(done);
@@ -137,7 +137,7 @@ describe("una lectura por guardado", () => {
   it("«Programar» de la lista trae la pantalla en su respuesta y el tablero no la pide otra vez", () => {
     const fn = body(agenda, "export async function agendarReproLima(");
     expect(fn).toContain("const result = await agendar(input);");
-    expect(fn).toContain("if (result.notice) revalidatePath(REPRO_LIMA_PATH);");
+    expect(fn).toContain("if (result.notice) await revalidateReproLima();");
     expect(board).toContain("onDone={(f) => setFeedback({ kind: f.kind, text: f.text, mesa: f.mesa ? [f.mesa] : undefined })}");
   });
 
@@ -145,10 +145,10 @@ describe("una lectura por guardado", () => {
     expect(board).toContain("<NoEntregoButton row={row} size={size} onDone={(f) => setFeedback(f)} />");
     const reparto = read("app/reparto/actions.ts");
     const report = reparto.slice(reparto.indexOf("export async function reportStop("), reparto.indexOf("async function syncStopForRoute("));
-    expect(report.indexOf('revalidatePath("/dashboard/pedidos/repro-lima");')).toBeGreaterThan(-1);
+    expect(report.indexOf('await revalidateReproLima();')).toBeGreaterThan(-1);
     // El único retorno con éxito va después de revalidar.
     expect(report.match(/ok: true,/g)?.length).toBe(1);
-    expect(report.indexOf("ok: true,")).toBeGreaterThan(report.indexOf('revalidatePath("/dashboard/pedidos/repro-lima");'));
+    expect(report.indexOf("ok: true,")).toBeGreaterThan(report.indexOf('await revalidateReproLima();'));
     const quick = board.slice(board.indexOf("<QuickGuideButtons"), board.indexOf("onOpenFicha="));
     expect(quick).not.toContain("refresh();");
     const aliclik = read("app/dashboard/pedidos/aliclik-actions.ts");

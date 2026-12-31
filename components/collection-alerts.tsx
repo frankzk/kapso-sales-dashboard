@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/components/ui";
+import { refreshAfterSave } from "@/lib/just-saved";
 import {
   attendRepeatedVoucherAlert,
   discardCollectionAlert,
@@ -86,7 +87,7 @@ export function CollectionAlerts({ enabled = true }: { enabled?: boolean }) {
     setBusy(null);
     if (!res.ok) setMsg(res.error ?? "No se pudo.");
     await poll();
-    router.refresh();
+    refreshAfterSave(router);
   };
 
   return (

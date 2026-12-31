@@ -5,6 +5,7 @@ import { cancelledScanNotice } from "@/lib/scan-cancelled";
 import { annulledOutputScanNotice } from "@/lib/scan-annulled-output";
 import { alreadyInBoxMessage, alreadyInBoxStage, type AlreadyInBoxStage } from "@/lib/gf-scan-already-in-box";
 import { revalidatePath } from "next/cache";
+import { revalidateReproLima } from "@/lib/just-saved-server";
 import { after } from "next/server";
 import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
@@ -75,7 +76,6 @@ import {
   materializeWaitingAgreementsSafe,
   reproCajaNuevaChip,
   reproReceptionNotice,
-  REPRO_LIMA_PATH,
   REPRO_NO_LO_QUIERE_CHIP,
 } from "@/lib/repro-lima-program";
 import { loadLimaPending } from "@/lib/repro-lima-pending-access";
@@ -1913,7 +1913,7 @@ async function returnUndeliveredShipments(
   if (changed.length) await recomputeOrderMasterSafe(admin, [...new Set(changed)]);
   revalidatePath(COURIER_PATH);
   revalidatePath("/dashboard/pedidos");
-  revalidatePath(REPRO_LIMA_PATH);
+  await revalidateReproLima();
   if (!changed.length && !alreadyReceived.length) return { error: [ambiguousNote, ...new Set(errors)].filter(Boolean).join(" ") || "Ninguno de esos pedidos está «No entregado» dentro de una caja." };
   if (ambiguousNote) errors.push(ambiguousNote);
   const requeued = changed.length - toStock - alreadyReturned - toInventory;
@@ -2538,7 +2538,7 @@ export async function clearGroupGfCourierPrograms(orgId: string, orderIds: strin
   const { cleared, error } = await clearGfDispatchPrograms(admin, programs, auth.userId);
   if (!cleared.length) return { error: error ?? "La fecha cambió mientras tanto: vuelve a cargar la lista." };
   revalidatePath(COURIER_PATH);
-  revalidatePath(REPRO_LIMA_PATH);
+  await revalidateReproLima();
   const notice = `${cleared.length} ${cleared.length === 1 ? "pedido vuelve" : "pedidos vuelven"} a la cola sin fecha programada.`;
   return error ? { error: `${notice} ${error}` } : { notice };
 }

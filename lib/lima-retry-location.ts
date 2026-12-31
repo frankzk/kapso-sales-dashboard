@@ -47,6 +47,7 @@ import { RETRY_ASK_PURPOSE } from "@/lib/lima-retry-chatby-ask";
 import { agentLocationAutoUsable, type AgentLocationSuggestion } from "@/lib/agent-location";
 import { loadAgentLocationSuggestions } from "@/lib/agent-location-access";
 import { retryAgentModeFrom } from "@/lib/lima-retry-agent-mode";
+import { storeOrgId } from "@/lib/store-org";
 
 /**
  * La coordenada con la que se cotiza y se crea cuando no es la del pedido: la
@@ -164,8 +165,7 @@ export async function retryGeocodeKey(admin: SupabaseClient, orgId: string): Pro
  * leerlo: null (sin Google, como la pasada).
  */
 export async function retryGeocodeKeyForStore(admin: SupabaseClient, storeId: string): Promise<string | null> {
-  const { data: store } = await admin.from("stores").select("org_id").eq("id", storeId).maybeSingle();
-  const orgId = (store as { org_id?: string | null } | null)?.org_id ?? null;
+  const orgId = await storeOrgId(admin, storeId).catch(() => null);
   if (!orgId) return null;
   // `*`: sin la 0308, `geocode_enabled` no viene y se lee como apagado.
   const { data: settings, error } = await admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle();
@@ -179,8 +179,7 @@ export async function retryGeocodeKeyForStore(admin: SupabaseClient, storeId: st
  * 0377 o sin poder leerlo: null.
  */
 export async function retryAgentReadForStore(admin: SupabaseClient, storeId: string): Promise<RetryAgentRead | null> {
-  const { data: store } = await admin.from("stores").select("org_id").eq("id", storeId).maybeSingle();
-  const orgId = (store as { org_id?: string | null } | null)?.org_id ?? null;
+  const orgId = await storeOrgId(admin, storeId).catch(() => null);
   if (!orgId) return null;
   const { data: settings, error } = await admin.from("lima_retry_auto_settings").select("*").eq("org_id", orgId).maybeSingle();
   if (error) return null;

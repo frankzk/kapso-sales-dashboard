@@ -10,6 +10,7 @@ import {
   verifyShopifyOAuthHmac,
 } from "@/lib/shopify";
 import { runStoreSync } from "@/lib/ingest";
+import { markStoresChanged } from "@/lib/stores-changed";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -100,6 +101,7 @@ export async function GET(req: NextRequest) {
     })
     .eq("id", storeId);
   if (error) return back(req, storeId, { shopify_error: "guardado-fallo" });
+  await markStoresChanged();
 
   try {
     await registerOrderWebhooks({

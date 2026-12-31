@@ -16,6 +16,7 @@
 import { gfCancelRequestedText, gfDateBoxText } from "@/lib/gf-courier-status";
 import { sameCourier } from "@/lib/shipment-output";
 import { revalidatePath } from "next/cache";
+import { revalidateReproLima } from "@/lib/just-saved-server";
 import { createAdminSupabase } from "@/lib/db";
 import { resolveAgentName, resolveAgentNames } from "@/lib/agent-names";
 import {
@@ -169,7 +170,7 @@ export async function claimReproCase(orderId: string, opts: { reopen?: boolean }
     if (!scope.storeIds.has(f.storeId)) return { error: REPRO_OUTSIDE_STORE };
     if (!(f.inStage || f.attentionEligible) || f.cancelled) {
       if (f.open) await closeStaleReproCases(admin, [f.open.id], "fuera_de_etapa");
-      revalidatePath(REPRO_LIMA_PATH);
+      await revalidateReproLima();
       return { error: f.inStage ? OUT_OF_STAGE : "Este pedido ya no está pendiente de entrega en Lima." };
     }
     if (
@@ -193,7 +194,7 @@ export async function claimReproCase(orderId: string, opts: { reopen?: boolean }
     // marca en el navegador (`holdReproLimaClaim`). Solo se relee cuando la
     // lista estaba vieja: otra persona lo cerró o lo tiene tomado.
     const listWasStale = Boolean(claim.needs_reopen) || !claim.claimed || !claim.case_id;
-    if (listWasStale) revalidatePath(REPRO_LIMA_PATH);
+    if (listWasStale) await revalidateReproLima();
     if (claim.needs_reopen) return { error: NEEDS_REOPEN, needsReopen: true };
     if (!claim.claimed || !claim.case_id) {
       const name = claim.holder ? await resolveAgentName(claim.holder, admin) : null;
@@ -409,7 +410,7 @@ async function recordCall(scope: ReproScope, input: RegisterReproCallInput): Pro
       if (problem) {
         if (problem.reason !== "cambio") {
           await closeStaleReproCases(admin, [c.id], problem.reason);
-          revalidatePath(REPRO_LIMA_PATH);
+          await revalidateReproLima();
         }
         // «El pedido cambió mientras lo abrías»: la hoja relee los hechos y
         // conserva lo escrito (C3).
@@ -590,7 +591,7 @@ async function recordCall(scope: ReproScope, input: RegisterReproCallInput): Pro
     // Courier también tiene que enterarse.
     const refreshDeferred = Boolean(input.deferRefresh) && !saleNotice && !next.error && !next.href && !next.programChanged;
     if (!refreshDeferred) {
-      revalidatePath(REPRO_LIMA_PATH);
+      await revalidateReproLima();
       if (next.programChanged) revalidatePath(COURIER_PATH);
     }
     return {
@@ -995,7 +996,7 @@ export async function programReproAgreement(input: { caseId: string; found?: boo
     if (problem) {
       if (problem.reason !== "cambio") {
         await closeStaleReproCases(admin, [c0.id], problem.reason);
-        revalidatePath(REPRO_LIMA_PATH);
+        await revalidateReproLima();
       }
       return { error: problem.message };
     }
@@ -1076,7 +1077,7 @@ export async function programReproAgreement(input: { caseId: string; found?: boo
         reason: reproProgramReason(decider, limaDay(c.decided_at) ?? clock.day),
         now,
       });
-      revalidatePath(REPRO_LIMA_PATH);
+      await revalidateReproLima();
       if (result.status === "programado") {
         revalidatePath(COURIER_PATH);
         return { notice: `Programado: sale el ${programDayLabel(result.day)} con Grupo GF. Está en «Programados» de Despacho del día.` };

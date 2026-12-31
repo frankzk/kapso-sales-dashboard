@@ -13,6 +13,7 @@
 // sus compuertas: el monto, el pin, el historial, la salida adicional en Lima.
 
 import { revalidatePath } from "next/cache";
+import { revalidateReproLima } from "@/lib/just-saved-server";
 import { redirect } from "next/navigation";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { getMasterPermissions } from "@/lib/permissions-access";
@@ -32,7 +33,11 @@ import { requestAgentLocation } from "@/lib/agent-location-requests-server";
 import { agentLocationMapsUrl } from "@/lib/agent-location";
 import type { RetryLocationStatus } from "@/lib/retry-location-status";
 
-const PATHS = ["/dashboard/pedidos/repro-lima", "/dashboard/pedidos"];
+/** La bandeja y el Master: los dos enseñan el pedido que se acaba de aprobar, mover o corregir. */
+async function revalidateTray(): Promise<void> {
+  await revalidateReproLima();
+  revalidatePath("/dashboard/pedidos");
+}
 
 export interface RetryActionState {
   error?: string;
@@ -154,7 +159,7 @@ export async function approveAliclikRetry(orderId: string, choice?: ChainNext): 
       // La otra opción de la fila no la saca de la bandeja: le queda GF Courier (26-12-2026).
       if (isChainAlternative(chain)) return { error: `Aliclik no ofrece ${transport} para esta dirección. Puedes aprobarlo con GF Courier.` };
       // Decisión del owner (03-11-2026): el núcleo ya dejó el hecho; el pedido pasa a Repro Lima.
-      for (const path of PATHS) revalidatePath(path);
+      await revalidateTray();
       return {
         error: chain.next === "gf_courier"
           ? "GF Courier no cubre esta dirección. El pedido pasa a Repro Lima."
@@ -164,7 +169,7 @@ export async function approveAliclikRetry(orderId: string, choice?: ChainNext): 
     case "no_seleccionable":
       return { error: result.reason ?? `${transport} no se puede agendar ahora. Vuelve a aprobar más tarde.` };
     case "creada":
-      for (const path of PATHS) revalidatePath(path);
+      await revalidateTray();
       return {
         notice: `Guía con ${transport} creada${result.guide ? `: ${result.guide}` : ""}.${result.coordinateNote ? ` ${result.coordinateNote}` : ""}${result.note ? ` ${result.note}` : ""}`,
         done: true,
@@ -219,7 +224,7 @@ export async function applyAgentLocation(orderId: string): Promise<RetryActionSt
     payload: { agent_location: { clase: suggestion.clase, at: suggestion.at } },
   });
   await recomputeOrderMasterSafe(admin, [orderId]);
-  for (const path of PATHS) revalidatePath(path);
+  await revalidateTray();
   return { notice: "Ubicación guardada. Ya se puede aprobar el reintento.", done: true };
 }
 
@@ -326,6 +331,6 @@ export async function dismissAliclikRetry(orderId: string, reason: string): Prom
     reason: why,
     payload: { attempt: chain.attempt, of: chain.of, transport: TRANSPORT_LABEL[chain.next], why: "manual" },
   });
-  for (const path of PATHS) revalidatePath(path);
+  await revalidateTray();
   return { notice: "Pasó a Repro Lima: la tienda lo atiende como siempre.", done: true };
 }

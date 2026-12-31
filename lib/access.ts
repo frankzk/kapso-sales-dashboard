@@ -43,6 +43,8 @@ import type { WaNumber } from "@/lib/wa-numbers";
 import { addDays, localMidnightUtc } from "@/lib/local-day";
 import { readAllPages } from "@/lib/postgrest-pages";
 import { mapLimit } from "@/lib/map-limit";
+import { sharedCache } from "@/lib/ttl-cache";
+import { storesJustChanged } from "@/lib/stores-changed";
 
 export { mapLimit };
 import { adFatigue, fatigueFrom, type AdFatigue, type AdDailyInsight } from "@/lib/ad-fatigue";
@@ -120,7 +122,8 @@ export const getCurrentUser = cache(getCurrentUserUncached);
 
 const STORE_SUMMARY_COLUMNS = "id,org_id,name,shopify_domain,currency,timezone,status";
 
-async function getAccessibleStoresUncached(): Promise<StoreSummary[]> {
+/** Las tiendas que la base le deja ver a quien pregunta (RLS), leídas ahora. Null si no se pudieron leer. */
+async function readAccessibleStores(): Promise<StoreSummary[] | null> {
   const sb = await createServerSupabase();
   const read = (columns: string) => sb.from("stores").select(columns).order("name");
   // `woo_site_url` (0274) para el enlace a un pedido de WooCommerce (MOM §38.12).
@@ -129,10 +132,47 @@ async function getAccessibleStoresUncached(): Promise<StoreSummary[]> {
   // responde no se vacía: `readAccess` avisa.
   const rows = (await readAccess("tus tiendas", () => read(`${STORE_SUMMARY_COLUMNS},woo_site_url`)))
     ?? (await readAccess("tus tiendas", () => read(STORE_SUMMARY_COLUMNS)));
-  return (rows as unknown as StoreSummary[] | null) ?? [];
+  return rows as unknown as StoreSummary[] | null;
+}
+
+/**
+ * LAS TIENDAS DE CADA PERSONA SE RECUERDAN UN MINUTO en cada servidor (31-12-2026, MOM §16): se leían 5.382 veces en
+ * una hora, casi siempre por los avisos que preguntan solos. La clave es la persona, con su sesión comprobada en cada
+ * petición: nunca se comparten entre personas. A quien le quitan una tienda la deja de ver en un minuto como mucho; lo
+ * que lee con su sesión lo corta la base en el acto. No se recuerda una lista vacía ni un fallo.
+ */
+const recentAccessibleStores = sharedCache<StoreSummary[]>({ ttlMs: 60_000, maxEntries: 500, keep: (stores) => stores.length > 0 });
+
+class StoresNotRead extends Error {}
+
+async function getAccessibleStoresUncached(): Promise<StoreSummary[]> {
+  const user = await getCurrentUser();
+  if (!user || (await storesJustChanged())) return (await readAccessibleStores()) ?? [];
+  let own = false;
+  try {
+    const stores = await recentAccessibleStores.get(user.id, async () => {
+      own = true;
+      const rows = await readAccessibleStores();
+      if (!rows) throw new StoresNotRead();
+      return rows;
+    });
+    // Una copia: quien la recibe puede ordenarla o cambiarla sin tocar la de los demás.
+    return stores.map((store) => ({ ...store }));
+  } catch (error) {
+    // Falló la lectura que esperábamos de otra petición: esta pregunta por su cuenta, con su propia regla para una base
+    // que no responde (al pintar se avisa; en una acción, sin permiso: lib/base-unavailable.ts).
+    if (!own) return (await readAccessibleStores()) ?? [];
+    if (error instanceof StoresNotRead) return [];
+    throw error;
+  }
 }
 
 export const getAccessibleStores = cache(getAccessibleStoresUncached);
+
+/** Para pruebas. */
+export function forgetAccessibleStores(): void {
+  recentAccessibleStores.clear();
+}
 
 /** Whether the user is owner/admin of at least one organization. */
 export async function getAdminOrgs(): Promise<{ org_id: string; role: string }[]> {

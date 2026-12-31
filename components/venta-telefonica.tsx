@@ -42,6 +42,7 @@ import { etiquetaCandidato, ordenarCandidatos } from "@/lib/lead-sin-numero";
 import type { PhoneSaleRequest } from "@/lib/master-phone-sale";
 import { takeLeadManually } from "@/app/dashboard/leads/manual-take-actions";
 import { LeadReassignButton } from "@/components/lead-reassign";
+import { refreshAfterSave } from "@/lib/just-saved";
 
 // El tono de cada aviso: un duplicado frena, un pedido abierto pide mirar, una
 // recompra solo informa.
@@ -167,7 +168,7 @@ export function VentaTelefonica({
       cerrar();
       // La lista todavía no sabe del lead nuevo. Se refresca DESPUÉS de abrir la
       // ficha, así que su costo no lo paga nadie mirando una pantalla quieta.
-      router.refresh();
+      refreshAfterSave(router);
     } catch {
       setRes({ok:false,error:"No se pudo abrir la ficha del cliente. Lo escrito se conserva; intenta nuevamente."});
     } finally {

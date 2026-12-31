@@ -15,6 +15,7 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Banner, OpsButton } from "@/components/ops-ui";
 import { loadOrderGeo, updateOrderGeo, type MasterActionState } from "@/app/dashboard/pedidos/actions";
+import { refreshAfterSave } from "@/lib/just-saved";
 import {
   loadDistrictMismatchForGuide,
   type GuideDestinationInput,
@@ -153,7 +154,7 @@ export function DistrictMismatchWarning({
       });
       check.reload();
       onCorrected?.(district);
-      router.refresh();
+      refreshAfterSave(router);
     });
   };
 

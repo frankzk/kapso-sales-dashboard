@@ -39,9 +39,10 @@ describe("Repro Lima carga sin esperas en fila", () => {
 
   it("cada carga deja su tiempo en los logs", () => {
     const page = read("app/dashboard/pedidos/repro-lima/page.tsx");
-    expect(page).toContain('timed(times, "casos", loadReproLima(');
-    expect(page).toContain('timed(times, "pendientes", loadLimaPending(');
-    expect(page).toContain("console.info(`[repro-lima] carga ${JSON.stringify({ totalMs: Date.now() - started, ...times })}`);");
+    const copy = read("lib/repro-lima-copy.ts");
+    expect(copy).toContain('timed(times, "casos", loadReproLima(');
+    expect(copy).toContain('timed(times, "pendientes", loadLimaPending(');
+    expect(page).toContain("console.info(`[repro-lima] carga ${JSON.stringify({ totalMs: Date.now() - started, ...source, ...times })}`);");
   });
 });
 

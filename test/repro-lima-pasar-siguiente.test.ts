@@ -146,7 +146,7 @@ describe("al pasar al siguiente, el guardado no trae la pantalla", () => {
     const record = actions.slice(actions.indexOf("async function recordCall("), actions.indexOf("async function clearPrograms("));
     // Con error o Mesa de ruta la ficha se queda; con venta anulada o programa cambiado, hay más que refrescar.
     expect(record).toContain("const refreshDeferred = Boolean(input.deferRefresh) && !saleNotice && !next.error && !next.href && !next.programChanged;");
-    expect(record).toContain("if (!refreshDeferred) {\n      revalidatePath(REPRO_LIMA_PATH);\n      if (next.programChanged) revalidatePath(COURIER_PATH);\n    }");
+    expect(record).toContain("if (!refreshDeferred) {\n      await revalidateReproLima();\n      if (next.programChanged) revalidatePath(COURIER_PATH);\n    }");
     expect(record).toContain("...(refreshDeferred ? { refreshDeferred: true } : {}),");
     // «Desarmar y cerrar sin llamada» no lo pide: revalida como siempre.
     const close = actions.slice(actions.indexOf("export async function closeReproCase("), actions.indexOf("async function recordCall("));
@@ -177,7 +177,7 @@ describe("al pasar al siguiente, el guardado no trae la pantalla", () => {
     expect(host).toContain("if (bar?.orderId === pinnedTo) return;");
     expect(host).toContain("}, Math.max(0, advance.at + REPRO_ADVANCE_CONFIRM_MS - Date.now()));");
     const refresh = host.slice(host.indexOf("const refreshOwedAt = useSyncExternalStore("));
-    expect(refresh.slice(0, refresh.indexOf("if (!request) return null;"))).toContain("reproLimaRefreshPaid();\n      router.refresh();\n    }, Math.max(0, refreshOwedAt + REPRO_ADVANCE_REFRESH_MS - Date.now()));");
+    expect(refresh.slice(0, refresh.indexOf("if (!request) return null;"))).toContain("reproLimaRefreshPaid();\n      refreshAfterSave(router);\n    }, Math.max(0, refreshOwedAt + REPRO_ADVANCE_REFRESH_MS - Date.now()));");
   });
 
   it("decidir otra cosa suelta la guarda: cerrar, ir atrás, abrir un pedido", () => {

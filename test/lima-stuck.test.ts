@@ -214,6 +214,8 @@ describe("lo que la lectura de Repro Lima le da (sin consultas nuevas por fila)"
       dispatch_manifests: [{ id: "m1", route_date: "2026-11-02", driver_name: "Roy", courier: "propio", kind: "reparto", state: "in_custody" }],
     });
     const rows = await loadLimaPending(db.admin, { userId: "u", storeIds: new Set(["a"]) }, new Date("2026-11-08T15:00:00Z"));
+    // La copia que comparten los servidores viaja como JSON (lib/shared-copy.ts): nada se puede perder en el camino.
+    expect(JSON.parse(JSON.stringify(rows))).toEqual(rows);
     const by = Object.fromEntries(rows.map((r) => [r.orderId, r]));
     expect(by.o1!.ops).toMatchObject({ liveCouriers: ["propio"], reportedStatus: null, courierDelivered: null, lastGfBox: { day: "2026-11-02", riderName: "Roy" }, guides: { total: 0 } });
     expect(by.o2!.ops).toMatchObject({ liveCouriers: ["tanders"], reportedStatus: "DELIVERED", courierDelivered: { courier: "tanders" }, lastGfBox: null, guides: { total: 0 } });

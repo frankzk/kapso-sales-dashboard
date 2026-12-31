@@ -572,6 +572,15 @@ function buildRow(input: {
 }
 
 /**
+ * Lo único de la bandeja que depende de quién mira: `me` y el candado de cada fila. La pantalla se lee una vez para
+ * todos los que ven las mismas tiendas (lib/repro-lima-copy.ts) y esto la pone en los ojos de cada uno, con la hora de
+ * su carga: un candado que venció mientras tanto ya sale libre. No toca `data`. Pura.
+ */
+export function reproLimaFor(data: ReproLimaData, me: string, now: Date = new Date()): ReproLimaData {
+  return { ...data, me, rows: data.rows.map((row) => ({ ...row, claim: { ...row.claim, view: claimView(row.claim.by, row.claim.until, me, now) } })) };
+}
+
+/**
  * La cadena de reintentos de la fila. Solo un pedido en la etapa, no anulado y
  * sin acuerdo de la tienda en este episodio: si alguien ya llamó y acordó,
  * eso manda y la cadena se corta. Tampoco con una salida viva de otro courier

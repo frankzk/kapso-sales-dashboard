@@ -295,7 +295,7 @@ describe("el aviso antes de crear la guía", () => {
     expect(warning).toContain("updateOrderGeo(orderId, { ...keep, district, note: districtFixNote(district) })");
     // Lo que ya tuviera la corrección del pedido se conserva.
     expect(warning).toContain("loadOrderGeo(orderId)");
-    expect(warning).toContain("router.refresh()");
+    expect(warning).toContain("refreshAfterSave(router)");
     expect(warning).toContain('tone="warn"');
     expect(warning).toContain("districtFixLabel(district)");
     expect(warning).toContain("districtKeepLabel(mismatch)");

@@ -15,6 +15,7 @@ import { applyDistrictFix } from "@/components/district-mismatch-warning";
 import { DISTRICT_REVIEW_LABEL, districtFixLabel } from "@/lib/district-mismatch";
 import type { DistrictReviewItem } from "@/lib/district-mismatch-access";
 import { courierDisplayName } from "@/lib/dispatched-with";
+import { refreshAfterSave } from "@/lib/just-saved";
 
 /** Los que se pueden corregir en lote: los que tienen UNA sola sugerencia. */
 export function bulkFixable(items: readonly DistrictReviewItem[]): DistrictReviewItem[] {
@@ -62,7 +63,7 @@ export function DistrictReviewPanel({
         return;
       }
       setMessage({ tone: "ok", text: `${item.orderName ?? "Pedido"}: distrito corregido a ${district}.` });
-      router.refresh();
+      refreshAfterSave(router);
     });
   };
 
@@ -90,7 +91,7 @@ export function DistrictReviewPanel({
           ? { tone: done ? "warn" : "crit", text: `Corregidos ${done} de ${batch.length}. ${failed.join(" · ")}` }
           : { tone: "ok", text: `Corregidos ${done} ${done === 1 ? "pedido" : "pedidos"}.` },
       );
-      router.refresh();
+      refreshAfterSave(router);
     });
   };
 

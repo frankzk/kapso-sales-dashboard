@@ -36,8 +36,8 @@ vi.mock("@/lib/db", () => ({
   }),
 }));
 vi.mock("@/lib/ingest", () => ({
-  getStoreCreds: async (storeId: string, _admin: unknown, opts: unknown) => {
-    h.credsFor.push([storeId, opts]);
+  getRecentStoreCreds: async (storeId: string) => {
+    h.credsFor.push(storeId);
     return h.creds;
   },
 }));
@@ -65,7 +65,7 @@ describe("la ruta de la foto", () => {
     const res = await GET(req(BLOB), params);
     expect(res.status).toBe(200);
     expect(h.orderFilter).toContainEqual(["order_master", "order_id", "o-1"]);
-    expect(h.credsFor).toEqual([["store-1", { renewOwnApp: false }]]);
+    expect(h.credsFor).toEqual(["store-1"]);
     expect(h.relay).toHaveBeenCalledTimes(1);
     const [target, key] = h.relay.mock.calls[0] as unknown as [URL, string];
     expect(target.toString()).toBe(BLOB);

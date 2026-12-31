@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach } from "vitest";
 import { createHmac } from "node:crypto";
 import { encrypt, generateEncryptionKey } from "@/lib/crypto";
 
@@ -9,6 +9,8 @@ const FLOW_SECRET = "flow_recoverops_secret";
 beforeAll(() => {
   process.env.ENCRYPTION_KEY = KEY;
 });
+// Las credenciales se recuerdan un minuto por servidor (31-12-2026): cada prueba empieza sin memoria.
+beforeEach(async () => (await import("@/lib/ingest")).forgetRecentStoreCreds());
 
 // --- Minimal thenable fake of the Supabase client used by lib/ingest --------
 type Row = Record<string, any>;

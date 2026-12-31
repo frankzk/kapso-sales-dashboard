@@ -40,7 +40,7 @@ describe("la línea de carga", () => {
     const h = harness();
     pageLoadTimer("pedidos", h.options).done();
     expect(h.lines[0]).toMatch(/^\[pedidos\] carga \{"totalMs":\d+\}$/);
-    expect(read("app/dashboard/pedidos/repro-lima/page.tsx")).toContain("console.info(`[repro-lima] carga ${JSON.stringify({ totalMs: Date.now() - started, ...times })}`);");
+    expect(read("app/dashboard/pedidos/repro-lima/page.tsx")).toContain("console.info(`[repro-lima] carga ${JSON.stringify({ totalMs: Date.now() - started, ...source, ...times })}`);");
   });
 
   it("una lectura que falla se mide igual y su error sigue saliendo", async () => {
@@ -172,10 +172,11 @@ describe("las etapas en fila de una lectura", () => {
 
   it("Repro Lima pasa su medición a las dos lecturas, y cada una marca sus esperas", () => {
     const page = read("app/dashboard/pedidos/repro-lima/page.tsx");
-    expect(page).toContain('timed(times, "casos", loadReproLima(createAdminSupabase(), scope, new Date(), { attention: true, times })),');
-    expect(page).toContain('timed(times, "pendientes", loadLimaPending(createAdminSupabase(), scope, new Date(), times)),');
+    const copy = read("lib/repro-lima-copy.ts");
+    expect(copy).toContain('timed(times, "casos", loadReproLima(createAdminSupabase(), scope, new Date(), { attention: true, times })),');
+    expect(copy).toContain('timed(times, "pendientes", loadLimaPending(createAdminSupabase(), scope, new Date(), times)),');
     // La línea es la misma: los tiempos nuevos entran por `times`.
-    expect(page).toContain("console.info(`[repro-lima] carga ${JSON.stringify({ totalMs: Date.now() - started, ...times })}`);");
+    expect(page).toContain("console.info(`[repro-lima] carga ${JSON.stringify({ totalMs: Date.now() - started, ...source, ...times })}`);");
     const marks = (path: string) => [...read(path).matchAll(/(?:mark|stageTimed)\((?:times, )?"([cp]\.[a-zA-Z.]+)"/g)].map((m) => m[1]);
     expect(marks("lib/repro-lima-access.ts")).toEqual(["c.etapa", "c.filtro", "c.hechos", "c.llamadas"]);
     expect(marks("lib/repro-lima-program.ts")).toEqual(["c.hechos.tablas", "c.hechos.rutas", "c.hechos.armado"]);

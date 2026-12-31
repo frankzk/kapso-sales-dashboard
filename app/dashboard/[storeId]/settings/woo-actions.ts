@@ -30,6 +30,7 @@ import { randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { markStoresChanged } from "@/lib/stores-changed";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { hasOrgPermission } from "@/lib/permissions-access";
 import { encrypt } from "@/lib/crypto";
@@ -202,6 +203,7 @@ export async function saveWooSettings(_prev: WooSettingsState, formData: FormDat
         wooUniqueViolationMessage(error) ?? (isWooMigrationMissing(error) ? MIGRATION_MISSING : "No se pudo guardar."),
     };
   }
+  await markStoresChanged();
 
   // Guardado lo que se probó, los webhooks del sitio con esas mismas claves
   // (MOM §38.14): el parche dejó `woo_last_error` en null, así que lo que

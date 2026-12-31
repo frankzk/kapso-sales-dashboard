@@ -797,4 +797,6 @@
 \ir migrations/0397_meta_publish_cancelar.sql
 \echo 'Applying 0398_db_watch.sql'
 \ir migrations/0398_db_watch.sql
+\echo 'Applying 0399_lead_search.sql'
+\ir migrations/0399_lead_search.sql
 \echo 'Done.'

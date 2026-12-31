@@ -47,7 +47,7 @@ describe("abrir la ficha no pasa por una recarga de toda la cola", () => {
 
   it("y el refresco de la lista va después de abrir, no antes", () => {
     const body = cuerpo(venta(), "const abrir = async () => {");
-    expect(body.indexOf("await onAbrir(")).toBeLessThan(body.indexOf("router.refresh()"));
+    expect(body.indexOf("await onAbrir(")).toBeLessThan(body.indexOf("refreshAfterSave(router)"));
   });
 
   it("la cola expone abrir por id, con fila o sin ella", () => {

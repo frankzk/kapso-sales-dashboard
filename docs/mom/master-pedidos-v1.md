@@ -6906,6 +6906,30 @@ salieron». Ahora es una lectura y cada parte filtra lo suyo, con las mismas
 condiciones. El historial de los reintentos se calcula cada 10 minutos, y al
 volver a la pestaña se relee si pasó un minuto. Ninguna regla cambia.
 
+**La pantalla se lee una vez para todos, hasta 15 segundos (owner, 31-12-2026:
+«Prepara las 1 a 4»).** El 30-12, de 15:00 a 16:00, se cargó 371 veces, unas 74
+consultas cada una: la tercera parte de toda la espera de la base. Muchas cargas
+llegaban juntas y leían lo mismo. Desde entonces:
+- Quienes ven **exactamente las mismas tiendas** comparten la lectura. Cada
+  carga comprueba antes el permiso y las tiendas de quien entra; una persona con
+  otras tiendas tiene la suya.
+- **Quien guarda ve su cambio en el acto.** Su pantalla se lee de la base al
+  guardar y durante los 30 segundos siguientes, y esa lectura es la copia nueva
+  para los demás. Vale para lo que se guarda en la fila, en la ficha, en un aviso
+  o en otra pantalla que revalida Repro Lima (Courier, Despacho, Reparto,
+  Devoluciones, Automatizaciones).
+- **Los demás ven un cambio ajeno con hasta 15 segundos de retraso** respecto de
+  recargar. La pantalla ya no se actualizaba sola: se lee al entrar, al guardar y
+  al volver a la pestaña.
+- El candado «Lo atiendes tú» se calcula para cada persona, con la hora de su
+  carga. Tomar, llamar, acordar, programar y crear guías vuelven a leer su pedido
+  de la base: una fila atrasada no permite nada que ya no se pueda.
+- Una lectura que falla no se comparte. Si una lectura secundaria falla (guía
+  automática, GF Courier por tienda), esa carga se enseña como antes, pero no
+  queda para los demás. La ficha y Almacén siguen leyendo lo suyo sin copia.
+- Código: `lib/repro-lima-copy.ts`, `lib/shared-copy.ts`, `lib/just-saved.ts`.
+  Pruebas: `test/repro-lima-copia.test.ts`, `test/shared-copy.test.ts`.
+
 **Cuatro listas: etiquetas de pantalla, no subetapas.** «Por decidir»,
 «Llamar después», «Programados» y «Cerrados» se derivan del caso, del Master y
 del programa de Grupo GF. Ninguna es una subetapa: el pedido sigue en «En curso
@@ -16417,9 +16441,41 @@ registra en cada evento.
     vez de mandar a iniciar sesión;
   - **un fallo nunca concede nada**: una acción o una descarga sin respuesta
     de la base se rechaza, como siempre, y no se guarda ni se usa el último
-    permiso conocido;
+    permiso conocido. La única excepción es la lista de tiendas, que se recuerda
+    un minuto (abajo);
   - una tabla que todavía no existe no es un fallo pasajero: sigue contando
     como «sin esas filas».
+- **Los datos de la tienda se recuerdan un minuto (owner, 31-12-2026: «Prepara
+  las 1 a 4»).** El 30-12, de 15:00 a 16:00, Kapta preguntó unas 15.000 veces lo
+  mismo: qué tiendas ve una persona, cómo se llama una tienda, sus claves y de
+  qué organización es. Desde entonces cada servidor recuerda:
+  - **qué tiendas ve cada persona, 1 minuto** (`getAccessibleStores`), por
+    persona y con su sesión comprobada en cada petición. **A quien se le quita
+    una tienda en Equipo puede seguir viéndola hasta un minuto**; antes era en el
+    acto. Lo que la pantalla lee con la sesión de esa persona lo corta la base al
+    momento. El rol y los permisos **no** se recuerdan: se leen siempre. Una
+    lista vacía o una lectura fallida tampoco se recuerdan, y quien crea o edita
+    una tienda la ve en el acto;
+  - **las claves y los ajustes de la tienda, 1 minuto** (`getRecentStoreCreds`),
+    solo para releer un chat abierto, los archivos de una conversación, los
+    avisos de Kapso y de Shopify Flow y la lectura de chats del conector. Un
+    secreto recién cambiado se acepta a la primera: si el que llega no coincide
+    con lo recordado, se lee la base antes de rechazarlo. El anterior puede
+    seguir valiendo hasta un minuto. Lo que envía una persona, los ajustes, los
+    webhooks de Shopify y los procesos automáticos leen siempre la base;
+  - **de qué organización es una tienda, 10 minutos** (no cambia nunca), y qué
+    tiendas tiene una organización, 1 minuto (`lib/store-org.ts`), solo para el
+    servidor y después de autorizar.
+
+  Pruebas: `test/store-memory.test.ts`.
+- **El buscador de Leads usa sus índices (0399, 31-12-2026).** Buscaba con la
+  política de `leads` de por medio, y con ella Postgres no puede usar los índices
+  de la 0208: recorría los 169.000 leads en cada búsqueda. `lead_search` hace la
+  misma búsqueda (nombre, celular, usuario, BSUID; los 40 más recientes de cada
+  uno) y **solo en las tiendas que quien busca puede ver**, que es la misma regla
+  de la política. Los bloques de asesoras y la toma manual se aplican después,
+  como antes. Sin la 0399, busca como siempre. Pruebas:
+  `test/lead-search-rpc.test.ts`.
 - **La base se vigila (31-12-2026).** Nadie avisó de los once reinicios: se
   supo por las quejas del equipo. Desde la 0398, `/api/cron/db-watch` la mira
   cada cinco minutos y avisa por el Telegram de las tiendas, una vez por chat:
@@ -17243,6 +17299,15 @@ de más a menos (las cinco primeras y «Otras subetapas»).
   reparto. Noviembre: 2.334 ÷ 3.689 = 63,3 %.
 
 Un universo vacío es «Sin datos», nunca 0 %.
+
+**El resultado se guarda 5 minutos (owner, 31-12-2026: «Prepara las 1 a 4»).**
+Repro Lima pide el panel en cada entrada: el 30-12 eran unas 80 veces por hora y
+4,6 s cada una. Ahora se lee una vez y lo comparten quienes ven exactamente las
+mismas tiendas, después de comprobar el permiso de cada uno. La hora que enseña
+el panel es la de esa lectura: una entrega recién reportada puede tardar hasta 5
+minutos en contarse ahí. El Master, la ficha y las colas no usan esta copia. Un
+error no se guarda, y el día de Lima es parte de la copia: a medianoche se lee de
+nuevo. Código: `getLimaDeliverySummary` (`lib/lima-delivery-access.ts`).
 
 **Los anulados que nunca salieron** (`lima_order_never_left`, migración 0365).
 Un anulado sin entrega «nunca salió» si no tiene NINGUNA señal de haber salido
