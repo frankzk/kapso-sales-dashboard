@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { bearerToken, hashBotSecret } from "@/lib/bot-orders";
 import { roleSeesAllStores } from "@/lib/permissions";
+import { capsFromRow, type AgentBudgetCaps } from "@/lib/agent-budget-cap";
 
 export const AGENT_TOKEN_PREFIX = "kagt_";
 
@@ -43,11 +44,17 @@ export const AGENT_SCOPES = {
   // El presupuesto de Meta (0391, MOM §42.16): `ver_presupuestos` y `cambiar_presupuesto`.
   "anuncios.leer": { label: "Ver los presupuestos de Meta y el CPA por producto", write: false },
   "anuncios.presupuesto": { label: "Subir y bajar el presupuesto de Meta", write: true },
-  // «Publicar videos» desde el agente (0395, MOM §42.17). Todo queda en pausa: no hay permiso para activar.
+  // «Publicar videos» desde el agente (0395, MOM §42.17). Todo queda en pausa.
   "anuncios.publicar": { label: "Subir videos e imágenes a Meta como anuncios en pausa", write: true },
+  // Encender lo que gasta (0396, MOM §42.18): va aparte y lo da solo quien administra tiendas.
+  "anuncios.operar": { label: "Activar, pausar, duplicar campañas y ajustar presupuestos en Meta Ads", write: true },
 } as const;
 
 export type AgentScope = keyof typeof AGENT_SCOPES;
+
+/** El permiso que gasta dinero sin una persona de por medio. Nunca viene marcado y solo lo da quien tiene «Administrar tiendas». */
+export const OPERATE_SCOPE = "anuncios.operar" satisfies AgentScope;
+export const OPERATE_GRANT_DENIED = "El permiso para activar campañas y mover presupuestos en Meta solo lo da quien tiene «Administrar tiendas».";
 
 export function isAgentScope(value: unknown): value is AgentScope {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(AGENT_SCOPES, value);
@@ -80,6 +87,8 @@ export interface AgentContext {
   scopes: ReadonlySet<AgentScope>;
   /** Las tiendas que el token ve HOY: las suyas ∩ las de quien lo creó. */
   stores: AgentStore[];
+  /** El tope de presupuesto diario por moneda (MOM §42.18). Sin valor, el de fábrica. */
+  budgetCaps?: AgentBudgetCaps;
 }
 
 export type AgentAuthOutcome =
@@ -105,6 +114,8 @@ interface TokenRow {
   scopes: string[] | null;
   expires_at: string | null;
   revoked_at: string | null;
+  max_daily_budget_pen: number | string | null;
+  max_daily_budget_usd: number | string | null;
 }
 
 /**
@@ -158,7 +169,7 @@ export async function authenticateAgent(
 
   const { data, error } = await admin
     .from("agent_tokens")
-    .select("id, org_id, created_by, label, store_ids, scopes, expires_at, revoked_at")
+    .select("id, org_id, created_by, label, store_ids, scopes, expires_at, revoked_at, max_daily_budget_pen, max_daily_budget_usd")
     .eq("token_hash", hashAgentToken(token))
     .maybeSingle();
   if (error) {
@@ -202,6 +213,7 @@ export async function authenticateAgent(
       label: row.label,
       scopes: new Set((row.scopes ?? []).filter(isAgentScope)),
       stores: visible.map((id) => storesById.get(id)!),
+      budgetCaps: capsFromRow(row),
     },
   };
 }

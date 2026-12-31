@@ -81,8 +81,15 @@ export function OAuthConsentForm({
         </div>
         {scopes.some((s) => s.write) && (
           <p className={cn(HELP, "mt-2")}>
-            Las que hacen cambios siguen el interruptor de Automatizaciones › Conector de IA (Apagado, Simulación o Activo), sus
-            topes diarios y tus permisos. No puede cambiar estados ni anular guías.
+            WhatsApp, guías y «cambiar presupuesto» siguen el interruptor de Automatizaciones › Conector de IA (Apagado, Simulación o
+            Activo), sus topes diarios y tus permisos. No puede cambiar estados de pedidos ni anular guías.
+          </p>
+        )}
+        {scopes.some((s) => s.key === "anuncios.operar") && (
+          <p className={cn(HELP, "mt-2")}>
+            «Activar, pausar, duplicar campañas y ajustar presupuestos» gasta dinero en Meta en el acto, sin que nadie lo apruebe. Márcala
+            solo si quieres que el agente lo haga. Hasta S/ 1,000 (o US$ 300) diarios por campaña o conjunto; el tope se cambia en
+            Automatizaciones › Conector de IA.
           </p>
         )}
       </fieldset>

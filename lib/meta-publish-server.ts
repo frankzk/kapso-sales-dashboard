@@ -27,6 +27,7 @@ import {
   metaTokenPermissions,
   readPublishAd,
   readPublishAdSet,
+  readPublishCampaign,
   videoSpecUnknown,
   videoSpecWarnings,
   PUBLISH_PERMISSION,
@@ -108,6 +109,8 @@ export interface PublishInput {
 
 export interface PublishPlan {
   accountId: string;
+  /** La campaña donde se crea. Suele ser la del modelo; el agente puede traer el modelo de otra igual. */
+  campaign: { id: string; name: string | null };
   adset: PublishAdSetDetail;
   ad: PublishAd;
   folder: DriveFolder;
@@ -155,6 +158,29 @@ export function cleanCopy(copy: CopyOverrides | null | undefined): { copy: CopyO
 }
 
 /**
+ * La campaña donde se crea. Con el modelo de otra campaña (una recién duplicada
+ * todavía no tiene conjuntos), las dos tienen que ser de la misma cuenta, con el
+ * mismo objetivo y el mismo tipo de presupuesto: un conjunto de ABO lleva su
+ * presupuesto y Meta no lo admite en una CBO, ni al revés.
+ */
+async function destination(token: string, accountId: string, campaignId: string, adset: PublishAdSetDetail): Promise<{ campaign: PublishPlan["campaign"] } | { error: string }> {
+  if (adset.campaignId === campaignId) return { campaign: { id: campaignId, name: adset.campaignName } };
+  const read = await readPublishCampaign(token, campaignId);
+  if (!read.ok) return { error: `Meta no devolvió la campaña de destino: ${read.error}` };
+  const { campaign } = read;
+  if (campaign.accountId !== accountId) return { error: "Esa campaña no es de esa cuenta publicitaria." };
+  if (campaign.status === "DELETED" || campaign.status === "ARCHIVED") return { error: `La campaña «${campaign.name}» está archivada o eliminada.` };
+  if (campaign.objective !== adset.campaignObjective) {
+    return { error: `El modelo es de una campaña con otro objetivo (${adset.campaignObjective ?? "desconocido"}) que «${campaign.name}» (${campaign.objective ?? "desconocido"}). Elige un modelo de una campaña con el mismo objetivo.` };
+  }
+  if (campaign.campaignBudget !== adset.campaignBudget) {
+    const kind = (cbo: boolean) => (cbo ? "CBO (presupuesto en la campaña)" : "ABO (presupuesto en cada conjunto)");
+    return { error: `El modelo es de una campaña ${kind(adset.campaignBudget)} y «${campaign.name}» es ${kind(campaign.campaignBudget)}. Elige un modelo de una campaña del mismo tipo.` };
+  }
+  return { campaign: { id: campaign.id, name: campaign.name } };
+}
+
+/**
  * Valida lo que se pidió contra Meta y Drive, tal como están AHORA, y devuelve
  * lo que se crearía. No escribe nada. La usan «Revisar», «Crear en pausa» y el
  * agente: quien crea no confía en lo que mostró la revisión.
@@ -188,12 +214,13 @@ export async function resolvePublishPlan(creds: PublishCreds, input: PublishInpu
   if (!adRes.ok) return { error: `Meta no devolvió el anuncio de modelo: ${adRes.error}` };
   const { adset } = adsetRes;
   const { ad } = adRes;
-  if (adset.accountId !== accountId || adset.campaignId !== input.campaignId) {
-    return { error: "El conjunto de modelo no pertenece a esa campaña de esa cuenta." };
-  }
+  if (adset.accountId !== accountId) return { error: "El conjunto de modelo no pertenece a esa campaña de esa cuenta." };
   if (adset.dynamicCreative) return { error: "El conjunto de modelo usa creatividad dinámica: Meta solo le admite un anuncio. Elige otro." };
   if (ad.accountId !== accountId || ad.adsetId !== adset.id) return { error: "El anuncio de modelo no pertenece a ese conjunto." };
   if (ad.blocked || !ad.creative) return { error: `El anuncio de modelo no sirve: ${ad.blocked ?? "Meta no devolvió su creativo."}` };
+
+  const target = await destination(creds.token, accountId, input.campaignId, adset);
+  if ("error" in target) return target;
 
   let currency: string | null = null;
   if (budget != null) {
@@ -246,6 +273,7 @@ export async function resolvePublishPlan(creds: PublishCreds, input: PublishInpu
   return {
     plan: {
       accountId,
+      campaign: target.campaign,
       adset,
       ad,
       folder,
@@ -321,7 +349,7 @@ export function publishPreview(plan: PublishPlan): PublishPreview {
     }),
   );
   return {
-    campaignName: plan.adset.campaignName,
+    campaignName: plan.campaign.name,
     campaignBudget: plan.adset.campaignBudget,
     modelAdsetName: plan.adset.name,
     modelAdName: plan.ad.name,
@@ -361,10 +389,10 @@ export interface PublishBatch {
 export const NO_PUBLISH_TABLES = "Faltan aplicar las migraciones 0382 y 0394 en la base de datos.";
 
 /** La huella de lo pedido: misma campaña, modelo, carpeta y archivos. PURA. */
-export function publishRequestKey(plan: Pick<PublishPlan, "accountId" | "adset" | "ad" | "folder">): string {
+export function publishRequestKey(plan: Pick<PublishPlan, "accountId" | "campaign" | "ad" | "folder">): string {
   const files = plan.folder.files.map((f) => f.id).sort();
   return createHash("sha256")
-    .update(JSON.stringify([plan.accountId, plan.adset.campaignId, plan.ad.id, plan.folder.id, files]))
+    .update(JSON.stringify([plan.accountId, plan.campaign.id, plan.ad.id, plan.folder.id, files]))
     .digest("hex");
 }
 
@@ -438,8 +466,8 @@ export async function createPublishBatch(
       created_by: who.userId,
       agent_token_id: who.agentTokenId ?? null,
       account_id: plan.accountId,
-      campaign_id: plan.adset.campaignId,
-      campaign_name: plan.adset.campaignName,
+      campaign_id: plan.campaign.id,
+      campaign_name: plan.campaign.name,
       model_adset_id: plan.adset.id,
       model_adset_name: plan.adset.name,
       model_ad_id: plan.ad.id,

@@ -16,12 +16,15 @@ import { hasOrgPermission } from "@/lib/permissions-access";
 import {
   AGENT_MIGRATION_MISSING,
   AGENT_SCOPES,
+  OPERATE_GRANT_DENIED,
+  OPERATE_SCOPE,
   agentTokenHint,
   generateAgentToken,
   hashAgentToken,
   isAgentMigrationMissing,
   isAgentScope,
 } from "@/lib/agent-auth";
+import { parseCapInput } from "@/lib/agent-budget-cap";
 import {
   AGENT_ACTIONS_MIGRATION_MISSING,
   AGENT_GUIDE_CAP_MAX,
@@ -74,6 +77,21 @@ async function requireManager(orgId: string): Promise<{ userId: string } | null>
 }
 
 /**
+ * El tope de presupuesto diario, si el formulario lo trae (MOM §42.18). Lo pone
+ * quien puede dar el permiso de operar anuncios. Sin los campos, no se toca.
+ */
+function capsOf(formData: FormData): { ok: true; caps: Record<string, number | null> } | { ok: false; error: string } {
+  const caps: Record<string, number | null> = {};
+  for (const [field, column] of [["cap_pen", "max_daily_budget_pen"], ["cap_usd", "max_daily_budget_usd"]] as const) {
+    if (!formData.has(field)) continue;
+    const parsed = parseCapInput(formData.get(field));
+    if (!parsed.ok) return parsed;
+    caps[column] = parsed.value;
+  }
+  return { ok: true, caps };
+}
+
+/**
  * «Crear token». Valida que las tiendas sean de la organización y que quien lo
  * crea las vea (el token nunca ve más que su creador), y que los permisos sean
  * de los que existen.
@@ -89,6 +107,9 @@ export async function createAgentToken(_prev: AgentTokenFormState, formData: For
   if (!storeIds.length) return { error: "Elige al menos una tienda." };
   if (!scopes.length) return { error: "Elige al menos una herramienta." };
   if (!scopes.every((s) => isAgentScope(s) && AVAILABLE_SCOPES.includes(s))) return { error: "Hay una herramienta que todavía no existe." };
+  const caps = capsOf(formData);
+  if (!caps.ok) return { error: caps.error };
+  if ((scopes.includes(OPERATE_SCOPE) || Object.keys(caps.caps).length) && !(await hasOrgPermission(orgId, "stores.manage"))) return { error: OPERATE_GRANT_DENIED };
 
   const sb = await createServerSupabase();
   // RLS: las tiendas que quien crea el token ve. Solo esas, y de esta organización.
@@ -106,9 +127,10 @@ export async function createAgentToken(_prev: AgentTokenFormState, formData: For
     token_hint: agentTokenHint(token),
     store_ids: storeIds,
     scopes,
+    ...caps.caps,
   });
   if (error) return { error: isAgentMigrationMissing(error) ? AGENT_MIGRATION_MISSING : "No se pudo guardar el token." };
-  console.info(`[agent-tokens] ${JSON.stringify({ org: orgId, step: "created", by: ctx.userId, label, stores: storeIds.length, scopes })}`);
+  console.info(`[agent-tokens] ${JSON.stringify({ org: orgId, step: "created", by: ctx.userId, label, stores: storeIds.length, scopes, ...caps.caps })}`);
   revalidatePath(PATH);
   return {
     notice: "Token creado. Cópialo ahora y guárdalo en Grok Bot como secreto: no se vuelve a mostrar.",
@@ -150,17 +172,29 @@ export async function updateAgentTokenScopes(_prev: AgentTokenFormState, formDat
   const scopes = [...new Set(formData.getAll("scopes").map(String))];
   if (!scopes.length) return { error: "Elige al menos una herramienta. Para que no use ninguna, revócalo." };
   if (!scopes.every((s) => isAgentScope(s) && AVAILABLE_SCOPES.includes(s))) return { error: "Hay una herramienta que no existe." };
+  const caps = capsOf(formData);
+  if (!caps.ok) return { error: caps.error };
   const admin = createAdminSupabase();
+  // Dar el permiso de operar anuncios, o mover su tope, es de quien administra
+  // tiendas. Quitarlo, o guardar otras herramientas sin tocarlo, no.
+  let had = false;
+  if (scopes.includes(OPERATE_SCOPE)) {
+    const { data: current } = await admin.from("agent_tokens").select("scopes").eq("id", tokenId).eq("org_id", orgId).maybeSingle();
+    had = ((current as { scopes?: string[] } | null)?.scopes ?? []).includes(OPERATE_SCOPE);
+  }
+  if (((scopes.includes(OPERATE_SCOPE) && !had) || Object.keys(caps.caps).length) && !(await hasOrgPermission(orgId, "stores.manage"))) {
+    return { error: OPERATE_GRANT_DENIED };
+  }
   const { data, error } = await admin
     .from("agent_tokens")
-    .update({ scopes })
+    .update({ scopes, ...caps.caps })
     .eq("id", tokenId)
     .eq("org_id", orgId)
     .is("revoked_at", null)
     .select("id");
   if (error) return { error: isAgentMigrationMissing(error) ? AGENT_MIGRATION_MISSING : "No se pudieron guardar las herramientas." };
   if (!(data ?? []).length) return { error: "Ese token está revocado o no existe." };
-  console.info(`[agent-tokens] ${JSON.stringify({ org: orgId, step: "scopes", token: tokenId, by: ctx.userId, scopes })}`);
+  console.info(`[agent-tokens] ${JSON.stringify({ org: orgId, step: "scopes", token: tokenId, by: ctx.userId, scopes, ...caps.caps })}`);
   revalidatePath(PATH);
   return { notice: "Herramientas guardadas: valen desde la próxima llamada del agente." };
 }

@@ -26,6 +26,7 @@ import {
   nameAdSet,
   PAGE_PERMISSIONS,
   readPublishAdSet,
+  readPublishCampaign,
   startVideoUpload,
   templateSummary,
   transferVideoChunk,
@@ -532,7 +533,7 @@ describe("lecturas para elegir el modelo", () => {
     const res = await readPublishAdSet(
       "T",
       "SET",
-      opts(fakeFetch([{ json: { id: "SET", name: "r-alpha | winners", account_id: "123", campaign: { id: "CAMP", name: "CBO R-alpha", daily_budget: "9900" } } }]).impl),
+      opts(fakeFetch([{ json: { id: "SET", name: "r-alpha | winners", account_id: "123", campaign: { id: "CAMP", name: "CBO R-alpha", objective: "OUTCOME_SALES", daily_budget: "9900" } } }]).impl),
     );
     expect(res.ok && res.adset).toEqual({
       id: "SET",
@@ -540,6 +541,7 @@ describe("lecturas para elegir el modelo", () => {
       accountId: "123",
       campaignId: "CAMP",
       campaignName: "CBO R-alpha",
+      campaignObjective: "OUTCOME_SALES",
       campaignBudget: true,
       dynamicCreative: false,
       dailyBudget: null,
@@ -551,6 +553,18 @@ describe("lecturas para elegir el modelo", () => {
       opts(fakeFetch([{ json: { id: "SET", account_id: "123", daily_budget: "3500", lifetime_budget: "0", campaign: { id: "CAMP" } } }]).impl),
     );
     expect(abo.ok && abo.adset).toMatchObject({ campaignBudget: false, dailyBudget: 35, lifetimeBudget: false });
+  });
+
+  it("la campaña de destino dice su cuenta, su objetivo y si lleva el presupuesto", async () => {
+    const read = async (json: object) => {
+      const res = await readPublishCampaign("T", "CAMP", opts(fakeFetch([{ json }]).impl));
+      return res.ok ? res.campaign : null;
+    };
+    const base = { id: "CAMP", name: "Enero", account_id: "123", effective_status: "PAUSED", objective: "OUTCOME_SALES" };
+    expect(await read({ ...base, daily_budget: "20000" })).toMatchObject({ accountId: "123", status: "PAUSED", objective: "OUTCOME_SALES", campaignBudget: true });
+    // Un 0 es «no lo lleva la campaña»: es una ABO.
+    expect(await read({ ...base, daily_budget: "0", lifetime_budget: "0" })).toMatchObject({ campaignBudget: false });
+    expect(await read(base)).toMatchObject({ campaignBudget: false });
   });
 });
 

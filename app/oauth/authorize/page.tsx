@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { orgsWithPermission } from "@/lib/permissions-access";
-import { AGENT_SCOPES } from "@/lib/agent-auth";
+import { AGENT_SCOPES, OPERATE_SCOPE } from "@/lib/agent-auth";
 import {
   OAUTH_MIGRATION_MISSING,
   OAUTH_SCOPES,
@@ -77,10 +77,13 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
     );
   }
   const orgIds = [...new Set(memberships.map((m) => m.org_id))];
-  const [{ data: storeRows }, { data: orgRows }] = await Promise.all([
+  const [{ data: storeRows }, { data: orgRows }, storeManagers] = await Promise.all([
     sb.from("stores").select("id, name, org_id").in("org_id", orgIds).order("name"),
     admin.from("organizations").select("id, name").in("id", orgIds),
+    orgsWithPermission("stores.manage"),
   ]);
+  // Operar anuncios lo da solo quien administra tiendas, y nunca viene marcado aunque el agente lo pida (MOM §42.18).
+  const canGrantOperate = storeManagers.some((m) => orgIds.includes(m.org_id));
   const orgName = new Map(((orgRows ?? []) as { id: string; name: string }[]).map((o) => [o.id, o.name]));
   const stores: ConsentStore[] = ((storeRows ?? []) as { id: string; name: string; org_id: string }[]).map((s) => ({
     id: s.id,
@@ -108,7 +111,12 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
           }).filter(([, v]) => v),
         )}
         stores={stores}
-        scopes={OAUTH_SCOPES.map((key) => ({ key, label: AGENT_SCOPES[key].label, write: AGENT_SCOPES[key].write, checked: request.requestedScopes.includes(key) }))}
+        scopes={OAUTH_SCOPES.filter((key) => key !== OPERATE_SCOPE || canGrantOperate).map((key) => ({
+          key,
+          label: AGENT_SCOPES[key].label,
+          write: AGENT_SCOPES[key].write,
+          checked: key !== OPERATE_SCOPE && request.requestedScopes.includes(key),
+        }))}
         defaultLabel={`${client!.client_name} (OAuth)`.slice(0, 80)}
       />
     </Shell>

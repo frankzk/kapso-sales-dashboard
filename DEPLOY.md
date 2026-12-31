@@ -85,6 +85,58 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 30-12-2026 · El agente de IA opera Meta Ads: activar, pausar, presupuesto, duplicar y cancelar (0396 y 0397, MOM §17.9, §42.17 y §42.18)
+
+**Migraciones `0396_agent_anuncios_operar.sql` y `0397_meta_publish_cancelar.sql`**, a mano y en ese orden, ANTES del
+código. La 0396 suma el permiso `anuncios.operar` a los tokens y a OAuth, el tope de presupuesto diario por token
+(`max_daily_budget_pen`, `max_daily_budget_usd`; vacío = S/ 1,000 y US$ 300) y crea `meta_agent_audit_log` (solo servidor,
+sin borrar). La 0397 suma el estado `cancelled` a las tandas y a sus archivos, con dos triggers que impiden que lo cancelado
+reviva. No cambian filas y se pueden correr otra vez; el código anterior funciona con ellas puestas. **Sin la 0396 el
+conector contesta 503** a todos los agentes (el servidor lee las columnas del tope). Sin variables nuevas.
+
+- Con `anuncios.publicar`: `cancelar_tanda_anuncios`; los textos, el botón y el enlace que heredaría cada anuncio modelo; las
+  subcarpetas de Drive; y un modelo de otra campaña de la misma cuenta, para llenar una recién duplicada.
+- Con `anuncios.operar`, aparte: `activar_tanda_anuncios`, `cambiar_estado_meta`, `actualizar_presupuesto_meta` y
+  `duplicar_campana_meta`. **Encienden gasto de verdad.** Nada se borra ni se archiva.
+- Ningún token ni conexión que ya existía recibe el permiso nuevo.
+
+Para usarlo:
+1. Automatizaciones › Conector de IA › «Cambiar herramientas» en el token de Grok y marcar «Activar, pausar, duplicar
+   campañas y ajustar presupuestos en Meta Ads». Solo aparece para quien tiene «Administrar tiendas».
+2. Ahí mismo, el tope de presupuesto diario en soles y en dólares. Es de cada presupuesto, no la suma del día.
+
+Verificar:
+1. `select pg_get_constraintdef(oid) from pg_constraint where conname = 'agent_tokens_scopes_check';` incluye
+   `anuncios.operar`.
+2. `select count(*) from agent_tokens where 'anuncios.operar' = any(scopes);` da 0 hasta que alguien lo marque.
+3. `select has_table_privilege('service_role', 'public.meta_agent_audit_log', 'DELETE');` da `false`.
+4. `select conname from pg_constraint where conname in ('meta_publish_jobs_status_check', 'meta_publish_items_status_check');`
+   da las dos, y sus definiciones incluyen `cancelled`.
+5. Una primera prueba con un anuncio: `cambiar_estado_meta` a `PAUSED` y mirar que Ads Manager diga lo mismo.
+
+Lo último que cambió el agente en Meta (solo lectura; `ok` vacío = no se supo si quedó):
+
+```sql
+select created_at at time zone 'America/Lima' as hora, tool_name, ad_account_id, resource_type, resource_id,
+       before_json, after_json, ok, error_text
+  from meta_agent_audit_log order by created_at desc limit 50;
+```
+
+**Marcha atrás.** Lo más rápido: quitar `anuncios.operar` del token o revocarlo; corta al instante. Para sacarlo de todos:
+`update agent_tokens set scopes = array_remove(scopes, 'anuncios.operar') where 'anuncios.operar' = any(scopes) and
+cardinality(scopes) > 1;`. Lo que el agente encendió sigue encendido: se apaga en Ads Manager, con los ids de la consulta de
+arriba. Se puede volver al código anterior con las dos migraciones puestas, pero ese código no conoce `cancelled` y «Publicar
+videos» falla al abrir una tanda cancelada. Si hay alguna (`select count(*) from meta_publish_items where status =
+'cancelled';`), antes pasarlas a fallidas:
+
+```sql
+begin;
+alter table meta_publish_items disable trigger meta_publish_items_keep_cancelled;
+alter table meta_publish_jobs disable trigger meta_publish_jobs_keep_cancelled;
+update meta_publish_items set status = 'failed', error = 'Cancelado' where status = 'cancelled';
+update meta_publish_jobs set status = 'failed', error = 'Cancelada' where status = 'cancelled';
+commit;
+
 ### 30-12-2026 · La base no responde: aviso en vez de «sin permisos», y menos lecturas (sin migración, MOM §9.5 y §16)
 
 La base (Supabase, compute Medium) se reinició once veces ese día por falta de memoria. Dos cosas a la vez:
@@ -112,6 +164,7 @@ select toStartOfHour(timestamp) as hora, count() as lecturas
   from logs
  where source = 'edge_logs' and log_attributes['request.path'] = '/rest/v1/memberships'
  group by hora order by hora desc;
+
 ```
 
 ### 30-12-2026 · Publicar en Meta: imágenes, lotes de 200, ritmo seguro, segundo plano y agente de IA (0394 y 0395, MOM §17.9 y §42.17)

@@ -90,7 +90,9 @@ describe("readDriveFolder", () => {
             { id: "f10", name: "SBD_10.mp4", mimeType: "video/mp4", size: "45000000" },
             { id: "f2", name: "SBD_2.mp4", mimeType: "video/mp4", size: "25000000" },
             { id: "doc", name: "guiones.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: "1000" },
-            { id: "sub", name: "descartados", mimeType: "application/vnd.google-apps.folder" },
+            { id: "sub", name: "descartados", mimeType: "application/vnd.google-apps.folder", modifiedTime: "2026-12-29T10:00:00.000Z" },
+            { id: "sub10", name: "Lote 10", mimeType: "application/vnd.google-apps.folder" },
+            { id: "sub2", name: "Lote 2", mimeType: "application/vnd.google-apps.folder" },
             { id: "mov", name: "SBD_3.MOV", mimeType: "application/octet-stream", size: "30000000" },
             { id: "empty", name: "roto.mp4", mimeType: "video/mp4", size: "0" },
           ],
@@ -105,7 +107,11 @@ describe("readDriveFolder", () => {
       ["SBD_3.MOV", 30000000],
       ["SBD_10.mp4", 45000000],
     ]);
-    expect(folder.skipped).toBe(3);
+    expect(folder.skipped).toBe(5);
+    // Las subcarpetas inmediatas, también en orden.
+    expect(folder.subfolders).toEqual([
+      { id: "sub", name: "descartados", modifiedTime: "2026-12-29T10:00:00.000Z" }, { id: "sub2", name: "Lote 2", modifiedTime: null }, { id: "sub10", name: "Lote 10", modifiedTime: null },
+    ]);
     expect(seen[0]!.headers.Authorization).toBe("Bearer GTOKEN");
     expect(decodeURIComponent(seen[1]!.url).replace(/\+/g, " ")).toContain(`'${FOLDER}' in parents and trashed = false`);
     // El token de Google va en la cabecera, nunca en la URL.

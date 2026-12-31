@@ -144,7 +144,7 @@ describe("el token", () => {
 
   it("los permisos de escritura existen, marcados, y cada uno tiene su herramienta que dice que hace cambios", () => {
     const write = Object.entries(AGENT_SCOPES).filter(([, s]) => s.write).map(([k]) => k);
-    expect(write).toEqual(["pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion", "anuncios.presupuesto", "anuncios.publicar"]);
+    expect(write).toEqual(["pedidos.nota", "whatsapp.enviar", "aliclik.crear_guia", "pedidos.ubicacion", "anuncios.presupuesto", "anuncios.publicar", "anuncios.operar"]);
     expect(AGENT_TOOLS.filter((t) => AGENT_SCOPES[t.scope].write).map((t) => [t.name, t.scope])).toEqual([
       ["agregar_nota", "pedidos.nota"],
       ["proponer_ubicacion", "pedidos.nota"],
@@ -156,6 +156,11 @@ describe("el token", () => {
       ["crear_tanda_anuncios", "anuncios.publicar"],
       ["estado_tanda_anuncios", "anuncios.publicar"],
       ["reintentar_tanda_fallidos", "anuncios.publicar"],
+      ["cancelar_tanda_anuncios", "anuncios.publicar"],
+      ["activar_tanda_anuncios", "anuncios.operar"],
+      ["cambiar_estado_meta", "anuncios.operar"],
+      ["actualizar_presupuesto_meta", "anuncios.operar"],
+      ["duplicar_campana_meta", "anuncios.operar"],
     ]);
     // Dos de las de publicar solo leen: el permiso es de escritura, la herramienta no.
     expect(AGENT_TOOLS.filter((t) => t.readOnly).map((t) => t.name)).toEqual(["listar_recursos_publicador", "estado_tanda_anuncios"]);
@@ -685,6 +690,7 @@ vi.mock("@/lib/ingest", () => ({ getStoreCreds: async () => null }));
 vi.mock("@/lib/agent-actions-server", () => ({ agentActionsFor: () => undefined }));
 vi.mock("@/lib/agent-budget-server", () => ({ agentBudgetFor: () => undefined }));
 vi.mock("@/lib/agent-publish-server", () => ({ agentPublishFor: () => undefined }));
+vi.mock("@/lib/agent-operate-server", () => ({ agentOperateFor: () => undefined }));
 
 describe("POST /api/mcp", () => {
   const token = "kagt_" + "B".repeat(43);

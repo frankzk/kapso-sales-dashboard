@@ -104,7 +104,7 @@ export async function readAccountCurrency(token: string, accountId: string, opts
   return res.ok ? { ok: true, currency: str(res.data?.currency) } : res;
 }
 
-/** Cambia el presupuesto diario (en centavos). Lo único que Kapta cambia de una campaña que ya existe. */
+/** Cambia el presupuesto diario (en centavos) de una campaña o de un conjunto que ya existe. */
 export async function writeDailyBudget(token: string, id: string, dailyMinor: number, opts?: MetaWriteOpts): Promise<MetaResult<object>> {
   const res = await graph({ method: "POST", path: id, token, form: { daily_budget: dailyMinor }, timeoutMs: 20_000 }, opts);
   if (!res.ok) return res;

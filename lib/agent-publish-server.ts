@@ -9,9 +9,10 @@ import { agentCreatorPermissions } from "@/lib/agent-actions-server";
 import { createAgentPublish, type AgentPublish } from "@/lib/agent-publish";
 import { DriveError, driveAccessToken, driveShareEmail, parseDriveFolderId, readDriveFolder } from "@/lib/google-drive";
 import { listPublishAdSets, listPublishAds, listPublishCampaigns, metaTokenPermissions } from "@/lib/meta-ads-publish";
+import { readAdSetWithAds } from "@/lib/meta-ads-operate";
 import { retryPublishJob } from "@/lib/meta-publish-job";
 import { createPublishBatch, findPublishBatch, publishCreds, publishRequestKey, resolvePublishPlan } from "@/lib/meta-publish-server";
-import { listPublishGroup, retryErrorText, supabasePublishStore } from "@/lib/meta-publish-store";
+import { cancelPublishItems, listPublishGroup, retryErrorText, supabasePublishStore } from "@/lib/meta-publish-store";
 
 export function agentPublishFor(admin: SupabaseClient, now: () => Date = () => new Date()): AgentPublish {
   return createAgentPublish({
@@ -24,6 +25,10 @@ export function agentPublishFor(admin: SupabaseClient, now: () => Date = () => n
       campaigns: (token, accountId) => listPublishCampaigns(token, accountId),
       adsets: (token, campaignId) => listPublishAdSets(token, campaignId),
       ads: (token, adsetId) => listPublishAds(token, adsetId),
+      live: async (token, adsetId) => {
+        const res = await readAdSetWithAds(token, adsetId);
+        return res.ok ? { ok: true, states: new Map([[res.adset.id, res.adset], ...res.ads]) } : res;
+      },
     },
     drive: {
       shareEmail: driveShareEmail,
@@ -44,5 +49,6 @@ export function agentPublishFor(admin: SupabaseClient, now: () => Date = () => n
         throw new Error(retryErrorText(e));
       }
     },
+    cancel: (entries, includeFailed) => cancelPublishItems(admin, entries, includeFailed),
   });
 }

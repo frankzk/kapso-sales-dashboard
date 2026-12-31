@@ -10,12 +10,15 @@
 // Estados de un archivo (los únicos que existen):
 //   pending → uploading → processing → done
 //                                    ↘ failed (desde cualquiera; se reintenta a mano)
+//                                    ↘ cancelled (desde cualquiera menos done)
 //   - pending:    todavía no se abrió la subida en Meta.
 //   - uploading:  la subida del video está abierta; `next_start` dice por dónde va.
 //   - processing: el archivo ya está en Meta; falta que procese el video, o el
 //                 turno de la cuenta, para crear el creativo y el anuncio.
 //   - done:       el anuncio existe, en pausa.
 //   - failed:     Meta o Drive dijeron que no; `error` guarda sus palabras.
+//   - cancelled:  se pidió no publicarlo. No se vuelve a tocar; si el anuncio
+//                 alcanzó a crearse a la vez, queda done (la base lo cuida, 0397).
 // Una imagen se sube de una vez: pasa de pending a processing.
 //
 // EL RITMO (`lib/meta-pacing.ts`). Todo lo que crea en la cuenta pide turno
@@ -30,8 +33,8 @@ import { IMAGE_LIMITS, applyCopyOverrides } from "./meta-ads-publish";
 import type { CopyOverrides, CreativeBuild, MetaFail, MetaResult, NewImage, NewVideo, TemplateCreative, UploadWindow, VideoState } from "./meta-ads-publish";
 import { PACE_REASON, metaPauseKind, type AccountPacer, type PaceWait, type PaceWaitKind } from "./meta-pacing";
 
-export type PublishJobStatus = "pending" | "running" | "done" | "failed";
-export type PublishItemStatus = "pending" | "uploading" | "processing" | "done" | "failed";
+export type PublishJobStatus = "pending" | "running" | "done" | "failed" | "cancelled";
+export type PublishItemStatus = "pending" | "uploading" | "processing" | "done" | "failed" | "cancelled";
 
 export type PublishMediaType = "video" | "image";
 
@@ -125,6 +128,8 @@ export interface PublishStore {
   /** Toma el video si sigue abierto y nadie lo tiene. null: otro lo tomó. */
   claimItem(itemId: string, nowIso: string, untilIso: string): Promise<PublishItem | null>;
   updateItem(itemId: string, patch: PublishItemPatch): Promise<void>;
+  /** true: lo cancelaron mientras se trabajaba. */
+  itemCancelled(itemId: string): Promise<boolean>;
 }
 
 /** Las llamadas a Meta que usa el motor (las de `lib/meta-ads-publish.ts`). */
@@ -203,7 +208,8 @@ const MIN_SLICE_MS = 8_000;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const before = (stamp: string | null, ms: number) => !stamp || Date.parse(stamp) <= ms;
-const isOpen = (i: PublishItem) => i.status !== "done" && i.status !== "failed";
+const isOpen = (i: Pick<PublishItem, "status">) => i.status !== "done" && i.status !== "failed" && i.status !== "cancelled";
+const isClosedJob = (job: Pick<PublishJob, "status">) => job.status === "done" || job.status === "failed" || job.status === "cancelled";
 
 /** El video se puede tomar ahora: abierto, sin dueño y sin espera pendiente. PURA. */
 export function itemIsDue(item: PublishItem, nowMs: number): boolean {
@@ -212,7 +218,7 @@ export function itemIsDue(item: PublishItem, nowMs: number): boolean {
 
 /** Primero lo que cierra anuncios, luego lo que ya está subiendo, luego lo nuevo. PURA. */
 export function nextItems(items: PublishItem[], nowMs: number): PublishItem[] {
-  const rank: Record<PublishItemStatus, number> = { processing: 0, uploading: 1, pending: 2, done: 9, failed: 9 };
+  const rank: Record<PublishItemStatus, number> = { processing: 0, uploading: 1, pending: 2, done: 9, failed: 9, cancelled: 9 };
   return items.filter((i) => itemIsDue(i, nowMs)).sort((a, b) => rank[a.status] - rank[b.status] || a.position - b.position);
 }
 
@@ -268,7 +274,7 @@ class Engine {
     const { store, pacer } = this.deps;
     const deadline = this.now() + budgetMs;
     let job = await store.getJob(jobId);
-    if (!job || job.status === "done" || job.status === "failed") return { next: "stop" };
+    if (!job || isClosedJob(job)) return { next: "stop" };
 
     if (!job.new_adset_id || !job.adset_ready) {
       const held = await pacer.held(job.account_id);
@@ -278,7 +284,8 @@ class Engine {
       if (typeof prepared === "object") return this.waitFor(job, prepared);
       if (prepared !== "ready") return { next: prepared === "failed" ? "stop" : "wait" };
       job = await store.getJob(jobId);
-      if (!job?.new_adset_id) return { next: "wait" };
+      if (!job || isClosedJob(job)) return { next: "stop" };
+      if (!job.new_adset_id) return { next: "wait" };
     }
 
     while (this.now() < deadline - MIN_SLICE_MS) {
@@ -661,12 +668,15 @@ class Engine {
           : await this.videoCreative(job, item, copy.template);
       if ("item" in built) return built.item;
       if (!built.ok) return this.stumble(item, built.error, "fatal");
+      if (await this.deps.store.itemCancelled(item.id)) return { ...item, status: "cancelled" };
       const creative = await this.write(job, true, deadline, () => meta.createAdCreative(token, job.account_id, built.params));
       if (!creative.ok) return this.refused(item, creative, "fatal");
       creativeId = creative.id;
       item = await this.save(item, { creative_id: creativeId, locked_until: iso(this.now() + ITEM_LOCK_MS) });
     }
 
+    // Lo último antes de crear el anuncio: que nadie lo haya cancelado.
+    if (await this.deps.store.itemCancelled(item.id)) return { ...item, status: "cancelled" };
     const ready = creativeId;
     const ad = await this.write(job, true, deadline, async () => {
       // Si un intento anterior creó el anuncio y murió antes de anotarlo, se reutiliza.
@@ -768,7 +778,7 @@ export interface PublishJobView {
   /** Dónde se revisa y se activa el conjunto nuevo; null mientras no exista. */
   adsManagerUrl: string | null;
   createdAt: string;
-  counts: { total: number; done: number; failed: number; open: number };
+  counts: { total: number; done: number; failed: number; cancelled: number; open: number };
   items: PublishItemView[];
 }
 
@@ -782,6 +792,7 @@ export function publishJobView(job: PublishJob, items: PublishItem[]): PublishJo
   };
   const done = sorted.filter((i) => i.status === "done").length;
   const failed = sorted.filter((i) => i.status === "failed").length;
+  const cancelled = sorted.filter((i) => i.status === "cancelled").length;
   return {
     id: job.id,
     status: job.status,
@@ -803,7 +814,7 @@ export function publishJobView(job: PublishJob, items: PublishItem[]): PublishJo
     newAdsetId: job.new_adset_id,
     adsManagerUrl: job.new_adset_id ? adsManagerAdSetUrl(job.account_id, job.new_adset_id) : null,
     createdAt: job.created_at,
-    counts: { total: sorted.length, done, failed, open: sorted.length - done - failed },
+    counts: { total: sorted.length, done, failed, cancelled, open: sorted.length - done - failed - cancelled },
     items: sorted.map((i) => ({
       id: i.id,
       fileName: i.file_name,

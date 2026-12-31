@@ -9,12 +9,13 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/db", () => ({ createAdminSupabase: vi.fn(), createServerSupabase: vi.fn() }));
 vi.mock("@/lib/ingest", () => ({ getStoreCreds: vi.fn() }));
 vi.mock("@/lib/permissions-access", () => ({ hasOrgPermission: vi.fn() }));
-const world = vi.hoisted(() => ({ adset: {} as any, ad: {} as any, folder: {} as any, currency: "PEN" as string | null, canPublish: true, driveArgs: null as any }));
+const world = vi.hoisted(() => ({ adset: {} as any, campaign: {} as any, ad: {} as any, folder: {} as any, currency: "PEN" as string | null, canPublish: true, driveArgs: null as any }));
 vi.mock("@/lib/meta-ads-publish", async (original) => ({
   ...(await original<typeof import("@/lib/meta-ads-publish")>()),
   metaTokenPermissions: async () => ({ ok: true, granted: [], canPublish: world.canPublish, missingPage: [] }),
   readPublishAdSet: async () => ({ ok: true, adset: world.adset }),
   readPublishAd: async () => ({ ok: true, ad: world.ad }),
+  readPublishCampaign: async () => ({ ok: true, campaign: world.campaign }),
 }));
 vi.mock("@/lib/meta-ads-budget", async (original) => ({
   ...(await original<typeof import("@/lib/meta-ads-budget")>()),
@@ -50,7 +51,8 @@ const input = (over: Partial<PublishInput> = {}): PublishInput => ({
 });
 
 beforeEach(() => {
-  world.adset = { id: "9000002", name: "modelo", accountId: "123456", campaignId: "9000001", campaignName: "Testeo", campaignBudget: false, dynamicCreative: false, dailyBudget: 20, lifetimeBudget: false };
+  world.adset = { id: "9000002", name: "modelo", accountId: "123456", campaignId: "9000001", campaignName: "Testeo", campaignObjective: "OUTCOME_SALES", campaignBudget: false, dynamicCreative: false, dailyBudget: 20, lifetimeBudget: false };
+  world.campaign = { id: "7770001", name: "Enero", status: "PAUSED", objective: "OUTCOME_SALES", dailyBudget: null, campaignBudget: false, accountId: "123456" };
   world.ad = {
     id: "9000003", name: "ganador", accountId: "123456", adsetId: "9000002", conversionDomain: "kenku.pe", blocked: null, summary: null,
     creative: { id: "1", name: "m", asset_feed_spec: null, url_tags: null, object_story_spec: { page_id: "P", video_data: { video_id: "1", message: "Hola", call_to_action: { type: "SHOP_NOW", value: { link: "https://kenku.pe/a" } } } } },
@@ -93,6 +95,33 @@ describe("presupuesto propio del conjunto", () => {
     world.adset.lifetimeBudget = false;
     world.currency = "CLP";
     expect(await errorOf({ dailyBudget: 35000 })).toContain("CLP");
+  });
+});
+
+describe("el modelo de otra campaña (una recién duplicada todavía no tiene conjuntos)", () => {
+  const TO = { campaignId: "7770001" };
+
+  it("se crea en la de destino y la tanda lo guarda así", async () => {
+    const plan = await planOf(TO);
+    expect(plan.campaign).toEqual({ id: "7770001", name: "Enero" });
+    // El mismo pedido en otra campaña es otro pedido.
+    expect(publishRequestKey(plan)).not.toBe(publishRequestKey(await planOf()));
+    const db = publishDb();
+    await createPublishBatch(db.client, { storeId: STORE, userId: "u" }, plan);
+    expect(db.tables.meta_publish_jobs![0]).toMatchObject({ campaign_id: "7770001", campaign_name: "Enero", model_adset_id: "9000002" });
+  });
+
+  it("misma cuenta, mismo objetivo y mismo tipo de presupuesto; si no, no", async () => {
+    world.campaign.accountId = "555555";
+    expect(await errorOf(TO)).toContain("no es de esa cuenta");
+    world.campaign = { ...world.campaign, accountId: "123456", objective: "OUTCOME_LEADS" };
+    expect(await errorOf(TO)).toContain("otro objetivo");
+    world.campaign = { ...world.campaign, objective: "OUTCOME_SALES", campaignBudget: true };
+    expect(await errorOf(TO)).toMatch(/ABO.*«Enero» es CBO/);
+    world.campaign = { ...world.campaign, campaignBudget: false, status: "ARCHIVED" };
+    expect(await errorOf(TO)).toContain("archivada");
+    world.adset.accountId = "555555";
+    expect(await errorOf()).toContain("no pertenece");
   });
 });
 

@@ -5,6 +5,7 @@
 import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { orgsWithPermission } from "@/lib/permissions-access";
 import { isAgentMigrationMissing } from "@/lib/agent-auth";
+import { capsFromRow, type AgentBudgetCaps } from "@/lib/agent-budget-cap";
 import { env } from "@/lib/env";
 import { resolveAgentNames } from "@/lib/agent-names";
 import { limaDayOf } from "@/lib/agent-tools";
@@ -65,6 +66,8 @@ export interface AgentTokenView {
   hint: string;
   storeNames: string[];
   scopes: string[];
+  /** El tope de presupuesto diario por moneda; sin valor, el de fábrica (MOM §42.18). */
+  budgetCaps: AgentBudgetCaps;
   createdAt: string;
   revokedAt: string | null;
   lastUsedAt: string | null;
@@ -93,6 +96,8 @@ export interface AgentConnectorOrg {
   id: string;
   name: string;
   stores: { id: string; name: string }[];
+  /** La persona tiene «Administrar tiendas»: puede dar el permiso de operar anuncios y poner su tope. */
+  canGrantOperate: boolean;
   tokens: AgentTokenView[];
   policies: StorePolicyView[];
   /** El interruptor y los topes del agente; los de fábrica si nunca se tocaron. */
@@ -131,16 +136,18 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
   const sb = await createServerSupabase();
   const admin = createAdminSupabase();
   const since = new Date(now.getTime() - 24 * 3600_000).toISOString();
-  const [{ data: orgRows }, { data: storeRows }, tokens] = await Promise.all([
+  const [{ data: orgRows }, { data: storeRows }, tokens, operateOrgs] = await Promise.all([
     admin.from("organizations").select("id, name").in("id", orgIds),
     // RLS: solo las tiendas que la persona ve, que son las que puede dar a un token.
     sb.from("stores").select("id, name, org_id").in("org_id", orgIds).order("name"),
     admin
       .from("agent_tokens")
-      .select("id, org_id, label, token_hint, store_ids, scopes, created_at, revoked_at, last_used_at, last_tool")
+      .select("id, org_id, label, token_hint, store_ids, scopes, created_at, revoked_at, last_used_at, last_tool, max_daily_budget_pen, max_daily_budget_usd")
       .in("org_id", orgIds)
       .order("created_at", { ascending: false }),
+    orgsWithPermission("stores.manage"),
   ]);
+  const canGrantOperate = new Set(operateOrgs.map((m) => m.org_id));
   if (tokens.error) {
     if (isAgentMigrationMissing(tokens.error)) return { denied: false, migrationMissing: true, ...empty };
     throw new Error("No se pudieron leer los tokens del conector.");
@@ -148,6 +155,7 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
   const tokenRows = (tokens.data ?? []) as {
     id: string; org_id: string; label: string; token_hint: string; store_ids: string[]; scopes: string[];
     created_at: string; revoked_at: string | null; last_used_at: string | null; last_tool: string | null;
+    max_daily_budget_pen: number | null; max_daily_budget_usd: number | null;
   }[];
   const activeIds = tokenRows.filter((t) => !t.revoked_at).map((t) => t.id);
   const counts = new Map<string, number>();
@@ -276,6 +284,7 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
       id: org.id,
       name: org.name,
       stores: stores.filter((s) => s.org_id === org.id).map(({ id, name }) => ({ id, name })),
+      canGrantOperate: canGrantOperate.has(org.id),
       tokens: tokenRows
         .filter((t) => t.org_id === org.id)
         .map((t) => ({
@@ -284,6 +293,7 @@ export async function loadAgentConnector(now: Date = new Date()): Promise<AgentC
           hint: t.token_hint,
           storeNames: t.store_ids.map((id) => storeName.get(id) ?? "Tienda que ya no ves"),
           scopes: t.scopes,
+          budgetCaps: capsFromRow(t),
           createdAt: t.created_at,
           revokedAt: t.revoked_at,
           lastUsedAt: t.last_used_at,
