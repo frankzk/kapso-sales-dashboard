@@ -50,3 +50,19 @@ a ciegas, sin el autor de ninguno de los dos cambios delante.
 **Desplegar no aplica migraciones.** Cada migración se corre a mano **antes** de
 que salga el código que la necesita; el porqué y el comando están en
 `DEPLOY.md`.
+
+## Skills y base de producción
+
+En `.claude/skills/` hay tres skills (`README.md` dice de dónde sale cada una):
+
+- **`diagnostico-kapta`**: úsala cuando Kapta va lento, se cae, la base se reinicia o a alguien «se le quitan los
+  permisos».
+- **`supabase`** y **`supabase-postgres-best-practices`**: las oficiales de Supabase, sin cambios.
+
+Donde las de Supabase digan otra cosa, **manda este repositorio**:
+
+- La base de producción es de **solo lectura** sin un sí de la persona para ese cambio.
+- El esquema nunca se cambia con `execute_sql`, `supabase db push` ni `supabase db pull`: cada cambio es una migración
+  numerada en `db/migrations/`, con `node scripts/gen-apply.mjs` después, y se corre a mano antes del código.
+- Las migraciones se prueban en un Postgres desechable (`scripts/verify-db.sh`), no en producción.
+- No se crean `config.toml`, `supabase/migrations/` ni `supabase/schemas/`.

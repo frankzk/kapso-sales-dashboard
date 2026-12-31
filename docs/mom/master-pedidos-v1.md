@@ -16416,6 +16416,35 @@ registra en cada evento.
     permiso conocido;
   - una tabla que todavía no existe no es un fallo pasajero: sigue contando
     como «sin esas filas».
+- **La base se vigila (31-12-2026).** Nadie avisó de los once reinicios: se
+  supo por las quejas del equipo. Desde la 0398, `/api/cron/db-watch` la mira
+  cada cinco minutos y avisa por el Telegram de las tiendas, una vez por chat:
+
+  | Aviso | Cuándo | Se repite |
+  |---|---|---|
+  | No responde | Tres intentos seguidos sin respuesta | Cada hora mientras siga |
+  | Ya responde | En la primera pasada que contesta; dice cuánto duró | No |
+  | Se reinició | Cambió la hora de arranque entre dos pasadas | No |
+  | Se queda sin memoria | 90 % o más de su límite durante 10 minutos | Cada 6 horas |
+  | Casi sin conexiones | 85 % o más del máximo durante 10 minutos | Cada 6 horas |
+  | No puede ver la memoria | Un día entero sin poder leerla | Cada semana |
+
+  - De 11 p. m. a 7 a. m. solo suenan «no responde» y «ya responde». Un reinicio
+    de madrugada se cuenta a las 7.
+  - El límite de memoria es la que Postgres tiene **prometida** contra la que el
+    servidor puede prometer («Memory commitment» en Supabase). El 30-12 la
+    memoria usada promedió 42 % y no advertía nada; la prometida pasó de 100 %.
+    También cuenta si la memoria libre baja del 10 %.
+  - Un dato que no se pudo leer nunca es una alerta ni da por buena la memoria.
+  - Con la base caída, los chats y lo que el vigía recuerda salen de la caché de
+    Vercel; el token del bot va cifrado, como en la tienda.
+  - El vigía **solo avisa**: no reinicia, no cambia el servidor ni toca pedidos,
+    guías o pagos.
+  - `db_watch_samples` guarda cada medición 120 días. Solo la lee el servidor.
+
+  Regla: `lib/db-watch.ts`; lectura y envío: `lib/db-watch-server.ts`. Pruebas:
+  `test/db-watch.test.ts`. Cómo diagnosticar una caída:
+  `.claude/skills/diagnostico-kapta/`.
 - Reembolso: solo Frankz.
 - Reapertura: Frankz o Yohalis.
 - Validar pagos: autorización individual `payments.validate`, administrada con

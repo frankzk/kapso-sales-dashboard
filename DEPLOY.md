@@ -85,6 +85,33 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 31-12-2026 · El vigía de la base avisa por Telegram, y skills para diagnosticar (0398, MOM §16)
+
+**Migración `0398_db_watch.sql`**, a mano y ANTES del código. Solo agrega la tabla `db_watch_samples` y la función
+`db_pulse()`, las dos solo para el servidor. Se puede correr otra vez. Sin ella el código no falla: avisa de caídas y de
+memoria, pero no ve los reinicios ni guarda la historia.
+
+- Nuevo cron `/api/cron/db-watch` (`4,9,14,19,24,29,33,39,44,49,54,59 * * * *`): si la base no responde, volvió, se reinició o se queda sin memoria
+  o sin conexiones, avisa en los chats de Telegram de las tiendas activas.
+- Lee la memoria del punto de métricas de Supabase (`/customer/v1/privileged/metrics`) con
+  `SUPABASE_SERVICE_ROLE_KEY`, que ya está en Vercel. **No hay variables nuevas.**
+- Paquete nuevo `@vercel/functions` 3.3.4 (caché de Vercel): guarda fuera de la base los chats y lo último visto, para
+  poder avisar justo cuando la base no contesta.
+- `.claude/skills/`: `diagnostico-kapta` (nuestra) y las dos oficiales de Supabase. No llegan a producción: son para
+  quien trabaja en el repositorio.
+
+Verificar:
+
+1. En Vercel, registros de `/api/cron/db-watch`: cada cinco minutos una línea `[db-watch]` con `"alive":true`,
+   `memory` con números, `"contacts"` mayor que 0 y `"saved":{"cache":true,"table":true}`. Si `memory` sale `null`,
+   `notes` dice por qué; un día así y el propio vigía lo avisa.
+2. `GET /api/cron/db-watch?dry=1` con `Authorization: Bearer $CRON_SECRET`: lo leído y lo que avisaría, sin mandar nada.
+3. `select sampled_at, started_at, committed_mb, commit_limit_mb, connections from db_watch_samples order by id desc limit 3;`
+
+Cambiar el tamaño del servidor reinicia la base: el vigía lo va a contar, y es normal.
+
+Volver atrás: quitar el cron de `vercel.json`. La tabla puede quedarse.
+
 ### 30-12-2026 · El agente de IA opera Meta Ads: activar, pausar, presupuesto, duplicar y cancelar (0396 y 0397, MOM §17.9, §42.17 y §42.18)
 
 **Migraciones `0396_agent_anuncios_operar.sql` y `0397_meta_publish_cancelar.sql`**, a mano y en ese orden, ANTES del
