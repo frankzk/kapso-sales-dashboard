@@ -85,6 +85,14 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 31-12-2026 · «Piura99» es Piura: un número pegado al distrito no frena la confirmación (sin migración, MOM §6.1)
+
+La clienta de #KP218197 confirmó con su dirección completa, pero escribió «Piura99», y Kapta lo leyó como otro destino: lo
+frenaron la confirmación automática de Chatby y la guía del agente. Ahora, hasta tres números pegados al nombre del distrito,
+la provincia o el departamento **del pedido** se ignoran. Otra ciudad, otra calle, otro número o un número suelto siguen
+quedando para una persona. Un pedido que Chatby ya dejó para la asesora no se vuelve a leer solo; el agente sí lo
+reintenta a las 6 horas. Sin variables ni pasos manuales.
+
 ### 30-12-2026 · El agente de IA opera Meta Ads: activar, pausar, presupuesto, duplicar y cancelar (0396 y 0397, MOM §17.9, §42.17 y §42.18)
 
 **Migraciones `0396_agent_anuncios_operar.sql` y `0397_meta_publish_cancelar.sql`**, a mano y en ese orden, ANTES del
