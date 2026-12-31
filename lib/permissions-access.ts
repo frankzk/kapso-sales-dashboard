@@ -45,7 +45,7 @@ async function loadGrants(): Promise<PermissionGrant[]> {
 }
 
 async function loadUncached(): Promise<MasterPermissions> {
-  const [{ roles }, grants, functionRows] = await Promise.all([getUserRoleSummary(), loadGrants(), getOwnFunctionRoles()]);
+  const [{ roles, functionRows }, grants] = await Promise.all([getUserRoleSummary(), loadGrants()]);
   const functions = [...new Set(functionRows.map((row) => row.role))];
   const permissions = permissionsFor(roles, grants, functions);
   return {

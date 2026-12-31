@@ -18,6 +18,7 @@ vi.mock("@/lib/access", () => ({
     roles: ["owner"],
     isVendedoraOnly: false,
     isRiderOnly: false,
+    functionRows: await ownRoles(),
   })),
   getOwnFunctionRoles: ownRoles,
 }));

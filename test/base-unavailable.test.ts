@@ -173,6 +173,14 @@ describe("los permisos con la base caída", () => {
     expect(stores).toEqual([]);
   }, 15_000);
 
+  it("en una acción, donde `cache` no recuerda, comprobar un permiso lee los roles acumulables una sola vez", async () => {
+    healthy();
+    db.rendering = false;
+    const { getMasterPermissions } = await import("@/lib/permissions-access");
+    expect((await getMasterPermissions()).can("settlements.close")).toBe(true);
+    expect(db.reads.sort()).toEqual(["membership_roles", "memberships", "user_permissions"]);
+  });
+
   it("si Auth no responde, no es «no hay sesión»", async () => {
     db.claims = () => ({ data: null, error: { name: "AuthRetryableFetchError", status: 521 } });
     const { getCurrentUser } = await import("@/lib/access");

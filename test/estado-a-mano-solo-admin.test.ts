@@ -34,14 +34,15 @@ vi.mock("@/lib/order-master", () => ({
   recomputeOrderMasterSafe: vi.fn(async () => {}),
   applyConfirmationCycleToStore: vi.fn(async () => {}),
 }));
+const ownFunctionRows = () => (st.tables.membership_roles ?? []).filter((m) => m.user_id === st.user);
 // Quién es y en qué organizaciones: lo que `lib/access` lee de `memberships`.
 vi.mock("@/lib/access", () => ({
   getCurrentUser: async () => ({ id: st.user }),
   getUserRoleSummary: async () => {
     const roles = (st.tables.memberships ?? []).filter((m) => m.user_id === st.user).map((m) => String(m.role));
-    return { roles, isVendedoraOnly: false, isRiderOnly: false };
+    return { roles, isVendedoraOnly: false, isRiderOnly: false, functionRows: ownFunctionRows() };
   },
-  getOwnFunctionRoles: async () => (st.tables.membership_roles ?? []).filter((m) => m.user_id === st.user),
+  getOwnFunctionRoles: async () => ownFunctionRows(),
 }));
 vi.mock("@/lib/db", () => {
   const from = (table: string) => {

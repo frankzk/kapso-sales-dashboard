@@ -164,6 +164,8 @@ async function getUserRoleSummaryUncached(): Promise<{
   roles: string[];
   isVendedoraOnly: boolean;
   isRiderOnly: boolean;
+  /** Los roles acumulables ya leídos: en una acción `cache` no recuerda, y los permisos los volvían a pedir. */
+  functionRows: { org_id: string; role: string }[];
 }> {
   const sb = await createServerSupabase();
   // `memberships` sin filtrar, como siempre: RLS le deja a un admin leer las
@@ -187,7 +189,7 @@ async function getUserRoleSummaryUncached(): Promise<{
   // del dashboard lo redirige, y RLS ya le impide leer nada de allí de todos
   // modos — la redirección es para que no vea una pantalla vacía y confusa.
   const isRiderOnly = roles.length > 0 && roles.every((r) => r === "motorizado");
-  return { roles, isVendedoraOnly, isRiderOnly };
+  return { roles, isVendedoraOnly, isRiderOnly, functionRows };
 }
 
 export const getUserRoleSummary = cache(getUserRoleSummaryUncached);
