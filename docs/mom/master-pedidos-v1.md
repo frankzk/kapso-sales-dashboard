@@ -847,7 +847,11 @@ agente de IA, con las comprobaciones de §42.15.
      mensaje, el mensaje no dice nada más que eso, la referencia y los nombres
      del destino del pedido (departamento, provincia, distrito del Master), y
      nombra el distrito o la provincia. Otra calle, otro número u otro distrito
-     («…, San Martín, Morales» en un pedido de Tarapoto) no confirma;
+     («…, San Martín, Morales» en un pedido de Tarapoto) no confirma. Hasta tres
+     números **pegados** al nombre del destino del pedido («…, Piura99») son un error
+     de tecleo y no cuentan (#KP218197, 31-12-2026): la dirección estaba completa y
+     Kapta lo frenó dos veces, aquí y en la guía del agente (§42.15). Sueltos («Piura
+     99») sí cuentan: pueden ser otra puerta;
   7. y después la clienta no escribió nada más que cortesía («gracias 🙏», «ok»)
      o su ubicación.
 - **Lo que no confirma y queda para la asesora.** Si había un mensaje de

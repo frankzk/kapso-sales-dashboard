@@ -350,6 +350,20 @@ describe("la dirección", () => {
     ).toEqual({ ok: false, reason: "destino_distinto" });
   });
 
+  it("unos números pegados al nombre del destino son un error de tecleo (#KP218197)", () => {
+    const piura = { address: "Jr. Los Cedros 245 Urb. Las Flores", reference: "Portón verde", district: "Piura", province: "Piura", region: "Piura" };
+    const street = "Jr. Los Cedros 245 Urb. Las Flores";
+    for (const ok of [`${street}, Piura, Piura99`, `${street}, Piura99`, `${street} - PIURA99.`]) expect(addressMatchesOrder(ok, piura), ok).toEqual({ ok: true });
+    // Sueltos pueden ser otra puerta; con otra ciudad sigue siendo otro destino; y no completan un nombre de dos palabras.
+    expect(addressMatchesOrder(`${street}, Piura 99`, piura)).toEqual({ ok: false, reason: "destino_distinto" });
+    expect(addressMatchesOrder(`${street}, Sullana99`, piura)).toEqual({ ok: false, reason: "destino_distinto" });
+    expect(addressMatchesOrder(`${street}, Piura, Piura9999`, piura)).toEqual({ ok: false, reason: "destino_distinto" });
+    // El número de la casa no se pierde aunque la calle se llame como la ciudad.
+    expect(addressMatchesOrder("Av. Piura99, Piura", { ...piura, address: "Av. Piura 245" })).toEqual({ ok: false, reason: "direccion_distinta" });
+    expect(addressMatchesOrder("Av. Piura99, Piura", { ...piura, address: "Av. Piura99" })).toEqual({ ok: true });
+    expect(addressMatchesOrder("Jr huallaga 765 barrio huayco, San99, Tarapoto", ORDER)).toEqual({ ok: true });
+  });
+
   it("en el veredicto: la dirección distinta o incompleta queda para la asesora", () => {
     expect(evaluate([msg({ text: CONFIRMA.replace("765", "766") })])).toMatchObject({ final: true, reason: "direccion_distinta" });
     expect(evaluate([msg({ text: CONFIRMA })], { order: { address: "Huallaga" } })).toMatchObject({ reason: "direccion_incompleta" });

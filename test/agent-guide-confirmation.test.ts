@@ -280,6 +280,8 @@ describe("evaluateAgentConfirmation: lo que no", () => {
     expect(["direccion_distinta", "destino_distinto"]).toContain(codeOf(v));
     const same = `Confirmo mi pedido ${ORDER}\nDirección: Jr. Los Olivos 245, Yanahuara`;
     expect(judge([ASK(), c(same)], same).ok).toBe(true);
+    // Un número pegado al distrito es un error de tecleo (#KP218197).
+    expect(judge([ASK(), c(`${same}99`)], `${same}99`).ok).toBe(true);
   });
 
   it("lo que no se ve no autoriza: un mensaje raro de Kapso, o Chatby que no llega hasta la confirmación", () => {

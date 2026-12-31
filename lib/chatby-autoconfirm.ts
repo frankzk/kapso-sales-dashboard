@@ -526,6 +526,10 @@ export type AddressMismatch = "direccion_distinta" | "destino_distinto";
  * 3. Nombra el distrito o la provincia del pedido: el departamento solo no
  *    dice a qué ciudad va.
  *
+ * Unos números pegados al nombre del destino («…, Piura99») son un error de
+ * tecleo, no otro lugar (#KP218197, 31-12-2026). Sueltos («Piura 99») sí cuentan:
+ * pueden ser otra puerta.
+ *
  * El mensaje lo arma la tienda con los datos del pedido, así que cuando la
  * clienta no lo tocó coincide palabra por palabra. Si lo cambió, es justo lo
  * que tiene que ver una asesora.
@@ -534,17 +538,22 @@ export function addressMatchesOrder(
   messageAddr: string,
   order: { address?: string | null; reference?: string | null; district?: string | null; province?: string | null; region?: string | null },
 ): { ok: true } | { ok: false; reason: AddressMismatch } {
-  const msg = new Set(tokens(messageAddr));
   const street = tokens(order.address);
   const placeNames = [order.district, order.province, order.region];
   const places = new Set(placeNames.flatMap(tokens));
   const reference = new Set(tokens(order.reference));
+  const written = (value: string) =>
+    tokens(value).map((t) => {
+      const name = /^([a-z]{3,})\d{1,3}$/.exec(t)?.[1];
+      return name && places.has(name) && !street.includes(t) && !reference.has(t) ? name : t;
+    });
+  const msg = new Set(written(messageAddr));
   if (!street.length || !street.every((t) => msg.has(t))) return { ok: false, reason: "direccion_distinta" };
   const streetSet = new Set(street);
   if ([...msg].some((t) => !streetSet.has(t) && !places.has(t) && !reference.has(t))) {
     // Una palabra de más que no es del pedido: si parece un lugar (va después de
     // la calle, separada por coma) es otro destino; si no, otra dirección.
-    const tail = messageAddr.split(",").slice(1).flatMap(tokens);
+    const tail = messageAddr.split(",").slice(1).flatMap(written);
     return { ok: false, reason: tail.some((t) => !places.has(t) && !streetSet.has(t)) ? "destino_distinto" : "direccion_distinta" };
   }
   const named = [order.district, order.province].some((name) => {
