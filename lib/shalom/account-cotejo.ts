@@ -82,6 +82,7 @@ import { SHALOM_UNRECOGNIZED_PASSES, shalomCheckColumnsMissing } from "@/lib/sha
 import { isConfirmedDeadShalomGuide, type DeadGuideCandidate } from "@/lib/shalom/dead-guide";
 import type { DeadGuideRef } from "@/lib/shalom/account-match";
 import { readWithFreshSession, SHALOM_STORE_COLUMNS, type StoreShalom } from "@/lib/shalom/session";
+import type { ShalomListingRead } from "@/lib/shalom/unregistered-server";
 
 const DAY_MS = 86_400_000;
 /** Hasta dónde se buscan pedidos parados. El más viejo del 10-10-2026 tenía 81 días. */
@@ -837,7 +838,12 @@ function pushDetail(report: ShalomCotejoReport, d: CotejoDetail): void {
  */
 export async function cotejarShalom(
   admin: SupabaseClient,
-  opts: { deadlineMs: number; maxLinks?: number },
+  opts: {
+    deadlineMs: number;
+    maxLinks?: number;
+    /** El listado ya leído, para «Guías de Shalom» (unregistered-server.ts): no se pide dos veces. */
+    onListing?: (read: ShalomListingRead) => void;
+  },
 ): Promise<ShalomCotejoReport> {
   const report: ShalomCotejoReport = {
     candidatos: 0,
@@ -953,6 +959,13 @@ export async function cotejarShalom(
         bordeRecortado: floor.shifted,
         bordeDias: floor.bordeDias,
       };
+      opts.onListing?.({
+        orgId: group.store.org_id,
+        storeIds: group.storeIds,
+        desde,
+        guides,
+        entero: account.cobertura.completo,
+      });
       if (!account.cobertura.completo) {
         skip(
           `al listado le faltan guías creadas por API (${account.cobertura.encontradas} de ${account.cobertura.esperadas}): no se vincula nada`,

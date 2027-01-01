@@ -153,6 +153,7 @@ describe("el menú", () => {
       // «Repartos del día» (MOM §17.1.2): lo ve quien ve reportes.
       "/dashboard/pedidos/repartos",
       "/dashboard/envios/recuperacion",
+      "/dashboard/envios/shalom",
       "/dashboard/envios/aliclik",
       "/dashboard/leads/anuncios",
       "/dashboard/productividad",
@@ -182,6 +183,7 @@ describe("el menú", () => {
       "/dashboard/envios",
       "/dashboard/pedidos/repartos",
       "/dashboard/envios/recuperacion",
+      "/dashboard/envios/shalom",
       "/dashboard/productividad",
     ]);
     expect(items.find((item) => item.href === "/dashboard/productividad")!.label).toBe("Productividad");
