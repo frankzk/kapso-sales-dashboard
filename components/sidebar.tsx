@@ -21,6 +21,7 @@ import {
   IconMoney,
   IconGrid,
   IconHeadset,
+  IconPackage,
   IconPlug,
   IconStore,
   IconTruck,
@@ -66,6 +67,13 @@ const PREPAY_LIST_ITEM: NavItem = { href: LN_PATH, label: LN_NAME, icon: IconMon
  * pedidos, en sus tiendas. Gana al Master por el prefijo más largo.
  */
 const PAGO_DIFERENCIA_ITEM: NavItem = { href: "/dashboard/pedidos/pago-diferencia", label: "Pago de diferencia", icon: IconMoney };
+
+/**
+ * «Guías de Shalom» (MOM §12): de qué pedido es una guía por su número, y las de
+ * la cuenta que Kapta no tiene. Va después de «Recuperar devueltos»: se consulta,
+ * no se drena.
+ */
+const SHALOM_GUIDES_ITEM: NavItem = { href: "/dashboard/envios/shalom", label: "Guías de Shalom", icon: IconPackage };
 
 /**
  * Qué entradas de administración ve la persona, por permiso (MOM §16,
@@ -142,6 +150,7 @@ export function navItems(
     // Primer contacto con la clienta cuya guía volvió (MOM §11.1). Va acá y no
     // dentro de Envíos porque es una COLA que se drena, no una vista de guías.
     { href: "/dashboard/envios/recuperacion", label: "Recuperar devueltos", icon: IconChat },
+    SHALOM_GUIDES_ITEM,
     // Dato maestro de la integración con Aliclik: se configura una vez por
     // tienda, no pedido a pedido. Sin el mapeo SKU→EAN no se crea ninguna guía.
     ...(access.catalog ? [{ href: "/dashboard/envios/aliclik", label: "Catálogo de productos", icon: IconPlug }] : []),

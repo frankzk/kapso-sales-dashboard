@@ -85,6 +85,23 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 31-12-2026 · Guías de Shalom: buscador, las que Kapta no tiene y los envíos repetidos (0398, MOM §12)
+
+**Migración `0398_shalom_unregistered_guides.sql`**, a mano y ANTES del código. Crea `shalom_unregistered_guides` (una fila
+por guía de la cuenta que no está en `shipments`, o que Kapta anuló) y `shalom_listing_reads` (la última lectura de cada
+cuenta). RLS de lectura para la organización; solo escribe el servidor. No cambia filas de otras tablas y se puede correr
+otra vez. Sin ella el cron lo anota en `guiasSinRegistrar[].errores` y sigue cotejando, y la página lo dice; el buscador
+encuentra igual las registradas.
+
+Sin crons, variables ni permisos nuevos: lo guarda `/api/cron/shalom-cotejo` con el listado que ya baja, y «Leer Shalom
+ahora» pide `master.edit`. Al desplegar no escribe nada: la lista aparece después de la siguiente lectura.
+
+Verificar:
+1. Después de las 8:10, 12:10, 16:10 o 20:10, la bitácora trae `[shalom-guias]` con `sinRegistrar` y `errores: []`, y
+   `select read_at, guides, unregistered from shalom_listing_reads;` tiene la hora de esa pasada.
+2. En «Guías de Shalom», buscar un número registrado abre su pedido, y buscar uno de la lista dice de quién es.
+3. Registrar una de «Por registrar» con «Ya la creé en Shalom Pro» la saca de la lista al recargar.
+
 ### 31-12-2026 · «Piura99» es Piura: un número pegado al distrito no frena la confirmación (sin migración, MOM §6.1)
 
 La clienta de #KP218197 confirmó con su dirección completa, pero escribió «Piura99», y Kapta lo leyó como otro destino: lo

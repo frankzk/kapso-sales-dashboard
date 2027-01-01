@@ -795,4 +795,6 @@
 \ir migrations/0396_agent_anuncios_operar.sql
 \echo 'Applying 0397_meta_publish_cancelar.sql'
 \ir migrations/0397_meta_publish_cancelar.sql
+\echo 'Applying 0398_shalom_unregistered_guides.sql'
+\ir migrations/0398_shalom_unregistered_guides.sql
 \echo 'Done.'
