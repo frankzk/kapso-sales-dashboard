@@ -331,42 +331,33 @@ describe("guardar lo que Kapta no tiene", () => {
     ]);
   });
 
-  it("la que Shalom no encuentra se confirma por su OSE ID antes de darla por vencida", async () => {
-    track.mockImplementation(async (items: { custom_id: string; ose_id?: string }[]) =>
+  it("la que Shalom no encuentra queda vencida; la que no atiende no se da por vencida", async () => {
+    track.mockImplementation(async (items: { custom_id: string }[]) =>
       items.map((i) =>
-        // Una se encuentra por el OSE ID: su código estaba mal, no venció.
-        i.ose_id === "22"
-          ? { custom_id: i.custom_id, ok: true, tracking: { status: { transito: { fecha: "2026-12-16 09:00:00" } } } }
+        i.custom_id === "900000002"
+          ? reply(i.custom_id, "upstream_unavailable", "Shalom no está disponible en este momento")
           : reply(i.custom_id, "not_found", "No se encontró la orden de servicio."),
       ),
     );
-    const tables: Tables = {
-      // La guía conocida que prueba que el `id` del listado es el OSE ID.
-      shipments: [{ guide_code: "900000050", courier: "shalom", delivery_status: "pendiente", pickup_state: null, order_id: "o9", shalom_ose_id: 50 }],
+    const db = fakeDb({
+      shipments: [],
       shalom_unregistered_guides: [{ guide_number: "900000003", shalom_created_at: "2026-12-14T21:00:00Z", shalom_state: "en_transito", dismissed_at: null }],
-    };
-    const guides = [
-      guide({ guia: "900000050", listingId: 50 }),
-      guide({ guia: "900000001", listingId: 21 }),
-      guide({ guia: "900000002", listingId: 22 }),
-      guide({ guia: "900000003", listingId: 23 }),
-    ];
-    const db = fakeDb(tables);
+    });
+    const guides = ["900000001", "900000002", "900000003"].map((guia) => guide({ guia }));
     const report = await run(saveUnregisteredGuides(db.admin, listing(guides), deadline()));
-    expect(track.mock.calls[1]![0]).toEqual([
-      { custom_id: "900000001", ose_id: "21" },
-      { custom_id: "900000002", ose_id: "22" },
-      { custom_id: "900000003", ose_id: "23" },
+    expect(track.mock.calls.map((c) => c[0].map((i: { custom_id: string }) => i.custom_id))).toEqual([
+      ["900000001", "900000002", "900000003"],
+      ["900000002"],
     ]);
-    expect(report).toMatchObject({ rastreadas: 3, vencidas: 2, rechazos: {}, errores: [] });
+    expect(report).toMatchObject({
+      rastreadas: 2,
+      vencidas: 2,
+      rechazos: { "upstream_unavailable: Shalom no está disponible en este momento": 1 },
+      errores: [],
+    });
     const states = Object.fromEntries(db.updates.map((u) => [u.numbers, "shalom_state" in u.patch ? u.patch.shalom_state : "(igual)"]));
     // La que ya había viajado conserva lo último que se supo de ella.
-    expect(states).toEqual({ "900000001": EXPIRED_STATE, "900000002": "en_transito", "900000003": "(igual)" });
-
-    // Si el `id` del listado no es el OSE ID, no se pregunta por él.
-    track.mockClear();
-    await run(saveUnregisteredGuides(fakeDb(tables).admin, listing([guide({ guia: "900000050", listingId: 51 }), ...guides.slice(1)]), deadline()));
-    expect(track).toHaveBeenCalledTimes(1);
+    expect(states).toEqual({ "900000001": EXPIRED_STATE, "900000003": "(igual)" });
   });
 
   it("cierra la que ya se registró y la que borraron en Shalom; con el listado a medias no da ninguna por borrada", async () => {

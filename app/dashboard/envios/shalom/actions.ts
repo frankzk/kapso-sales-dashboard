@@ -95,5 +95,10 @@ export async function readShalomNow(): Promise<ShalomGuideActionState> {
   if (unread?.errores.length) return { error: `No se pudo leer Shalom: ${unread.errores[0]}` };
   const total = reports.reduce((n, r) => n + r.listado, 0);
   const missing = reports.reduce((n, r) => n + r.sinRegistrar, 0);
-  return { notice: `Listo: ${total.toLocaleString("es-PE")} guías leídas, ${missing} que Kapta no tiene.` };
+  const unknown = reports.reduce((n, r) => n + Object.values(r.rechazos).reduce((a, b) => a + b, 0), 0);
+  return {
+    notice:
+      `Listo: ${total.toLocaleString("es-PE")} guías leídas, ${missing} que Kapta no tiene.` +
+      (unknown ? ` Shalom no dio el estado de ${unknown}.` : ""),
+  };
 }
