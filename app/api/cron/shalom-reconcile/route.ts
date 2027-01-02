@@ -5,13 +5,14 @@ import { env } from "@/lib/env";
 import { publicClient } from "@/lib/shalom/session";
 import { describeShalomError, isShalomRateLimited, type ShalomRateLimit } from "@/lib/shalom/client";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
-import { shalomNeedsTracking, type ShalomTrackingStatus } from "@/lib/shalom/tracking";
+import { readShalomTracking, shalomNeedsTracking, type ShalomTrackingStatus } from "@/lib/shalom/tracking";
 import { applyShalomTracking, type ShalomLiveGuide } from "@/lib/shalom/reconcile";
 import { enqueueTransitNotification, processTransitNotifications } from "@/lib/shalom/transit-notify";
 import { enqueueDueReminders } from "@/lib/shalom/pickup-reminder";
 import { backfillManualOseIds } from "@/lib/shalom/ose-backfill";
 import { SHALOM_ORIGIN } from "@/lib/shalom/origin";
-import { shalomTrackItem, TrackQuota, trackRetryAfterMs, type TrackItem } from "@/lib/shalom/track-pace";
+import { lateNoticeKinds, silenceLateNotices, wasSilent } from "@/lib/shalom/recovered";
+import { shalomTrackFallback, shalomTrackItem, TrackQuota, trackRetryAfterMs, type TrackItem } from "@/lib/shalom/track-pace";
 import { GUIDE_CHECK_EVENT } from "@/lib/shalom/account-cotejo";
 import {
   groupShalomCheckWrites,
@@ -90,12 +91,15 @@ interface LiveGuide extends ShalomLiveGuide {
   shalom_codigo: string | null;
   shalom_ose_id: number | null;
   created_via: string | null;
+  /** Cuándo contestó Shalom por última vez, y cuándo se registró (recovered.ts). */
+  last_report_at: string | null;
+  created_at: string | null;
   /** La racha de `not_found` (0321). Sin la migración no viene. */
   shalom_not_found_since?: string | null;
   shalom_not_found_count?: number | null;
 }
 
-const LIVE_COLUMNS = "id,store_id,order_id,guide_code,shalom_codigo,shalom_ose_id,created_via,delivery_status,pickup_state";
+const LIVE_COLUMNS = "id,store_id,order_id,guide_code,shalom_codigo,shalom_ose_id,created_via,delivery_status,pickup_state,last_report_at,created_at";
 
 /**
  * Las guías vivas, en el orden de la fila. Con la 0321, por cuándo se preguntó
@@ -334,12 +338,16 @@ export async function GET(req: NextRequest) {
   let noReconocidas = 0;
   /** De esas, las que se dejaron ahora en la línea de tiempo (una vez por racha). */
   let noReconocidasAvisadas = 0;
+  /** Las que volvieron a contestar tras días calladas (lib/shalom/recovered.ts). */
+  let recuperadas = 0;
+  /** Las que siguen calladas: nadie está viendo dónde va esa caja. */
+  let calladas = 0;
 
   // Sin código ni OSE ID no hay cómo preguntar: no se gasta cupo en ella.
   const trackable: TrackItem[] = [];
   let sinIdentificador = 0;
   for (const g of live) {
-    const item = shalomTrackItem(g, SHALOM_ORIGIN.manual);
+    const item = shalomTrackItem(g);
     if (item) trackable.push(item);
     else sinIdentificador += 1;
   }
@@ -429,10 +437,21 @@ export async function GET(req: NextRequest) {
     // porqué antes del sello.
     const replies = new Map<string, (typeof results)[number]>();
     for (const r of results) if (r.custom_id) replies.set(r.custom_id, r);
-    const asked: AskedGuide[] = slice.flatMap((item) => {
+    const asked: AskedGuide[] = [];
+    const fallbacks: TrackItem[] = [];
+    for (const item of slice) {
       const guide = byId.get(item.custom_id);
-      return guide ? [{ guide, answer: shalomCheckAnswer(replies.get(item.custom_id)) }] : [];
-    });
+      if (!guide) continue;
+      const reply = replies.get(item.custom_id);
+      const second = shalomTrackFallback(guide, item, reply, SHALOM_ORIGIN.manual);
+      // La que se pregunta otra vez se sella con la segunda respuesta, no con
+      // esta: con el código mal tecleado, «no la encuentro» no habla de la caja,
+      // y contarlo la daría por vencida estando en camino.
+      if (second) fallbacks.push(second);
+      else asked.push({ guide, answer: shalomCheckAnswer(reply) });
+    }
+    // En el lote que sigue, no al final: la pasada se corta por tiempo antes.
+    if (fallbacks.length) trackable.splice(i, 0, ...fallbacks);
 
     for (const r of results) {
       const guide = r.custom_id ? byId.get(r.custom_id) : undefined;
@@ -456,6 +475,25 @@ export async function GET(req: NextRequest) {
         continue;
       }
       lote.ok += 1;
+
+      // La que vuelve tras días callada: su estado se escribe, su aviso atrasado
+      // no sale (lib/shalom/recovered.ts). Si no se puede cerrar el aviso, la guía
+      // se deja como estaba y cuenta como que no contestó: la próxima reintenta.
+      if (wasSilent(guide, new Date(loteStart).toISOString())) {
+        const read = readShalomTracking(r.tracking?.status as ShalomTrackingStatus | null);
+        const silenceError = await silenceLateNotices(
+          admin,
+          guide,
+          read.pickupState === guide.pickup_state ? [] : lateNoticeKinds(read.pickupState, read.at, new Date().toISOString()),
+        );
+        if (silenceError) {
+          errors.push(`${guide.guide_code}: aviso atrasado sin cerrar: ${silenceError}`);
+          const entry = asked.find((a) => a.guide.id === guide.id);
+          if (entry) entry.answer = "otro";
+          continue;
+        }
+        recuperadas += 1;
+      }
 
       // Leer el hito, decidir si un «entregado» fue el recojo o el retorno, y
       // escribirlo en la guía y en la línea de tiempo: lib/shalom/reconcile.ts.
@@ -516,6 +554,7 @@ export async function GET(req: NextRequest) {
     // y es por lo que va la fila. La `not_found` suma uno a su racha; pasadas
     // las dos marcas es «Guía Shalom no reconocida» (lib/shalom/check-queue.ts)
     // y queda una vez en la línea de tiempo del pedido. Nada se anula solo.
+    calladas += asked.filter((a) => a.answer === "otro" && wasSilent(a.guide, new Date().toISOString())).length;
     const stamp = await stampChecks(admin, asked, checkColumns, errors);
     reported += stamp.reported;
     noReconocidas += stamp.unrecognized.length;
@@ -568,6 +607,8 @@ export async function GET(req: NextRequest) {
       fila: checkColumns ? "shalom_checked_at" : "last_report_at",
       noReconocidas,
       noReconocidasAvisadas,
+      recuperadas,
+      calladas,
       lotes,
       rechazos: topRechazos,
       encolados: queued,

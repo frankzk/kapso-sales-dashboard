@@ -99,6 +99,16 @@ base tranquila, y en Telegram dejan de llegar avisos de memoria cada seis horas.
 
 Volver atrás: revertir el commit.
 
+### 02-01-2027 · Shalom: las guías hechas a mano vuelven a tener estado, sin avisos atrasados (sin migración, MOM §12)
+
+Desde el 14-12-2026 Shalom ya no resuelve solo por el OSE ID una guía que se movió, y 25 pedidos registrados a mano quedaron
+sin seguimiento. Ahora se pregunta por número y código, y el OSE ID queda de segunda. La guía que vuelve tras más de 48 h
+callada cambia de estado sin el WhatsApp atrasado. Sin migración, crons, variables ni permisos.
+
+Verificar: en `[shalom-reconcile]`, los rechazos «Ingrese un código de orden» bajan casi a cero y `calladas` también. Los
+avisos cerrados: `select kind, count(*) from shalom_transit_notifications where status='skipped' and error like 'Shalom estuvo
+sin dar%' group by 1;`.
+
 ### 01-01-2027 · El origen de cada pedido y el resumen de ventas, para el agente (0404 y 0405, MOM §42.19)
 
 **Migraciones, a mano y ANTES del código, en este orden.** No cambian ningún pedido. Se pueden correr otra vez. Sin

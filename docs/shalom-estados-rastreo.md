@@ -137,12 +137,17 @@ Cuelgan los dos de `/v1/orders/{ose_id}/`, y son **documentos distintos**:
 > |---|---|
 > | solo `numero` | `422 Ingrese un código de orden` |
 > | solo `codigo` | `422 Ingrese un número de orden` |
-> | solo `ose_id` | **funciona** |
+> | solo `ose_id` | **funciona** (desde el 14-12-2026, solo si no se ha movido) |
 >
 > Los dos errores se reclaman el uno al otro, pero **por separado cada uno
 > parece decir «esa guía no existe»** — y esa lectura equivocada tuvo las 93
 > guías sin rastrear desde el primer día, con el cron corriendo cada media hora
 > y rechazando el 100 %.
+>
+> **Desde el 14-12-2026** el `ose_id` solo contesta `422 Ingrese un código de
+> orden` en cuanto la guía se mueve. Se pregunta siempre por `numero` + `codigo`;
+> el `ose_id` queda de segunda para la guía hecha a mano cuyo código se rechaza
+> (`shalomTrackFallback`, 02-01-2027).
 
 - **`numero`** — la guía, 8 a 10 dígitos (ej. `89980799`). Es lo que guardamos
   como `guide_code`. **Nunca va solo.**

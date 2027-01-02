@@ -232,7 +232,8 @@ describe("el cron, Almacén y la Mesa de despacho usan la regla", () => {
   });
 
   it("sella TODAS las preguntadas del lote, también la que no volvió y el lote caído", () => {
-    expect(route).toContain("answer: shalomCheckAnswer(replies.get(item.custom_id))");
+    expect(route).toContain("const reply = replies.get(item.custom_id);");
+    expect(route).toContain("else asked.push({ guide, answer: shalomCheckAnswer(reply) });");
     expect(route).toContain("const stamp = await stampChecks(admin, asked, checkColumns, errors);");
     expect(route).toContain('return guide ? [{ guide, answer: "otro" as const }] : [];');
     // `last_report_at` sigue siendo solo de las que contestaron.

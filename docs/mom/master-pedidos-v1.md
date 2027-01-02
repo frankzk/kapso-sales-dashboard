@@ -15177,15 +15177,38 @@ Pruebas: `test/shalom-unregistered.test.ts` y
     (`cortadoPor: "tiempo"`) va primero en la pasada siguiente: con ~460 vivas,
     cada guía se pregunta al menos cada hora.
 - **Con qué se pregunta por cada guía** (16-10-2026):
-  - la **hecha a mano** que tiene **OSE ID**, por el OSE ID, que resuelve
-    solo. Su código lo tecleó una persona: #KP137651 tenía su OSE ID desde el
-    principio y Shalom la rechazó dos semanas por el código. El OSE ID sale del
-    listado comprobado (arriba);
-  - la de la **API**, por número y código, que dio la propia API;
+  - **todas por número y código**, también la hecha a mano (02-01-2027). Del
+    16-10-2026 a esa fecha la hecha a mano iba por el OSE ID, que resolvía solo;
+  - la **hecha a mano** que Shalom rechaza así se pregunta otra vez, en el lote
+    siguiente, por el **OSE ID**. Su código lo tecleó una persona: #KP137651 tenía
+    su OSE ID desde el principio y Shalom la rechazó dos semanas por el código. El
+    OSE ID sale del listado comprobado (arriba). Solo cuenta como «no la
+    encuentra» si el OSE ID **tampoco** la encuentra: con el código mal tecleado,
+    la caja puede estar en camino;
   - sin código, por el OSE ID si lo tiene;
   - sin código ni OSE ID **no se pregunta**: el número solo siempre vuelve
     rechazado («falta codigo»). Era la salida de mentira de un estado
     atestiguado (`MOM-KP123525-SHALOM-…`), que gastaba cupo en cada pasada.
+
+#### La guía que vuelve a contestar tras días callada (02-01-2027, decisión del owner: «Corregir sin avisos»)
+
+- **El caso.** Desde el 14-12-2026 Shalom contesta `upstream_rejected: Ingrese un
+  código de orden` a quien pregunta solo por el OSE ID de una guía que ya se
+  movió. Las hechas a mano se preguntaban así: **25 pedidos vivos** quedaron sin
+  estado, 17 en «pendiente de envío» y 8 en «disponible para recojo». 16 de los 17
+  callaron en horario de agencia, cuando se entregan las cajas. Nadie lo vio: la
+  racha de «no reconocida» solo cuenta los `not_found`.
+- **El estado se escribe** en cuanto contesta, con la fecha que da Shalom.
+- **El aviso atrasado no sale.** Si la guía llevaba **más de 48 h sin contestar** y
+  el hito tiene **más de 24 h**, su WhatsApp («va en camino» o «ya está en la
+  agencia») y los recordatorios de recojo que ya tocaban quedan cerrados en la
+  cola como `skipped`, con el motivo, antes de escribir el estado. Si no se pueden
+  cerrar, el estado tampoco se escribe y se reintenta en la pasada siguiente.
+- **Lo que venga después avisa como siempre**: la que hoy está en tránsito y mañana
+  llega recibe su aviso de llegada, y el recordatorio del día 7 sale el día 7.
+- `[shalom-reconcile]` trae `recuperadas` y `calladas` (más de 48 h sin contestar y
+  sin que Shalom diga que no la encuentra). `calladas` tiene que ser cero o casi.
+- Código: `lib/shalom/recovered.ts`, `shalomTrackFallback` en `track-pace.ts`.
 
 #### La fila del rastreo y la guía que Shalom no reconoce (decidido el 08-11-2026)
 

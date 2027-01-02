@@ -771,7 +771,7 @@ describe("una sola puerta para registrar una guía existente", () => {
     expect(rastreo).not.toContain('.order("updated_at", { ascending: true })');
     expect(rastreo).toContain("if (isShalomRateLimited(err)) {");
     expect(rastreo).toContain("const espera = quota.waitFor(slice.length);");
-    expect(rastreo).toContain("shalomTrackItem(g, SHALOM_ORIGIN.manual)");
+    expect(rastreo).toContain("shalomTrackItem(g)");
     expect(rastreo).toContain("const TRACK_BUDGET_MS = 90_000;");
     expect(rastreo).toContain('"[shalom-reconcile]"');
   });
