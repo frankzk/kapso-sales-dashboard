@@ -19,6 +19,7 @@ import { resolveCollectionAlert } from "@/lib/collection-alerts-access";
 import { advanceCollectionAlerts, claimAdvanceTurn } from "@/lib/collection-alerts-advance";
 import { alertVisibleTo, waitingMinutes } from "@/lib/collection-escalation";
 import { getMasterPermissions } from "@/lib/permissions-access";
+import { loadRepeatedVoucherAttempts, repeatedVoucherUploader } from "@/lib/repeated-voucher-alert";
 
 export interface CollectionAlertView {
   id: string;
@@ -37,6 +38,8 @@ export interface CollectionAlertView {
   mine: boolean;
   /** Quién la tiene de turno ahora. Para saber a quién preguntar. */
   ownerName: string | null;
+  /** Comprobante repetido: quién del equipo lo estaba subiendo. Nulo si no fue una persona. */
+  uploaderName: string | null;
 }
 
 /**
@@ -121,8 +124,17 @@ export async function listMyCollectionAlerts(): Promise<CollectionAlertView[]> {
   const tienda = new Map(stores.map((s) => [s.id, s.name]));
   // Quién la tiene de turno, por su nombre: a Gerardo le sirve saber que ahora
   // la mira Yohalis, y a Frank le sirve saber a quién preguntar antes de entrar.
-  const duenos = [...new Set(rows.map((r) => r.offered_to).filter(Boolean))] as string[];
-  const nombreDe = duenos.length ? await resolveAgentNames(duenos, admin) : {};
+  // Y en la de comprobante repetido, quién lo estaba subiendo: es a quien hay
+  // que preguntarle cuál de los pedidos pagó ese Yape.
+  const repetidas = rows.filter((r) => r.kind === "comprobante_repetido" && r.order_id);
+  const intentos = await loadRepeatedVoucherAttempts(admin, [...new Set(repetidas.map((r) => r.order_id!))]);
+  const subidaPor = new Map(
+    repetidas.map((r) => [r.id, repeatedVoucherUploader({ orderId: r.order_id, createdAt: r.created_at }, intentos)]),
+  );
+  const personas = [
+    ...new Set([...rows.map((r) => r.offered_to), ...subidaPor.values()].filter(Boolean)),
+  ] as string[];
+  const nombreDe = personas.length ? await resolveAgentNames(personas, admin) : {};
 
   // Las MÍAS primero y, dentro de cada grupo, la que más lleva esperando. Con
   // tres personas viendo la misma cola, lo que no puede pasar es que el trabajo
@@ -142,6 +154,7 @@ export async function listMyCollectionAlerts(): Promise<CollectionAlertView[]> {
     // La urgente es de todos los que la reciben: va arriba como «mía».
     mine: r.kind === "comprobante_repetido" || r.offered_to === user.id,
     ownerName: r.offered_to ? (nombreDe[r.offered_to] ?? null) : null,
+    uploaderName: nombreDe[subidaPor.get(r.id) ?? ""] ?? null,
   }));
   return vista.sort((a, b) =>
     a.mine === b.mine ? b.waitingMinutes - a.waitingMinutes : a.mine ? -1 : 1,

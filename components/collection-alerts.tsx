@@ -120,6 +120,13 @@ export function CollectionAlerts({ enabled = true }: { enabled?: boolean }) {
             {a.amount != null && <> · S/ {a.amount.toFixed(2)}</>}
           </p>
           {a.orderName && a.phone && <p className="text-xs text-slate-500">{a.phone}</p>}
+          {/* A quién preguntarle: la alerta la ven Frank, Yohalis, Akemi y Daysi,
+              y el comprobante lo estaba subiendo otra persona. */}
+          {a.uploaderName && (
+            <p className="mt-0.5 text-sm text-slate-700">
+              Lo subió <strong className="break-words">{a.uploaderName}</strong>
+            </p>
+          )}
           {a.detail && <p className="mt-1 text-xs text-slate-500">{a.detail}</p>}
           <p className="mt-1 text-xs text-slate-400">
             {a.storeName}

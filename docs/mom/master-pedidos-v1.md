@@ -5512,6 +5512,13 @@ sin tope de antigüedad. Reglas:
         Y por Telegram al **grupo de alertas urgentes** de la tienda (Ajustes →
         Telegram), porque quien no está conectado también tiene que enterarse;
         sin grupo configurado va al chat del resumen diario.
+      - **La alerta de Kapta dice quién lo subió** (02-01-2027, pedido del
+        owner): «Lo subió rosa.perez», debajo del pedido. Es a quien hay que
+        preguntarle cuál de los pedidos pagó ese Yape. Sale del intento
+        bloqueado que ya queda en la línea de tiempo del pedido
+        (`posible_duplicado`, con su persona): el último escrito antes de la
+        alerta, no los reintentos de después. Si lo encontró el barrido o llegó
+        por WhatsApp no lo subió nadie del equipo, y no se pone nombre.
       - **Una por comprobante**: la huella es el archivo si se conoce, si no el
         nº de operación. Mientras esté abierta no se repite ni la alerta ni el
         Telegram, aunque el barrido vuelva a pasar cada hora.
