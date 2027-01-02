@@ -15034,15 +15034,17 @@ Contingencia cuando la creación por API o Shalom Pro está degradada:
   caja; cualquier hito posterior es que Shalom la tuvo.
 - **Vencida, no salió** (01-01-2027). Shalom sigue listando una guía cuyo registro
   venció, pero el rastreo ya no la encuentra (`not_found`). Se guarda como
-  `shalom_state = no_encontrada` en esta tabla, no en `shipments`, y solo si lo
-  contesta de las dos formas: por número y código, y por su OSE ID. Una que ya se
-  había movido conserva su último estado. Medido ese día: de las 54 guías que
+  `shalom_state = no_encontrada` en esta tabla, no en `shipments`. Se pregunta por
+  número y código, los dos del listado, y se vuelve a preguntar en cada lectura.
+  Una que ya se había movido conserva su último estado. Medido ese día: de las 54 guías que
   Shalom dejó de encontrar desde noviembre, ninguna había pasado por una agencia;
   una que sí se movió se sigue encontrando más de 70 días, y el listado cubre 45.
-  La primera versión descartaba esa respuesta: las tres lecturas del 01-01
-  dejaron las 49 sin estado y la bitácora no decía por qué. Ahora `[shalom-guias]`
-  trae `vencidas` y `rechazos` con su motivo; lo que Shalom no atiende por demanda
-  se pregunta otra vez en la misma pasada.
+- **Shalom no dio su estado** no es «vencida». El 01-01-2027 la consulta en vivo
+  de Shalom estuvo caída (`upstream_unavailable`, `shalom_rate_limited`,
+  `shalom_quota_exceeded`): contestaba las guías que ya tenía y ninguna de las 49
+  de esta tabla. Esas respuestas no guardan nada, se repiten una vez en la misma
+  pasada y quedan contadas por motivo en `rechazos` de `[shalom-guias]`. La
+  página dice de cuántas no se sabe si salieron.
 - **El veredicto** se calcula al abrir la página, con los pedidos de ese momento:
 
   | Montón | Cuándo | Qué hacer |

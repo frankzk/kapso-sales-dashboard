@@ -40,7 +40,7 @@ import {
 const DAY_MS = 86_400_000;
 const CHUNK = 150;
 const TRACK_BATCH = 50;
-/** La pregunta, y una repetición para lo que Shalom no atendió o no encontró. */
+/** La pregunta, y una repetición para lo que Shalom no atendió. */
 const TRACK_ROUNDS = 2;
 /** «Hay mucha demanda… reintentá en unos segundos». */
 const TRACK_RETRY_MS = 8_000;
@@ -96,7 +96,6 @@ interface ShipmentRow {
   delivery_status: string;
   pickup_state: string | null;
   order_id: string | null;
-  shalom_ose_id: number | null;
 }
 
 interface OrderRow {
@@ -132,7 +131,7 @@ async function loadShipments(admin: SupabaseClient, guias: readonly string[]): P
   for (const part of chunks([...new Set(guias)])) {
     const { data, error } = await admin
       .from("shipments")
-      .select("guide_code,delivery_status,pickup_state,order_id,shalom_ose_id")
+      .select("guide_code,delivery_status,pickup_state,order_id")
       .eq("courier", "shalom")
       .in("guide_code", part);
     if (error) throw new Error(`guías de Kapta: ${error.message}`);
@@ -238,19 +237,19 @@ async function loadPossibleOrders(
 interface GuideToTrack {
   guia: string;
   codigo: string | null;
-  /** El OSE ID, si el listado lo comprobó: la segunda forma de preguntar. */
-  oseId: string | null;
   /** El último estado guardado. */
   before: string | null;
 }
 
 /**
- * El estado de cada guía en Shalom, en dos vueltas. La primera pregunta por
- * número y código. La segunda repite las que Shalom no atendió por demanda, y a
- * las que dice no encontrar les pregunta por el OSE ID: «vencida» se guarda solo
- * cuando las dos formas coinciden. Cada otro rechazo queda contado con su motivo:
- * sin eso, el 01-01-2027 las 49 volvieron `not_found` y la bitácora decía
- * «rastreadas: 0, errores: []».
+ * El estado de cada guía en Shalom, en dos vueltas: la segunda repite las que no
+ * atendió («hay mucha demanda», «no disponible»). Se pregunta por número y
+ * código, que aquí salen los dos del listado de la cuenta. Solo por el OSE ID
+ * no: desde el 14-12-2026 contesta «Ingrese un código de orden» (MOM §12).
+ *
+ * Cada rechazo queda contado con su motivo. Sin eso, el 01-01-2027 tres lecturas
+ * dejaron las 49 sin estado y la bitácora decía «rastreadas: 0, errores: []»:
+ * la consulta en vivo de Shalom estaba caída.
  */
 async function trackGuides(
   admin: SupabaseClient,
@@ -277,7 +276,7 @@ async function trackGuides(
     report.vencidas += 1;
   };
 
-  let pending = guides.filter((g) => g.codigo).map((g) => ({ g, byOse: false }));
+  let pending = guides.filter((g) => g.codigo);
   for (let round = 1; round <= TRACK_ROUNDS && pending.length; round += 1) {
     const last = round === TRACK_ROUNDS;
     const again: typeof pending = [];
@@ -292,9 +291,7 @@ async function trackGuides(
       let results: ShalomTrackResult[];
       try {
         results = await client.trackBatch(
-          part.map(({ g, byOse }) =>
-            byOse ? { custom_id: g.guia, ose_id: g.oseId! } : { custom_id: g.guia, numero: g.guia, codigo: g.codigo! },
-          ),
+          part.map((g) => ({ custom_id: g.guia, numero: g.guia, codigo: g.codigo! })),
         );
       } catch (e) {
         report.errores.push(`rastreo: ${describeShalomError(e)}`);
@@ -302,14 +299,14 @@ async function trackGuides(
       }
       const replies = new Map(results.map((r) => [String(r.custom_id ?? ""), r]));
       await Promise.all(
-        part.map(async ({ g, byOse }) => {
+        part.map(async (g) => {
           const reply = replies.get(g.guia);
           const answer = shalomCheckAnswer(reply);
           if (answer === "contesto") {
             const read = readShalomTracking(reply!.tracking?.status as ShalomTrackingStatus | null | undefined);
             await save(g, { shalom_state: read.pickupState, shalom_state_at: shalomInstant(read.at) });
-          } else if (answer === "no_encontrada" && (byOse || !g.oseId)) await expire(g);
-          else if (!last) again.push({ g, byOse: byOse || answer === "no_encontrada" });
+          } else if (answer === "no_encontrada") await expire(g);
+          else if (!last) again.push(g);
           else reject([reply?.error?.code, reply?.error?.message].filter(Boolean).join(": ") || "sin respuesta");
         }),
       );
@@ -337,16 +334,8 @@ export async function saveUnregisteredGuides(
 
     const loose: ShalomListingGuide[] = [];
     const cancelled: { guide: ShalomListingGuide; orderId: string | null }[] = [];
-    // Que el `id` del listado sea el OSE ID no está documentado: se comprueba en
-    // cada lectura con las guías cuyo OSE ID Kapta ya conoce (ose-backfill.ts).
-    let oseSame = 0;
-    let oseOther = 0;
     for (const g of listed.values()) {
       const s = shipments.get(g.guia);
-      if (s?.shalom_ose_id && g.listingId) {
-        if (Number(s.shalom_ose_id) === g.listingId) oseSame += 1;
-        else oseOther += 1;
-      }
       if (!s) loose.push(g);
       // «Anulado» también es una guía que volvió: esa sí pasó por Kapta.
       else if (s.delivery_status === "anulado" && !cameBack({ deliveryStatus: s.delivery_status, pickupState: s.pickup_state })) {
@@ -438,14 +427,12 @@ export async function saveUnregisteredGuides(
       const known = saved.get(r.guide_number);
       return known?.shalom_state !== "recogido" && !known?.dismissed_at;
     });
-    const oseTrusted = oseSame > 0 && oseOther === 0;
     await trackGuides(
       admin,
       read.orgId,
       pending.map((r) => ({
         guia: r.guide_number,
         codigo: r.codigo,
-        oseId: oseTrusted && r.listing_id ? String(r.listing_id) : null,
         before: saved.get(r.guide_number)?.shalom_state ?? null,
       })),
       opts.deadlineMs,
