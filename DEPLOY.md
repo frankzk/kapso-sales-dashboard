@@ -201,9 +201,10 @@ Volver atrás: quitar el cron de `vercel.json`. La tabla puede quedarse.
 
 ### 01-01-2027 · Guías de Shalom: las vencidas que nunca salieron (sin migración, MOM §12)
 
-Shalom contesta `not_found` por un registro vencido aunque lo siga listando, y «Guías de Shalom» descartaba esa respuesta:
-ninguna guía tenía estado. Ahora se confirma por número y por OSE ID y queda como «Vencida, no salió», en el montón «Sin
-enviar». Sin migración, crons, variables ni permisos.
+Shalom contesta `not_found` por un registro vencido aunque lo siga listando. «Guías de Shalom» descartaba esa respuesta y
+ahora la guarda como «Vencida, no salió», en el montón «Sin enviar». Las lecturas del 01-01 no dieron el estado de ninguna por
+otra causa: la consulta en vivo de Shalom estaba caída. La página lo avisa y se vuelve a preguntar en cada lectura. Sin
+migración, crons, variables ni permisos.
 
 Verificar: después de la siguiente lectura, `[shalom-guias]` trae `rastreadas` mayor que cero y, si algo no se supo, el
 motivo en `rechazos`. `select shalom_state, count(*) from shalom_unregistered_guides group by 1;` ya no es todo nulo.

@@ -314,6 +314,7 @@ export function ShalomGuides({ query, result, data, canManage }: {
   // Sin elegir, el primer montón con algo: las enviadas de más van antes.
   const group = picked ?? GUIDE_GROUPS.find((g) => count(g) > 0) ?? "duplicadas";
   const shown = guides.filter((g) => g.group === group);
+  const unknown = guides.filter((g) => g.sent === null).length;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -391,6 +392,12 @@ export function ShalomGuides({ query, result, data, canManage }: {
           <Banner tone="info">Todavía no se ha leído la cuenta de Shalom con esta función. La lista aparece después de la próxima lectura.</Banner>
         ) : (
           <>
+            {unknown > 0 && (
+              <Banner tone="warn">
+                {unknown === 1 ? "Shalom no dio el estado de 1 guía" : `Shalom no dio el estado de ${unknown} guías`}. Hasta que lo
+                dé, no se sabe si la caja salió. Se vuelve a preguntar en la próxima lectura.
+              </Banner>
+            )}
             <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
               {GUIDE_GROUPS.map((g) => (
                 <StatusCard key={g} label={GROUP[g].label} value={count(g)} active={g === group} onClick={() => setPicked(g)} />
