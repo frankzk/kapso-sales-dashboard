@@ -53,8 +53,8 @@ Las consultas están en [consultas.md](consultas.md), numeradas como los pasos d
 
 | Lo que ves | Qué significa |
 |---|---|
-| Memoria prometida ≥ 90 % de su límite, más de 10 min | Cerca de caerse. La noche normal ronda el 70 % |
-| Memoria usada baja (40-50 %) y «Memory commitment» en SEVERE | Sí falta memoria: manda la prometida |
+| Menos del 15 % de memoria libre, o más del 80 % de la de reserva (swap), más de 10 min | Cerca de caerse. De madrugada queda libre la mitad |
+| «Memory commitment» en SEVERE, pero con memoria libre y swap baja | Normal aquí: la prometida pasa del 100 % hasta de madrugada. Mira la libre y la swap |
 | CPU baja con p95 alto | Espera por memoria, bloqueos o conexiones, no por cálculo |
 | Conexiones ≥ 85 % del máximo | Se acaban las conexiones: revisa consultas largas antes de subir el máximo |
 | p95 alto en una sola ruta | Es esa consulta o esa pantalla, no el servidor |
@@ -96,10 +96,10 @@ De menos a más, y siempre preguntando antes:
    `docs/plan/rendimiento-carga.md`).
 2. Índice o reescritura de la consulta cara. Usa `supabase-postgres-best-practices` y pruébalo con `explain` en una
    copia. La migración va en `db/migrations/` y se corre a mano.
-3. Bajar el «Pool size» de la Data API (menos conexiones, menos memoria prometida). Es gratis y reversible.
+3. Bajar el «Pool size» de la Data API (menos conexiones, menos memoria). Es gratis y reversible.
 4. Subir el compute en Supabase → Settings → Infrastructure. Corta menos de 2 minutos, normalmente: fuera de hora punta.
    Large tiene 8 GB, 160 conexiones y cuesta unos US$110 al mes. Para volver a uno menor, pide una semana de
-   `db_watch_samples` con la memoria prometida holgada para el tamaño chico.
+   `db_watch_samples` en la que lo usado (`mem_total_mb - mem_available_mb`) quepa holgado en el tamaño chico.
 
 ## Cómo contarlo
 

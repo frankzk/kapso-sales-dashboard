@@ -35,8 +35,9 @@ select usename, round(extract(epoch from now() - query_start)) as seg,
 ```sql
 select to_char(date_trunc('hour', sampled_at) at time zone 'America/Lima', 'DD HH24') as hora,
        count(*) as muestras,
+       min(mem_available_mb) as libre_min_mb, max(mem_total_mb) as total_mb,
+       round(100.0 * min(mem_available_mb::numeric / nullif(mem_total_mb, 0))) as libre_min_pct,
        round(100.0 * max(committed_mb::numeric / nullif(commit_limit_mb, 0))) as prometida_max_pct,
-       round(100.0 * avg(committed_mb::numeric / nullif(commit_limit_mb, 0))) as prometida_media_pct,
        max(swap_used_mb) as swap_mb, max(connections) as conexiones, max(load1) as carga
   from public.db_watch_samples
  where sampled_at > now() - interval '24 hours'

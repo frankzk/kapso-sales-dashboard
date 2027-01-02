@@ -85,6 +85,20 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 02-01-2027 · El aviso de memoria mira la que queda libre (sin migración, MOM §16)
+
+Sin migración, variables ni crons. El vigía avisaba con el 90 % de la memoria **prometida**, y en este servidor esa
+medida nunca bajó del 100 % en sus primeras 129 mediciones, tampoco de madrugada con la mitad libre. Ahora avisa con
+menos del 15 % de memoria libre, o con más del 80 % de la de reserva (swap) usada, durante 10 minutos. Se repite como
+mucho cada seis horas, igual que antes.
+
+Con las mediciones de la mañana del 02-01 habría sonado una vez, a las 9:59 (341 MB libres de 3,7 GB).
+
+Verificar: `GET /api/cron/db-watch?dry=1` con `Authorization: Bearer $CRON_SECRET` no trae `memoria` en `alerts` con la
+base tranquila, y en Telegram dejan de llegar avisos de memoria cada seis horas.
+
+Volver atrás: revertir el commit.
+
 ### 01-01-2027 · El origen de cada pedido y el resumen de ventas, para el agente (0404 y 0405, MOM §42.19)
 
 **Migraciones, a mano y ANTES del código, en este orden.** No cambian ningún pedido. Se pueden correr otra vez. Sin

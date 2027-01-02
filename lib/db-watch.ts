@@ -7,22 +7,26 @@
 //   - no responde: tres intentos seguidos sin respuesta. A cualquier hora, y otra vez cada hora mientras siga así;
 //   - volvió: cuánto estuvo sin responder. A cualquier hora;
 //   - se reinició entre dos pasadas: se nota porque cambió su hora de arranque;
-//   - memoria al límite: 90 % o más durante 10 minutos;
+//   - poca memoria: queda menos del 15 % libre, o la de reserva pasa del 80 %, durante 10 minutos;
 //   - conexiones al límite: 85 % o más durante 10 minutos;
 //   - el vigía no puede ver la memoria desde hace un día.
 // Los cuatro últimos no suenan de 11 p. m. a 7 a. m.: un reinicio de madrugada se cuenta a las 7. Memoria y conexiones
 // se repiten como mucho cada seis horas.
 //
-// EL 90 % DE MEMORIA es lo prometido (`Committed_AS`) contra lo que el servidor puede prometer (`CommitLimit`): la
-// gráfica «Memory commitment» de Supabase, que lo llama el aviso temprano de quedarse sin memoria. El 30-12-2026 la
-// noche rondó el 70 % y las horas de los reinicios, entre 82 y 105 % (leído de esa gráfica). La memoria usada a secas no
-// lo mostraba (promedio de 42 %). Si la memoria libre baja del 10 %, también cuenta.
+// POCA MEMORIA (owner, 02-01-2027) es lo que queda libre de verdad (`MemAvailable`), no lo prometido (`Committed_AS`).
+// La primera regla avisaba con 90 % de lo prometido, y en este servidor eso no dice nada: en sus primeras 129 mediciones
+// nunca bajó del 100 %, tampoco de madrugada con la mitad de la memoria libre. Sonaba cada seis horas sin peligro. Lo
+// prometido se sigue guardando en `db_watch_samples`, pero no avisa.
+// La de reserva (swap) cuenta porque el 30-12-2026, el día de los once reinicios, se llenó: cerca de 1 GB de 1 GB.
 //
 // PURA: recibe lo medido y lo que recordaba; no lee ni manda nada (eso es `lib/db-watch-server.ts`).
 
 import { limaShort } from "@/lib/inbox-watch";
 
-export const MEMORY_LIMIT = 0.9;
+/** Con menos de esto libre, falta memoria. */
+export const FREE_MEMORY_MIN = 0.15;
+/** Con más de esto usado de la memoria de reserva, también. */
+export const SWAP_LIMIT = 0.8;
 export const CONNECTIONS_LIMIT = 0.85;
 /** Cuánto tiene que durar para avisar. */
 export const SUSTAINED_MS = 10 * 60_000;
@@ -68,19 +72,23 @@ export interface DbWatchState {
   downToldAt: string | null;
   /** Cuándo volvió, mientras el «volvió» no se haya mandado. */
   backAt: string | null;
-  memorySince: string | null;
-  memoryToldAt: string | null;
+  /** Con otro nombre que en la primera regla (`memorySince`): lo que aquella recordaba no debe callar a esta. */
+  lowMemorySince: string | null;
+  lowMemoryToldAt: string | null;
   connectionsSince: string | null;
   connectionsToldAt: string | null;
   blindSince: string | null;
   blindToldAt: string | null;
 }
 
+/** Qué falta: memoria libre o memoria de reserva (swap). */
+export type MemoryCause = "libre" | "reserva";
+
 export type DbAlert =
   | { kind: "caida"; since: string; repeated: boolean }
   | { kind: "vuelta"; since: string; until: string; restartsToday: number }
   | { kind: "reinicio"; times: string[]; restartsToday: number }
-  | { kind: "memoria"; level: number; since: string; usedMb: number | null; limitMb: number | null }
+  | { kind: "memoria"; cause: MemoryCause; since: string; memory: DbMemory }
   | { kind: "conexiones"; used: number; max: number; since: string }
   | { kind: "ciego"; since: string };
 
@@ -125,18 +133,19 @@ export function parseDbMetrics(text: string): DbMemory | null {
     load1: values.get("node_load1") ?? null,
     cpus: cpus.size || null,
   };
-  return memoryLevel(memory) == null ? null : memory;
+  return canSeeMemory(memory) ? memory : null;
 }
 
 const ratio = (part: number | null, whole: number | null) => (part == null || !whole || whole <= 0 ? null : part / whole);
 
-/** Qué tan cerca del límite está la memoria (1 = en el límite). Manda la peor de las dos medidas. */
-export function memoryLevel(m: DbMemory | null): number | null {
-  if (!m) return null;
-  const committed = ratio(m.committedMb, m.commitLimitMb);
-  const free = ratio(m.availableMb, m.totalMb);
-  if (committed == null && free == null) return null;
-  return Math.max(committed ?? 0, free == null ? 0 : 1 - free);
+/** Sin saber cuánta queda libre no se puede decir ni que falta ni que sobra. */
+export const canSeeMemory = (m: DbMemory | null): m is DbMemory => m != null && ratio(m.availableMb, m.totalMb) != null;
+
+/** Qué memoria falta, o `null` si no falta ninguna (o no se pudo ver). */
+export function lowMemory(m: DbMemory | null): MemoryCause | null {
+  if (!canSeeMemory(m)) return null;
+  if (ratio(m.availableMb, m.totalMb)! < FREE_MEMORY_MIN) return "libre";
+  return (ratio(m.swapUsedMb, m.swapTotalMb) ?? 0) > SWAP_LIMIT ? "reserva" : null;
 }
 
 // ── La regla ────────────────────────────────────────────────────────────────
@@ -170,8 +179,8 @@ export function watchStep(prev: DbWatchState | null, reading: DbReading): { stat
     downSince: prev?.downSince ?? null,
     downToldAt: prev?.downToldAt ?? null,
     backAt: prev?.backAt ?? null,
-    memorySince: prev?.memorySince ?? null,
-    memoryToldAt: prev?.memoryToldAt ?? null,
+    lowMemorySince: prev?.lowMemorySince ?? null,
+    lowMemoryToldAt: prev?.lowMemoryToldAt ?? null,
     connectionsSince: prev?.connectionsSince ?? null,
     connectionsToldAt: prev?.connectionsToldAt ?? null,
     blindSince: prev?.blindSince ?? null,
@@ -187,7 +196,7 @@ export function watchStep(prev: DbWatchState | null, reading: DbReading): { stat
     }
     state.downSince ??= at;
     // Sin base no se sabe de la memoria ni de las conexiones: esas cuentas empiezan de nuevo cuando vuelva.
-    state.memorySince = null;
+    state.lowMemorySince = null;
     state.connectionsSince = null;
     if (older(state.downToldAt, now, REPEAT_DOWN_MS)) {
       alerts.push({ kind: "caida", since: state.downSince, repeated: state.downToldAt != null });
@@ -211,20 +220,11 @@ export function watchStep(prev: DbWatchState | null, reading: DbReading): { stat
   const gap = !prev || now - Date.parse(prev.at) > GAP_MS;
   const sustained = (since: string | null) => since != null && now - Date.parse(since) >= SUSTAINED_MS - CRON_SLACK_MS;
 
-  const level = memoryLevel(reading.memory);
-  if (level != null) {
-    state.memorySince = level < MEMORY_LIMIT ? null : gap ? at : (state.memorySince ?? at);
-    if (!quiet && sustained(state.memorySince) && older(state.memoryToldAt, now, REPEAT_PRESSURE_MS)) {
-      // La medida que manda es la que se cuenta.
-      const byCommit = ratio(reading.memory!.committedMb, reading.memory!.commitLimitMb) === level;
-      const { totalMb, availableMb, committedMb, commitLimitMb } = reading.memory!;
-      alerts.push({
-        kind: "memoria",
-        level,
-        since: state.memorySince!,
-        usedMb: byCommit ? committedMb : totalMb! - availableMb!,
-        limitMb: byCommit ? commitLimitMb : totalMb,
-      });
+  if (canSeeMemory(reading.memory)) {
+    const cause = lowMemory(reading.memory);
+    state.lowMemorySince = !cause ? null : gap ? at : (state.lowMemorySince ?? at);
+    if (cause && !quiet && sustained(state.lowMemorySince) && older(state.lowMemoryToldAt, now, REPEAT_PRESSURE_MS)) {
+      alerts.push({ kind: "memoria", cause, since: state.lowMemorySince!, memory: reading.memory });
     }
     state.blindSince = null;
   } else {
@@ -257,7 +257,7 @@ export function markTold(state: DbWatchState, told: readonly DbAlert[]): DbWatch
       next.untold = [];
     }
     if (alert.kind === "reinicio") next.untold = [];
-    if (alert.kind === "memoria") next.memoryToldAt = state.at;
+    if (alert.kind === "memoria") next.lowMemoryToldAt = state.at;
     if (alert.kind === "conexiones") next.connectionsToldAt = state.at;
     if (alert.kind === "ciego") next.blindToldAt = state.at;
   }
@@ -280,7 +280,7 @@ const time = (iso: string) => limaShort(iso).split(", ")[1]!;
 /** Solo la hora si es de hoy; si no, con el día. */
 const when = (iso: string, today: string) => (limaDay(iso) === limaDay(today) ? time(iso) : limaShort(iso));
 const gb = (mb: number) => (mb / 1024).toFixed(1);
-const pct = (n: number) => `${Math.round(n * 100)} %`;
+const size = (mb: number) => (mb < 1000 ? `${Math.round(mb)} MB` : `${gb(mb)} GB`);
 
 function span(fromIso: string, toIso: string): string {
   const min = Math.max(1, Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 60_000));
@@ -319,7 +319,9 @@ export function formatDbAlerts(alerts: readonly DbAlert[], at: string): string |
       case "memoria":
         return [
           "🟠 <b>La base de Kapta está quedándose sin memoria</b>",
-          `Va al ${pct(a.level)} de su límite desde las ${when(a.since, at)}${a.usedMb != null && a.limitMb ? ` (${gb(a.usedMb)} de ${gb(a.limitMb)} GB)` : ""}. Así estaba antes de los reinicios del 30 de diciembre.`,
+          a.cause === "libre"
+            ? `Le quedan ${size(a.memory.availableMb!)} libres de ${size(a.memory.totalMb!)}, y va justa desde las ${when(a.since, at)}. Si se acaba, la base se reinicia y las pantallas fallan uno o dos minutos.`
+            : `Ya usa ${size(a.memory.swapUsedMb!)} de ${size(a.memory.swapTotalMb!)} de su memoria de reserva (swap), desde las ${when(a.since, at)}. Así estaba el 30 de diciembre, el día de los reinicios.`,
           `Lo que lo arregla: ${BIGGER}. Para ver qué la carga, pídele a Claude: «diagnostica la base».`,
         ].join("\n");
       case "conexiones":

@@ -7,8 +7,8 @@ vi.mock("server-only", () => ({}));
 import {
   formatDbAlerts,
   isQuietHour,
+  lowMemory,
   markTold,
-  memoryLevel,
   newestState,
   parseDbMetrics,
   watchStep,
@@ -76,11 +76,24 @@ describe("las métricas de Supabase", () => {
     }
   });
 
-  it("manda la peor de las dos: lo prometido o lo que queda libre", () => {
-    expect(memoryLevel(memory({ committedMb: 4655 }))).toBeCloseTo(0.95, 2);
-    expect(memoryLevel(memory({ availableMb: 190 }))).toBeCloseTo(0.95, 2);
-    expect(memoryLevel(memory({ committedMb: null }))).toBeCloseTo(0.5, 2);
-    expect(memoryLevel(null)).toBeNull();
+  it("falta memoria con menos del 15 % libre o más del 80 % de la reserva", () => {
+    expect(lowMemory(memory({ availableMb: 569 }))).toBe("libre");
+    expect(lowMemory(memory({ availableMb: 571 }))).toBeNull();
+    expect(lowMemory(memory({ swapUsedMb: 820 }))).toBe("reserva");
+    expect(lowMemory(memory({ swapUsedMb: 819 }))).toBeNull();
+    expect(lowMemory(memory({ availableMb: 300, swapUsedMb: 1000 }))).toBe("libre");
+  });
+
+  it("lo prometido no cuenta: en producción pasa del 100 % hasta de madrugada", () => {
+    expect(lowMemory(memory({ committedMb: 4691, commitLimitMb: 2936 }))).toBeNull();
+  });
+
+  it("sin saber cuánta queda libre no dice nada, aunque lea lo demás", () => {
+    expect(lowMemory(null)).toBeNull();
+    expect(lowMemory(memory({ availableMb: null, swapUsedMb: 1000 }))).toBeNull();
+    expect(parseDbMetrics(METRICS.replace(/^node_memory_MemAvailable.*$/m, ""))).toBeNull();
+    // Un servidor sin memoria de reserva es normal.
+    expect(lowMemory(memory({ swapTotalMb: 0, swapUsedMb: 0 }))).toBeNull();
   });
 });
 
@@ -152,8 +165,8 @@ describe("cuándo avisa", () => {
     expect(watchStep(unsent, reading(lima("15:34"), { alive: false })).alerts).toEqual([{ kind: "caida", since: lima("15:34"), repeated: false }]);
   });
 
-  it("memoria: tres pasadas seguidas al 90 %, y se repite a las seis horas", () => {
-    const high = memory({ committedMb: 4700 });
+  it("memoria: tres pasadas seguidas con poca, y se repite a las seis horas", () => {
+    const high = memory({ availableMb: 300 });
     const { told } = play(every5(lima("10:04"), 80).map((at) => reading(at, { memory: high })));
     expect(told).toEqual([
       { at: lima("10:14"), kinds: ["memoria"] },
@@ -161,8 +174,23 @@ describe("cuándo avisa", () => {
     ]);
   });
 
+  it("la mañana del 02-01-2027, tal como se midió: un aviso a las 9:59 y ninguno más", () => {
+    // Memoria libre de 9:04 a 10:54, cada cinco minutos, con lo prometido siempre por encima de su límite.
+    const free = [1373, 991, 916, 800, 781, 874, 1222, 747, 621, 570, 346, 341, 1388, 986, 929, 842, 753, 769, 1545, 1417, 1152, 1066, 944];
+    const real = every5(lima("09:04", "2027-01-02"), free.length).map((at, i) =>
+      reading(at, { memory: memory({ totalMb: 3824, availableMb: free[i], swapUsedMb: 228, committedMb: 4239, commitLimitMb: 2936 }) }));
+    expect(play(real).told).toEqual([{ at: lima("09:59", "2027-01-02"), kinds: ["memoria"] }]);
+  });
+
+  it("la reserva llena también avisa, y lo que recordaba la regla anterior no lo calla", () => {
+    const full = memory({ swapUsedMb: 1000 });
+    const old = { ...watchStep(null, reading(lima("09:59"))).state, memorySince: lima("07:00"), memoryToldAt: lima("09:00") } as DbWatchState;
+    const { told } = play(every5(lima("10:04"), 4).map((at) => reading(at, { memory: full })), old);
+    expect(told).toEqual([{ at: lima("10:14"), kinds: ["memoria"] }]);
+  });
+
   it("un pico suelto no avisa, y una pasada normal reinicia la cuenta", () => {
-    const high = memory({ committedMb: 4700 });
+    const high = memory({ availableMb: 300 });
     const { told } = play([
       reading(lima("10:04"), { memory: high }), reading(lima("10:09"), { memory: high }), reading(lima("10:14")),
       reading(lima("10:19"), { memory: high }), reading(lima("10:24"), { memory: high }),
@@ -171,12 +199,12 @@ describe("cuándo avisa", () => {
   });
 
   it("si el vigía estuvo parado, no suma ese hueco", () => {
-    const high = memory({ committedMb: 4700 });
+    const high = memory({ availableMb: 300 });
     expect(play([reading(lima("10:04"), { memory: high }), reading(lima("11:04"), { memory: high })]).told).toEqual([]);
   });
 
   it("no poder leer la memoria no la da por buena ni por mala; al día avisa que está a ciegas", () => {
-    const high = memory({ committedMb: 4700 });
+    const high = memory({ availableMb: 300 });
     const { told } = play([reading(lima("10:04"), { memory: high }), reading(lima("10:09"), { memory: null }), reading(lima("10:14"), { memory: high })]);
     expect(told).toEqual([{ at: lima("10:14"), kinds: ["memoria"] }]);
     const blind = play([...every5(lima("09:04"), 288 * 2)].map((at) => reading(at, { memory: null }))).told;
@@ -221,17 +249,20 @@ describe("lo que se lee en Telegram", () => {
   it("memoria y conexiones dicen cuánto y qué hacer", () => {
     const text = formatDbAlerts(
       [
-        { kind: "memoria", level: 0.959, since: lima("15:19"), usedMb: 4700, limitMb: 4900 },
+        { kind: "memoria", cause: "libre", since: lima("15:19"), memory: memory({ availableMb: 341 }) },
         { kind: "conexiones", used: 104, max: 120, since: lima("15:19") },
         { kind: "ciego", since: lima("15:19") },
       ],
       at,
     )!;
-    expect(text).toContain("Va al 96 % de su límite desde las 15:19 (4.6 de 4.8 GB)");
+    expect(text).toContain("Le quedan 341 MB libres de 3.7 GB, y va justa desde las 15:19.");
     expect(text).toContain("Large en Supabase → Settings → Infrastructure");
     expect(text).toContain("Usa 104 de 120");
     expect(text).toContain("no puede ver la memoria");
     expect(text.split("\n\n")).toHaveLength(3);
+    const reserve = formatDbAlerts([{ kind: "memoria", cause: "reserva", since: lima("15:19"), memory: memory({ swapUsedMb: 900 }) }], at)!;
+    expect(reserve).toContain("Ya usa 900 MB de 1.0 GB de su memoria de reserva (swap), desde las 15:19.");
+    expect(reserve).not.toContain("libres de");
   });
 });
 
@@ -407,7 +438,7 @@ describe("lo que lo acompaña", () => {
 
   it("el MOM y DEPLOY lo cuentan", () => {
     const mom = root("docs/mom/master-pedidos-v1.md");
-    for (const text of ["La base se vigila", "/api/cron/db-watch", "90 %", "85 %", "lib/db-watch.ts"]) expect(mom).toContain(text);
+    for (const text of ["La base se vigila", "/api/cron/db-watch", "Menos del 15 % libre", "80 % de la de reserva", "85 %", "lib/db-watch.ts"]) expect(mom).toContain(text);
     expect(root("DEPLOY.md")).toContain("0403_db_watch.sql");
   });
 });
