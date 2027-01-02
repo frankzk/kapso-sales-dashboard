@@ -48,9 +48,9 @@ const GROUP: Record<GuideGroup, { label: string; help: string; empty: string }> 
     empty: "Ningún pedido tiene dos envíos por Shalom.",
   },
   sin_enviar: {
-    label: "Repetidas sin enviar",
-    help: "El pedido ya tenía otra guía, pero Shalom no ha recibido la caja de esta. Anúlala en Shalom Pro para que nadie la use.",
-    empty: "No hay guías repetidas esperando caja.",
+    label: "Sin enviar",
+    help: "Guías que se crearon y Shalom nunca recibió la caja: no costaron un envío. Las «Vencidas» ya no sirven y no hay que hacer nada con ellas. Las «Repetidas» todavía se pueden usar: anúlalas en Shalom Pro.",
+    empty: "No hay guías sin enviar.",
   },
   registrar: {
     label: "Por registrar",
@@ -66,6 +66,7 @@ const GROUP: Record<GuideGroup, { label: string; help: string; empty: string }> 
 
 /** Qué es esta guía, en una chapa. */
 function verdictBadge(g: ShalomGuideView): { tone: BadgeTone; text: string } {
+  if (g.expired) return { tone: "neutral", text: "Vencida, no salió" };
   const sure = g.orders.length > 0 && g.orders.every((o) => o.via !== "nombre" && o.via !== "telefono");
   if (g.verdict === "duplicada") {
     if (g.sent === false) return { tone: "neutral", text: "Repetida, sin enviar" };
@@ -77,7 +78,7 @@ function verdictBadge(g: ShalomGuideView): { tone: BadgeTone; text: string } {
   return { tone: "neutral", text: "Sin pedido en Kapta" };
 }
 
-const DISCARDED = { volvio: "volvió", anulada: "anulada en Kapta", no_existe: "no existe en Shalom" } as const;
+const DISCARDED = { volvio: "volvió", anulada: "anulada en Kapta", no_existe: "Shalom ya no la encuentra" } as const;
 
 function OrderLine({ order }: { order: ShalomGuideOrder }) {
   const pathname = usePathname();
@@ -163,6 +164,11 @@ function GuideRow({ guide, canManage }: { guide: ShalomGuideView; canManage: boo
       {guide.orders.map((o) => (
         <OrderLine key={o.orderId} order={o} />
       ))}
+      {guide.expired && guide.waitingOrders.length > 0 && (
+        <p className="text-[13px] font-medium text-warn-fg">
+          {guide.waitingOrders.join(" y ")} {guide.waitingOrders.length === 1 ? "sigue" : "siguen"} sin terminar y sin una guía que sirva: revisa si la caja salió.
+        </p>
+      )}
       {guide.hiddenOrders > 0 && (
         <p className="text-[13px] text-ink-500">
           {guide.hiddenOrders === 1 ? "Puede ser de un pedido de una tienda que no ves." : `Puede ser de ${guide.hiddenOrders} pedidos de una tienda que no ves.`}
