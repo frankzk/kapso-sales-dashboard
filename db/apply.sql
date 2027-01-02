@@ -807,4 +807,8 @@
 \ir migrations/0402_close_open_functions.sql
 \echo 'Applying 0403_db_watch.sql'
 \ir migrations/0403_db_watch.sql
+\echo 'Applying 0404_order_attribution.sql'
+\ir migrations/0404_order_attribution.sql
+\echo 'Applying 0405_order_attribution_backfill.sql'
+\ir migrations/0405_order_attribution_backfill.sql
 \echo 'Done.'

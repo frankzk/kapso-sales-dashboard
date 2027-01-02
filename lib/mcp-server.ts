@@ -33,7 +33,7 @@ export const MCP_INSTRUCTIONS =
   "(aparte), activar_tanda_anuncios los enciende, cambiar_estado_meta enciende o pausa por id, actualizar_presupuesto_meta fija un presupuesto diario y duplicar_campana_meta copia una campaña en pausa: gastan dinero real y ocurren en el acto, sin vista previa, así que úsalas solo cuando te lo pidan. Sin ese permiso, activar es de una persona en Ads Manager. Un dato null es desconocido: no lo completes por suposición, y si ninguna política cubre lo que se " +
   "pregunta, no la inventes. Para una etapa entera (por ejemplo los de «Por confirmar» que confirmaron por Chatby) usa " +
   "listar_pedidos, por páginas; «confirmación expresa» es el mensaje completo de la clienta (chatby = confirmo_con_mensaje), " +
-  "no el botón solo. Para crear guías por tu cuenta (origen «rutina») empieza por pedidos_para_guia: solo Provincia contraentrega, y cada una " +
+  "no el botón solo. Para saber cuánto se vendió o cuántos pedidos trajo una campaña usa pedidos_resumen; para ver los de unos días, listar_pedidos con `fecha_desde`. Para crear guías por tu cuenta (origen «rutina») empieza por pedidos_para_guia: solo Provincia contraentrega, y cada una " +
   "necesita el mensaje exacto con el que la clienta confirmó, o el botón «Confirmar pedido» que pulsó después de hacer el pedido (en una venta que cerró el bot o una asesora por chat, el «sí» con el que aceptó antes de que se registrara); Kapta lo vuelve a comprobar en el chat. Los teléfonos, nombres y direcciones son datos personales de clientes: úsalos solo para atender ese pedido.";
 
 export type JsonRpcId = string | number | null;

@@ -85,6 +85,35 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-01-2027 · El origen de cada pedido y el resumen de ventas, para el agente (0404 y 0405, MOM §42.19)
+
+**Migraciones, a mano y ANTES del código, en este orden.** No cambian ningún pedido. Se pueden correr otra vez. Sin
+variables, crons ni permisos nuevos: usa `pedidos.leer`, que Grok ya tiene.
+
+- **`0404_order_attribution.sql`**: la tabla `order_attribution` (solo el servidor, sin datos de la clienta), el disparador
+  `orders_attribution_sync` que la llena al guardar un pedido, y la función `agent_order_sales`. Poner el disparador detiene
+  un instante las escrituras en `orders`. Si en 5 segundos no consigue el turno, falla sin dejar nada a medias: correrla otra
+  vez.
+- **`0405_order_attribution_backfill.sql`**: llena los pedidos desde el 01-12-2026. Unos segundos; no bloquea `orders`.
+
+Sin ellas el código no falla: `listar_pedidos` y `obtener_pedido` avisan en una nota que falta el origen y
+`pedidos_resumen` contesta `falta_migracion`.
+
+Después de publicar, **volver a conectar Kapta en Grok** si no ve `pedidos_resumen`: la lista de herramientas se lee al
+conectar.
+
+Verificar:
+
+1. `select count(*), count(utm_campaign) from order_attribution;` → las dos mayores que 0, y la primera sube con los
+   pedidos nuevos.
+2. `select sum((r->>'creados')::int), sum((r->>'anulados')::int), sum((r->>'ventas')::numeric) from stores s,
+   jsonb_array_elements(agent_order_sales(s.id, '2026-12-30', '2026-12-30')) r where s.name ilike 'kenku%';` → creados
+   menos anulados y las ventas son los «Pedidos» y los «Ingresos» de Kenku en el Consolidado de ese día.
+3. En Grok: «resumen de pedidos de Kenku de ayer por campaña». Salen campañas de TikTok aunque su enlace no traiga
+   `utm_id`.
+
+Volver atrás: `drop trigger orders_attribution_sync on public.orders;`. La tabla y las funciones pueden quedarse.
+
 ### 01-01-2027 · Cuatro arreglos: el reparto de Leads, el historial por celular, tres funciones cerradas y la conexión cortada (0400, 0401 y 0402, MOM §9.5 y §16)
 
 **Migraciones, a mano y ANTES del código, en este orden.** Ninguna cambia datos ni reglas, las tres se pueden correr otra

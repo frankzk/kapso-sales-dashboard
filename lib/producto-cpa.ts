@@ -405,7 +405,7 @@ interface Group {
 }
 
 /** Un producto = las líneas que comparten SKU, título o `product_id`, como «Productos» (§17.4.1). */
-function productGroups(orders: readonly OrderRow[], storeId: string) {
+export function productGroups(orders: readonly OrderRow[], storeId: string) {
   const parent = new Map<string, string>();
   const find = (x: string): string => {
     let root = x;

@@ -344,6 +344,9 @@ echo "  ✅ 2.082 casos idénticos a la 0369 sobre 1.200 leads inventados: citas
 echo "▶ historial por celular (0401) y funciones cerradas (0402)"
 $PSQL -f "$ROOT/scripts/sql/open_functions_smoke.sql" >/dev/null
 echo "  ✅ el celular escrito de cuatro maneras encuentra a la misma clienta y usa su índice; las tres funciones, solo del servidor"
+echo "▶ origen de los pedidos y resumen de ventas (0404 y 0405)"
+$PSQL -f "$ROOT/scripts/sql/order_attribution_smoke.sql" >/dev/null
+echo "  ✅ el origen se guarda con el pedido, sin datos de la clienta ni escrituras de más; un raw raro no impide guardarlo; el día de Lima cuadra con el Consolidado; solo el servidor"
 echo "▶ Líneas compartidas de Anura (0313): línea sin dueña, número único en la org, casilla por persona, una llamada viva por línea y por persona, RLS"
 $PSQL -f "$ROOT/scripts/sql/anura_line_pool_smoke.sql"
 echo "  ✅ línea compartida sin dueña y anexo propio con dueña; un número es una sola cosa en la org; «Puede llamar con Anura» una por persona; dos llamadas vivas nunca comparten línea ni persona; terminada, la línea queda libre; las entrantes no ocupan líneas; la org lee y nadie escribe"

@@ -309,7 +309,8 @@ function HowToConnect({ endpointUrl }: { endpointUrl: string }) {
             <code>authorization</code> = el token.
           </p>
           <p>
-            Para leer: <code>buscar_pedidos</code>, <code>obtener_pedido</code>, <code>leer_conversacion</code> (Kapso y
+            Para leer: <code>buscar_pedidos</code>, <code>obtener_pedido</code>,{" "}
+            <code>pedidos_resumen</code> (ventas por día, campaña o producto), <code>leer_conversacion</code> (Kapso y
             Chatby) y <code>consultar_politicas</code> (las que Kapta calcula y las políticas escritas de abajo). Para hacer:{" "}
             <code>agregar_nota</code>, <code>enviar_whatsapp</code> y <code>crear_guia_aliclik</code>; las dos últimas en dos
             pasos (vista previa y confirmación con código). Todas quedan registradas.

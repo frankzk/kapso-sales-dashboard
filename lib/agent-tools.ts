@@ -47,6 +47,12 @@ import { loadAgentLocationQueue, type AgentLocationQueueItem } from "@/lib/agent
 import { AGENT_LOCATION_REQUEST_LABEL } from "@/lib/agent-location-requests";
 import { AGENT_MODE_LABEL } from "@/lib/agent-actions";
 import { AGENT_CHAT_SALE_MAX_HOURS, buttonConfirmsOrder, isChatSale } from "@/lib/agent-guide-confirmation";
+import {
+  ORDER_MARK_COLUMNS, ORIGIN_PLATFORMS, ORIGIN_SINCE, SALES_GROUPS, decodeMark, limaIso, orderOriginView, summarizeProducts, summarizeSales, tiktokAdId,
+  type OrderMarks, type SalesOrderRow, type SalesRow,
+} from "@/lib/order-attribution";
+import { atribuyePedidoWeb, construyeCatalogo, idsEnUtm, type AnuncioMeta, type UtmPedido } from "@/lib/cod-cart-attribution";
+import { SALES_CHANNEL_OPTIONS, type SalesChannel } from "@/lib/sales-channel";
 import { AGENT_GUIDE_RETRY_HOURS, agentGuideMissing, loadAgentGuideQueue, type AgentGuideQueueItem } from "@/lib/agent-guide-queue";
 
 // ---------------------------------------------------------------------------
@@ -278,10 +284,12 @@ const buscarPedidos: AgentTool<typeof searchInput> = {
 export const LIST_PAGE_MAX = 50;
 /** Con filtro de Chatby se mira la etapa entera en memoria: hasta este tope. */
 export const LIST_SCAN_MAX = 1500;
+/** Lo más que entrega PostgREST por consulta. */
+const SCAN_PAGE = 1000;
 
 const LIST_COLUMNS =
   "order_id,store_id,order_name,order_created_at,customer_name,customer_phone,district,province,region,order_total," +
-  "macro_stage,macro_substage,macro_operation,guide_code,last_movement_at";
+  "macro_stage,macro_substage,macro_operation,guide_code,last_movement_at,general_status,sales_channel";
 
 const OPERATION_LABEL: Record<string, string> = {
   lima: "Lima",
@@ -362,15 +370,114 @@ interface ListRow extends SearchRow {
   province: string | null;
   region: string | null;
   macro_operation: string | null;
+  sales_channel?: string | null;
+}
+
+// --- El origen y la venta de un pedido (MOM §42.19) ---
+
+/** Lo que trae `orders` para saber si el pedido es una venta y qué lleva. */
+export interface OrderSaleFacts {
+  cancelled_at: string | null;
+  line_items: unknown;
+  total_amount?: number | string | null;
+}
+
+const missingTable = (e: { code?: string } | null | undefined) => e?.code === "42P01" || e?.code === "PGRST205" || e?.code === "PGRST202" || e?.code === "42883";
+const NO_ORIGIN_YET = "Falta la migración 0404 en la base: Kapta todavía no puede decir el origen de los pedidos.";
+const ORIGIN_SINCE_NOTE = `Kapta tiene el origen de todos los pedidos desde el ${ORIGIN_SINCE}. En los de antes, «sin_dato» puede ser que no lo sepamos.`;
+
+/**
+ * «real»: cuenta como venta (§17.4). «anulada»: se canceló en la tienda. «no_entregada»: no se
+ * canceló en la tienda, pero Kapta ya la da por anulada (rechazo o guía anulada); en el
+ * Consolidado sigue contando como venta. PURA.
+ */
+export function agentSaleState(cancelledAt: string | null | undefined, generalStatus: unknown): "real" | "anulada" | "no_entregada" {
+  return cancelledAt ? "anulada" : generalStatus === "anulado" ? "no_entregada" : "real";
+}
+
+/** Las marcas del enlace, legibles; `null` = no venía. PURA. */
+export function agentOriginFields(marks: OrderMarks | null, channel: string | null | undefined) {
+  const view = orderOriginView(marks);
+  return {
+    canal: channel ?? null,
+    plataforma: view.plataforma,
+    atribucion: view.atribucion,
+    utm_source: decodeMark(marks?.utm_source),
+    utm_medium: decodeMark(marks?.utm_medium),
+    utm_campaign: decodeMark(marks?.utm_campaign),
+    utm_content: decodeMark(marks?.utm_content),
+    utm_term: decodeMark(marks?.utm_term),
+    utm_id: decodeMark(marks?.utm_id),
+    landing_url: marks?.landing_url ?? null,
+  };
+}
+
+/** Lo que lleva el pedido; una línea a S/ 0 en un pedido que se cobra es un regalo (§17.8). PURA. */
+export function agentItems(lineItems: unknown, total: number | null) {
+  return (Array.isArray(lineItems) ? lineItems : []).flatMap((li) => {
+    const [item] = botLookupItems([li]);
+    if (!item) return [];
+    const price = numOrNull((li as { price?: unknown }).price);
+    return [{
+      producto: item.title,
+      variante: item.variant,
+      cantidad: item.quantity,
+      ...(price === 0 && (total ?? 0) > 0 ? { regalo: true as const } : {}),
+    }];
+  });
+}
+
+/** Filas de una tabla por sus pedidos, de a 150 por consulta. `null`: no se pudo leer. */
+async function rowsByOrder<T>(deps: AgentToolDeps, table: string, columns: string, key: string, orderIds: readonly string[]): Promise<{ rows: Map<string, T>; missing: boolean } | null> {
+  const rows = new Map<string, T>();
+  for (let i = 0; i < orderIds.length; i += 150) {
+    const { data, error } = await deps.admin.from(table).select(columns).in(key, orderIds.slice(i, i + 150));
+    if (error) return missingTable(error) ? { rows, missing: true } : null;
+    for (const r of (data ?? []) as unknown as Record<string, unknown>[]) rows.set(r[key] as string, r as T);
+  }
+  return { rows, missing: false };
+}
+
+const LIMA_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Hasta cuántos días por consulta, contando los dos extremos. */
+export const SALES_RANGE_MAX_DAYS = 31;
+
+const dayField = z.string().regex(LIMA_DAY, "Una fecha como 2026-12-31.");
+
+/** El rango en días de Lima, los dos incluidos, o por qué no vale. PURA. */
+export function limaRange(from: string, to: string): { ok: true; startIso: string; endIso: string; days: number } | { ok: false; message: string } {
+  const a = Date.parse(`${from}T00:00:00-05:00`);
+  const b = Date.parse(`${to}T00:00:00-05:00`);
+  const real = (day: string, t: number) => Number.isFinite(t) && new Date(t - 5 * 3_600_000).toISOString().slice(0, 10) === day;
+  if (!real(from, a) || !real(to, b)) return { ok: false, message: "Esa fecha no existe. Usa AAAA-MM-DD, en hora de Lima." };
+  if (b < a) return { ok: false, message: "`fecha_hasta` es anterior a `fecha_desde`." };
+  const days = Math.round((b - a) / 86_400_000) + 1;
+  if (days > SALES_RANGE_MAX_DAYS) return { ok: false, message: `Pide hasta ${SALES_RANGE_MAX_DAYS} días por vez (pediste ${days}).` };
+  return { ok: true, startIso: new Date(a).toISOString(), endIso: new Date(b + 86_400_000).toISOString(), days };
+}
+
+/** Cuándo leyó Kapta por última vez los pedidos de esas tiendas (la más atrasada). `null`: no se sabe. */
+async function ordersFreshness(deps: AgentToolDeps, storeIds: readonly string[]): Promise<{ pedidos: string | null }> {
+  const { data, error } = await deps.admin.from("sync_state").select("store_id,source,status,last_run_at").in("store_id", [...storeIds]).eq("source", "woo_orders");
+  const at = ((error ? [] : data ?? []) as { store_id: string; status: string | null; last_run_at: string | null }[])
+    .filter((r) => r.status === "ok" && r.last_run_at)
+    .map((r) => r.last_run_at!);
+  return { pedidos: at.length === storeIds.length ? limaIso([...at].sort()[0]) : null };
 }
 
 /** Una fila de la lista, como la ve el agente. PURA. */
-export function agentListResult(row: ListRow, check: AgentChatbyCheck | null, stores: readonly AgentStore[]) {
+export function agentListResult(
+  row: ListRow,
+  check: AgentChatbyCheck | null,
+  stores: readonly AgentStore[],
+  origin?: { marks: OrderMarks | null; sale: OrderSaleFacts | null },
+) {
   const destino = [row.district, row.province, row.region].map(textOrNull).filter((v, i, all) => v && all.indexOf(v) === i).join(", ");
   return {
     pedido: row.order_name,
     tienda: storeName(stores, row.store_id),
     fecha: row.order_created_at,
+    fecha_lima: limaIso(row.order_created_at),
     cliente: textOrNull(row.customer_name),
     telefono: textOrNull(row.customer_phone),
     destino: destino || null,
@@ -381,13 +488,24 @@ export function agentListResult(row: ListRow, check: AgentChatbyCheck | null, st
     guia: row.guide_code,
     ultimo_movimiento: row.last_movement_at,
     chatby: agentChatbyState(check, row.order_created_at),
+    ...(origin
+      ? {
+          ...agentOriginFields(origin.marks, row.sales_channel),
+          venta: origin.sale ? agentSaleState(origin.sale.cancelled_at, row.general_status) : null,
+          anulado: origin.sale ? Boolean(origin.sale.cancelled_at) || row.general_status === "anulado" : null,
+          entregado: row.general_status === "entregado",
+          productos: origin.sale ? agentItems(origin.sale.line_items, numOrNull(row.order_total)) : null,
+        }
+      : {}),
   };
 }
 
 const STAGE_CODES = ORDER_MACRO_STAGES.map((st) => st.code) as [OrderMacroStage, ...OrderMacroStage[]];
 
+const SALES_CHANNEL_CODES = SALES_CHANNEL_OPTIONS.map((c) => c.value) as [SalesChannel, ...SalesChannel[]];
+
 const listInput = z.object({
-  etapa: z.enum(STAGE_CODES).describe(`Etapa del Master: ${ORDER_MACRO_STAGES.map((st) => `${st.code} («${st.label}»)`).join(", ")}.`),
+  etapa: z.enum(STAGE_CODES).optional().describe(`Etapa del Master. Obligatoria si no das \`fecha_desde\`: ${ORDER_MACRO_STAGES.map((st) => `${st.code} («${st.label}»)`).join(", ")}.`),
   subetapa: z.string().max(40).optional().describe("Código de la subetapa (por ejemplo «sin_llamar» o «por_confirmar»). Sin ella, todas las de la etapa."),
   cobertura: z.enum(["lima", "provincia_cod", "agencia"]).optional().describe("Lima, Provincia contra entrega o Agencia (con adelanto)."),
   tienda: z.string().max(60).optional().describe("Nombre de la tienda. Sin ella, todas las del token."),
@@ -398,6 +516,12 @@ const listInput = z.object({
       "Lo que dijo la clienta en Chatby: «confirmo_con_mensaje» (su mensaje con pedido, monto, pago en casa y dirección), «pulso_confirmar» " +
         "(solo el botón: `que_dijo` dice si vale para la guía), «rechazo», «sin_respuesta» o «no_leido» (Kapta no lee su Chatby).",
     ),
+  fecha_desde: dayField.optional().describe(`Pedidos hechos desde este día de Lima (AAAA-MM-DD, incluido). Con ella la etapa es opcional. Hasta ${SALES_RANGE_MAX_DAYS} días por consulta.`),
+  fecha_hasta: dayField.optional().describe("Hasta este día de Lima, incluido. Sin ella, hoy."),
+  canal: z.enum(SALES_CHANNEL_CODES).optional().describe(`Por dónde se hizo la venta: ${SALES_CHANNEL_OPTIONS.map((c) => `${c.value} («${c.label}»)`).join(", ")}.`),
+  plataforma: z.enum(ORIGIN_PLATFORMS).optional().describe("De dónde llegó la clienta según el enlace: meta, tiktok, google, correo, directo, otro o sin_dato."),
+  utm_source: z.string().min(1).max(120).optional().describe("El `utm_source` exacto, sin importar mayúsculas. En Meta suele ser el nombre del conjunto: para «todo Meta» usa `plataforma`."),
+  con_origen: z.boolean().optional().describe("true para traer también el origen (utm_*, canal, plataforma), los productos y si es venta. Ya viene así al filtrar por fecha, canal, plataforma o utm_source."),
   pagina: z.number().int().min(1).max(100).optional().describe("Página (1 si no se dice)."),
   por_pagina: z.number().int().min(1).max(LIST_PAGE_MAX).optional().describe(`Pedidos por página (1 a ${LIST_PAGE_MAX}; 25 si no se dice).`),
 }).strict();
@@ -418,10 +542,11 @@ async function chatbyChecksFor(deps: AgentToolDeps, orderIds: readonly string[])
 
 const listarPedidos: AgentTool<typeof listInput> = {
   name: "listar_pedidos",
-  title: "Listar los pedidos de una etapa",
+  title: "Listar pedidos por etapa o por fecha",
   description:
-    "Lista los pedidos de una etapa del Master (por ejemplo «por_confirmar»), por páginas de hasta 50, con el total, del más reciente al más antiguo. " +
-    "Filtra por subetapa, cobertura, tienda y por lo que dijo la clienta en Chatby según la última lectura de la confirmación automática " +
+    "Lista los pedidos de una etapa del Master (por ejemplo «por_confirmar») o de unos días (`fecha_desde` y `fecha_hasta`, en hora de Lima), por páginas de hasta 50, con el total, del más reciente al más antiguo. " +
+    "Por fecha, cada pedido trae de dónde vino (utm_*, canal, plataforma), sus productos y si es una venta real. Para contar ventas o pedidos por campaña usa pedidos_resumen: una sola llamada. " +
+    "Filtra por subetapa, cobertura, tienda, canal, plataforma, utm_source y por lo que dijo la clienta en Chatby según la última lectura de la confirmación automática " +
     "(«confirmo_con_mensaje», «pulso_confirmar», «rechazo», «sin_respuesta», «no_leido»). Cada pedido trae lo que dijo en Chatby y, si quedó " +
     "para una persona, el motivo. Para leer la conversación completa de uno, leer_conversacion. Solo lectura.",
   scope: "pedidos.leer",
@@ -433,10 +558,19 @@ const listarPedidos: AgentTool<typeof listInput> = {
       if (!pick.ok) return fail("tienda_desconocida", pick.message);
       stores = [pick.store];
     }
-    const valid = MACRO_SUBSTAGES_BY_STAGE[args.etapa] as readonly string[];
-    if (args.subetapa && !valid.includes(args.subetapa)) {
-      return fail("subetapa_invalida", `«${args.subetapa}» no es una subetapa de ${macroStageLabel(args.etapa)}. Son: ${valid.join(", ")}.`);
+    if (!args.etapa && !args.fecha_desde) return fail("faltan_datos", "Indica la `etapa` o, para ver pedidos de unos días, `fecha_desde`.");
+    if (args.fecha_hasta && !args.fecha_desde) return fail("faltan_datos", "Con `fecha_hasta` indica también `fecha_desde`.");
+    if (args.subetapa) {
+      if (!args.etapa) return fail("faltan_datos", "Para filtrar por subetapa indica también la `etapa`.");
+      const valid = MACRO_SUBSTAGES_BY_STAGE[args.etapa] as readonly string[];
+      if (!valid.includes(args.subetapa)) {
+        return fail("subetapa_invalida", `«${args.subetapa}» no es una subetapa de ${macroStageLabel(args.etapa)}. Son: ${valid.join(", ")}.`);
+      }
     }
+    const range = args.fecha_desde ? limaRange(args.fecha_desde, args.fecha_hasta ?? limaDayOf(deps.now)) : null;
+    if (range && !range.ok) return fail("fechas_invalidas", range.message);
+    const byOrigin = Boolean(args.plataforma || args.utm_source);
+    const withOrigin = args.con_origen ?? Boolean(range || args.canal || byOrigin);
     const page = args.pagina ?? 1;
     const size = args.por_pagina ?? 25;
     const from = (page - 1) * size;
@@ -444,10 +578,12 @@ const listarPedidos: AgentTool<typeof listInput> = {
       let q = deps.admin
         .from("order_master")
         .select(select, count ? { count: "exact" } : undefined)
-        .in("store_id", stores.map((st) => st.id))
-        .eq("macro_stage", args.etapa);
+        .in("store_id", stores.map((st) => st.id));
+      if (args.etapa) q = q.eq("macro_stage", args.etapa);
       if (args.subetapa) q = q.eq("macro_substage", args.subetapa);
       if (args.cobertura) q = q.eq("macro_operation", args.cobertura);
+      if (args.canal) q = q.eq("sales_channel", args.canal);
+      if (range?.ok) q = q.gte("order_created_at", range.startIso).lt("order_created_at", range.endIso);
       return q.order("order_created_at", { ascending: false, nullsFirst: false }).order("order_id", { ascending: true });
     };
     const storeId = stores.length === 1 ? stores[0]!.id : null;
@@ -456,7 +592,7 @@ const listarPedidos: AgentTool<typeof listInput> = {
     let rows: ListRow[];
     let total: number;
     let checks: Map<string, AgentChatbyCheck> | null;
-    if (!args.chatby) {
+    if (!args.chatby && !byOrigin) {
       const { data, error, count } = await query(LIST_COLUMNS, true).range(from, from + size - 1);
       if (error) return unavailable;
       rows = (data ?? []) as unknown as ListRow[];
@@ -464,20 +600,59 @@ const listarPedidos: AgentTool<typeof listInput> = {
       checks = await chatbyChecksFor(deps, rows.map((r) => r.order_id));
       if (!checks) return unavailable;
     } else {
-      // Lo de Chatby está en otra tabla: se mira la etapa entera y se filtra aquí.
-      const { data, error } = await query(LIST_COLUMNS, false).limit(LIST_SCAN_MAX + 1);
-      if (error) return unavailable;
-      const all = (data ?? []) as unknown as ListRow[];
-      if (all.length > LIST_SCAN_MAX) {
-        return fail("lista_muy_grande", `Hay más de ${LIST_SCAN_MAX} pedidos en ${macroStageLabel(args.etapa)}: acota con subetapa, cobertura o tienda para filtrar por Chatby.`, { storeId });
+      // Lo de Chatby y el origen están en otras tablas: se mira todo y se filtra aquí.
+      // De a 1.000, que es lo más que entrega la base por consulta: pedir más de una vez
+      // las cortaba en silencio.
+      let all: ListRow[] = [];
+      for (let at = 0; at <= LIST_SCAN_MAX; at += SCAN_PAGE) {
+        const { data, error } = await query(LIST_COLUMNS, false).range(at, at + SCAN_PAGE - 1);
+        if (error) return unavailable;
+        all.push(...((data ?? []) as unknown as ListRow[]));
+        if ((data ?? []).length < SCAN_PAGE) break;
       }
-      checks = await chatbyChecksFor(deps, all.map((r) => r.order_id));
-      if (!checks) return unavailable;
-      const matching = all.filter((r) => agentChatbyState(checks!.get(r.order_id) ?? null, r.order_created_at).estado === args.chatby);
-      total = matching.length;
-      rows = matching.slice(from, from + size);
+      if (all.length > LIST_SCAN_MAX) {
+        return fail("lista_muy_grande", `Hay más de ${LIST_SCAN_MAX} pedidos ${args.etapa ? `en ${macroStageLabel(args.etapa)}` : "en esos días"}: acota con menos días, subetapa, cobertura o tienda para filtrar por Chatby o por origen.`, { storeId });
+      }
+      if (byOrigin) {
+        const marks = await rowsByOrder<OrderMarks>(deps, "order_attribution", ORDER_MARK_COLUMNS, "order_id", all.map((r) => r.order_id));
+        if (!marks) return unavailable;
+        if (marks.missing) return fail("falta_migracion", NO_ORIGIN_YET, { storeId });
+        const wanted = args.utm_source?.trim().toLowerCase();
+        all = all.filter((r) => {
+          const m = marks.rows.get(r.order_id) ?? null;
+          if (args.plataforma && orderOriginView(m).plataforma !== args.plataforma) return false;
+          return !wanted || [m?.utm_source, decodeMark(m?.utm_source)].some((s) => s?.toLowerCase() === wanted);
+        });
+      }
+      if (args.chatby) {
+        checks = await chatbyChecksFor(deps, all.map((r) => r.order_id));
+        if (!checks) return unavailable;
+        all = all.filter((r) => agentChatbyState(checks!.get(r.order_id) ?? null, r.order_created_at).estado === args.chatby);
+      } else {
+        checks = await chatbyChecksFor(deps, all.slice(from, from + size).map((r) => r.order_id));
+        if (!checks) return unavailable;
+      }
+      total = all.length;
+      rows = all.slice(from, from + size);
     }
-    const pedidos = rows.map((r) => agentListResult(r, checks!.get(r.order_id) ?? null, ctx.stores));
+
+    const ids = rows.map((r) => r.order_id);
+    const [marks, sales, datos_actualizados_a] = withOrigin
+      ? await Promise.all([
+          rowsByOrder<OrderMarks>(deps, "order_attribution", ORDER_MARK_COLUMNS, "order_id", ids),
+          rowsByOrder<OrderSaleFacts>(deps, "orders", "id,cancelled_at,line_items", "id", ids),
+          ordersFreshness(deps, stores.map((st) => st.id)),
+        ])
+      : [null, null, null];
+    if (withOrigin && (!marks || !sales)) return unavailable;
+    const pedidos = rows.map((r) =>
+      agentListResult(
+        r,
+        checks!.get(r.order_id) ?? null,
+        ctx.stores,
+        withOrigin ? { marks: marks!.rows.get(r.order_id) ?? null, sale: sales!.rows.get(r.order_id) ?? null } : undefined,
+      ),
+    );
     return {
       ok: true,
       storeId,
@@ -486,6 +661,12 @@ const listarPedidos: AgentTool<typeof listInput> = {
         pagina: page,
         por_pagina: size,
         paginas: Math.max(1, Math.ceil(total / size)),
+        ...(datos_actualizados_a ? { datos_actualizados_a } : {}),
+        ...(marks?.missing
+          ? { nota_origen: NO_ORIGIN_YET }
+          : withOrigin && rows.some((r) => !marks!.rows.has(r.order_id) && (limaIso(r.order_created_at) ?? "") < ORIGIN_SINCE)
+            ? { nota_origen: ORIGIN_SINCE_NOTE }
+            : {}),
         pedidos,
         ...(pedidos.length ? {} : { nota: total ? "Esa página está vacía: hay menos páginas." : "Ningún pedido cumple esos filtros en las tiendas que ve este conector." }),
       },
@@ -500,7 +681,7 @@ const listarPedidos: AgentTool<typeof listInput> = {
 const MASTER_COLUMNS =
   "order_id,store_id,order_name,order_created_at,customer_name,customer_phone,region,province,district,address," +
   "coverage,shipping_mode,order_total,general_status,macro_stage,macro_substage,macro_reasons,macro_since," +
-  "payment_state,current_courier,guide_code,dispatched_at,delivered_at,delivered_courier,returned_at,last_movement_at";
+  "payment_state,current_courier,guide_code,dispatched_at,delivered_at,delivered_courier,returned_at,last_movement_at,sales_channel";
 const ORDER_COLUMNS =
   "id,name,platform,created_at,total_amount,currency,financial_status,payment_gateway,total_refunded,cancelled_at," +
   "customer_phone,shipping_mode,line_items,raw";
@@ -513,10 +694,61 @@ export interface AgentOrderSources {
   guides: Record<string, unknown>[];
   events: Record<string, unknown>[];
   stores: readonly AgentStore[];
+  /** De dónde vino (MOM §42.19). Sin ella, no se pudo leer. */
+  origin?: AgentOrderOrigin;
+}
+
+export interface AgentOrderOrigin {
+  marks: OrderMarks | null;
+  ads: readonly AnuncioMeta[];
+  note?: string;
+}
+
+const utmOf = (m: OrderMarks): UtmPedido => ({
+  utmId: m.utm_id,
+  utmSource: m.utm_source,
+  utmMedium: m.utm_medium,
+  utmCampaign: m.utm_campaign,
+  utmContent: m.utm_content,
+  utmTerm: m.utm_term ?? null,
+});
+
+/** El origen con sus ids: los de Meta, con la regla de «Rendimiento por anuncio» (§17.4.3). PURA. */
+export function agentOrderOrigin({ marks, ads, note }: AgentOrderOrigin, channel: string | null) {
+  const fields = agentOriginFields(marks, channel);
+  const meta = marks && fields.plataforma === "meta" ? atribuyePedidoWeb(utmOf(marks), construyeCatalogo(ads)) : null;
+  return {
+    ...fields,
+    referrer: marks?.referrer ?? null,
+    campana_id: meta?.campaignId ?? orderOriginView(marks).campana_id,
+    conjunto_id: meta?.adsetId ?? null,
+    anuncio_id: meta?.adId ?? marks?.ctwa_ad_id ?? tiktokAdId(marks),
+    ...(note ? { nota: note } : {}),
+  };
+}
+
+/** Las marcas del pedido y los anuncios de Meta que cita. */
+async function readOrderOrigin(deps: AgentToolDeps, orderId: string, createdAt: string | null): Promise<AgentOrderOrigin> {
+  const unread: AgentOrderOrigin = { marks: null, ads: [], note: "No se pudo leer el origen ahora." };
+  const found = await rowsByOrder<OrderMarks>(deps, "order_attribution", ORDER_MARK_COLUMNS, "order_id", [orderId]);
+  if (!found) return unread;
+  if (found.missing) return { marks: null, ads: [], note: NO_ORIGIN_YET };
+  const marks = found.rows.get(orderId) ?? null;
+  if (!marks) return { marks, ads: [], ...((limaIso(createdAt) ?? "") < ORIGIN_SINCE ? { note: ORIGIN_SINCE_NOTE } : {}) };
+  if (orderOriginView(marks).plataforma !== "meta") return { marks, ads: [] };
+  const read = async (column: "campaign_id" | "ad_id", ids: string[]) => {
+    if (!ids.length) return [];
+    const { data, error } = await deps.admin.from("meta_ads").select("ad_id,adset_id,campaign_id,ad_name").in(column, ids).limit(1000);
+    return error ? [] : ((data ?? []) as { ad_id: string; adset_id: string | null; campaign_id: string | null; ad_name: string | null }[]);
+  };
+  const ids = [...new Set([...idsEnUtm(utmOf(marks)), ...(marks.ctwa_ad_id ? [marks.ctwa_ad_id] : [])])];
+  const rows = (await Promise.all([read("campaign_id", marks.utm_id ? [marks.utm_id] : []), read("ad_id", ids)])).flat();
+  const ads = [...new Map(rows.map((a) => [a.ad_id, { adId: a.ad_id, adsetId: a.adset_id, campaignId: a.campaign_id, adName: a.ad_name }])).values()];
+  return { marks, ads };
 }
 
 /** El pedido completo, como lo ve el agente. PURA. */
-export function agentOrderDetail({ master, order, guides, events, stores }: AgentOrderSources) {
+export function agentOrderDetail({ master, order, guides, events, stores, origin }: AgentOrderSources) {
   const raw = order?.raw ?? null;
   const ship = shopifyShippingAddress(raw);
   const totals = orderTotals(raw, numOrNull(order?.total_amount ?? master.order_total));
@@ -526,12 +758,15 @@ export function agentOrderDetail({ master, order, guides, events, stores }: Agen
     tienda: storeName(stores, master.store_id as string),
     plataforma: order?.platform ?? null,
     fecha: master.order_created_at ?? order?.created_at ?? null,
+    fecha_lima: limaIso((master.order_created_at ?? order?.created_at ?? null) as string | null),
     anulado: Boolean(order?.cancelled_at) || master.general_status === "anulado",
+    venta: order ? agentSaleState(order.cancelled_at as string | null, master.general_status) : null,
     cliente: {
       nombre: textOrNull(master.customer_name),
       telefono: textOrNull(master.customer_phone) ?? textOrNull(order?.customer_phone),
     },
     productos: botLookupItems(order?.line_items).map((i) => ({ producto: i.title, variante: i.variant, cantidad: i.quantity })),
+    ...(origin ? { origen: agentOrderOrigin(origin, textOrNull(master.sales_channel)) } : {}),
     importes: {
       moneda: order?.currency ?? null,
       subtotal: totals.subtotal,
@@ -618,7 +853,7 @@ const obtenerPedido: AgentTool<typeof orderInput> = {
   name: "obtener_pedido",
   title: "Ver un pedido",
   description:
-    "Devuelve el detalle de un pedido: productos y cantidades, importes y moneda, forma y estado de pago, datos de entrega, estado en el Master (etapa y subetapa), guías de courier y los últimos movimientos. Solo lectura.",
+    "Devuelve el detalle de un pedido: productos y cantidades, importes y moneda, forma y estado de pago, datos de entrega, estado en el Master (etapa y subetapa), de dónde vino (utm_*, página de entrada, canal, campaña y anuncio si se conocen), guías de courier y los últimos movimientos. Solo lectura.",
   scope: "pedidos.leer",
   input: orderInput,
   async run(ctx, args, deps) {
@@ -626,10 +861,11 @@ const obtenerPedido: AgentTool<typeof orderInput> = {
     if ("error" in found) return found.error!;
     const master = found.row;
     const orderId = master.order_id as string;
-    const [order, guides, events] = await Promise.all([
+    const [order, guides, events, origin] = await Promise.all([
       deps.admin.from("orders").select(ORDER_COLUMNS).eq("id", orderId).maybeSingle(),
       deps.admin.from("shipments").select(GUIDE_COLUMNS).eq("order_id", orderId).order("created_at", { ascending: true }).limit(20),
       deps.admin.from("order_events").select(EVENT_COLUMNS).eq("order_id", orderId).order("occurred_at", { ascending: false }).limit(10),
+      readOrderOrigin(deps, orderId, master.order_created_at as string | null),
     ]);
     if (order.error || guides.error || events.error) {
       return fail("base_no_disponible", "No se pudo leer el pedido completo ahora. Reintenta en unos segundos.", { storeId: master.store_id as string, orderId });
@@ -644,7 +880,73 @@ const obtenerPedido: AgentTool<typeof orderInput> = {
         guides: (guides.data ?? []) as Record<string, unknown>[],
         events: (events.data ?? []) as Record<string, unknown>[],
         stores: ctx.stores,
+        origin,
       }),
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------
+// pedidos_resumen (MOM §42.19)
+// ---------------------------------------------------------------------------
+
+/** Por hora son 24 filas por día: hasta una semana. */
+export const SALES_HOURLY_MAX_DAYS = 7;
+/** Hasta cuántos grupos se devuelven; del resto se dice cuántos eran. */
+export const SALES_GROUPS_MAX = 200;
+
+const summaryInput = z.object({
+  tienda: z.string().max(60).optional().describe("Kenku Peru o Aurela. Obligatoria si el conector ve más de una."),
+  fecha_desde: dayField.describe("Primer día de Lima (AAAA-MM-DD), incluido."),
+  fecha_hasta: dayField.optional().describe(`Último día de Lima, incluido. Sin ella, hoy. Hasta ${SALES_RANGE_MAX_DAYS} días; por hora, hasta ${SALES_HOURLY_MAX_DAYS}.`),
+  agrupar_por: z.enum(SALES_GROUPS).optional().describe("dia (si no se dice), hora, plataforma, campana, utm_source, canal o producto."),
+}).strict();
+
+const pedidosResumen: AgentTool<typeof summaryInput> = {
+  name: "pedidos_resumen",
+  title: "Resumen de pedidos y ventas",
+  description:
+    "Cuenta los pedidos de una tienda entre dos días de Lima y los agrupa por día, hora, plataforma, campaña, utm_source, canal o producto: creados, anulados, reales, no entregados, entregados, ventas en soles, ticket y cuántos traen UTM. " +
+    "Úsala para el CPA del día (gasto ÷ reales) en vez de recorrer listar_pedidos. Un pedido sin marcas en el enlace sale como «sin_dato»: Kapta no lo reparte entre campañas. Solo lectura.",
+  scope: "pedidos.leer",
+  input: summaryInput,
+  async run(ctx, args, deps) {
+    const pick = pickAgentStore(ctx.stores, args.tienda);
+    if (!pick.ok) return fail("tienda_desconocida", pick.message);
+    const storeId = pick.store.id;
+    const by = args.agrupar_por ?? "dia";
+    const to = args.fecha_hasta ?? limaDayOf(deps.now);
+    const range = limaRange(args.fecha_desde, to);
+    if (!range.ok) return fail("fechas_invalidas", range.message, { storeId });
+    if (by === "hora" && range.days > SALES_HOURLY_MAX_DAYS) return fail("fechas_invalidas", `Por hora, pide hasta ${SALES_HOURLY_MAX_DAYS} días (pediste ${range.days}).`, { storeId });
+    const read = (lines: boolean) => deps.admin.rpc("agent_order_sales", { p_store: storeId, p_from: args.fecha_desde, p_to: to, p_lines: lines });
+    const [counted, lines, datos_actualizados_a] = await Promise.all([read(false), by === "producto" ? read(true) : null, ordersFreshness(deps, [storeId])]);
+    const error = counted.error ?? lines?.error;
+    if (error) {
+      return missingTable(error)
+        ? fail("falta_migracion", "Falta la migración 0404 en la base: el resumen de pedidos todavía no está disponible.", { storeId })
+        : fail("base_no_disponible", "No se pudo leer el resumen ahora. Reintenta en unos segundos.", { storeId });
+    }
+    const summary = summarizeSales((counted.data ?? []) as SalesRow[], by === "producto" ? "dia" : by);
+    const grupos = by === "producto" ? summarizeProducts((lines!.data ?? []) as SalesOrderRow[], storeId) : summary.grupos;
+    const before = args.fecha_desde < ORIGIN_SINCE;
+    return {
+      ok: true,
+      storeId,
+      data: {
+        tienda: pick.store.name,
+        fecha_desde: args.fecha_desde,
+        fecha_hasta: to,
+        zona_horaria: "America/Lima",
+        moneda: "PEN",
+        agrupado_por: by,
+        datos_actualizados_a,
+        total: before ? { ...summary.total, con_utm: null, porcentaje_con_utm: null } : summary.total,
+        grupos: grupos.slice(0, SALES_GROUPS_MAX),
+        ...(grupos.length > SALES_GROUPS_MAX ? { grupos_omitidos: grupos.length - SALES_GROUPS_MAX } : {}),
+        ...(before ? { nota_origen: ORIGIN_SINCE_NOTE } : {}),
+        ...(by === "producto" ? { nota: "Un pedido con dos productos cuenta en los dos: los grupos pueden sumar más pedidos que el total. Las ventas sí suman. Los regalos no cuentan." } : {}),
+      },
     };
   },
 };
@@ -1604,6 +1906,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   buscarPedidos as unknown as AgentTool,
   listarPedidos as unknown as AgentTool,
   obtenerPedido as unknown as AgentTool,
+  pedidosResumen as unknown as AgentTool,
   leerConversacion as unknown as AgentTool,
   consultarPoliticas as unknown as AgentTool,
   pedidosSinUbicacion as unknown as AgentTool,

@@ -38,6 +38,8 @@ function memoryDb(tables: Record<string, Row[]>) {
       const total = rows.length;
       if (range) rows = rows.slice(range[0], range[1] + 1);
       if (limit != null) rows = rows.slice(0, limit);
+      // PostgREST nunca entrega más de 1.000 filas por consulta.
+      rows = rows.slice(0, 1000);
       return { data: rows.map((r) => ({ ...r })), error: null, count: count ? total : null };
     }
     const q = {
@@ -54,6 +56,16 @@ function memoryDb(tables: Record<string, Row[]>) {
       in(col: string, vs: unknown[]) {
         ops.push(["in", col, vs]);
         filters.push((r) => vs.includes(r[col]));
+        return q;
+      },
+      gte(col: string, v: string) {
+        ops.push(["gte", col, v]);
+        filters.push((r) => String(r[col] ?? "") >= v);
+        return q;
+      },
+      lt(col: string, v: string) {
+        ops.push(["lt", col, v]);
+        filters.push((r) => String(r[col] ?? "") < v);
         return q;
       },
       order(col: string, o?: { ascending?: boolean }) {
@@ -227,7 +239,135 @@ describe("listar_pedidos", () => {
   it("hasta 50 por página", () => {
     expect(tool.input.safeParse({ etapa: "por_confirmar", por_pagina: 51 }).success).toBe(false);
     expect(tool.input.safeParse({ etapa: "por_confirmar", estado: "confirmado" }).success).toBe(false);
-    expect(tool.input.safeParse({ chatby: "pulso_confirmar" }).success).toBe(false);
+  });
+
+  it("más de 1.000 pedidos con filtro de Chatby: se leen todos, no solo los primeros 1.000", async () => {
+    const many = Array.from({ length: 1200 }, (_, i) => order(i, { order_id: `x${String(i).padStart(5, "0")}` }));
+    const { d, calls } = deps({ order_master: many, chatby_auto_checks: [check("x01150", "para_asesora", "rechazo")] });
+    expect(await run({ etapa: "por_confirmar", chatby: "rechazo" }, d)).toMatchObject({ ok: true, data: { total: 1 } });
+    expect(calls.filter((c) => c.table === "order_master")).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Por fecha y con su origen (MOM §42.19)
+// ---------------------------------------------------------------------------
+
+describe("listar_pedidos por fecha", () => {
+  const tiktok = { order_id: "o1", utm_source: "tiktok", utm_medium: "paid", utm_campaign: "CBO Instinto | 2412", utm_content: "fk.mp4_1885113530627090", source_type: "utm", landing_url: "https://ejemplo.pe/p" };
+  const on = (id: number, at: string, over: Row = {}) => order(id, { order_created_at: at, sales_channel: "web_formulario", general_status: "pendiente", ...over });
+  const tables = () => ({
+    order_master: [
+      on(1, "2026-12-30T05:00:00Z"),
+      on(2, "2026-12-31T04:59:00Z", { general_status: "anulado" }),
+      on(3, "2026-12-31T05:00:00Z", { sales_channel: "asesora" }),
+      on(4, "2026-12-30T04:59:00Z"),
+      on(5, "2026-12-30T12:00:00Z", { general_status: "entregado", macro_stage: "finalizado" }),
+    ],
+    chatby_auto_checks: [],
+    order_attribution: [tiktok],
+    orders: [
+      { id: "o1", cancelled_at: null, line_items: [{ title: "Semilla", variant_title: null, quantity: 2, price: 70 }, { title: "Guía", quantity: 1, price: 0 }] },
+      { id: "o2", cancelled_at: null, line_items: [] },
+      { id: "o5", cancelled_at: null, line_items: [] },
+    ],
+    sync_state: [
+      { store_id: KENKU.id, source: "woo_orders", status: "ok", last_run_at: "2026-12-31T15:00:00Z" },
+      { store_id: AURELA.id, source: "woo_orders", status: "ok", last_run_at: "2026-12-31T14:30:00Z" },
+    ],
+  });
+  type Listed = { ok: true; data: { total: number; datos_actualizados_a: unknown; nota_origen?: string; pedidos: Record<string, unknown>[] } };
+  const list = async (args: Record<string, unknown>, t: Record<string, Row[]> = tables()) => (await run(args, deps(t).d)) as Listed;
+  const ids = (out: Listed) => out.data.pedidos.map((p) => p.pedido).sort();
+
+  it("los días son de Lima, los dos incluidos, y la etapa es opcional", async () => {
+    const out = await list({ fecha_desde: "2026-12-30", fecha_hasta: "2026-12-30" });
+    expect(ids(out)).toEqual(["#KP204001", "#KP204002", "#KP204005"]);
+    expect(out.data.datos_actualizados_a).toEqual({ pedidos: "2026-12-31T09:30:00-05:00" });
+    expect(ids(await list({ fecha_desde: "2026-12-30", fecha_hasta: "2026-12-30", etapa: "finalizado" }))).toEqual(["#KP204005"]);
+  });
+
+  it("cada pedido dice de dónde vino, qué lleva y si es una venta", async () => {
+    const out = await list({ fecha_desde: "2026-12-30", fecha_hasta: "2026-12-30" });
+    const by = (n: string) => out.data.pedidos.find((p) => p.pedido === n)!;
+    expect(by("#KP204001")).toMatchObject({
+      fecha_lima: "2026-12-30T00:00:00-05:00", canal: "web_formulario", plataforma: "tiktok", atribucion: "utm",
+      utm_campaign: "CBO Instinto | 2412", utm_id: null, landing_url: "https://ejemplo.pe/p", venta: "real", anulado: false, entregado: false,
+      productos: [{ producto: "Semilla", variante: null, cantidad: 2 }, { producto: "Guía", variante: null, cantidad: 1, regalo: true }],
+    });
+    expect(by("#KP204002")).toMatchObject({ plataforma: "sin_dato", atribucion: "sin_atribuir", utm_source: null, venta: "no_entregada", anulado: true });
+    expect(by("#KP204005")).toMatchObject({ venta: "real", entregado: true });
+  });
+
+  it("filtra por canal, plataforma y utm_source", async () => {
+    const days = { fecha_desde: "2026-12-30", fecha_hasta: "2026-12-31" };
+    expect(ids(await list({ ...days, canal: "asesora" }))).toEqual(["#KP204003"]);
+    expect(ids(await list({ ...days, plataforma: "tiktok" }))).toEqual(["#KP204001"]);
+    expect(ids(await list({ ...days, utm_source: "TikTok" }))).toEqual(["#KP204001"]);
+    expect((await list({ ...days, plataforma: "sin_dato" })).data.total).toBe(3);
+  });
+
+  it("sin la tienda sincronizada no inventa la hora de los datos; antes del 01-12 avisa", async () => {
+    const t = tables();
+    t.sync_state.pop();
+    t.order_master.push(on(6, "2026-11-20T12:00:00Z"));
+    const out = await list({ fecha_desde: "2026-11-20", fecha_hasta: "2026-11-20" }, t);
+    expect(out.data.datos_actualizados_a).toEqual({ pedidos: null });
+    expect(out.data.nota_origen).toContain("2026-12-01");
+  });
+
+  it("lo que trae por etapa no cambia si no se pide el origen", async () => {
+    const out = await list({ etapa: "finalizado" });
+    expect(Object.keys(out.data.pedidos[0]!)).not.toContain("utm_source");
+    expect(out.data).not.toHaveProperty("datos_actualizados_a");
+  });
+
+  it("fechas que no valen y filtros sin lo que necesitan", async () => {
+    expect(await list({ chatby: "pulso_confirmar" })).toMatchObject({ ok: false, code: "faltan_datos" });
+    expect(await list({ fecha_desde: "2026-12-30", subetapa: "sin_llamar" })).toMatchObject({ ok: false, code: "faltan_datos" });
+    expect(await list({ etapa: "finalizado", fecha_hasta: "2026-12-30" })).toMatchObject({ ok: false, code: "faltan_datos" });
+    for (const bad of [["2026-02-30", "2026-03-01"], ["2026-12-31", "2026-12-30"], ["2026-11-01", "2026-12-02"]]) {
+      expect(await list({ fecha_desde: bad[0], fecha_hasta: bad[1] })).toMatchObject({ ok: false, code: "fechas_invalidas" });
+    }
+    expect(tool.input.safeParse({ fecha_desde: "30/12/2026" }).success).toBe(false);
+  });
+});
+
+describe("pedidos_resumen", () => {
+  const resumen = AGENT_TOOLS.find((t) => t.name === "pedidos_resumen")!;
+  const counted = [{ dia: "2026-12-30", hora: 9, canal: "web_formulario", utm_source: "tiktok", utm_medium: null, utm_campaign: "CBO", utm_content: null, utm_id: null, source_type: "utm", creados: 4, anulados: 1, no_entregados: 0, entregados: 1, ventas: 420 }];
+  const call = async (args: Record<string, unknown>, rpc: (fn: string, a: Row) => unknown = (_f, a) => ({ data: a.p_lines ? [] : counted, error: null })) => {
+    const { d } = deps({ sync_state: [{ store_id: KENKU.id, source: "woo_orders", status: "ok", last_run_at: "2026-12-31T15:00:00Z" }] });
+    const asked: Row[] = [];
+    (d.admin as unknown as { rpc: unknown }).rpc = async (fn: string, a: Row) => (asked.push({ fn, ...a }), rpc(fn, a));
+    return { out: await resumen.run(ctx, resumen.input.parse(args), d), asked };
+  };
+
+  it("pide los días a la base y devuelve el total, los grupos y la hora de los datos", async () => {
+    const { out, asked } = await call({ tienda: "Kenku", fecha_desde: "2026-12-30", fecha_hasta: "2026-12-30", agrupar_por: "campana" });
+    expect(asked).toEqual([{ fn: "agent_order_sales", p_store: KENKU.id, p_from: "2026-12-30", p_to: "2026-12-30", p_lines: false }]);
+    expect(out).toMatchObject({
+      ok: true,
+      data: {
+        moneda: "PEN", zona_horaria: "America/Lima", datos_actualizados_a: { pedidos: "2026-12-31T10:00:00-05:00" },
+        total: { creados: 4, reales: 3, ventas_pen: 420, ticket_promedio: 140, porcentaje_con_utm: 100 },
+        grupos: [{ plataforma: "tiktok", campana: "CBO", campana_id: null, creados: 4 }],
+      },
+    });
+  });
+
+  it("con más de una tienda hay que decir cuál; por hora, hasta una semana", async () => {
+    expect((await call({ fecha_desde: "2026-12-30" })).out).toMatchObject({ ok: false, code: "tienda_desconocida" });
+    expect((await call({ tienda: "Kenku", fecha_desde: "2026-12-01", fecha_hasta: "2026-12-08", agrupar_por: "hora" })).out).toMatchObject({ ok: false, code: "fechas_invalidas" });
+  });
+
+  it("antes del 01-12 no dice un porcentaje con UTM", async () => {
+    expect((await call({ tienda: "Kenku", fecha_desde: "2026-11-20", fecha_hasta: "2026-11-25" })).out).toMatchObject({ ok: true, data: { total: { con_utm: null, porcentaje_con_utm: null }, nota_origen: expect.any(String) } });
+  });
+
+  it("sin la migración lo dice; con la base caída, otra cosa", async () => {
+    expect((await call({ tienda: "Kenku", fecha_desde: "2026-12-30", fecha_hasta: "2026-12-30" }, () => ({ data: null, error: { code: "PGRST202" } }))).out).toMatchObject({ ok: false, code: "falta_migracion" });
+    expect((await call({ tienda: "Kenku", fecha_desde: "2026-12-30", fecha_hasta: "2026-12-30" }, () => ({ data: null, error: { code: "57014" } }))).out).toMatchObject({ ok: false, code: "base_no_disponible" });
   });
 });
 

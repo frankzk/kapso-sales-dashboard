@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_CHATBY_PAUSE_MINUTES, AGENT_CHATS_PER_HOUR, AGENT_RATE_PER_MINUTE, AGENT_SCOPES, AGENT_TOKEN_PREFIX } from "@/lib/agent-auth";
-import { AGENT_TOOLS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX, agentTranscript } from "@/lib/agent-tools";
+import { ORIGIN_PLATFORMS, ORIGIN_SINCE } from "@/lib/order-attribution";
+import { AGENT_TOOLS, SALES_HOURLY_MAX_DAYS, SALES_RANGE_MAX_DAYS, GUIDE_QUEUE_PAGE_MAX, LIST_PAGE_MAX, LIST_SCAN_MAX, agentTranscript } from "@/lib/agent-tools";
 import {
   AGENT_BUTTON_MIN_AFTER_ORDER_MS, AGENT_CHAT_SALE_MAX_HOURS, AGENT_CONFIRMATION_MAX_DAYS, AGENT_GUIDE_WINDOW_DAYS, asksToCloseSale, asksWhenItArrives, choosesHowToPay, isChatSale, isCourtesyReaction, isPlainYes,
 } from "@/lib/agent-guide-confirmation";
@@ -96,6 +97,7 @@ describe("§42 Conector para agentes de IA", () => {
       "buscar_pedidos",
       "listar_pedidos",
       "obtener_pedido",
+      "pedidos_resumen",
       "leer_conversacion",
       "consultar_politicas",
       "pedidos_sin_ubicacion",
@@ -120,6 +122,14 @@ describe("§42 Conector para agentes de IA", () => {
     expect(s423).toContain("Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby");
     expect(s423).toContain(`(${ADELANTO_MINIMO_LABEL}, \`lib/adelanto-minimo.ts\`)`);
     expect(s423).toContain("**toda consulta va filtrada por las tiendas del token**");
+  });
+
+  it("§42.19: el origen y el resumen dicen los topes y los valores del código", () => {
+    const s = section("### 42.19 De dónde vino cada pedido y cuánto se vendió");
+    const [y, m, d] = ORIGIN_SINCE.split("-");
+    expect(s).toContain(`todos los pedidos desde el ${d}-${m}-${y}`);
+    for (const p of ORIGIN_PLATFORMS) expect(s).toContain(`\`${p}\``);
+    expect(s).toContain(`hasta ${SALES_RANGE_MAX_DAYS} días (${SALES_HOURLY_MAX_DAYS} por hora)`);
   });
 
   it("los permisos de la base son los del código", () => {

@@ -32339,8 +32339,9 @@ Meta**, con su permiso, su interruptor y sus frenos (§42.16, 0391). Desde el
 | Herramienta | Permiso | Qué devuelve |
 | --- | --- | --- |
 | `buscar_pedidos` | `pedidos.leer` | Hasta 20 pedidos (10 si no se dice) por número, teléfono (sus últimos 9 dígitos), nombre del cliente o guía (también la de Swayp), del último movimiento más reciente al más antiguo, con tienda, total, estado, etapa y subetapa. |
-| `listar_pedidos` | `pedidos.leer` | Los pedidos de una etapa del Master, por páginas de hasta 50 con el total, filtrados por subetapa, cobertura, tienda y lo que dijo la clienta en Chatby (§42.10). |
-| `obtener_pedido` | `pedidos.leer` | Productos y cantidades, importes y moneda, forma y estado de pago, entrega (modalidad, cobertura, destino y dirección), estado del Master (etapa y subetapa con su nombre de pantalla, motivos, courier, fechas de despacho, entrega y devolución), hasta 20 guías y los últimos 10 movimientos. |
+| `listar_pedidos` | `pedidos.leer` | Los pedidos de una etapa del Master o de unos días de Lima, por páginas de hasta 50 con el total, filtrados por subetapa, cobertura, tienda, canal, plataforma, `utm_source` y lo que dijo la clienta en Chatby (§42.10). Por fecha, cada uno trae su origen, sus productos y si es una venta (§42.19). |
+| `obtener_pedido` | `pedidos.leer` | Productos y cantidades, importes y moneda, forma y estado de pago, entrega (modalidad, cobertura, destino y dirección), estado del Master (etapa y subetapa con su nombre de pantalla, motivos, courier, fechas de despacho, entrega y devolución), de dónde vino (`origen`, §42.19), hasta 20 guías y los últimos 10 movimientos. |
+| `pedidos_resumen` | `pedidos.leer` | Los pedidos y las ventas de una tienda entre dos días de Lima, ya contados y agrupados por día, hora, plataforma, campaña, `utm_source`, canal o producto (§42.19, 01-01-2027). |
 | `leer_conversacion` | `conversaciones.leer` | La conversación de WhatsApp (Kapso) de un pedido o de un teléfono: la guardada en el pedido, o la del lead de ese teléfono en la tienda, o la más reciente de ese teléfono en Kapso. Hasta 100 mensajes (40 si no se dice), del más antiguo al más nuevo, con fecha y autor (cliente o tienda); un adjunto solo dice su tipo, **sin enlace**; una ubicación trae su `ubicacion` (latitud y longitud) desde el 08-12-2026, y el botón que tocó, lo que dice y `boton: true`, y una reacción, su emoji en `reaccion` (30-12-2026). Aparte, en `chatby`, los últimos 20 mensajes con el bot de confirmación Chatby (§25), con autor cliente, bot, equipo o nota interna: ahí confirman muchas clientas, y sin ellos el agente decía «sin confirmar» de pedidos ya confirmados (08-11-2026). Si Kapso falla pero Chatby contesta, devuelve lo de Chatby. No marca nada como leído. |
 | `consultar_politicas` | `politicas.leer` | **Calculadas:** el adelanto mínimo de los envíos por agencia (S/ 20, `lib/adelanto-minimo.ts`) y, si se da el distrito, su cobertura según `order_coverage_for` el **día de Lima** (contraentrega o agencia con adelanto); si la base no contesta, «por revisar»: no afirma una cobertura que no se pudo calcular. **Escritas:** las políticas de la tienda vigentes ese día (§42.6). |
 | `pedidos_sin_ubicacion` | `pedidos.leer` | Los pedidos de Lima cuyo reintento por Aliclik necesita la ubicación y no la tienen (los que quedaron «Sin ubicación» y, desde el 09-12-2026, las novedades de GF Courier), para los que Kapta pide la ubicación al agente (§42.13): la cola `agent_location_requests` de los últimos 3 días de Lima, sin los que el agente ya respondió, del más antiguo al más nuevo, hasta 30 (10 si no se dice), con tienda, distrito, provincia, dirección, cuándo se pidió y su estado. |
@@ -32644,8 +32645,8 @@ Chatby.
 
 **`listar_pedidos`** (`pedidos.leer`, solo lectura):
 
-- **Qué lista.** Los pedidos de **una etapa** del Master (obligatoria), del más
-  reciente al más antiguo. Se puede acotar por subetapa (una de esa etapa),
+- **Qué lista.** Los pedidos de **una etapa** del Master (obligatoria si no se
+  dan fechas; por fecha, §42.19), del más reciente al más antiguo. Se puede acotar por subetapa (una de esa etapa),
   cobertura (Lima, Provincia contra entrega o Agencia) y tienda.
 - **Páginas de hasta 50** (25 si no se dice), con el total y cuántas páginas
   hay.
@@ -32665,7 +32666,9 @@ automática (`chatby_auto_checks`, §6.1), **sin leer Chatby otra vez**:
 
 Con filtro de Chatby, la etapa se mira entera y se filtra en Kapta, hasta
 **1500 pedidos**. Si hay más, el agente tiene que acotar con subetapa,
-cobertura o tienda.
+cobertura o tienda. Hasta el 01-01-2027 solo miraba los primeros 1.000: la base
+no entrega más por consulta y el resto se perdía sin aviso. Ahora los lee por
+partes.
 
 **Lo que no hace.** No confirma, no cambia estados y no marca nada: el agente
 entrega la lista y el equipo procesa. El estado de Chatby es el de la última
@@ -33363,6 +33366,60 @@ Código: `lib/agent-operate.ts` (las reglas, sin red), `lib/agent-operate-server
 `lib/meta-ads-operate.ts` (lo único en Kapta que enciende o pausa en Meta) y
 `lib/agent-budget-cap.ts` (el tope). Pruebas: `test/agent-operar.test.ts` y
 `scripts/sql/agent_anuncios_operar_smoke.sql`.
+
+### 42.19 De dónde vino cada pedido y cuánto se vendió (01-01-2027; 0404 y 0405)
+
+**Por qué.** El owner (01-01-2027) pidió datos para calcular el CPA del día por
+campaña y decidir a cuál subirle el presupuesto: los pedidos por fecha, con su
+origen, y un resumen que el agente no tenga que armar contando pedidos de a 50. El
+origen ya estaba en el pedido y el agente no lo veía. Además, las campañas de
+TikTok cuyo enlace no trae `utm_id` tampoco salían en los paneles de Kapta (§17.4.3).
+
+**De dónde sale.** La web guarda en el pedido las marcas del enlace (`utm_*`), la
+página de entrada y la de referencia. Kapta las copia a `order_attribution` cada vez
+que guarda el pedido. **Las direcciones van sin lo que sigue al «?»** y la tabla no
+tiene datos de la clienta. Están **todos los pedidos desde el 01-12-2026**; de los
+de antes, la respuesta avisa que puede faltar.
+
+| Dato | Qué es |
+| --- | --- |
+| `fecha_lima` | La hora del pedido en Lima. Los días se cortan a medianoche de Lima y los dos extremos cuentan. |
+| `canal` | Por dónde se hizo la venta: el «Canal» que ya guarda el Master (§3). |
+| `plataforma` | De dónde llegó la clienta: `meta`, `tiktok`, `google`, `correo`, `directo`, `otro` o `sin_dato`. Es la regla de «Llegó por» (§3). Si esa regla no la reconoce y el `utm_id` es de una campaña de Meta, es `meta`. |
+| `atribucion` | `utm`: el enlace venía marcado. `sin_atribuir`: no se sabe qué lo trajo. Lo que WooCommerce rellena solo (directo, un buscador, otra web) **no es una marca**. |
+| `venta` | `real`, `anulada` (cancelada en la tienda) o `no_entregada` (sin cancelar en la tienda, pero Kapta ya la da por anulada). |
+| `anulado` | Lo de siempre: cancelado en la tienda o anulado en Kapta. |
+| `entregado` | Lo que dice Kapta (`general_status = entregado`). |
+| `productos` | Cada línea con su cantidad. Una línea a S/ 0 en un pedido que se cobra es un regalo. |
+| `datos_actualizados_a` | Cuándo leyó Kapta los pedidos de la tienda por última vez. Si alguna tienda no lo dice, `null`. |
+
+Lo que no se sabe es `null`, nunca 0. En un clic a WhatsApp, el `utm_id` es el
+**anuncio**, no la campaña.
+
+- **`listar_pedidos`**: con `fecha_desde` la etapa es opcional. Hasta 31 días. Filtra
+  además por `canal`, `plataforma` y `utm_source`. Con una etapa y sin fechas contesta
+  lo mismo que antes, salvo que se pida `con_origen`.
+- **`obtener_pedido`**: `origen`, con la página de referencia y los ids de campaña,
+  conjunto y anuncio. Los de Meta, con la regla de «Rendimiento por anuncio» (§17.4.3);
+  el anuncio de TikTok, del final de `utm_content`.
+- **`pedidos_resumen`**: una tienda y hasta 31 días (7 por hora). **Las cuentas son las
+  del Consolidado** (§17.4): `reales` = creados − anulados en la tienda, `ventas_pen` =
+  total − reembolsado de los reales, `ticket_promedio` = ventas ÷ reales.
+  `no_entregados` es una parte de los `reales`: un CPA por pedido que se va a cobrar
+  tiene que restarlos.
+- **Por campaña**, un pedido sin `utm_id` se junta con la campaña de su mismo nombre si
+  en esa plataforma hay una sola. **Por producto**, un pedido con dos productos cuenta en
+  los dos y su venta se parte por el valor de sus líneas; qué es un producto, §17.8.
+
+**Lo que no hace.** No reparte entre las campañas los pedidos sin marca: salen como
+`sin_dato`. El UTM es el **último clic**, así que cuenta de menos lo que la clienta vio y
+compró por otro lado; el pixel de TikTok cuenta de más. No trae el gasto: el de Meta lo
+da `ver_presupuestos` (§42.16) y el de TikTok no está en Kapta. No cambia presupuestos:
+eso sigue en §42.16 y §42.18.
+
+Código: `lib/order-attribution.ts` (las reglas, sin red) y `lib/agent-tools.ts`. Pruebas:
+`test/order-attribution.test.ts`, `test/agent-list-orders.test.ts` y
+`scripts/sql/order_attribution_smoke.sql`.
 
 ## 43. Fotos de constancia en el comentario del pedido (10-11-2026)
 
