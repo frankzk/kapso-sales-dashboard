@@ -16,7 +16,7 @@ import { createAdminSupabase, createServerSupabase } from "@/lib/db";
 import { decryptOrNull } from "@/lib/crypto";
 import { getMasterPermissions } from "@/lib/permissions-access";
 import { recomputeOrderMasterSafe } from "@/lib/order-master";
-import { raiseRepeatedVoucherAlert } from "@/lib/repeated-voucher-alert";
+import { raiseRepeatedVoucherAlert, REPEATED_VOUCHER_ATTEMPT_REASON } from "@/lib/repeated-voucher-alert";
 import { COURIER_COLLECTION_KIND, registerCourierCollection } from "@/lib/tanders/collection-payment";
 import { checkTandersPayment, normalizeOperationNumber } from "@/lib/tanders/payment-check";
 import { readTandersPayment } from "@/lib/tanders/payment-vision";
@@ -255,8 +255,19 @@ export async function registerManualCollection(input: {
   }
 
   const sha256 = createHash("sha256").update(Buffer.from(bytes)).digest("hex");
-  const alertRepeated = (alsoIn: string, amount: number | null) =>
-    raiseRepeatedVoucherAlert(admin, {
+  const alertRepeated = async (alsoIn: string, amount: number | null) => {
+    // El intento queda escrito ANTES de la alerta, igual que al subirlo en el
+    // pedido: de ahí sale quién lo estaba subiendo (`repeatedVoucherUploader`).
+    await admin.from("order_events").insert({
+      store_id: row.store_id,
+      order_id: orderId,
+      kind: "payment",
+      actor: auth.userId,
+      source: "manual",
+      reason: REPEATED_VOUCHER_ATTEMPT_REASON,
+      note: `Intento de subir una constancia ya usada en ${alsoIn} (${row.guide_code}, Tanders).`,
+    });
+    await raiseRepeatedVoucherAlert(admin, {
       storeId: row.store_id,
       orderId,
       orderName: view.orderName ?? row.guide_code,
@@ -267,6 +278,7 @@ export async function registerManualCollection(input: {
       source: "subida_manual",
       actions: ["Se bloqueó al subirlo: no se registró."],
     });
+  };
 
   if (otraGuia) {
     await alertRepeated(otraGuia, reading.amount);

@@ -82,6 +82,56 @@ export function repeatedVoucherDetail(v: RepeatedVoucher): string {
   return partes.filter(Boolean).join(" ");
 }
 
+/** El rastro del intento bloqueado, en la línea de tiempo del pedido (`order_events.reason`). */
+export const REPEATED_VOUCHER_ATTEMPT_REASON = "posible_duplicado";
+
+/** El intento se escribe justo antes de la alerta, en la misma petición: 42 de 42 a menos de 1 s. */
+const ATTEMPT_WINDOW_MS = 2 * 60_000;
+
+export interface RepeatedVoucherAttempt {
+  order_id: string;
+  actor: string | null;
+  created_at: string;
+}
+
+/**
+ * Quién estaba subiendo el comprobante cuando saltó la alerta: la persona del
+ * último intento escrito en ese pedido ANTES de la alerta. Los de después son
+ * reintentos —no levantan otra— y pueden ser de otra persona. Sin intento
+ * escrito (el barrido, WhatsApp) no fue alguien del equipo, y no se adivina.
+ */
+export function repeatedVoucherUploader(
+  alert: { orderId: string | null; createdAt: string },
+  attempts: readonly RepeatedVoucherAttempt[],
+): string | null {
+  const at = Date.parse(alert.createdAt);
+  let best: { actor: string; ms: number } | null = null;
+  for (const a of attempts) {
+    if (!alert.orderId || a.order_id !== alert.orderId || !a.actor) continue;
+    const ms = Date.parse(a.created_at);
+    if (!(ms <= at && ms > at - ATTEMPT_WINDOW_MS)) continue;
+    if (!best || ms > best.ms) best = { actor: a.actor, ms };
+  }
+  return best?.actor ?? null;
+}
+
+/** Los intentos bloqueados de esos pedidos. Si no se pueden leer, la alerta sale igual, sin nombre. */
+export async function loadRepeatedVoucherAttempts(
+  admin: SupabaseClient,
+  orderIds: readonly string[],
+): Promise<RepeatedVoucherAttempt[]> {
+  if (!orderIds.length) return [];
+  const { data, error } = await admin
+    .from("order_events")
+    .select("order_id,actor,created_at")
+    .in("order_id", [...orderIds])
+    .eq("reason", REPEATED_VOUCHER_ATTEMPT_REASON)
+    .not("actor", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(500);
+  return error ? [] : ((data ?? []) as RepeatedVoucherAttempt[]);
+}
+
 const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** El mensaje de Telegram. Puro. */
