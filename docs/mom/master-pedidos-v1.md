@@ -15038,6 +15038,64 @@ Contingencia cuando la creación por API o Shalom Pro está degradada:
   del destinatario y de la clave (`contrato`), y cuántas guías manuales vivas
   esperaban clave, cuántas la recibieron y, si ninguna, por qué (`claves`).
 
+#### Guías de Shalom: el buscador y las que Kapta no tiene (31-12-2026, pedido del owner)
+
+- **El problema.** Preguntaron de qué pedido era la guía 108068239: estaba en la
+  cuenta de Shalom y no en Kapta. Cotejar Shalom no la iba a encontrar, porque
+  solo busca la guía de los pedidos que **esperan** una; una segunda guía para un
+  pedido que ya tenía la suya era invisible. Ese día el listado traía 1.075 guías
+  desde el 17-11 y Kapta conocía 1.042.
+- **Dónde.** Menú → **«Guías de Shalom»** (`/dashboard/envios/shalom`). Es una
+  consulta aparte de «Repro Provincia», que es una cola.
+- **El buscador.** Se escribe el número (admite espacios, «guía …» o el código al
+  lado) y responde: registrada en Kapta, con su pedido y su estado; en Shalom y no
+  en Kapta, con de quién es y qué es; en un pedido de una tienda que la persona no
+  ve; o que no aparece, con la hora de la última lectura.
+- **La lista** sale del mismo listado que lee Cotejar Shalom (8:10, 12:10, 16:10 y
+  20:10; el cron guarda después de cotejar y no lo pide dos veces) o de **«Leer
+  Shalom ahora»** (`master.edit`, no más de una vez cada 5 minutos). Entra la guía
+  que no está en `shipments` y la que Kapta **anuló** y sigue en Shalom; esta
+  última solo se enseña si Shalom recibió la caja. La que volvió (`anulado` con
+  retorno) no es una anulada.
+- **De qué pedido puede ser**, entre los de las tiendas de la cuenta y con la
+  ventana de Cotejar Shalom (1 día antes a 45 después del pedido): mismo DNI;
+  mismo celular, con o sin un nombre en común; y solo si no hay nada de eso, dos
+  nombres en común y ningún DNI que lo contradiga. La pantalla dice siempre por
+  cuál.
+- **Si salió o no** lo dice el rastreo de Shalom, que se consulta en cada lectura
+  para las que no están recogidas: «Pendiente de envío» es una guía creada sin
+  caja; cualquier hito posterior es que Shalom la tuvo.
+- **El veredicto** se calcula al abrir la página, con los pedidos de ese momento:
+
+  | Montón | Cuándo | Qué hacer |
+  |---|---|---|
+  | **Enviadas de más** | Todos sus pedidos posibles ya tienen otra guía que vale, de cualquier courier, y la caja de esta salió (o Shalom no dio su estado: «Posible duplicada»). También dos guías sin registrar de la misma persona. | Confirmar cuál recogió y pedir el retorno de la otra. |
+  | **Repetidas sin enviar** | Lo mismo, pero Shalom no recibió la caja. | Anularla en Shalom Pro. |
+  | **Por registrar** | Un solo pedido posible y sin guía que valga, o la caja viajó con esta y la que Kapta tiene no se ha movido. | «Ya la creé en Shalom Pro» en la ficha. |
+  | **Por revisar** | Ningún pedido posible, o varios y no todos con guía. | Mirarla a mano. |
+
+  Una guía **no** cubre el pedido si se anuló, si volvió o si Shalom confirmó que
+  no la conoce: la que se hace después es un reenvío, no un duplicado. Un pedido
+  anulado o devuelto y sin guía no discute con otro.
+- **Solo informa.** Desde aquí no se crea, vincula ni anula una guía, no se
+  escribe a nadie y no cambia ningún pedido. «Marcar como revisada» pide qué se
+  hizo (`master.edit`), guarda quién y cuándo, y se puede deshacer desde el
+  buscador.
+- **Sale sola** la que se registra en Kapta, y la que ya no está en Shalom cuando
+  el listado se comprobó entero y la guía no es del borde viejo (8 días).
+- **La clave de recojo** no se lee, no se guarda y no se enseña aquí.
+- Cubre lo que entrega el listado: unos 44 días. Lo anterior no se recupera. La
+  lista la ve la organización; los pedidos sugeridos, solo los de las tiendas de
+  cada persona.
+
+Implementación: `lib/shalom/unregistered.ts` (reglas, sin red ni base),
+`lib/shalom/unregistered-server.ts` (`saveShalomListings`,
+`refreshUnregisteredGuides`), `lib/shalom/unregistered-access.ts`
+(`getShalomGuides`, `lookupShalomGuide`), `app/dashboard/envios/shalom/`,
+`components/shalom-guides.tsx` y `db/migrations/0398_shalom_unregistered_guides.sql`.
+Pruebas: `test/shalom-unregistered.test.ts` y
+`scripts/sql/shalom_unregistered_guides_smoke.sql`.
+
 #### El código de la guía manual y el rastreo (decidido el 15-10-2026)
 
 - **El caso.** #KP137651 se registró a mano el 01-10-2026 con la guía

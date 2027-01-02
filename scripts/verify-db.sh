@@ -450,4 +450,7 @@ echo "  ✅ tanda de una parte y de video por defecto; el mismo pedido abierto n
 echo "▶ El agente opera anuncios (0396, MOM §42.18) y se cancela una tanda (0397, §17.9): permiso aparte, tope por token, registro que no se borra y lo cancelado no revive"
 $PSQL -f "$ROOT/scripts/sql/agent_anuncios_operar_smoke.sql"
 echo "  ✅ ningún token recibe anuncios.operar solo; tope de más de 0 a 100,000; el registro es solo del servidor y sin borrar; un archivo cancelado solo pasa a done con su anuncio; una tanda cancelada solo sigue al reabrir los fallidos"
+echo "▶ Guías de Shalom que Kapta no tiene (0398, MOM §12): una fila por guía, la revisión no se pisa, la clave nunca y solo escribe el servidor"
+$PSQL -f "$ROOT/scripts/sql/shalom_unregistered_guides_smoke.sql"
+echo "  ✅ guardar otra vez conserva quién la revisó; estado y pedidos con CHECK; sin columna para la clave de recojo; la organización lee, el navegador no escribe; dos veces es una"
 echo "✅ DB verification passed."

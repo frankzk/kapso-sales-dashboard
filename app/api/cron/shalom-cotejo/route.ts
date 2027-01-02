@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createAdminSupabase } from "@/lib/db";
 import { env } from "@/lib/env";
 import { cotejarShalom } from "@/lib/shalom/account-cotejo";
+import { saveShalomListings, type ShalomListingRead } from "@/lib/shalom/unregistered-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -50,9 +51,16 @@ export async function GET(req: NextRequest) {
   }
 
   const admin = createAdminSupabase();
-  const cotejo = await cotejarShalom(admin, { deadlineMs: startedAt + BUDGET_MS });
+  const deadlineMs = startedAt + BUDGET_MS;
+  const listados: ShalomListingRead[] = [];
+  const cotejo = await cotejarShalom(admin, { deadlineMs, onListing: (read) => listados.push(read) });
   // La respuesta del cron no se guarda en ningún sitio; la bitácora sí.
   console.info("[shalom-cotejo]", JSON.stringify(cotejo));
+
+  // «Guías de Shalom» (MOM §12, 0398): después de cotejar, para que la guía que
+  // se acaba de vincular no salga como una que Kapta no tiene.
+  const sinRegistrar = await saveShalomListings(admin, listados, cotejo.cuentas.flatMap((c) => c.tiendas), { deadlineMs });
+  console.info("[shalom-guias]", JSON.stringify(sinRegistrar));
 
   return NextResponse.json({
     ok: cotejo.errores.length === 0,
@@ -73,6 +81,8 @@ export async function GET(req: NextRequest) {
     guiasDesconocidas: cotejo.guiasDesconocidas,
     cuentas: cotejo.cuentas,
     detalle: cotejo.detalle,
+    // Las guías de la cuenta que Kapta no tiene (MOM §12): solo cuentas.
+    guiasSinRegistrar: sinRegistrar,
     errores: cotejo.errores,
     ms: Date.now() - startedAt,
   });
