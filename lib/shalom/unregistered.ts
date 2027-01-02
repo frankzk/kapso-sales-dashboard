@@ -138,8 +138,17 @@ export function readMatches(raw: unknown): OrderMatch[] {
 
 // ── ¿Salió la caja? ──────────────────────────────────────────────────────────
 
-/** Solo `pendiente_de_envio`: la guía existe y Shalom no ha recibido la caja. */
-const NOT_SENT = new Set(["pendiente_de_envio"]);
+/**
+ * «Shalom ya no la encuentra» (`not_found`), guardado como estado de una guía
+ * que el rastreo nunca vio moverse. Es un registro vencido: la cuenta la lista,
+ * pero nadie dejó la caja. Medido el 01-01-2027: de las 54 guías que Shalom dejó
+ * de encontrar desde noviembre, ninguna había pasado por una agencia; una que sí
+ * se movió sigue encontrándose más de 70 días, y el listado solo cubre 45.
+ */
+export const EXPIRED_STATE = "no_encontrada";
+
+/** `pendiente_de_envio`: la guía existe y Shalom no ha recibido la caja. */
+const NOT_SENT = new Set(["pendiente_de_envio", EXPIRED_STATE]);
 
 /** true: Shalom tuvo la caja. false: solo se creó la guía. null: no se sabe. */
 export function wasSent(state: string | null | undefined): boolean | null {
@@ -221,7 +230,11 @@ export function classifyGuide(
     if (only && !only.guides.filter(coversOrder).some(hasMoved)) return "cambiar_guia";
     return "duplicada";
   }
-  if (inPlay.length > 1) return "varios";
+  // Si solo un pedido espera guía, es la suya: los otros de la misma persona ya
+  // tienen la propia. Con un parecido flojo (otro nombre) decide una persona.
+  const waiting = inPlay.filter((o) => !covered(o));
+  const loose = waiting[0]!.via === "telefono" || waiting[0]!.via === "nombre";
+  if (waiting.length > 1 || (inPlay.length > 1 && loose)) return "varios";
   return siblings.length ? "duplicada" : "falta_registrar";
 }
 
@@ -231,10 +244,12 @@ export type GuideGroup = (typeof GUIDE_GROUPS)[number];
 
 /**
  * En qué montón va. Una duplicada que Shalom nunca recibió no costó un envío:
- * va aparte, para anularla en Shalom Pro. Si no se sabe si salió, se cuenta con
- * las enviadas: es la que hay que mirar.
+ * va aparte, para anularla en Shalom Pro. La vencida va siempre ahí, sea de
+ * quien sea: ninguna caja salió con ella y no hay nada que registrar. Si no se
+ * sabe si salió, se cuenta con las enviadas: es la que hay que mirar.
  */
-export function guideGroup(verdict: Verdict, sent: boolean | null): GuideGroup {
+export function guideGroup(verdict: Verdict, sent: boolean | null, expired = false): GuideGroup {
+  if (expired) return "sin_enviar";
   if (verdict === "duplicada") return sent === false ? "sin_enviar" : "duplicadas";
   return verdict === "falta_registrar" || verdict === "cambiar_guia" ? "registrar" : "revisar";
 }
@@ -252,6 +267,14 @@ export function siblingsOf<T extends { guideNumber: string; document: string | n
     if (g.document && guide.document) return g.document === guide.document;
     return Boolean(g.phone && g.phone === guide.phone && shareAName(g.name, guide.name));
   });
+}
+
+/**
+ * Cuáles de esas guías sueltas pesan contra esta. Una vencida no llevó ninguna
+ * caja; y si esta salió, la que se quedó en papel no la hace un envío de más.
+ */
+export function competingSiblings<T extends { sent: boolean | null; expired: boolean }>(sent: boolean | null, siblings: readonly T[]): T[] {
+  return siblings.filter((s) => !s.expired && !(sent === true && s.sent === false));
 }
 
 // ── El buscador ──────────────────────────────────────────────────────────────

@@ -14,7 +14,9 @@ import { isConfirmedDeadShalomGuide, type DeadGuideCandidate } from "@/lib/shalo
 import {
   cameBack,
   classifyGuide,
+  competingSiblings,
   coversOrder,
+  EXPIRED_STATE,
   guideGroup,
   guideQueries,
   readMatches,
@@ -57,6 +59,10 @@ export interface ShalomGuideView {
   stateLabel: string | null;
   stateAt: string | null;
   sent: boolean | null;
+  /** Shalom ya no la encuentra: venció sin que nadie dejara la caja. */
+  expired: boolean;
+  /** Sus pedidos posibles sin terminar que no tienen ninguna guía que valga. */
+  waitingOrders: string[];
   verdict: Verdict;
   group: GuideGroup;
   orders: ShalomGuideOrder[];
@@ -113,6 +119,9 @@ interface GuideShipment extends DeadGuideCandidate {
 const GUIDE_COLUMNS =
   "id,order_id,courier,guide_code,delivery_status,pickup_state,created_via,custody_state,custody_transferred_at," +
   "created_at,shalom_not_found_since,shalom_not_found_count";
+
+/** Estos ya no esperan una guía. */
+const FINISHED = new Set(["entregado", "anulado", "devuelto"]);
 
 /** Las más recientes; 200 sin revisar ya es otro problema. */
 const LIMIT = 200;
@@ -183,7 +192,14 @@ async function toViews(sb: Session, stores: readonly Store[], rows: readonly Row
   const { orders, guides } = await loadOrders(sb, [...matches.values()].flat().map((m) => m.order_id));
   const people = open
     .filter((r) => r.kapta_status === "sin_registrar")
-    .map((r) => ({ guideNumber: r.guide_number, document: r.recipient_document, phone: r.recipient_phone, name: r.recipient_name }));
+    .map((r) => ({
+      guideNumber: r.guide_number,
+      document: r.recipient_document,
+      phone: r.recipient_phone,
+      name: r.recipient_name,
+      sent: wasSent(r.shalom_state),
+      expired: r.shalom_state === EXPIRED_STATE,
+    }));
 
   return rows.map((r): ShalomGuideView => {
     const possible = matches.get(r.guide_number) ?? [];
@@ -194,11 +210,12 @@ async function toViews(sb: Session, stores: readonly Store[], rows: readonly Row
       const own = (guides.get(m.order_id) ?? []).filter((s) => s.guide_code !== r.guide_number).map(toOrderGuide);
       return [{ match: m, order: o, guides: own }];
     });
-    const siblings = siblingsOf(
-      { guideNumber: r.guide_number, document: r.recipient_document, phone: r.recipient_phone, name: r.recipient_name },
-      people,
-    ).map((g) => g.guideNumber);
     const sent = wasSent(r.shalom_state);
+    const expired = r.shalom_state === EXPIRED_STATE;
+    const samePerson = siblingsOf(
+      { guideNumber: r.guide_number, document: r.recipient_document, phone: r.recipient_phone, name: r.recipient_name, sent, expired },
+      people,
+    );
     const verdict = classifyGuide(
       visible.map((v) => ({
         orderId: v.order.order_id,
@@ -206,7 +223,7 @@ async function toViews(sb: Session, stores: readonly Store[], rows: readonly Row
         closed: v.order.general_status === "anulado" || v.order.general_status === "devuelto",
         guides: v.guides,
       })),
-      siblings,
+      competingSiblings(sent, samePerson).map((g) => g.guideNumber),
       sent,
     );
     return {
@@ -216,11 +233,15 @@ async function toViews(sb: Session, stores: readonly Store[], rows: readonly Row
       recipientName: r.recipient_name,
       recipientPhone: r.recipient_phone,
       cancelledInKapta: r.kapta_status === "anulada",
-      stateLabel: r.shalom_state ? operationalLabel(r.shalom_state) : null,
+      stateLabel: expired ? "Shalom ya no la encuentra" : r.shalom_state ? operationalLabel(r.shalom_state) : null,
       stateAt: r.shalom_state_at,
       sent,
+      expired,
+      waitingOrders: visible
+        .filter((v) => !FINISHED.has(v.order.general_status ?? "") && !v.guides.some(coversOrder))
+        .map((v) => v.order.order_name ?? "Pedido sin número"),
       verdict,
-      group: guideGroup(verdict, sent),
+      group: guideGroup(verdict, sent, expired),
       orders: visible.map((v) => ({
         orderId: v.order.order_id,
         orderName: v.order.order_name ?? "Pedido sin número",
@@ -240,7 +261,7 @@ async function toViews(sb: Session, stores: readonly Store[], rows: readonly Row
           })),
       })),
       hiddenOrders: possible.length - visible.length,
-      siblings,
+      siblings: samePerson.map((g) => g.guideNumber),
       dismissed: r.dismissed_at ? { at: r.dismissed_at, note: r.dismiss_note } : null,
       gone: Boolean(r.gone_at),
     };
