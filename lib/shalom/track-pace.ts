@@ -104,11 +104,10 @@ export interface TrackItem {
  *   - `numero` + `codigo`, juntos. `numero` solo no basta: el upstream contesta
  *     «Ingrese un código de orden» —y con solo el código, «Ingrese un número de
  *     orden»—. Eso tuvo las 93 guías sin rastrear desde el primer día.
- *   - `ose_id` resuelve él solo, y va primero en las guías HECHAS A MANO que lo
- *     tienen (16-10-2026): su código lo tecleó una persona y puede estar mal
- *     —#KP137651 entró como V929 y era D7MN, y Shalom la rechazó dos semanas
- *     aunque ya tenía su OSE ID, que sale del listado comprobado—. En las de la
- *     API el código lo dio la propia API.
+ *   - `ose_id`, solo si falta el código. Resolvía él solo, y del 16-10-2026 al
+ *     02-01-2027 fue primero en las guías HECHAS A MANO. Desde el 14-12-2026
+ *     contesta «Ingrese un código de orden» por toda guía que ya se movió: 25
+ *     guías vivas quedaron sin estado. Queda de segunda (`shalomTrackFallback`).
  *   - Sin código ni OSE ID no hay nada que preguntar: el número solo siempre
  *     vuelve rechazado («falta codigo»). Es la salida de mentira de un estado
  *     atestiguado (`MOM-KP123525-SHALOM-…`), que gastaba cupo en cada pasada.
@@ -117,13 +116,33 @@ export interface TrackItem {
  * tumba el LOTE ENTERO. Los campos sin valor se omiten en vez de ir como null:
  * un item incompleto falla solo, sin llevarse a los demás.
  */
-export function shalomTrackItem(g: TrackableGuide, manualOrigin: string): TrackItem | null {
+export function shalomTrackItem(g: TrackableGuide): TrackItem | null {
   const numero = (g.guide_code ?? "").trim();
   const codigo = (g.shalom_codigo ?? "").trim();
-  const ose = Number(g.shalom_ose_id);
-  const oseId = Number.isSafeInteger(ose) && ose > 0 ? String(ose) : null;
-  if (oseId && g.created_via === manualOrigin) return { custom_id: g.id, ose_id: oseId };
   if (numero && codigo) return { custom_id: g.id, numero, codigo };
-  if (oseId) return { custom_id: g.id, ose_id: oseId };
-  return null;
+  const oseId = oseIdOf(g);
+  return oseId ? { custom_id: g.id, ose_id: oseId } : null;
+}
+
+function oseIdOf(g: TrackableGuide): string | null {
+  const ose = Number(g.shalom_ose_id);
+  return Number.isSafeInteger(ose) && ose > 0 ? String(ose) : null;
+}
+
+/**
+ * La segunda pregunta por una guía HECHA A MANO que Shalom rechazó por número y
+ * código: su código lo tecleó una persona y puede estar mal —#KP137651 entró como
+ * V929 y era D7MN—, y el OSE ID sale del listado comprobado. `null` si no hay
+ * segunda forma, o si el rechazo no habla de la guía (Shalom caído, sin cupo).
+ */
+export function shalomTrackFallback(
+  g: TrackableGuide,
+  asked: TrackItem,
+  reply: { ok?: boolean | null; error?: { code?: string | null } | null } | null | undefined,
+  manualOrigin: string,
+): TrackItem | null {
+  if (!reply || reply.ok || asked.ose_id || g.created_via !== manualOrigin) return null;
+  if (!["not_found", "upstream_rejected"].includes(reply.error?.code ?? "")) return null;
+  const oseId = oseIdOf(g);
+  return oseId ? { custom_id: g.id, ose_id: oseId } : null;
 }

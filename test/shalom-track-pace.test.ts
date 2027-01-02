@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  shalomTrackFallback,
   shalomTrackItem,
   TRACK_BURST,
   TRACK_QUOTA_PER_MINUTE,
@@ -71,16 +72,30 @@ describe("cómo se pregunta por cada guía", () => {
     created_via: SHALOM_ORIGIN.api,
     ...over,
   });
-  const item = (g: TrackableGuide) => shalomTrackItem(g, SHALOM_ORIGIN.manual);
+  const item = (g: TrackableGuide) => shalomTrackItem(g);
 
   it("la de la API, por número y código: los dio la propia API", () => {
     expect(item(guia())).toEqual({ custom_id: "s-1", numero: "98130498", codigo: "D7MN" });
     expect(item(guia({ shalom_ose_id: 101602527 }))).toEqual({ custom_id: "s-1", numero: "98130498", codigo: "D7MN" });
   });
 
-  it("#KP137651: la hecha a mano con OSE ID va por OSE ID, aunque el código esté mal", () => {
+  it("la hecha a mano, también por número y código; rechazada, se pregunta otra vez por el OSE ID", () => {
+    // #KP137651: el código tecleado estaba mal y el OSE ID la encuentra.
     const kp137651 = guia({ shalom_codigo: "V929", shalom_ose_id: 101602527, created_via: SHALOM_ORIGIN.manual });
-    expect(item(kp137651)).toEqual({ custom_id: "s-1", ose_id: "101602527" });
+    const asked = item(kp137651)!;
+    expect(asked).toEqual({ custom_id: "s-1", numero: "98130498", codigo: "V929" });
+    const second = (g: TrackableGuide, code: string | null, q = asked) =>
+      shalomTrackFallback(g, q, code ? { ok: false, error: { code } } : { ok: true }, SHALOM_ORIGIN.manual);
+    expect(second(kp137651, "not_found")).toEqual({ custom_id: "s-1", ose_id: "101602527" });
+    expect(second(kp137651, "upstream_rejected")).toEqual({ custom_id: "s-1", ose_id: "101602527" });
+    // Contestó, o Shalom está caído: no se gasta otra pregunta.
+    expect(second(kp137651, null)).toBeNull();
+    expect(second(kp137651, "upstream_unavailable")).toBeNull();
+    expect(shalomTrackFallback(kp137651, asked, undefined, SHALOM_ORIGIN.manual)).toBeNull();
+    // Ya se preguntó por el OSE ID, no lo tiene, o es de la API: no hay segunda.
+    expect(second(kp137651, "not_found", { custom_id: "s-1", ose_id: "101602527" })).toBeNull();
+    expect(second({ ...kp137651, shalom_ose_id: null }, "not_found")).toBeNull();
+    expect(second({ ...kp137651, created_via: SHALOM_ORIGIN.api }, "not_found")).toBeNull();
   });
 
   it("la hecha a mano sin OSE ID, por número y código", () => {
