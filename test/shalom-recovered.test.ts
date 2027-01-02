@@ -5,7 +5,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { LATE_NOTICE_REASON, lateNoticeKinds, silenceLateNotices, wasSilent } from "@/lib/shalom/recovered";
+import { LATE_NOTICE_REASON, lateNoticeKinds, silenceLateNotices, trackedLate, wasSilent } from "@/lib/shalom/recovered";
 
 const h = vi.hoisted(() => ({ track: vi.fn(), admin: {} as unknown, apply: vi.fn(), enqueue: vi.fn() }));
 vi.mock("@/lib/db", () => ({ createAdminSupabase: () => h.admin }));
@@ -40,6 +40,17 @@ describe("qué avisos ya son atrasados", () => {
     expect(wasSilent({ last_report_at: "2027-01-01T10:00:00Z" }, NOW)).toBe(false);
     expect(wasSilent({ last_report_at: null, created_at: "2026-12-17T10:00:00Z" }, NOW)).toBe(true);
     expect(wasSilent({ last_report_at: null, created_at: null }, NOW)).toBe(false);
+  });
+
+  it("la hecha a mano que Kapta ya tenía cuando pasó el hito, aunque contestara ayer", () => {
+    // 02-01-2027: llegó el 11-12, Shalom decía «registrada» y el aviso salió 22 días tarde.
+    const kp = { last_report_at: "2027-01-02T14:30:00Z", created_at: "2026-12-11T01:11:07Z", created_via: "shalom_pro_manual" };
+    expect(trackedLate(kp, "2026-12-11 22:09:00", NOW)).toBe(true);
+    // Registrada en Kapta después de llegar: su primer aviso sale.
+    expect(trackedLate({ ...kp, created_at: "2027-01-02T14:00:00Z" }, "2026-12-30 10:00:00", NOW)).toBe(false);
+    // La de la API que contesta siempre, como siempre.
+    expect(trackedLate({ ...kp, created_via: "shalom_api" }, "2026-12-11 22:09:00", NOW)).toBe(false);
+    expect(trackedLate(kp, null, NOW)).toBe(false);
   });
 
   it("el del hito que ya pasó y los recordatorios que ya tocaban; el de hoy sí sale", () => {
@@ -130,12 +141,20 @@ describe("la pasada del rastreo", () => {
     expect(res).toMatchObject({ applied: 1, reported: 1 });
   });
 
-  it("la que contesta siempre avisa como siempre", async () => {
+  it("la que contesta siempre avisa como siempre: la de la API, y la de mano que se acaba de mover", async () => {
+    live = [guide("a", { last_report_at: hoursAgo(1), created_via: "shalom_api" }), guide("bb", { last_report_at: hoursAgo(1) })];
+    h.track.mockResolvedValue([transit("a", 200), transit("bb", 2)]);
+    await run();
+    expect(writes.some((w) => w.op === "upsert")).toBe(false);
+    for (const shipmentId of ["a", "bb"]) expect(h.enqueue).toHaveBeenCalledWith(h.admin, expect.objectContaining({ shipmentId, kind: "transito" }));
+  });
+
+  it("la de mano que contestaba con el estado congelado tampoco manda el aviso atrasado", async () => {
     live = [guide("a", { last_report_at: hoursAgo(1) })];
     h.track.mockResolvedValue([transit("a", 200)]);
     await run();
-    expect(writes.some((w) => w.op === "upsert")).toBe(false);
-    expect(h.enqueue).toHaveBeenCalledWith(h.admin, expect.objectContaining({ shipmentId: "a", kind: "transito" }));
+    expect(writes.filter((w) => w.op === "upsert").map((w) => [w.value.kind, w.value.status])).toEqual([["transito", "skipped"]]);
+    expect(h.apply).toHaveBeenCalledTimes(1);
   });
 
   it("si el aviso no se puede cerrar, no se escribe el estado y la guía sigue callada", async () => {

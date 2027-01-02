@@ -15206,11 +15206,16 @@ Pruebas: `test/shalom-unregistered.test.ts` y
   callaron en horario de agencia, cuando se entregan las cajas. Nadie lo vio: la
   racha de «no reconocida» solo cuenta los `not_found`.
 - **El estado se escribe** en cuanto contesta, con la fecha que da Shalom.
-- **El aviso atrasado no sale.** Si la guía llevaba **más de 48 h sin contestar** y
-  el hito tiene **más de 24 h**, su WhatsApp («va en camino» o «ya está en la
-  agencia») y los recordatorios de recojo que ya tocaban quedan cerrados en la
-  cola como `skipped`, con el motivo, antes de escribir el estado. Si no se pueden
-  cerrar, el estado tampoco se escribe y se reintenta en la pasada siguiente.
+- **El aviso atrasado no sale.** Si el hito tiene **más de 24 h** y el atraso es del
+  rastreo, su WhatsApp («va en camino» o «ya está en la agencia») y los
+  recordatorios de recojo que ya tocaban quedan cerrados en la cola como `skipped`,
+  con el motivo, antes de escribir el estado. Si no se pueden cerrar, el estado
+  tampoco se escribe y se reintenta en la pasada siguiente. El atraso es del
+  rastreo cuando la guía llevaba **más de 48 h sin contestar**, o cuando es **hecha a
+  mano y Kapta ya la tenía** al pasar el hito: por el OSE ID Shalom a veces
+  contestaba «registrada» con la caja ya en la agencia, y la primera pasada del
+  02-01-2027 mandó así cuatro avisos tardíos. La guía que se registra en Kapta
+  después de llegar sí avisa: es el primer mensaje que la clienta puede recibir.
 - **Lo que venga después avisa como siempre**: la que hoy está en tránsito y mañana
   llega recibe su aviso de llegada, y el recordatorio del día 7 sale el día 7.
 - `[shalom-reconcile]` trae `recuperadas` y `calladas` (más de 48 h sin contestar y

@@ -11,7 +11,7 @@ import { enqueueTransitNotification, processTransitNotifications } from "@/lib/s
 import { enqueueDueReminders } from "@/lib/shalom/pickup-reminder";
 import { backfillManualOseIds } from "@/lib/shalom/ose-backfill";
 import { SHALOM_ORIGIN } from "@/lib/shalom/origin";
-import { lateNoticeKinds, silenceLateNotices, wasSilent } from "@/lib/shalom/recovered";
+import { lateNoticeKinds, silenceLateNotices, trackedLate, wasSilent } from "@/lib/shalom/recovered";
 import { shalomTrackFallback, shalomTrackItem, TrackQuota, trackRetryAfterMs, type TrackItem } from "@/lib/shalom/track-pace";
 import { GUIDE_CHECK_EVENT } from "@/lib/shalom/account-cotejo";
 import {
@@ -479,8 +479,9 @@ export async function GET(req: NextRequest) {
       // La que vuelve tras días callada: su estado se escribe, su aviso atrasado
       // no sale (lib/shalom/recovered.ts). Si no se puede cerrar el aviso, la guía
       // se deja como estaba y cuenta como que no contestó: la próxima reintenta.
-      if (wasSilent(guide, new Date(loteStart).toISOString())) {
-        const read = readShalomTracking(r.tracking?.status as ShalomTrackingStatus | null);
+      const read = readShalomTracking(r.tracking?.status as ShalomTrackingStatus | null);
+      const silent = wasSilent(guide, new Date(loteStart).toISOString());
+      if (silent || (read.pickupState !== guide.pickup_state && trackedLate(guide, read.at, new Date().toISOString()))) {
         const silenceError = await silenceLateNotices(
           admin,
           guide,
@@ -492,7 +493,7 @@ export async function GET(req: NextRequest) {
           if (entry) entry.answer = "otro";
           continue;
         }
-        recuperadas += 1;
+        if (silent) recuperadas += 1;
       }
 
       // Leer el hito, decidir si un «entregado» fue el recojo o el retorno, y
