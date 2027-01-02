@@ -16597,16 +16597,17 @@ registra en cada evento.
   | No responde | Tres intentos seguidos sin respuesta | Cada hora mientras siga |
   | Ya responde | En la primera pasada que contesta; dice cuánto duró | No |
   | Se reinició | Cambió la hora de arranque entre dos pasadas | No |
-  | Se queda sin memoria | 90 % o más de su límite durante 10 minutos | Cada 6 horas |
+  | Se queda sin memoria | Menos del 15 % libre, o más del 80 % de la de reserva, durante 10 minutos | Cada 6 horas |
   | Casi sin conexiones | 85 % o más del máximo durante 10 minutos | Cada 6 horas |
   | No puede ver la memoria | Un día entero sin poder leerla | Cada semana |
 
   - De 11 p. m. a 7 a. m. solo suenan «no responde» y «ya responde». Un reinicio
     de madrugada se cuenta a las 7.
-  - El límite de memoria es la que Postgres tiene **prometida** contra la que el
-    servidor puede prometer («Memory commitment» en Supabase). El 30-12 la
-    memoria usada promedió 42 % y no advertía nada; la prometida pasó de 100 %.
-    También cuenta si la memoria libre baja del 10 %.
+  - La memoria que cuenta es la que queda **libre** de verdad y la de reserva
+    (swap), que el 30-12, el día de los reinicios, se llenó. La «prometida»
+    («Memory commitment» en Supabase) se guarda, pero **no avisa**: hasta el
+    02-01-2027 mandaba ella y sonaba cada seis horas sin peligro, porque en este
+    servidor pasa del 100 % hasta de madrugada, con la mitad libre.
   - Un dato que no se pudo leer nunca es una alerta ni da por buena la memoria.
   - Con la base caída, los chats y lo que el vigía recuerda salen de la caché de
     Vercel; el token del bot va cifrado, como en la tienda.
