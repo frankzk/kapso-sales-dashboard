@@ -150,14 +150,15 @@ begin
  end if;
 
  -- Same contract as 0299. Since 0362 the function also carries work_mem = 32MB
- -- (its three copies of the whole queue stay in memory instead of spilling to disk).
+ -- (its copies of the whole queue stay in memory instead of spilling to disk) and
+ -- since 0400 plan_cache_mode (one saved plan per connection).
  if has_function_privilege('anon','public.lead_routing_scope(uuid,uuid[],uuid)','execute')
  or has_function_privilege('authenticated','public.lead_routing_scope(uuid,uuid[],uuid)','execute')
  or not has_function_privilege('service_role','public.lead_routing_scope(uuid,uuid[],uuid)','execute')
  or exists(select 1 from pg_proc where oid='public.lead_routing_scope(uuid,uuid[],uuid)'::regprocedure
             and (prosecdef or provolatile<>'s'
-              or not (proconfig @> array['search_path=public, pg_temp','work_mem=32MB']
-                      and array['search_path=public, pg_temp','work_mem=32MB'] @> proconfig))) then
+              or not (proconfig @> array['search_path=public, pg_temp','work_mem=32MB','plan_cache_mode=force_generic_plan']
+                      and array['search_path=public, pg_temp','work_mem=32MB','plan_cache_mode=force_generic_plan'] @> proconfig))) then
    raise exception 'scope function contract changed';
  end if;
  -- 0362: lead_in_call_queue carries no SET clause, so the planner can inline it.

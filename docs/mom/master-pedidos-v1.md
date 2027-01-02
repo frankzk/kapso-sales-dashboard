@@ -10856,6 +10856,15 @@ la mitad de veces.
 - Se descartó calcular el reparto una sola vez para todas las asesoras: ahorra
   lo mismo (la mitad del reparto) con un cambio grande en `lead_routing_scope`
   y el mismo atraso. Prueba: `test/leads-live-poll.test.ts`.
+- **El reparto lee las llamadas una sola vez (0400, 01-01-2027, owner: «Prepara
+  los cuatro arreglos»).** La cola entera de una asesora buscaba las llamadas lead
+  por lead: 22.169 búsquedas para encontrar 6.429 llamadas, más de la mitad de lo
+  que leía. Ahora lee llamadas y carritos de una pasada, pregunta una vez por lead
+  si sigue en «Por llamar» y guarda el plan. **Ninguna regla cambia**: bloques,
+  respaldo, citas (0322, 0351 y 0359), silencio (0369 y 0387) y conteos responden
+  lo mismo, comparado en producción con 27 colas y 480 leads, y en cada corrida
+  del CI con 2.082 casos inventados
+  (`scripts/sql/lead_routing_scope_once_smoke.sql`).
 - **La cola de «Por llamar» se lee en tramos a la vez (25-11-2026, owner: «es
   clave el tiempo de carga del sistema»).** Medido ese día: abrir o recargar
   Leads tardaba de 2,9 a 9,8 s, y el 90 % era leer la lista: 12.513 leads en 13
@@ -16445,6 +16454,25 @@ registra en cada evento.
     un minuto (abajo);
   - una tabla que todavía no existe no es un fallo pasajero: sigue contando
     como «sin esas filas».
+- **Una pantalla que se corta a medio bajar se pide sola (01-01-2027).** El 31-12
+  a las 20:25 un teléfono enseñó «Esta pantalla no cargó» en el Consolidado y en
+  el servidor no había ningún error. Si la conexión se corta mientras una
+  pantalla baja, la falla es del navegador: llega sin código y nadie se entera.
+  Desde entonces (`lib/screen-error.ts`):
+  - la pantalla dice **«Se cortó la conexión»** y se vuelve a pedir sola a los 2,
+    5, 12, 25 y 45 segundos, sin recargar la pestaña: recargar colgaría una
+    llamada de Anura en curso. Sin internet espera a que vuelva. Después del
+    quinto intento seguido deja de insistir y lo dice;
+  - si lo que no bajó es un archivo de la propia página, sigue diciendo «Esta
+    pantalla no cargó» con «Recargar»: pedirla otra vez no lo arregla;
+  - toda falla, menos la de la base que ya se avisaba, deja una línea
+    `[pantalla]` en los registros: qué tipo de falla, en qué pantalla, en qué
+    archivo y si había conexión. **Sin datos de clientas ni de quién la vio**: del
+    texto del error se quitan lo que va entre comillas dobles, los correos, los
+    enlaces y los números largos, y de la dirección, los ids y los filtros. Si no
+    hay conexión, se envía cuando vuelve.
+
+  Pruebas: `test/screen-error.test.ts`.
 - **Los datos de la tienda se recuerdan un minuto (owner, 31-12-2026: «Prepara
   las 1 a 4»).** El 30-12, de 15:00 a 16:00, Kapta preguntó unas 15.000 veces lo
   mismo: qué tiendas ve una persona, cómo se llama una tienda, sus claves y de
@@ -16476,8 +16504,14 @@ registra en cada evento.
   de la política. Los bloques de asesoras y la toma manual se aplican después,
   como antes. Sin la 0399, busca como siempre. Pruebas:
   `test/lead-search-rpc.test.ts`.
+- **Tres funciones cerradas (0402, 01-01-2027).** `read_lead_experiment`,
+  `read_lead_coverage` y `backfill_order_sales` se saltan quién ve qué tienda y se
+  podían llamar con la clave pública de la web, sin entrar a Kapta. Kapta no usa
+  ninguna: desde la 0402 son solo del servidor y del editor de SQL. Toda función
+  `security definer` nueva quita el permiso a `public`, `anon` y `authenticated`
+  por su nombre: quitárselo solo a `public` no alcanza en Supabase.
 - **La base se vigila (31-12-2026).** Nadie avisó de los once reinicios: se
-  supo por las quejas del equipo. Desde la 0398, `/api/cron/db-watch` la mira
+  supo por las quejas del equipo. Desde la 0403, `/api/cron/db-watch` la mira
   cada cinco minutos y avisa por el Telegram de las tiendas, una vez por chat:
 
   | Aviso | Cuándo | Se repite |

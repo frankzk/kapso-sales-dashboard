@@ -85,7 +85,7 @@ async function cacheSet(cache: WatchCache | null, key: string, value: unknown): 
 type Pulse = Pick<DbReading, "alive" | "startedAt" | "connections" | "maxConnections">;
 
 /**
- * ¿Contesta la base? Entra por PostgREST, la misma puerta que las pantallas. Que falte la función (0398 sin aplicar)
+ * ¿Contesta la base? Entra por PostgREST, la misma puerta que las pantallas. Que falte la función (0403 sin aplicar)
  * o que niegue el permiso también es contestar: solo cuenta como caída lo pasajero, y tres veces seguidas.
  */
 export async function readPulse(admin: SupabaseClient, wait: (ms: number) => Promise<void>): Promise<Pulse & { note?: string }> {

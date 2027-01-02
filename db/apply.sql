@@ -795,8 +795,14 @@
 \ir migrations/0396_agent_anuncios_operar.sql
 \echo 'Applying 0397_meta_publish_cancelar.sql'
 \ir migrations/0397_meta_publish_cancelar.sql
-\echo 'Applying 0398_db_watch.sql'
-\ir migrations/0398_db_watch.sql
 \echo 'Applying 0399_lead_search.sql'
 \ir migrations/0399_lead_search.sql
+\echo 'Applying 0400_lead_routing_scope_once.sql'
+\ir migrations/0400_lead_routing_scope_once.sql
+\echo 'Applying 0401_orders_phone_tail_idx.sql'
+\ir migrations/0401_orders_phone_tail_idx.sql
+\echo 'Applying 0402_close_open_functions.sql'
+\ir migrations/0402_close_open_functions.sql
+\echo 'Applying 0403_db_watch.sql'
+\ir migrations/0403_db_watch.sql
 \echo 'Done.'

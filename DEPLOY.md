@@ -85,6 +85,38 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-01-2027 · Cuatro arreglos: el reparto de Leads, el historial por celular, tres funciones cerradas y la conexión cortada (0400, 0401 y 0402, MOM §9.5 y §16)
+
+**Migraciones, a mano y ANTES del código, en este orden.** Ninguna cambia datos ni reglas, las tres se pueden correr otra
+vez y el código de antes funciona con ellas. Sin variables nuevas.
+
+- **`0400_lead_routing_scope_once.sql`**: reemplaza `lead_routing_scope` por otra que responde lo mismo leyendo las llamadas
+  una sola vez y con el plan guardado (1,3 MB de memoria por conexión).
+- **`0401_orders_phone_tail_idx.sql`**: índice de `orders` por los últimos 9 dígitos del celular. Mientras se crea (menos de
+  un segundo) los pedidos no se pueden escribir. Si en 5 segundos no consigue el turno, falla sin dejar nada a medias:
+  correrla otra vez.
+- **`0402_close_open_functions.sql`**: `read_lead_experiment`, `read_lead_coverage` y `backfill_order_sales` dejan de
+  poder llamarse desde el navegador. En el editor de SQL siguen funcionando.
+
+En el código: «Se cortó la conexión» se reintenta sola, y toda pantalla que no carga deja una línea `[pantalla]` en los
+registros (ruta nueva `/api/screen-error`, con sesión).
+
+Aparte y de noche, una vez: `vacuum (analyze)` de `lead_calls`, `draft_orders`, `leads`, `orders` y `order_events`, que se
+quedaron sin estadísticas tras los reinicios del 30-12. Sin eso, el reparto lee unas tres veces lo que necesita (estimado). No bloquea a
+nadie, pero lee mucho disco. Va fuera de una transacción: una tabla por vez en el editor de SQL.
+
+Verificar:
+
+1. Leads con una asesora: los mismos leads y los mismos conteos de las pestañas que antes de la migración.
+2. `select calls, round(mean_exec_time) ms, shared_blks_hit / calls bloques from pg_stat_statements where query ilike '%lead_routing_scope%' order by total_exec_time desc limit 5;`
+   Antes, 121 ms de media.
+3. `select has_function_privilege('anon','public.backfill_order_sales()','execute');` → `false`.
+4. En el teléfono, abrir el Consolidado y poner el modo avión mientras carga: «Se cortó la conexión», y al quitarlo carga
+   sola. En los registros de Vercel, `[pantalla]` con `"kind":"conexion"`.
+
+Volver atrás: la parte 5 de la 0369 más su `alter function … set work_mem` devuelve el reparto de antes;
+`drop index public.orders_phone_tail_idx;`. El código se revierte solo.
+
 ### 31-12-2026 · Menos trabajo para la base: copias cortas y el buscador de Leads con índices (0399, MOM §9.5, §16 y §17.1.1)
 
 **Migración `0399_lead_search.sql`**, a mano y ANTES del código. Solo agrega la función `lead_search`. Se puede correr otra
@@ -111,9 +143,9 @@ Verificar:
 
 Volver atrás: revertir el código. La función puede quedarse.
 
-### 31-12-2026 · El vigía de la base avisa por Telegram, y skills para diagnosticar (0398, MOM §16)
+### 31-12-2026 · El vigía de la base avisa por Telegram, y skills para diagnosticar (0403, MOM §16)
 
-**Migración `0398_db_watch.sql`**, a mano y ANTES del código. Solo agrega la tabla `db_watch_samples` y la función
+**Migración `0403_db_watch.sql`**, a mano y ANTES del código. Solo agrega la tabla `db_watch_samples` y la función
 `db_pulse()`, las dos solo para el servidor. Se puede correr otra vez. Sin ella el código no falla: avisa de caídas y de
 memoria, pero no ve los reinicios ni guarda la historia.
 

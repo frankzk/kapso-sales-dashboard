@@ -1,6 +1,6 @@
 # Consultas de solo lectura
 
-Probadas el 31-12-2026 (las de la consulta 2, en una copia: la tabla nace con la 0398). Las de registros van con `query_logs` (ClickHouse), con `iso_timestamp_start` e
+Probadas el 31-12-2026 (las de la consulta 2, en una copia: la tabla nace con la 0403). Las de registros van con `query_logs` (ClickHouse), con `iso_timestamp_start` e
 `iso_timestamp_end` en UTC (`Z`) y 24 horas como mucho. Las de base van con `execute_sql`.
 
 ## 1. Estado de ahora (base)
@@ -30,7 +30,7 @@ select usename, round(extract(epoch from now() - query_start)) as seg,
  order by query_start limit 12;
 ```
 
-## 2. Lo que midió el vigía (base, desde la 0398)
+## 2. Lo que midió el vigía (base, desde la 0403)
 
 ```sql
 select to_char(date_trunc('hour', sampled_at) at time zone 'America/Lima', 'DD HH24') as hora,

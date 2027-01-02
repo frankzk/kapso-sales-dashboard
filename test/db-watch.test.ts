@@ -336,7 +336,7 @@ describe("la pasada completa", () => {
     expect(await readPulse(db.admin, async () => {})).toMatchObject({ alive: true, startedAt: BOOT, connections: 30 });
   });
 
-  it("sin la 0398 la base sí contesta: no hay caída, y no intenta guardar la muestra", async () => {
+  it("sin la 0403 la base sí contesta: no hay caída, y no intenta guardar la muestra", async () => {
     const db = fakeAdmin({ pulse: [{ error: { code: "PGRST202", message: "sin función" }, status: 404 }], noTable: true });
     const r = await runDbWatch(deps(db.admin, fakeCache(), lima("15:24")));
     expect(r.reading).toMatchObject({ alive: true, startedAt: null });
@@ -397,17 +397,17 @@ describe("lo que lo acompaña", () => {
     expect(root("app/api/cron/db-watch/route.ts")).toContain("if (!internalAuthorized(req))");
   });
 
-  it("la 0398 deja la tabla y la función solo para el servidor", () => {
-    const sql = root("db/migrations/0398_db_watch.sql");
+  it("la 0403 deja la tabla y la función solo para el servidor", () => {
+    const sql = root("db/migrations/0403_db_watch.sql");
     expect(sql).toContain("revoke all on table public.db_watch_samples from public, anon, authenticated;");
     expect(sql).toContain("revoke all on function public.db_pulse() from public, anon, authenticated;");
     expect(sql).toContain("enable row level security");
-    expect(root("db/apply.sql")).toContain("0398_db_watch.sql");
+    expect(root("db/apply.sql")).toContain("0403_db_watch.sql");
   });
 
   it("el MOM y DEPLOY lo cuentan", () => {
     const mom = root("docs/mom/master-pedidos-v1.md");
     for (const text of ["La base se vigila", "/api/cron/db-watch", "90 %", "85 %", "lib/db-watch.ts"]) expect(mom).toContain(text);
-    expect(root("DEPLOY.md")).toContain("0398_db_watch.sql");
+    expect(root("DEPLOY.md")).toContain("0403_db_watch.sql");
   });
 });

@@ -1,5 +1,5 @@
 -- ============================================================================
--- 0398_db_watch.sql — Vigía de la base (owner, 31-12-2026: «Prepara los dos»;
+-- 0403_db_watch.sql — Vigía de la base (owner, 31-12-2026: «Prepara los dos»;
 -- MOM §16).
 --
 -- POR QUÉ. El 30-12-2026 la base se quedó sin memoria y se reinició once veces.
@@ -41,7 +41,7 @@ create index if not exists db_watch_samples_sampled_at_idx
   on public.db_watch_samples (sampled_at desc);
 
 comment on table public.db_watch_samples is
-  'Vigía de la base (0398): memoria, conexiones y arranque cada 5 minutos. Solo el servidor.';
+  'Vigía de la base (0403): memoria, conexiones y arranque cada 5 minutos. Solo el servidor.';
 
 -- Es salud de la infraestructura, no de una tienda: nadie la lee con su sesión.
 alter table public.db_watch_samples enable row level security;
@@ -62,7 +62,7 @@ as $$
 $$;
 
 comment on function public.db_pulse() is
-  'Vigía de la base (0398): arranque de Postgres y conexiones abiertas. Solo el servidor.';
+  'Vigía de la base (0403): arranque de Postgres y conexiones abiertas. Solo el servidor.';
 
 revoke all on function public.db_pulse() from public, anon, authenticated;
 grant execute on function public.db_pulse() to service_role;

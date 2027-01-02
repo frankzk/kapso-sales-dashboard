@@ -516,6 +516,31 @@ Medido en los registros de la base el 30-12-2026, de 15:00 a 16:00 de Lima:
 - Quedan propuestos, sin aprobar: reconstruir los cinco índices inflados (243 MB
   contra ~23 MB) y bajar de Leads solo las filas que se ven.
 
+### El reparto de Leads, otra vez (01-01-2027, owner: «Prepara los cuatro arreglos»)
+
+El 31-12-2026, de 8 a 12 de Lima, `lead_routing_scope` sumó 2.233 s de base en
+13.648 llamadas. Por dentro, la cola entera de una asesora (bloques leídos):
+
+| Parte | 0369 | 0400 | Con las tablas pasadas por VACUUM (estimado) |
+|---|---|---|---|
+| Llamadas | 72.000 | 8.700 | ~900 |
+| Leads abiertos | 15.500 | 13.900 | ~13.900 |
+| Carritos | 16.000 | 24.600 | ~900 |
+| ¿Sigue en «Por llamar»? | 10.700 | 0 | 0 |
+| Ganados y perdidos | 14.000 | 5.400 | ~300 |
+| **Total** | **128.000** | **~52.000** | **~16.000** |
+
+- En producción, 19 asesoras, una tras otra: 408 ms antes y 270 ms después, con las
+  tablas sin VACUUM. En una copia del mismo tamaño con las tablas al día, 370 y
+  125 ms.
+- Además, cada llamada gastaba de 11 a 18 ms en planificar, también la de un solo
+  lead (8.806 de las 13.648 tardaban de 15 a 40 ms). El plan ahora se guarda por
+  conexión: con él ya hecho, un lead suelto se midió en 0,9 ms en producción.
+- Los carritos suben hasta que se pase VACUUM: el índice solo ahorra ir a la tabla
+  cuando Postgres sabe que las filas son visibles para todos.
+- **El historial por celular de Swayp** (0401): de 112 ms a 0,14 ms por guía en una
+  base de prueba con 53.600 pedidos.
+
 ### Siguiente paso propuesto
 
 1. Medir un día con lo que ya está en producción (desde el 25-11-2026).

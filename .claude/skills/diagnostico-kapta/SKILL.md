@@ -42,6 +42,8 @@ Las consultas están en [consultas.md](consultas.md), numeradas como los pasos d
 7. **Si se quejan de permisos:** fallos de lectura de acceso por persona (consulta 8). En Vercel busca
    `[acceso] sin respuesta de la base`. Fallo de lectura no es permiso quitado: compruébalo en `memberships` antes de
    hablar de permisos.
+   Si dicen «Se cortó la conexión» o «Esta pantalla no cargó», busca `[pantalla]`: `conexion` es la red de esa persona;
+   `servidor` trae el código del error; `codigo` y `archivo` apuntan a la publicación.
 8. **Consultas caras** con `pg_stat_statements` (consulta 9). Se borra en cada reinicio: anota desde cuándo cuenta.
 9. **Vercel:** `get_runtime_errors` y `get_runtime_logs` (`level: error, fatal`, `group_by: requestPath`), y qué se
    publicó justo antes (`list_deployments`, `target: production`). Un salto que empieza con una publicación apunta al

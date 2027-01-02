@@ -2,17 +2,24 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import { ScreenError, useScreenErrorReport } from "@/components/base-unavailable-notice";
 
 export default function PaymentReviewError({
   error,
   reset,
+  unstable_retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  unstable_retry: () => void;
 }) {
   useEffect(() => {
     console.error("payment-review-page-failed", error);
   }, [error]);
+
+  // Lo que se arregla solo lleva el aviso de todo el panel (01-01-2027).
+  const kind = useScreenErrorReport(error);
+  if (kind === "base" || kind === "conexion") return <ScreenError error={error} retry={unstable_retry} />;
 
   return (
     <div className="mx-auto max-w-xl rounded-2xl border border-rose-200 bg-white p-6 shadow-sm">
