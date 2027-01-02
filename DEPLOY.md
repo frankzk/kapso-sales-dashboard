@@ -85,6 +85,15 @@ Verificar:
 5. `GET /api/cron/gf-auto-guide?dry=1` con `Authorization: Bearer $CRON_SECRET`: un pedido por generar rótulo con
    acuerdo de Repro Lima sale con `outcome: "acuerdo_repro_lima"` y no se crea su guía.
 
+### 01-01-2027 · Guías de Shalom: las vencidas que nunca salieron (sin migración, MOM §12)
+
+Shalom contesta `not_found` por un registro vencido aunque lo siga listando, y «Guías de Shalom» descartaba esa respuesta:
+ninguna guía tenía estado. Ahora se confirma por número y por OSE ID y queda como «Vencida, no salió», en el montón «Sin
+enviar». Sin migración, crons, variables ni permisos.
+
+Verificar: después de la siguiente lectura, `[shalom-guias]` trae `rastreadas` mayor que cero y, si algo no se supo, el
+motivo en `rechazos`. `select shalom_state, count(*) from shalom_unregistered_guides group by 1;` ya no es todo nulo.
+
 ### 31-12-2026 · Guías de Shalom: buscador, las que Kapta no tiene y los envíos repetidos (0398, MOM §12)
 
 **Migración `0398_shalom_unregistered_guides.sql`**, a mano y ANTES del código. Crea `shalom_unregistered_guides` (una fila

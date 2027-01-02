@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * «Guías de Shalom» (MOM §12, 31-12-2026, 0398). El caso: preguntaron de qué
@@ -19,6 +19,8 @@ vi.mock("@/lib/shalom/session", () => ({
 
 import {
   classifyGuide,
+  competingSiblings,
+  EXPIRED_STATE,
   guideGroup,
   guideQueries,
   matchOrders,
@@ -130,9 +132,12 @@ describe("el veredicto", () => {
     }
   });
 
-  it("dos pedidos posibles: duplicada solo si los dos tienen guía; el anulado sin guía no discute", () => {
+  it("dos pedidos posibles: es del que espera guía; duplicada si los dos tienen; el anulado sin guía no discute", () => {
     const free = candidate([], { orderId: "o2" });
-    expect(classifyGuide([candidate([own()]), free], [], true)).toBe("varios");
+    expect(classifyGuide([candidate([own()]), free], [], true)).toBe("falta_registrar");
+    // Con un parecido flojo, o si esperan los dos, decide una persona.
+    expect(classifyGuide([candidate([own()]), { ...free, via: "telefono" }], [], true)).toBe("varios");
+    expect(classifyGuide([candidate([]), free], [], true)).toBe("varios");
     expect(classifyGuide([candidate([own()]), candidate([own()], { orderId: "o2" })], [], true)).toBe("duplicada");
     expect(classifyGuide([candidate([own()]), { ...free, closed: true }], [], true)).toBe("duplicada");
   });
@@ -144,6 +149,16 @@ describe("el veredicto", () => {
     const p = (guideNumber: string, document: string | null, phone: string | null, name: string) => ({ guideNumber, document, phone, name });
     const a = p("1", "10000001", "900000001", "Rosa Prueba");
     expect(siblingsOf(a, [a, p("2", "10000001", null, "R"), p("3", "20000002", "900000001", "Rosa Prueba"), p("4", null, "900000001", "Rosa P")]).map((g) => g.guideNumber)).toEqual(["2", "4"]);
+  });
+
+  it("la vencida no llevó ninguna caja: va aparte y no acusa a las demás", () => {
+    expect(wasSent(EXPIRED_STATE)).toBe(false);
+    for (const v of ["duplicada", "falta_registrar", "varios", "sin_pedido"] as const) expect(guideGroup(v, false, true)).toBe("sin_enviar");
+    const expired = { n: "1", sent: false, expired: true };
+    const paper = { n: "2", sent: false, expired: false };
+    const moved = { n: "3", sent: true, expired: false };
+    expect(competingSiblings(true, [expired, paper, moved]).map((s) => s.n)).toEqual(["3"]);
+    expect(competingSiblings(false, [expired, paper, moved]).map((s) => s.n)).toEqual(["2", "3"]);
   });
 
   it("salió si Shalom la tuvo en sus manos", () => {
@@ -242,7 +257,18 @@ beforeEach(() => {
   track.mockReset();
   track.mockResolvedValue([]);
   list.mockReset();
+  // La repetición espera unos segundos a que Shalom se desahogue.
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
 });
+afterEach(() => vi.useRealTimers());
+/** Corre el guardado sin esperar de verdad. */
+async function run<T>(work: Promise<T>): Promise<T> {
+  let settled = false;
+  const done = work.finally(() => void (settled = true));
+  while (!settled) await vi.advanceTimersByTimeAsync(1_000);
+  return done;
+}
+const reply = (guia: string, code: string, message = "") => ({ custom_id: guia, ok: false, error: { code, message } });
 
 describe("guardar lo que Kapta no tiene", () => {
   it("solo las que no están en Kapta, con su pedido, y la que Kapta anuló con el suyo", async () => {
@@ -256,11 +282,11 @@ describe("guardar lo que Kapta no tiene", () => {
       shalom_order_drafts: [{ order_id: "o1", store_id: "tienda-a", document: "10000001" }],
       order_master: [master("o1", "51900000555")],
     });
-    const report = await saveUnregisteredGuides(
+    const report = await run(saveUnregisteredGuides(
       db.admin,
       listing([guide(), guide({ guia: "900000002" }), guide({ guia: "900000003" }), guide({ guia: "900000004" })]),
       deadline(),
-    );
+    ));
     expect(report).toMatchObject({ listado: 4, sinRegistrar: 1, anuladas: 1, conPedido: 2, errores: [] });
     const rows = db.upserts.find((u) => u.table === "shalom_unregistered_guides")!.rows;
     expect(rows.map((r) => [r.guide_number, r.kapta_status, r.order_matches])).toEqual([
@@ -279,21 +305,23 @@ describe("guardar lo que Kapta no tiene", () => {
   it("pregunta a Shalom por las que siguen en viaje y guarda su hito", async () => {
     track.mockResolvedValue([
       { custom_id: "900000001", ok: true, tracking: { status: { registrado: { fecha: "2026-12-14 16:00:00" }, destino: { fecha: "2026-12-16 09:00:00" } } } },
-      { custom_id: "900000005", ok: false, error: { code: "not_found" } },
+      reply("900000005", "shalom_quota_exceeded", "hay mucha demanda"),
     ]);
     const db = fakeDb({
       shalom_unregistered_guides: [
         { guide_number: "900000006", shalom_created_at: "2026-12-14T21:00:00Z", shalom_state: "recogido", dismissed_at: null },
       ],
     });
-    const report = await saveUnregisteredGuides(
+    const report = await run(saveUnregisteredGuides(
       db.admin,
       listing([guide(), guide({ guia: "900000005" }), guide({ guia: "900000006" }), guide({ guia: "900000007", codigo: null })]),
       deadline(),
-    );
+    ));
     // La recogida ya no cambia, y sin código no hay cómo preguntar.
     expect(track.mock.calls[0]![0].map((i: { numero: string }) => i.numero)).toEqual(["900000001", "900000005"]);
-    expect(report.rastreadas).toBe(1);
+    expect(report).toMatchObject({ rastreadas: 1, vencidas: 0, rechazos: { "shalom_quota_exceeded: hay mucha demanda": 1 } });
+    // La que no atendió por demanda se pregunta otra vez, sola.
+    expect(track.mock.calls[1]![0].map((i: { numero: string }) => i.numero)).toEqual(["900000005"]);
     expect(db.updates).toEqual([
       {
         table: "shalom_unregistered_guides",
@@ -301,6 +329,44 @@ describe("guardar lo que Kapta no tiene", () => {
         patch: expect.objectContaining({ shalom_state: "disponible_para_recojo", shalom_state_at: "2026-12-16T14:00:00.000Z" }),
       },
     ]);
+  });
+
+  it("la que Shalom no encuentra se confirma por su OSE ID antes de darla por vencida", async () => {
+    track.mockImplementation(async (items: { custom_id: string; ose_id?: string }[]) =>
+      items.map((i) =>
+        // Una se encuentra por el OSE ID: su código estaba mal, no venció.
+        i.ose_id === "22"
+          ? { custom_id: i.custom_id, ok: true, tracking: { status: { transito: { fecha: "2026-12-16 09:00:00" } } } }
+          : reply(i.custom_id, "not_found", "No se encontró la orden de servicio."),
+      ),
+    );
+    const tables: Tables = {
+      // La guía conocida que prueba que el `id` del listado es el OSE ID.
+      shipments: [{ guide_code: "900000050", courier: "shalom", delivery_status: "pendiente", pickup_state: null, order_id: "o9", shalom_ose_id: 50 }],
+      shalom_unregistered_guides: [{ guide_number: "900000003", shalom_created_at: "2026-12-14T21:00:00Z", shalom_state: "en_transito", dismissed_at: null }],
+    };
+    const guides = [
+      guide({ guia: "900000050", listingId: 50 }),
+      guide({ guia: "900000001", listingId: 21 }),
+      guide({ guia: "900000002", listingId: 22 }),
+      guide({ guia: "900000003", listingId: 23 }),
+    ];
+    const db = fakeDb(tables);
+    const report = await run(saveUnregisteredGuides(db.admin, listing(guides), deadline()));
+    expect(track.mock.calls[1]![0]).toEqual([
+      { custom_id: "900000001", ose_id: "21" },
+      { custom_id: "900000002", ose_id: "22" },
+      { custom_id: "900000003", ose_id: "23" },
+    ]);
+    expect(report).toMatchObject({ rastreadas: 3, vencidas: 2, rechazos: {}, errores: [] });
+    const states = Object.fromEntries(db.updates.map((u) => [u.numbers, "shalom_state" in u.patch ? u.patch.shalom_state : "(igual)"]));
+    // La que ya había viajado conserva lo último que se supo de ella.
+    expect(states).toEqual({ "900000001": EXPIRED_STATE, "900000002": "en_transito", "900000003": "(igual)" });
+
+    // Si el `id` del listado no es el OSE ID, no se pregunta por él.
+    track.mockClear();
+    await run(saveUnregisteredGuides(fakeDb(tables).admin, listing([guide({ guia: "900000050", listingId: 51 }), ...guides.slice(1)]), deadline()));
+    expect(track).toHaveBeenCalledTimes(1);
   });
 
   it("cierra la que ya se registró y la que borraron en Shalom; con el listado a medias no da ninguna por borrada", async () => {
@@ -314,19 +380,19 @@ describe("guardar lo que Kapta no tiene", () => {
       ],
     };
     const whole = fakeDb(tables);
-    await saveUnregisteredGuides(whole.admin, listing([guide({ guia: "900000002" })]), deadline());
+    await run(saveUnregisteredGuides(whole.admin, listing([guide({ guia: "900000002" })]), deadline()));
     expect(whole.updates.map((u) => [Object.keys(u.patch)[0], u.numbers])).toEqual([
       ["registered_at", ["900000002"]],
       ["gone_at", ["900000008"]],
     ]);
     const half = fakeDb(tables);
-    await saveUnregisteredGuides(half.admin, listing([guide({ guia: "900000002" })], { entero: false }), deadline());
+    await run(saveUnregisteredGuides(half.admin, listing([guide({ guia: "900000002" })], { entero: false }), deadline()));
     expect(half.updates.map((u) => Object.keys(u.patch)[0])).toEqual(["registered_at"]);
   });
 
   it("sin la 0398 lo dice y no rompe el cron", async () => {
     const db = fakeDb({}, { shalom_unregistered_guides: "relation does not exist" });
-    const report = await saveUnregisteredGuides(db.admin, listing([guide()]), deadline());
+    const report = await run(saveUnregisteredGuides(db.admin, listing([guide()]), deadline()));
     expect(report.errores).toEqual(["guías guardadas: relation does not exist"]);
     expect(track).not.toHaveBeenCalled();
   });
@@ -335,11 +401,11 @@ describe("guardar lo que Kapta no tiene", () => {
     const store = (id: string, email: string) => ({ id, org_id: ORG, shalom_pro_email: email, shalom_pro_password_enc: "x" });
     const db = fakeDb({ stores: [store("tienda-b", "uno@prueba.test"), store("tienda-a", "UNO@prueba.test"), store("tienda-c", "dos@prueba.test")] });
     list.mockResolvedValue([]);
-    const reports = await saveShalomListings(db.admin, [listing([guide()])], ["tienda-a", "tienda-b"], deadline());
+    const reports = await run(saveShalomListings(db.admin, [listing([guide()])], ["tienda-a", "tienda-b"], deadline()));
     expect(reports).toHaveLength(2);
     expect(list).toHaveBeenCalled();
     list.mockClear();
-    await saveShalomListings(db.admin, [], ["tienda-a", "tienda-c"], deadline());
+    await run(saveShalomListings(db.admin, [], ["tienda-a", "tienda-c"], deadline()));
     expect(list).not.toHaveBeenCalled();
   });
 });

@@ -15032,14 +15032,25 @@ Contingencia cuando la creación por API o Shalom Pro está degradada:
 - **Si salió o no** lo dice el rastreo de Shalom, que se consulta en cada lectura
   para las que no están recogidas: «Pendiente de envío» es una guía creada sin
   caja; cualquier hito posterior es que Shalom la tuvo.
+- **Vencida, no salió** (01-01-2027). Shalom sigue listando una guía cuyo registro
+  venció, pero el rastreo ya no la encuentra (`not_found`). Se guarda como
+  `shalom_state = no_encontrada` en esta tabla, no en `shipments`, y solo si lo
+  contesta de las dos formas: por número y código, y por su OSE ID. Una que ya se
+  había movido conserva su último estado. Medido ese día: de las 54 guías que
+  Shalom dejó de encontrar desde noviembre, ninguna había pasado por una agencia;
+  una que sí se movió se sigue encontrando más de 70 días, y el listado cubre 45.
+  La primera versión descartaba esa respuesta: las tres lecturas del 01-01
+  dejaron las 49 sin estado y la bitácora no decía por qué. Ahora `[shalom-guias]`
+  trae `vencidas` y `rechazos` con su motivo; lo que Shalom no atiende por demanda
+  se pregunta otra vez en la misma pasada.
 - **El veredicto** se calcula al abrir la página, con los pedidos de ese momento:
 
   | Montón | Cuándo | Qué hacer |
   |---|---|---|
-  | **Enviadas de más** | Todos sus pedidos posibles ya tienen otra guía que vale, de cualquier courier, y la caja de esta salió (o Shalom no dio su estado: «Posible duplicada»). También dos guías sin registrar de la misma persona. | Confirmar cuál recogió y pedir el retorno de la otra. |
-  | **Repetidas sin enviar** | Lo mismo, pero Shalom no recibió la caja. | Anularla en Shalom Pro. |
-  | **Por registrar** | Un solo pedido posible y sin guía que valga, o la caja viajó con esta y la que Kapta tiene no se ha movido. | «Ya la creé en Shalom Pro» en la ficha. |
-  | **Por revisar** | Ningún pedido posible, o varios y no todos con guía. | Mirarla a mano. |
+  | **Enviadas de más** | Todos sus pedidos posibles ya tienen otra guía que vale, de cualquier courier, y la caja de esta salió (o Shalom no dio su estado: «Posible duplicada»). También dos guías sin registrar de la misma persona, si salieron las dos. | Confirmar cuál recogió y pedir el retorno de la otra. |
+  | **Sin enviar** | Repetida, pero Shalom no recibió la caja; y toda guía **vencida**, sea de quien sea. | La repetida, anularla en Shalom Pro. La vencida, nada: ya no sirve. Si su pedido sigue sin terminar y sin otra guía que valga, la fila lo nombra. |
+  | **Por registrar** | Un solo pedido posible sin guía que valga (los otros de la misma persona ya tienen la suya), o la caja viajó con esta y la que Kapta tiene no se ha movido. | «Ya la creé en Shalom Pro» en la ficha. |
+  | **Por revisar** | Ningún pedido posible, o varios que esperan guía, o solo coincide el celular o el nombre. | Mirarla a mano. |
 
   Una guía **no** cubre el pedido si se anuló, si volvió o si Shalom confirmó que
   no la conoce: la que se hace después es un reenvío, no un duplicado. Un pedido
