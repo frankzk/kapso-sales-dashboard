@@ -12,6 +12,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AGENCY_AVAILABLE_STATES } from "@/lib/order-master-filters";
+import { SHALOM_ORIGIN } from "@/lib/shalom/origin";
 import { REMINDER_STAGES } from "@/lib/shalom/pickup-reminder";
 import { shalomInstant } from "@/lib/shalom/unregistered";
 import type { NoticeKind } from "@/lib/shalom/transit-notify";
@@ -32,6 +33,29 @@ export function wasSilent(
 ): boolean {
   const last = Date.parse(guide.last_report_at ?? guide.created_at ?? "");
   return Number.isFinite(last) && Date.parse(nowIso) - last > RECOVERED_SILENCE_HOURS * HOUR;
+}
+
+/**
+ * ¿El aviso de este hito saldría con atraso por culpa del rastreo? Dos casos:
+ *
+ *   - la que llevaba días callada (`wasSilent`);
+ *   - la HECHA A MANO que Kapta ya tenía cuando pasó el hito. Por el OSE ID Shalom
+ *     a veces no callaba: contestaba «registrada» con la caja ya en la agencia. El
+ *     02-01-2027 cuatro avisos salieron hasta 22 días tarde por esto.
+ *
+ * La que se registra en Kapta DESPUÉS del hito no es atraso del rastreo: su aviso
+ * es el primero que la clienta puede recibir, y sale.
+ */
+export function trackedLate(
+  guide: { last_report_at?: string | null; created_at?: string | null; created_via?: string | null },
+  milestoneAt: string | null,
+  nowIso: string,
+): boolean {
+  if (wasSilent(guide, nowIso)) return true;
+  if (guide.created_via !== SHALOM_ORIGIN.manual) return false;
+  const at = Date.parse(shalomInstant(milestoneAt) ?? "");
+  const since = Date.parse(guide.created_at ?? "");
+  return Number.isFinite(at) && Number.isFinite(since) && since <= at;
 }
 
 /**

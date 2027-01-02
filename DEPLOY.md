@@ -103,7 +103,8 @@ Volver atrás: revertir el commit.
 
 Desde el 14-12-2026 Shalom ya no resuelve solo por el OSE ID una guía que se movió, y 25 pedidos registrados a mano quedaron
 sin seguimiento. Ahora se pregunta por número y código, y el OSE ID queda de segunda. La guía que vuelve tras más de 48 h
-callada cambia de estado sin el WhatsApp atrasado. Sin migración, crons, variables ni permisos.
+callada, o la hecha a mano cuyo estado estaba congelado, cambia de estado sin el WhatsApp atrasado. Sin migración, crons,
+variables ni permisos.
 
 Verificar: en `[shalom-reconcile]`, los rechazos «Ingrese un código de orden» bajan casi a cero y `calladas` también. Los
 avisos cerrados: `select kind, count(*) from shalom_transit_notifications where status='skipped' and error like 'Shalom estuvo
